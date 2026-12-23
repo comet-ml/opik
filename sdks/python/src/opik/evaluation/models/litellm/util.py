@@ -2,7 +2,22 @@
 
 from __future__ import annotations
 
+import itertools
+import re
 from typing import Any, Callable, Dict, Optional, Set
+
+SAMPLING_PARAMS = ("temperature", "top_p", "top_k")
+
+_OPENAI_GPT_VERSION = re.compile(r"^gpt-(\d+)(?:\.(\d+))?(?![\d.])")
+
+# Routes that forward OpenAI's own model names. Kept out of _normalize_model_name
+# on purpose: is_openai_gpt_5_4_plus must not match them, because LiteLLM's
+# Responses bridge for tool calls exists only on the direct OpenAI route.
+_ROUTING_PREFIXES = ("openrouter/", "azure/")
+
+# "Function calling with a response mime type: 'application/json' is unsupported"
+# on Google AI Studio and Vertex AI; Gemini 3 takes both.
+_RESPONSE_FORMAT_WITH_TOOLS_REFUSED = re.compile(r"^gemini-[12](?:[.-]|$)")
 
 
 def coerce_temperature_to_float(value: Any) -> Optional[float]:
@@ -57,13 +72,24 @@ def apply_model_specific_filters(
     """Adjust/drop params for specific model families before calling LiteLLM.
 
     Currently handles:
-    - GPT-5: only honours temperature=1 and does not return log probabilities.
+    - Models LiteLLM's model map marks with ``supports_sampling_params: false``
+      (Claude Opus 4.7+, Claude 5.x): temperature, top_p and top_k are dropped.
+    - GPT-5 / GPT-6, also behind OpenRouter or Azure: only honour temperature=1
+      and do not return log probabilities.
     - Bedrock GPT-5.x / GPT-6: same as GPT-5, and temperature is dropped even at 1
     - DashScope Qwen: enforces constraints for logprobs / top_logprobs
     """
     normalized_model_name = _normalize_model_name(model_name)
 
-    if normalized_model_name.startswith("gpt-5"):
+    if rejects_sampling_params(model_name):
+        _drop_unsupported_params_with_warning(
+            params,
+            [(param, params[param]) for param in SAMPLING_PARAMS if param in params],
+            already_warned,
+            warn,
+        )
+
+    if _vendor_model_name(model_name).startswith(("gpt-5", "gpt-6")):
         _apply_gpt5_filters(params, already_warned, warn)
         return
 
@@ -80,6 +106,99 @@ def apply_model_specific_filters(
         return
 
 
+def rejects_sampling_params(model_name: str) -> bool:
+    import litellm
+
+    model_cost = getattr(litellm, "model_cost", None) or {}
+    # The map keys most routed names without their route (bare Anthropic ids,
+    # Bedrock ids without `bedrock/converse/`), so the most specific suffix of
+    # the name that the map knows decides.
+    parts = model_name.split("/")
+    for start in range(len(parts)):
+        info = model_cost.get("/".join(parts[start:]))
+        if isinstance(info, dict):
+            return info.get("supports_sampling_params") is False
+    return False
+
+
+def takes_reasoning_effort(model_name: str) -> bool:
+    # Ollama turns any effort into `think`, which models that can't think reject.
+    import litellm
+
+    try:
+        return bool(litellm.supports_reasoning(model=model_name))
+    except Exception:
+        return False
+
+
+# Ascending. LiteLLM's model map says which of these a model takes or refuses
+# (`supports_<level>_reasoning_effort`), so a refused level has known neighbours.
+REASONING_EFFORT_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def reasoning_effort_verdicts(model_name: str) -> Dict[str, Optional[bool]]:
+    """Per level, what LiteLLM's model map says about the model: True or False
+    where it says, None where it says nothing or does not know the model."""
+    import litellm
+
+    try:
+        info = litellm.get_model_info(model_name)
+    except Exception:
+        return {level: None for level in REASONING_EFFORT_LEVELS}
+    verdicts: Dict[str, Optional[bool]] = {}
+    for level in REASONING_EFFORT_LEVELS:
+        value = info.get(f"supports_{level}_reasoning_effort")
+        verdicts[level] = value if isinstance(value, bool) else None
+    return verdicts
+
+
+def nearest_taken_reasoning_effort(model_name: str, effort: Any) -> Any:
+    """`effort` unless LiteLLM's model map says this model refuses it; then the
+    nearest level the map does not refuse, the lower neighbour first, so the
+    caller's intent survives a model change: gpt-6 takes "none" where gpt-5
+    took "minimal". A level the map says nothing about is passed through."""
+    if effort not in REASONING_EFFORT_LEVELS:
+        return effort
+    verdicts = reasoning_effort_verdicts(model_name)
+    if verdicts[effort] is not False:
+        return effort
+    index = REASONING_EFFORT_LEVELS.index(effort)
+    lower = reversed(REASONING_EFFORT_LEVELS[:index])
+    higher = REASONING_EFFORT_LEVELS[index + 1 :]
+    by_distance = [
+        level
+        for pair in itertools.zip_longest(lower, higher)
+        for level in pair
+        if level is not None
+    ]
+    for wanted in (True, None):
+        for level in by_distance:
+            if verdicts[level] is wanted:
+                return level
+    return effort
+
+
+def refused_param(error: Exception, sent_params: Dict[str, Any]) -> Optional[str]:
+    # LiteLLM's model map lists logprobs for some models whose API refuses them
+    # (e.g. gemini-3.5-flash-lite on Vertex AI), so the refusal is the only
+    # reliable signal.
+    if sent_params.get("logprobs") and "logprob" in str(error).lower():
+        return "logprobs"
+    return None
+
+
+def takes_response_format_with_tools(model_name: str) -> bool:
+    vendor_model_name = model_name.rsplit("/", 1)[-1]
+    return _RESPONSE_FORMAT_WITH_TOOLS_REFUSED.match(vendor_model_name) is None
+
+
+def is_openai_gpt_5_4_plus(model_name: str) -> bool:
+    match = _OPENAI_GPT_VERSION.match(_normalize_model_name(model_name))
+    if match is None:
+        return False
+    return (int(match.group(1)), int(match.group(2) or 0)) >= (5, 4)
+
+
 def _normalize_model_name(model_name: str) -> str:
     """Normalize provider-prefixed model names for capability checks."""
     if "/" not in model_name:
@@ -90,6 +209,15 @@ def _normalize_model_name(model_name: str) -> str:
         return model_without_provider
 
     return model_name
+
+
+def _vendor_model_name(model_name: str) -> str:
+    """The vendor's own model name behind a routing prefix, e.g.
+    openrouter/openai/gpt-6-luna -> gpt-6-luna."""
+    for route in _ROUTING_PREFIXES:
+        if model_name.startswith(route):
+            return _normalize_model_name(model_name[len(route) :])
+    return _normalize_model_name(model_name)
 
 
 def _is_bedrock_openai_gpt_model(model_name: str) -> bool:

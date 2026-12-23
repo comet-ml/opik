@@ -6,6 +6,8 @@ import com.fasterxml.jackson.core.StreamReadConstraints;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
@@ -16,7 +18,9 @@ import lombok.NoArgsConstructor;
  * from extremely large payloads (e.g., base64-encoded attachments).
  */
 @Data
+@Builder(toBuilder = true)
 @NoArgsConstructor
+@AllArgsConstructor
 public class JacksonConfig {
 
     // Upper bound for the byte caps below: a single Java String/array can't exceed Integer.MAX_VALUE
@@ -36,7 +40,8 @@ public class JacksonConfig {
      * the 100 MB default is an explicit operator decision that needs the heap sized to match.
      */
     @JsonProperty
-    @Min(value = 1048576, message = "maxStringLength must be at least 1MB") private int maxStringLength = StreamReadConstraints.DEFAULT_MAX_STRING_LEN;
+    @Min(value = 1048576, message = "maxStringLength must be at least 1MB") @Builder.Default
+    private int maxStringLength = StreamReadConstraints.DEFAULT_MAX_STRING_LEN;
 
     /**
      * Maximum decompressed document size (whole batch), enforced mid-parse -> 413; catches a batch of many

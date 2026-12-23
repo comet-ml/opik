@@ -13,6 +13,8 @@ Opik gives you several ways to export the data you've logged — pick the one th
 
 The Python and TypeScript SDKs let you search and export traces, spans, and threads programmatically.
 
+The SDK search methods return the data to your code. They do not write files. To save the data, write the result to a file yourself. To move data to another Opik deployment, use the [command-line tools](#command-line-tools) instead. See [Move to Opik Cloud](/self-host/migrate-to-cloud) for a full walkthrough.
+
 ### Traces
 
 <Tabs>
@@ -105,6 +107,7 @@ All search methods accept a `filter_string` / `filterString` using the Opik Quer
 - Multiple conditions can be combined with `AND` (OR is not supported)
 - DateTime fields require ISO 8601 format (e.g., `"2024-01-01T00:00:00Z"`)
 - Use dot notation for nested fields: `metadata.model`, `feedback_scores.accuracy`
+- A metadata key that contains a dot, such as `service.name` from OpenTelemetry, goes in brackets inside double quotes: `metadata."['service.name']"`. Without the brackets, `metadata."service.name"` reads the dot as nesting and looks for `{"service": {"name": ...}}`.
 
 Common filter examples:
 
@@ -112,6 +115,7 @@ Common filter examples:
 client.search_traces(filter_string='start_time >= "2024-01-01T00:00:00Z"')
 client.search_traces(filter_string='usage.total_tokens > 1000')
 client.search_traces(filter_string='metadata.model = "gpt-4o"')
+client.search_traces(filter_string='metadata."[\'service.name\']" = "checkout"')
 client.search_traces(filter_string='feedback_scores.user_rating is_not_empty')
 client.search_traces(filter_string='tags contains "production"')
 ```
@@ -187,6 +191,12 @@ opik export WORKSPACE PROJECT ITEM [NAME] [OPTIONS]
 ```
 
 `ITEM` is one of: `all`, `dataset`, `traces`, `experiment`, `prompt`
+
+The CLI writes the files to `./opik_exports/` by default. Use `--path` to set a different folder.
+
+<Note>
+  On a self-hosted deployment, the workspace name is `default`. The Opik UI shows this workspace as **Personal**, but the CLI needs the real name: `opik export default my-project all`.
+</Note>
 
 ```bash wordWrap
 # Export everything in a project

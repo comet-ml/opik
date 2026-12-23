@@ -10,6 +10,7 @@ import com.comet.opik.api.evaluators.LlmAsJudgeModelParameters;
 import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchema;
 import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchemaType;
 import com.comet.opik.api.events.SpanToScoreLlmAsJudge;
+import com.comet.opik.api.events.SpanToScoreUserDefinedMetricPython;
 import com.comet.opik.api.events.SpansCreated;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.filter.SpanField;
@@ -49,6 +50,7 @@ import static com.comet.opik.api.resources.utils.AutomationRuleEvaluatorTestUtil
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -97,7 +99,7 @@ class OnlineScoringSpanSamplerTest {
                 onlineScorePublisher);
 
         // enqueueMessage is reactive now; the sampler chains .contextWrite(...).subscribe() on the result.
-        lenient().when(onlineScorePublisher.enqueueMessage(any(), any())).thenReturn(Mono.empty());
+        lenient().when(onlineScorePublisher.enqueueMessage(any(), any(), any())).thenReturn(Mono.empty());
 
         projectId = UUID.randomUUID();
         workspaceId = "workspace-123";
@@ -120,7 +122,7 @@ class OnlineScoringSpanSamplerTest {
         void shouldSkipSamplingWhenToggleDisabled() {
             // Given
             when(serviceTogglesConfig.isSpanLlmAsJudgeEnabled()).thenReturn(false);
-            when(serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()).thenReturn(false);
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(false);
             Span span = createTestSpan();
             SpansCreated event = new SpansCreated(List.of(span), workspaceId, userName);
 
@@ -132,7 +134,7 @@ class OnlineScoringSpanSamplerTest {
                     eq(AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE));
             verify(ruleEvaluatorService, never()).findAll(any(), any(),
                     eq(AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON));
-            verify(onlineScorePublisher, never()).enqueueMessage(any(), any());
+            verify(onlineScorePublisher, never()).enqueueMessage(any(), any(), any());
         }
 
         @Test
@@ -140,7 +142,7 @@ class OnlineScoringSpanSamplerTest {
         void shouldSkipPythonEvaluatorsWhenToggleDisabled() {
             // Given
             when(serviceTogglesConfig.isSpanLlmAsJudgeEnabled()).thenReturn(true);
-            when(serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()).thenReturn(false);
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(false);
             Span span = createTestSpan();
             SpansCreated event = new SpansCreated(List.of(span), workspaceId, userName);
 
@@ -163,7 +165,7 @@ class OnlineScoringSpanSamplerTest {
             verify(ruleEvaluatorService, never()).findAll(
                     any(), any(), eq(AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON));
             verify(onlineScorePublisher, times(1)).enqueueMessage(any(),
-                    eq(AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE));
+                    eq(AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE), isNull());
         }
 
         @ParameterizedTest
@@ -173,7 +175,7 @@ class OnlineScoringSpanSamplerTest {
         void shouldProcessSamplingWhenToggleEnabled(Source source) {
             // Given
             when(serviceTogglesConfig.isSpanLlmAsJudgeEnabled()).thenReturn(true);
-            when(serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()).thenReturn(false);
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(false);
             Span span = createTestSpan(projectId, source);
             SpansCreated event = new SpansCreated(List.of(span), workspaceId, userName);
 
@@ -196,7 +198,7 @@ class OnlineScoringSpanSamplerTest {
             // Then
             ArgumentCaptor<List<SpanToScoreLlmAsJudge>> captor = ArgumentCaptor.forClass(List.class);
             verify(onlineScorePublisher, times(1)).enqueueMessage(captor.capture(),
-                    eq(AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE));
+                    eq(AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE), isNull());
 
             List<SpanToScoreLlmAsJudge> messages = captor.getValue();
             assertThat(messages).hasSize(1);
@@ -251,7 +253,7 @@ class OnlineScoringSpanSamplerTest {
 
             // Then
             verify(onlineScorePublisher, times(1)).enqueueMessage(any(),
-                    eq(AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE));
+                    eq(AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE), isNull());
         }
 
         @Test
@@ -272,7 +274,7 @@ class OnlineScoringSpanSamplerTest {
             sampler.onSpansCreated(event);
 
             // Then
-            verify(onlineScorePublisher, never()).enqueueMessage(any(), any());
+            verify(onlineScorePublisher, never()).enqueueMessage(any(), any(), any());
         }
 
         @Test
@@ -301,7 +303,7 @@ class OnlineScoringSpanSamplerTest {
             sampler.onSpansCreated(event);
 
             // Then
-            verify(onlineScorePublisher, never()).enqueueMessage(any(), any());
+            verify(onlineScorePublisher, never()).enqueueMessage(any(), any(), any());
         }
 
         @Test
@@ -333,7 +335,7 @@ class OnlineScoringSpanSamplerTest {
             ArgumentCaptor<List<SpanFilter>> filterCaptor = ArgumentCaptor.forClass(List.class);
             verify(filterEvaluationService, times(1)).matchesAllFilters(filterCaptor.capture(), eq(span));
             verify(onlineScorePublisher, times(1)).enqueueMessage(any(),
-                    eq(AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE));
+                    eq(AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE), isNull());
 
             // Verify the converted filters
             List<SpanFilter> convertedFilters = filterCaptor.getValue();
@@ -370,7 +372,7 @@ class OnlineScoringSpanSamplerTest {
             // Then
             ArgumentCaptor<List<SpanToScoreLlmAsJudge>> captor = ArgumentCaptor.forClass(List.class);
             verify(onlineScorePublisher, times(1)).enqueueMessage(captor.capture(),
-                    eq(AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE));
+                    eq(AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE), isNull());
             // With rate 1.0, both spans should be sampled (though randomness may affect this in real scenarios)
             assertThat(captor.getValue().size()).isGreaterThanOrEqualTo(0);
         }
@@ -397,17 +399,18 @@ class OnlineScoringSpanSamplerTest {
 
             // Then
             // With rate 0.0, no spans should be sampled
-            verify(onlineScorePublisher, never()).enqueueMessage(any(), any());
+            verify(onlineScorePublisher, never()).enqueueMessage(any(), any(), any());
         }
 
         @Test
         @DisplayName("Should respect sampling rate for python evaluators")
         void shouldRespectSamplingRateForPythonEvaluators() {
-            when(serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()).thenReturn(true);
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(true);
             var span = createTestSpan();
             var event = new SpansCreated(List.of(span), workspaceId, userName);
 
             var evaluator = newPythonEvaluator();
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())).thenReturn(true);
             when(ruleEvaluatorService
                     .<SpanUserDefinedMetricPythonCode, SpanFilter, AutomationRuleEvaluatorSpanUserDefinedMetricPython>findAll(
                             projectId, workspaceId, AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON))
@@ -416,6 +419,54 @@ class OnlineScoringSpanSamplerTest {
             sampler.onSpansCreated(event);
 
             // With rate 0.0, messages list is empty -> enqueueMessage must NOT be called
+            verifyNoInteractions(onlineScorePublisher);
+        }
+
+        @Test
+        @DisplayName("Should enqueue a python message carrying the rule's last saver")
+        void shouldEnqueuePythonMessageWithRuleLastUpdatedBy() {
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(true);
+            var span = createTestSpan();
+            var event = new SpansCreated(List.of(span), workspaceId, userName);
+
+            var evaluator = newPythonEvaluator().toBuilder().samplingRate(1.0f).build();
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())).thenReturn(true);
+            when(ruleEvaluatorService
+                    .<SpanUserDefinedMetricPythonCode, SpanFilter, AutomationRuleEvaluatorSpanUserDefinedMetricPython>findAll(
+                            projectId, workspaceId, AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON))
+                    .thenReturn(List.of(evaluator));
+            lenient().when(filterEvaluationService.matchesAllFilters(any(), any())).thenReturn(true);
+
+            sampler.onSpansCreated(event);
+
+            verify(onlineScorePublisher).enqueueMessage(List.of(SpanToScoreUserDefinedMetricPython.builder()
+                    .span(span)
+                    .ruleId(evaluator.getId())
+                    .ruleName(evaluator.getName())
+                    .code(evaluator.getCode())
+                    .workspaceId(workspaceId)
+                    .userName(userName)
+                    .workspaceName(event.workspaceName())
+                    .ruleLastUpdatedBy(evaluator.getLastUpdatedBy())
+                    .build()), AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON, null);
+        }
+
+        @Test
+        @DisplayName("Should skip a python evaluator whose author is not allowed python evaluators")
+        void shouldSkipPythonEvaluatorWhenAuthorNotAllowed() {
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(true);
+            var span = createTestSpan();
+            var event = new SpansCreated(List.of(span), workspaceId, userName);
+
+            var evaluator = newPythonEvaluator().toBuilder().samplingRate(1.0f).build();
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())).thenReturn(false);
+            when(ruleEvaluatorService
+                    .<SpanUserDefinedMetricPythonCode, SpanFilter, AutomationRuleEvaluatorSpanUserDefinedMetricPython>findAll(
+                            projectId, workspaceId, AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON))
+                    .thenReturn(List.of(evaluator));
+
+            sampler.onSpansCreated(event);
+
             verifyNoInteractions(onlineScorePublisher);
         }
     }
@@ -429,7 +480,7 @@ class OnlineScoringSpanSamplerTest {
         void shouldProcessSpansFromMultipleProjectsSeparately() {
             // Given
             when(serviceTogglesConfig.isSpanLlmAsJudgeEnabled()).thenReturn(true);
-            when(serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()).thenReturn(false);
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(false);
             UUID projectId2 = UUID.randomUUID();
 
             Span span1 = createTestSpan(projectId, null);
@@ -462,7 +513,7 @@ class OnlineScoringSpanSamplerTest {
             verify(ruleEvaluatorService, times(1)).findAll(projectId2, workspaceId,
                     AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE);
             verify(onlineScorePublisher, times(2)).enqueueMessage(any(),
-                    eq(AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE));
+                    eq(AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE), isNull());
         }
     }
 
@@ -481,7 +532,7 @@ class OnlineScoringSpanSamplerTest {
 
             // Then
             verify(ruleEvaluatorService, never()).findAll(any(), any(), any());
-            verify(onlineScorePublisher, never()).enqueueMessage(any(), any());
+            verify(onlineScorePublisher, never()).enqueueMessage(any(), any(), any());
         }
 
         @Test
@@ -500,7 +551,7 @@ class OnlineScoringSpanSamplerTest {
             sampler.onSpansCreated(event);
 
             // Then
-            verify(onlineScorePublisher, never()).enqueueMessage(any(), any());
+            verify(onlineScorePublisher, never()).enqueueMessage(any(), any(), any());
         }
     }
 

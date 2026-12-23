@@ -15,6 +15,7 @@ import com.comet.opik.api.DatasetItemUpdate;
 import com.comet.opik.api.DatasetItemsDelete;
 import com.comet.opik.api.DatasetType;
 import com.comet.opik.api.DatasetVersion;
+import com.comet.opik.api.DatasetVersionDiff;
 import com.comet.opik.api.DatasetVersionSummary;
 import com.comet.opik.api.DatasetVersionTag;
 import com.comet.opik.api.DatasetVersionUpdate;
@@ -34,6 +35,7 @@ import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
@@ -46,6 +48,7 @@ import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.api.sorting.Direction;
 import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.domain.DatasetVersionDAO;
+import com.comet.opik.domain.DatasetVersionDiffStats;
 import com.comet.opik.domain.DatasetVersionService;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.SpanEnrichmentOptions;
@@ -60,9 +63,12 @@ import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import com.google.inject.Injector;
 import com.redis.testcontainers.RedisContainer;
 import io.r2dbc.spi.Statement;
+import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.RandomUtils;
 import org.apache.hc.core5.http.HttpStatus;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -85,6 +91,7 @@ import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -110,6 +117,8 @@ import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.
 import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.assertDatasetItemsContain;
 import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.assertDatasetItemsInAnyOrder;
 import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.assertDatasetItemsInOrder;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.DATASET_EDIT;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.DATASET_VIEW;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -160,6 +169,7 @@ class DatasetVersionResourceTest {
     private final PodamFactory factory = PodamFactoryUtils.newPodamFactory();
 
     private String baseURI;
+    private ClientSupport client;
     private DatasetResourceClient datasetResourceClient;
     private ExperimentResourceClient experimentResourceClient;
     private TraceResourceClient traceResourceClient;
@@ -170,6 +180,7 @@ class DatasetVersionResourceTest {
 
     @BeforeAll
     void setUpAll(ClientSupport client, TransactionTemplate mySqlTemplate, Injector injector) {
+        this.client = client;
         this.baseURI = TestUtils.getBaseUrl(client);
         this.mySqlTemplate = mySqlTemplate;
 
@@ -420,6 +431,31 @@ class DatasetVersionResourceTest {
     }
 
     @Nested
+    @DisplayName("Compare Versions:")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class CompareVersions {
+
+        @Test
+        @DisplayName("Success: latest compared with draft reports every item unchanged")
+        void compareVersions__whenLatestWithDraft__thenReturnAllItemsUnchanged() {
+            var datasetId = createDataset(UUID.randomUUID().toString());
+            var itemCount = RandomUtils.secure().randomInt(1, 7);
+            createDatasetItems(datasetId, itemCount);
+
+            var actualDiff = datasetResourceClient.compareVersions(datasetId, null, null, API_KEY, TEST_WORKSPACE);
+
+            var expectedDiff = DatasetVersionDiff.builder()
+                    .fromVersion(DatasetVersionService.LATEST_TAG)
+                    .toVersion("draft")
+                    .statistics(DatasetVersionDiffStats.builder()
+                            .itemsUnchanged(itemCount)
+                            .build())
+                    .build();
+            assertThat(actualDiff).isEqualTo(expectedDiff);
+        }
+    }
+
+    @Nested
     @DisplayName("Get Version by Hash:")
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class GetVersionByHash {
@@ -480,6 +516,46 @@ class DatasetVersionResourceTest {
                     TEST_WORKSPACE)) {
                 assertThat(response.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_NOT_FOUND);
             }
+        }
+    }
+
+    @Nested
+    @DisplayName("Required permissions")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class RequiredPermissions {
+
+        static Stream<ProtectedEndpoint> protectedEndpoints() {
+            var base = "/v1/private/datasets/" + UUID.randomUUID() + "/versions";
+            var versionHash = RandomStringUtils.secure().nextAlphanumeric(8);
+            var tag = RandomStringUtils.secure().nextAlphanumeric(10);
+            return Stream.of(
+                    ProtectedEndpoint.patch(base + "/hash/" + versionHash, DATASET_EDIT),
+                    ProtectedEndpoint.post(base + "/hash/" + versionHash + "/tags", DATASET_EDIT),
+                    ProtectedEndpoint.delete(base + "/" + versionHash + "/tags/" + tag, DATASET_EDIT),
+                    ProtectedEndpoint.post(base + "/restore", DATASET_EDIT),
+                    ProtectedEndpoint.get(base, DATASET_VIEW),
+                    ProtectedEndpoint.get(base + "/hash/" + versionHash, DATASET_VIEW),
+                    ProtectedEndpoint.post(base + "/retrieve", DATASET_VIEW),
+                    ProtectedEndpoint.get(base + "/diff", DATASET_VIEW));
+        }
+
+        @ParameterizedTest
+        @MethodSource("protectedEndpoints")
+        @DisplayName("Dataset version endpoints pass exactly their required permissions to auth endpoint")
+        void annotatedEndpointPassesExactlyItsRequiredPermissionsToAuthEndpoint(ProtectedEndpoint endpoint) {
+            endpoint.assertSendsRequiredPermissions(wireMock.server(), client, baseURI);
+        }
+
+        @ParameterizedTest
+        @MethodSource("permissionDenials")
+        @DisplayName("Dataset version endpoints return 403 when a required permission is denied")
+        void annotatedEndpointReturnsForbiddenWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
+                WorkspaceUserPermission deniedPermission) {
+            endpoint.assertForbiddenWhenDenied(wireMock.server(), client, baseURI, deniedPermission);
+        }
+
+        static Stream<Arguments> permissionDenials() {
+            return ProtectedEndpoint.permissionDenials(protectedEndpoints());
         }
     }
 
@@ -1422,6 +1498,44 @@ class DatasetVersionResourceTest {
             // Every v1 item must appear in v2 with the same fields. id changes per version, so
             // the helper ignores it and compares the rest of the entity.
             assertDatasetItemsContain(v2Items, v1Items);
+        }
+
+        @Test
+        @DisplayName("Success: concurrent first versions of adjacent datasets all succeed")
+        void applyChanges__whenConcurrentFirstVersions__thenAllCreated() throws Exception {
+            // Datasets created back to back get adjacent UUIDv7 ids, so their first 'latest' tags
+            // contend on the same dataset_version_tags index gap.
+            int datasetCount = 20;
+            List<UUID> datasetIds = IntStream.range(0, datasetCount)
+                    .mapToObj(i -> createDataset(UUID.randomUUID().toString()))
+                    .toList();
+            var changes = DatasetItemChanges.builder().build();
+
+            ExecutorService executor = Executors.newFixedThreadPool(datasetCount);
+            CyclicBarrier barrier = new CyclicBarrier(datasetCount);
+            List<Integer> actualStatuses;
+            try {
+                var futures = datasetIds.stream()
+                        .map(datasetId -> CompletableFuture.supplyAsync(() -> {
+                            try {
+                                barrier.await(30, TimeUnit.SECONDS);
+                            } catch (InterruptedException | BrokenBarrierException | TimeoutException e) {
+                                throw new IllegalStateException(e);
+                            }
+                            try (var response = datasetResourceClient.callApplyDatasetItemChanges(
+                                    datasetId, changes, true, API_KEY, TEST_WORKSPACE)) {
+                                return response.getStatus();
+                            }
+                        }, executor))
+                        .toList();
+                actualStatuses = futures.stream().map(CompletableFuture::join).toList();
+            } finally {
+                executor.shutdown();
+                executor.awaitTermination(30, TimeUnit.SECONDS);
+            }
+
+            var expectedStatuses = Collections.nCopies(datasetCount, HttpStatus.SC_CREATED);
+            assertThat(actualStatuses).isEqualTo(expectedStatuses);
         }
     }
 
@@ -3849,6 +3963,81 @@ class DatasetVersionResourceTest {
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class BatchVersioningTests {
 
+        Stream<Arguments> putItems__whenUpdateIsWrittenIntoCopiedVersion__thenNextVersionKeepsUpdate() {
+            return Stream.of(
+                    Arguments.of("update in a later request of the group, next version by insert", true, false),
+                    Arguments.of("update in a later request of the group, next version by batch update", true, true),
+                    Arguments.of("update without a group, next version by insert", false, false),
+                    Arguments.of("update without a group, next version by batch update", false, true));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource
+        @DisplayName("Success: an update written into a copied version is kept by the next version")
+        void putItems__whenUpdateIsWrittenIntoCopiedVersion__thenNextVersionKeepsUpdate(String description,
+                boolean updateInGroup, boolean nextVersionByBatchUpdate) {
+            var datasetId = createDataset(UUID.randomUUID().toString());
+            var dataKey = RandomStringUtils.secure().nextAlphanumeric(32);
+
+            // V1 is created by a group, V2 by a new group that adds an item, so V2 is a copy of V1
+            var target = sdkItem(dataKey);
+            putItems(datasetId, ID_GENERATOR.generateId(), target);
+            var v2GroupId = ID_GENERATOR.generateId();
+            var added = sdkItem(dataKey);
+            putItems(datasetId, v2GroupId, added);
+
+            // The update is written into V2 along with a new item, so the request is classified as both
+            var updatedTarget = target.toBuilder().data(sdkItem(dataKey).data()).build();
+            var newItem = sdkItem(dataKey);
+            putItems(datasetId, updateInGroup ? v2GroupId : null, updatedTarget, newItem);
+
+            assertLatestVersionItems(datasetId, updatedTarget, added, newItem);
+
+            // The next version copies V2 (COPY_VERSION_ITEMS) or updates the item by id (BATCH_UPDATE_ITEMS)
+            if (nextVersionByBatchUpdate) {
+                datasetResourceClient.batchUpdateDatasetItems(DatasetItemBatchUpdate.builder()
+                        .ids(Set.of(target.id()))
+                        .update(DatasetItemUpdate.builder()
+                                .tags(Set.of(RandomStringUtils.secure().nextAlphanumeric(10)))
+                                .build())
+                        .build(), API_KEY, TEST_WORKSPACE);
+
+                assertLatestVersionItems(datasetId, updatedTarget, added, newItem);
+            } else {
+                var nextItem = sdkItem(dataKey);
+                putItems(datasetId, ID_GENERATOR.generateId(), nextItem);
+
+                assertLatestVersionItems(datasetId, updatedTarget, added, newItem, nextItem);
+            }
+        }
+
+        private DatasetItem sdkItem(String dataKey) {
+            var id = ID_GENERATOR.generateId();
+            return DatasetItem.builder()
+                    .id(id)
+                    .datasetItemId(id)
+                    .source(DatasetItemSource.SDK)
+                    .data(Map.of(dataKey, TextNode.valueOf(RandomStringUtils.secure().nextAlphanumeric(32))))
+                    .build();
+        }
+
+        private void putItems(UUID datasetId, UUID batchGroupId, DatasetItem... items) {
+            datasetResourceClient.createDatasetItems(DatasetItemBatch.builder()
+                    .datasetId(datasetId)
+                    .batchGroupId(batchGroupId)
+                    .items(List.of(items))
+                    .build(), TEST_WORKSPACE, API_KEY);
+        }
+
+        private void assertLatestVersionItems(UUID datasetId, DatasetItem... expected) {
+            var version = getLatestVersion(datasetId);
+            var stored = datasetResourceClient.getDatasetItems(
+                    datasetId, 1, 100, version.versionHash(), API_KEY, TEST_WORKSPACE).content();
+
+            assertDatasetItemsInAnyOrder(stored, expected);
+            assertThat(version.itemsTotal()).isEqualTo(expected.length);
+        }
+
         @Test
         @DisplayName("Success: Duplicate stable id in the version-creating batch counts once (OPIK-7891)")
         void putItems__whenCreatingBatchRepeatsStableId__thenCountedOnce() {
@@ -6184,7 +6373,7 @@ class DatasetVersionResourceTest {
 
             // Every writer re-sends the SAME stable id (the documented upsert key). This is the SDK-retry shape the
             // reviewer flagged: with the append unlocked, each batch can classify the id as new
-            // (countExistingItemIds sees the pre-existing row, but concurrent siblings do not see each
+            // (findExistingRowIds sees the pre-existing row, but concurrent siblings do not see each
             // other) and each increments items_total, while ReplacingMergeTree keeps a single row.
             int writers = 6;
             List<DatasetItemBatch> batches = IntStream.range(0, writers)

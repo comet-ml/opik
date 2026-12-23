@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { MockInstance } from "vitest";
 import {
   searchTracesWithFilters,
   searchSpansWithFilters,
@@ -9,17 +8,17 @@ import {
 } from "@/utils/searchHelpers";
 import { OpikApiClientTemp } from "@/client/OpikApiClientTemp";
 import * as OpikApi from "@/rest_api/api";
-import * as streamUtils from "@/utils/stream";
+import { serialization } from "@/rest_api";
+import { createMockStream } from "../../mockUtils";
 import { createMockTraces, createMockSpans } from "./searchHelpersMocks";
 
-// Mock the stream parsing module
-vi.mock("@/utils/stream", async () => {
-  const actual = await vi.importActual<typeof streamUtils>("@/utils/stream");
-  return {
-    ...actual,
-    parseNdjsonStreamToArray: vi.fn(),
-  };
-});
+const toNdjsonStream = <T>(
+  items: T[],
+  schema: { jsonOrThrow: (value: T) => unknown }
+) =>
+  createMockStream(
+    items.map((item) => JSON.stringify(schema.jsonOrThrow(item))).join("\n")
+  );
 
 describe("searchHelpers", () => {
   describe("parseFilterString", () => {
@@ -168,6 +167,37 @@ describe("searchHelpers", () => {
       await promise;
     });
 
+    it("should not sleep past the timeout when the poll interval is longer", async () => {
+      const mockSearchFn = vi.fn().mockResolvedValue([]);
+      const promise = searchAndWaitForDone(mockSearchFn, 1, 100, 5000);
+      let settled = false;
+      const trackedPromise = promise.then((result) => {
+        settled = true;
+        return result;
+      });
+
+      await vi.advanceTimersByTimeAsync(100);
+
+      try {
+        expect(settled).toBe(true);
+        await expect(trackedPromise).resolves.toEqual([]);
+        expect(mockSearchFn).toHaveBeenCalledTimes(2);
+      } finally {
+        await vi.runAllTimersAsync();
+      }
+    });
+
+    it("should return after one search when the timeout is NaN", async () => {
+      const mockSearchFn = vi.fn().mockResolvedValue([1]);
+      const promise = searchAndWaitForDone(mockSearchFn, 2, Number.NaN, 1000);
+
+      await vi.runAllTimersAsync();
+      const result = await promise;
+
+      expect(result).toEqual([1]);
+      expect(mockSearchFn).toHaveBeenCalledTimes(1);
+    });
+
     it("should propagate search function errors", async () => {
       const mockSearchFn = vi
         .fn()
@@ -181,7 +211,6 @@ describe("searchHelpers", () => {
 
   describe("searchTracesWithFilters", () => {
     let mockApiClient: OpikApiClientTemp;
-    let parseNdjsonSpy: MockInstance;
 
     beforeEach(() => {
       mockApiClient = {
@@ -189,21 +218,11 @@ describe("searchHelpers", () => {
           searchTraces: vi.fn(),
         },
       } as unknown as OpikApiClientTemp;
-
-      parseNdjsonSpy = vi
-        .spyOn(streamUtils, "parseNdjsonStreamToArray")
-        .mockResolvedValue([]);
-    });
-
-    afterEach(() => {
-      parseNdjsonSpy.mockRestore();
     });
 
     it("should call API with correct parameters and return parsed traces", async () => {
       const mockTraces = createMockTraces(2);
-      parseNdjsonSpy.mockResolvedValue(mockTraces);
-
-      const mockStream = {} as AsyncIterable<Uint8Array>;
+      const mockStream = toNdjsonStream(mockTraces, serialization.TracePublic);
       vi.spyOn(mockApiClient.traces, "searchTraces").mockResolvedValue(
         mockStream as never
       );
@@ -230,7 +249,7 @@ describe("searchHelpers", () => {
     });
 
     it("should handle null filters and pass as undefined to API", async () => {
-      const mockStream = {} as AsyncIterable<Uint8Array>;
+      const mockStream = createMockStream("");
       vi.spyOn(mockApiClient.traces, "searchTraces").mockResolvedValue(
         mockStream as never
       );
@@ -251,7 +270,7 @@ describe("searchHelpers", () => {
     });
 
     it("should handle complex filters with metadata and feedback keys", async () => {
-      const mockStream = {} as AsyncIterable<Uint8Array>;
+      const mockStream = createMockStream("");
       vi.spyOn(mockApiClient.traces, "searchTraces").mockResolvedValue(
         mockStream as never
       );
@@ -372,7 +391,6 @@ describe("searchHelpers", () => {
 
   describe("searchSpansWithFilters", () => {
     let mockApiClient: OpikApiClientTemp;
-    let parseNdjsonSpy: MockInstance;
 
     beforeEach(() => {
       mockApiClient = {
@@ -380,21 +398,11 @@ describe("searchHelpers", () => {
           searchSpans: vi.fn(),
         },
       } as unknown as OpikApiClientTemp;
-
-      parseNdjsonSpy = vi
-        .spyOn(streamUtils, "parseNdjsonStreamToArray")
-        .mockResolvedValue([]);
-    });
-
-    afterEach(() => {
-      parseNdjsonSpy.mockRestore();
     });
 
     it("should call API with correct parameters and return parsed spans", async () => {
       const mockSpans = createMockSpans(2);
-      parseNdjsonSpy.mockResolvedValue(mockSpans);
-
-      const mockStream = {} as AsyncIterable<Uint8Array>;
+      const mockStream = toNdjsonStream(mockSpans, serialization.SpanPublic);
       vi.spyOn(mockApiClient.spans, "searchSpans").mockResolvedValue(
         mockStream as never
       );
@@ -421,7 +429,7 @@ describe("searchHelpers", () => {
     });
 
     it("should handle null filters and pass as undefined to API", async () => {
-      const mockStream = {} as AsyncIterable<Uint8Array>;
+      const mockStream = createMockStream("");
       vi.spyOn(mockApiClient.spans, "searchSpans").mockResolvedValue(
         mockStream as never
       );
@@ -442,7 +450,7 @@ describe("searchHelpers", () => {
     });
 
     it("should handle complex filters with metadata and feedback keys", async () => {
-      const mockStream = {} as AsyncIterable<Uint8Array>;
+      const mockStream = createMockStream("");
       vi.spyOn(mockApiClient.spans, "searchSpans").mockResolvedValue(
         mockStream as never
       );

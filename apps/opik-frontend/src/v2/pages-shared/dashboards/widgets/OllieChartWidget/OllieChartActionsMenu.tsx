@@ -17,6 +17,7 @@ import {
   selectRuntimeConfig,
 } from "@/store/DashboardStore";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
+import DashboardWidgetMoveMenuItem from "@/shared/Dashboard/DashboardWidget/DashboardWidgetMoveMenuItem";
 import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 
 type OllieChartActionsMenuProps = {
@@ -25,6 +26,8 @@ type OllieChartActionsMenuProps = {
   widgetTitle: string;
   // Edit in Ollie; without it (Ollie off, or a console without chart editing) the item opens the widget editor.
   onEditInOllie?: () => void;
+  // "Duplicate in Ollie": a copy refined in chat, added as a new widget. Offered beside the plain duplicate.
+  onDuplicateInOllie?: () => void;
   // Absent until the widget's query can run.
   onRefresh?: () => void;
   onOpenChange?: (open: boolean) => void;
@@ -37,6 +40,7 @@ const OllieChartActionsMenu: React.FunctionComponent<
   widgetId,
   widgetTitle,
   onEditInOllie,
+  onDuplicateInOllie,
   onRefresh,
   onOpenChange,
 }) => {
@@ -72,8 +76,10 @@ const OllieChartActionsMenu: React.FunctionComponent<
   );
 
   // Read on every render, so opening the menu sees whether the console has announced chart editing yet.
-  const editInOllie = window.opikBridge?.canEditChart?.()
-    ? onEditInOllie
+  const canEditChart = window.opikBridge?.canEditChart?.();
+  const editInOllie = canEditChart ? onEditInOllie : undefined;
+  const duplicateInOllie = window.opikBridge?.canDuplicateChart?.()
+    ? onDuplicateInOllie
     : undefined;
 
   const run = (action: () => void) => (e: React.MouseEvent) => {
@@ -94,7 +100,7 @@ const OllieChartActionsMenu: React.FunctionComponent<
             <MoreHorizontal className="size-4" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-44">
+        <DropdownMenuContent align="end" className="w-52">
           <DropdownMenuItem
             onClick={run(() =>
               editInOllie
@@ -117,6 +123,16 @@ const OllieChartActionsMenu: React.FunctionComponent<
             <Copy className="mr-2 size-4" />
             Duplicate
           </DropdownMenuItem>
+          {duplicateInOllie && (
+            <DropdownMenuItem onClick={run(duplicateInOllie)}>
+              <Copy className="mr-2 size-4" />
+              Duplicate in Ollie
+            </DropdownMenuItem>
+          )}
+          <DashboardWidgetMoveMenuItem
+            sectionId={sectionId}
+            widgetId={widgetId}
+          />
           <DropdownMenuSeparator />
           <DropdownMenuItem
             variant="destructive"

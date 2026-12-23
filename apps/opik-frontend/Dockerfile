@@ -1,5 +1,5 @@
 # Build stage
-FROM node:20.19.6-alpine3.23 AS builder
+FROM node:26.14.0-alpine3.23@sha256:b8c56f4bf34a261b6f580d6b0bc56cee3bd0271208a8457935d47d5778b411cc AS builder
 
 WORKDIR /opt/frontend
 
@@ -24,8 +24,15 @@ RUN npm run build -- --mode $BUILD_MODE \
     && printf '{"version": "%s"}\n' "$VITE_APP_VERSION" > dist/version.json
 
 # Production stage
-# Using nginx alpine image with OpenTelemetry support
-FROM nginx:1.30.5-alpine-otel AS nginx
+# Slim plus only the OpenTelemetry module: the -otel image is built on the full alpine variant, whose other
+# modules we don't use and which bring in brotli and expat CVEs. The module comes from nginx.org, signed with the
+# key slim already trusts, pinned the way nginx's own -otel Dockerfile pins it. curl is for the compose healthcheck.
+FROM nginx:1.30.9-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682 AS nginx
+ARG OTEL_VERSION=0.1.2
+# curl stays unpinned: Alpine keeps only the latest build in a release's repo, so a pin breaks the next rebuild.
+# hadolint ignore=DL3018
+RUN apk add --no-cache -X "https://nginx.org/packages/alpine/v$(grep -oE '^[0-9]+\.[0-9]+' /etc/alpine-release)/main" \
+    "nginx-module-otel=${NGINX_VERSION}.${OTEL_VERSION}-r${PKG_RELEASE}" curl
 
 # Add label for later inspection
 ARG BUILD_MODE=production
@@ -37,10 +44,7 @@ COPY --chown=1001:1001 nginx /etc/nginx
 # Copy entrypoint script to the docker-entrypoint.d directory so it runs automatically
 COPY --chmod=0755 patch-nginx.conf.sh /docker-entrypoint.d/99-patch-nginx.conf.sh
       
-# Refresh libexpat and fix permissions
-# hadolint ignore=DL3018
-RUN apk add --no-cache --upgrade libexpat \
- && chown -R 1001:1001 /var/log/nginx /var/cache/nginx /run /etc/nginx/conf.d \
+RUN chown -R 1001:1001 /var/log/nginx /var/cache/nginx /run /etc/nginx/conf.d \
  && rm -f /var/log/nginx/access.log /var/log/nginx/error.log
 
 # Copy the built files from the builder stage

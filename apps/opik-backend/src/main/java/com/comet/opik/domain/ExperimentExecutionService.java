@@ -19,15 +19,19 @@ import com.comet.opik.api.Visibility;
 import com.comet.opik.api.events.ExperimentItemToProcess;
 import com.comet.opik.api.filter.DatasetItemFilter;
 import com.comet.opik.api.resources.v1.events.TestSuiteEvaluatorMapper;
+import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.infrastructure.ExperimentExecutionConfig;
 import com.comet.opik.infrastructure.FeatureFlags;
+import com.comet.opik.infrastructure.auth.OrganizationResolver;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.RetryUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
+import jakarta.annotation.Nullable;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import jakarta.ws.rs.BadRequestException;
@@ -35,6 +39,7 @@ import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.InternalServerErrorException;
 import jakarta.ws.rs.core.Response;
 import lombok.NonNull;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.client.RedisException;
 import reactor.core.publisher.Flux;
@@ -55,51 +60,27 @@ import java.util.stream.IntStream;
 
 @Singleton
 @Slf4j
+@RequiredArgsConstructor(onConstructor_ = @Inject)
 public class ExperimentExecutionService {
 
     private static final int STREAM_PAGE_SIZE = 2000;
     private static final String PUBLISH_LOCK = "experiment-execution-publish";
 
-    private final ExperimentService experimentService;
-    private final ExperimentCancellationService cancellationService;
-    private final DatasetService datasetService;
-    private final DatasetItemService datasetItemService;
-    private final DatasetVersionService datasetVersionService;
-    private final ExperimentItemPublisher itemPublisher;
-    private final IdGenerator idGenerator;
-    private final TestSuiteEvaluatorMapper testSuiteEvaluatorMapper;
-    private final ExperimentExecutionConfig experimentExecutionConfig;
-    private final PromptService promptService;
-    private final FeatureFlags featureFlags;
-    private final LockService lockService;
-
-    @Inject
-    public ExperimentExecutionService(
-            @NonNull ExperimentService experimentService,
-            @NonNull ExperimentCancellationService cancellationService,
-            @NonNull DatasetService datasetService,
-            @NonNull DatasetItemService datasetItemService,
-            @NonNull DatasetVersionService datasetVersionService,
-            @NonNull ExperimentItemPublisher itemPublisher,
-            @NonNull IdGenerator idGenerator,
-            @NonNull TestSuiteEvaluatorMapper testSuiteEvaluatorMapper,
-            @NonNull @Config("experimentExecution") ExperimentExecutionConfig experimentExecutionConfig,
-            @NonNull PromptService promptService,
-            @NonNull FeatureFlags featureFlags,
-            @NonNull LockService lockService) {
-        this.experimentService = experimentService;
-        this.cancellationService = cancellationService;
-        this.datasetService = datasetService;
-        this.datasetItemService = datasetItemService;
-        this.datasetVersionService = datasetVersionService;
-        this.itemPublisher = itemPublisher;
-        this.idGenerator = idGenerator;
-        this.testSuiteEvaluatorMapper = testSuiteEvaluatorMapper;
-        this.experimentExecutionConfig = experimentExecutionConfig;
-        this.promptService = promptService;
-        this.featureFlags = featureFlags;
-        this.lockService = lockService;
-    }
+    private final @NonNull ExperimentService experimentService;
+    private final @NonNull ExperimentCancellationService cancellationService;
+    private final @NonNull DatasetService datasetService;
+    private final @NonNull DatasetItemService datasetItemService;
+    private final @NonNull DatasetVersionService datasetVersionService;
+    private final @NonNull ExperimentItemPublisher itemPublisher;
+    private final @NonNull IdGenerator idGenerator;
+    private final @NonNull TestSuiteEvaluatorMapper testSuiteEvaluatorMapper;
+    private final @NonNull @Config("experimentExecution") ExperimentExecutionConfig experimentExecutionConfig;
+    private final @NonNull PromptService promptService;
+    private final @NonNull FeatureFlags featureFlags;
+    private final @NonNull LockService lockService;
+    private final @NonNull OrganizationResolver organizationResolver;
+    private final @NonNull ChatCompletionService chatCompletionService;
+    private final @NonNull ExperimentMessageRenderer messageRenderer;
 
     /**
      * Creates experiments and publishes item processing messages to Redis Streams. Answers once the
@@ -121,6 +102,7 @@ public class ExperimentExecutionService {
                     : experimentExecutionConfig.getDefaultProjectName();
 
             return requireDatasetItems(request)
+                    .then(validatePrompts(request, workspaceId))
                     .then(Mono.zip(
                             fetchRunSourceReactive(request.datasetId(), request.versionHash()),
                             resolveDataset(request.datasetId())))
@@ -154,7 +136,14 @@ public class ExperimentExecutionService {
                                             // One past the cap is already too many
                                             .take(experimentExecutionConfig.getStreamAdmissionLen() + 1L)
                                             .collectList()
-                                            .flatMap(messages -> {
+                                            // Looked up here, not when publishing: the publish holds the
+                                            // cluster-wide lock, so a slow Comet call there would turn other
+                                            // workspaces' launches away
+                                            .zipWith(organizationResolver.organizationId().singleOptional())
+                                            .flatMap(messagesAndOrganization -> {
+                                                var messages = messagesAndOrganization.getT1();
+                                                String organizationId = messagesAndOrganization.getT2()
+                                                        .orElse(null);
                                                 // Refused before anything is written, so a run
                                                 // we will not accept leaves nothing behind
                                                 if (messages.size() > experimentExecutionConfig
@@ -176,8 +165,8 @@ public class ExperimentExecutionService {
                                                                     experimentIds).then(Mono.error(error)));
                                                 }
 
-                                                return admitAndPublish(messages, testSuite, batchId,
-                                                        plannedExperiments, workspaceId, experimentIds)
+                                                return admitAndPublish(messages, organizationId, testSuite,
+                                                        batchId, plannedExperiments, workspaceId, experimentIds)
                                                         .then(purgeIfCancelledWhilePublishing(
                                                                 workspaceId, experimentIds)
                                                                 .then(Mono.fromCallable(() -> {
@@ -361,6 +350,12 @@ public class ExperimentExecutionService {
                     .fromCallable(() -> datasetService.findById(datasetId, workspaceId, visibility))
                     .subscribeOn(Schedulers.boundedElastic());
         });
+    }
+
+    /** Once per prompt, before anything is written: a request the provider refuses would fail every item alike. */
+    private Mono<Void> validatePrompts(ExperimentExecutionRequest request, String workspaceId) {
+        return Offload.blocking(() -> request.prompts().forEach(prompt -> chatCompletionService.validateRequest(
+                messageRenderer.buildChatCompletionRequest(prompt, prompt.messages()), workspaceId)));
     }
 
     private Mono<Void> requireDatasetItems(ExperimentExecutionRequest request) {
@@ -554,8 +549,9 @@ public class ExperimentExecutionService {
      * would all be admitted, leaving the trim to take whatever no consumer has claimed. The writes
      * are inside the lock so a refused run still leaves nothing behind.
      */
-    private Mono<Void> admitAndPublish(List<ExperimentItemToProcess> messages, boolean testSuite, UUID batchId,
-            List<Experiment> plannedExperiments, String workspaceId, List<UUID> experimentIds) {
+    private Mono<Void> admitAndPublish(List<ExperimentItemToProcess> messages, @Nullable String organizationId,
+            boolean testSuite, UUID batchId, List<Experiment> plannedExperiments, String workspaceId,
+            List<UUID> experimentIds) {
         return lockService.bestEffortLock(
                 new LockService.Lock(PUBLISH_LOCK),
                 refuseIfQueueIsFull(messages.size())
@@ -563,7 +559,7 @@ public class ExperimentExecutionService {
                         // would mark experiments failed that were never created.
                         .then(itemPublisher.startTrackingRun(messages, testSuite)
                                 .then(persistExperiments(plannedExperiments))
-                                .then(itemPublisher.publish(batchId, messages))
+                                .then(itemPublisher.publish(batchId, messages, organizationId))
                                 .then(Mono.just(true))
                                 .onErrorResume(error -> abortRun(workspaceId, experimentIds)
                                         .then(Mono.error(error))))

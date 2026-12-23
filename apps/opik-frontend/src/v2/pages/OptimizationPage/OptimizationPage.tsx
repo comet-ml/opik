@@ -12,6 +12,7 @@ import { IN_PROGRESS_OPTIMIZATION_STATUSES } from "@/lib/optimizations";
 import { formatDate } from "@/lib/date";
 import useBreadcrumbsStore from "@/store/BreadcrumbsStore";
 import { useOptimizationData } from "./useOptimizationData";
+import { useRedirectToOwnProject } from "@/v2/hooks/useRedirectToOwnProject";
 import { useOptimizationColumns } from "./useOptimizationColumns";
 import OptimizationHeader from "./OptimizationHeader";
 import OptimizationTrialsControls from "./OptimizationTrialsControls";
@@ -28,7 +29,7 @@ import TrialSidebar from "./TrialSidebar/TrialSidebar";
 import TrialSidebarContent from "./TrialSidebar/TrialSidebarContent";
 import { computeCandidateStatuses } from "@/v2/pages-shared/experiments/OptimizationProgressChart/optimizationChartUtils";
 import { OPTIMIZATION_STATUS } from "@/types/optimizations";
-import { usePermissions } from "@/contexts/PermissionsContext";
+import useCanUseOptimizationStudio from "@/v2/pages-shared/optimizations/useCanUseOptimizationStudio";
 
 enum OPTIMIZATION_TAB {
   OVERVIEW = "overview",
@@ -36,9 +37,7 @@ enum OPTIMIZATION_TAB {
 }
 
 const OptimizationPage: React.FC = () => {
-  const {
-    permissions: { canUseOptimizationStudio },
-  } = usePermissions();
+  const canUseOptimizationStudio = useCanUseOptimizationStudio();
 
   const {
     optimizationId,
@@ -83,6 +82,8 @@ const OptimizationPage: React.FC = () => {
     handleRefresh,
     trialSidebar,
   } = useOptimizationData();
+
+  useRedirectToOwnProject(optimization?.project_id);
 
   const [selectedTrialId, setSelectedTrialId] = useState<string | undefined>();
   const [activeTab, setActiveTab] = useState<string>(OPTIMIZATION_TAB.OVERVIEW);
@@ -134,7 +135,7 @@ const OptimizationPage: React.FC = () => {
     optimization?.status === OPTIMIZATION_STATUS.COMPLETED &&
     improvedOverBaseline === false;
   const resultCandidate = noImprovement
-    ? baselineCandidate ?? bestCandidate
+    ? (baselineCandidate ?? bestCandidate)
     : bestCandidate;
 
   // Drives the panel copy, its severity, and the KPI score-card caption.

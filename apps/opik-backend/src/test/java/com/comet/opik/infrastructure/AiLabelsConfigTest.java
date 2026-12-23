@@ -1,5 +1,6 @@
 package com.comet.opik.infrastructure;
 
+import com.comet.opik.TestConfigUtils;
 import io.dropwizard.util.Duration;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
@@ -9,6 +10,8 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -19,35 +22,28 @@ class AiLabelsConfigTest {
     private static final Validator VALIDATOR = Validation.buildDefaultValidatorFactory().getValidator();
     private static final String URL = "https://opik-inference.example.com";
     private static final String CREDENTIAL = "credential";
+    private static final String TOKEN_FILE = "/var/run/secrets/tokens/opik-inference";
 
     static Stream<Arguments> inferenceSettings() {
         return Stream.of(
-                arguments("disabled, nothing set", false, true, null, null, List.of()),
-                // The block itself is always required; config.yml always provides it.
-                arguments("disabled, no inference block", false, false, null, null, List.of("inference")),
-                arguments("enabled, blank url", true, true, " ", CREDENTIAL, List.of("inferenceConfigured")),
-                arguments("enabled, no credential", true, true, URL, null, List.of("inferenceConfigured")));
+                arguments("disabled, nothing set", false, null, null, null, true),
+                arguments("enabled, url and credential", true, URL, CREDENTIAL, null, true),
+                arguments("enabled, url and token file", true, URL, null, TOKEN_FILE, true),
+                arguments("enabled, blank url", true, " ", CREDENTIAL, TOKEN_FILE, false),
+                arguments("enabled, no credential or token file", true, URL, null, " ", false));
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("inferenceSettings")
-    void inferenceBlockIsAlwaysRequiredAndItsSettingsWhenEnabled(String description, boolean enabled,
-            boolean inferenceBlock, String url,
-            String credential, List<String> expectedViolations) {
-        var config = new AiLabelsConfig();
-        config.setEnabled(enabled);
-        if (inferenceBlock) {
-            config.getInference().setUrl(url);
-            config.getInference().setCredential(credential);
-        } else {
-            config.setInference(null);
-        }
+    void enabledRequiresTheInferenceUrlAndCredentialOrTokenFile(String description, boolean enabled, String url,
+            String credential, String tokenFile, boolean valid) {
+        var config = TestConfigUtils.loadConfigTest();
+        config.getAiLabels().setEnabled(enabled);
+        config.getInference().setUrl(url);
+        config.getInference().setCredential(credential);
+        config.getInference().setTokenFile(tokenFile);
 
-        var violations = VALIDATOR.validate(config).stream()
-                .map(violation -> violation.getPropertyPath().toString())
-                .toList();
-
-        assertThat(violations).containsExactlyInAnyOrderElementsOf(expectedViolations);
+        assertThat(VALIDATOR.validateProperty(config, "aiLabelsInferenceConfigured")).hasSize(valid ? 0 : 1);
     }
 
     @Test
@@ -66,6 +62,20 @@ class AiLabelsConfigTest {
         assertThat(VALIDATOR.validateProperty(config, "aiLabelsDataModelSupported")).isEmpty();
     }
 
+    static Stream<Arguments> enabledWorkspaces() {
+        return Stream.of(
+                arguments(Map.of(), Set.of()),
+                arguments(Map.of("AI_LABELS_ENABLED_WORKSPACES", " , "), Set.of()),
+                arguments(Map.of("AI_LABELS_ENABLED_WORKSPACES", "*"), Set.of("*")),
+                arguments(Map.of("AI_LABELS_ENABLED_WORKSPACES", "ws-1, ws-2,,ws-1 "), Set.of("ws-1", "ws-2")));
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    void enabledWorkspaces(Map<String, String> environment, Set<String> expected) throws Exception {
+        assertThat(ShippedConfig.load(environment).getAiLabels().getEnabledWorkspaces()).isEqualTo(expected);
+    }
+
     static Stream<Arguments> renderMaxExecutionTimes() {
         return Stream.of(
                 arguments(Duration.seconds(1), List.of()),
@@ -78,7 +88,7 @@ class AiLabelsConfigTest {
     @MethodSource("renderMaxExecutionTimes")
     void renderMaxExecutionTimeIsAtLeastASecondAndAtMostTheTickBudget(Duration renderMaxExecutionTime,
             List<String> expectedViolations) {
-        var config = new AiLabelsConfig();
+        var config = TestConfigUtils.loadConfigTest().getAiLabels();
         config.setTickBudget(Duration.seconds(25));
         config.setRenderMaxExecutionTime(renderMaxExecutionTime);
 

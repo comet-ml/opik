@@ -2,7 +2,7 @@ package com.comet.opik.domain.llm;
 
 import com.comet.opik.api.LlmProvider;
 import com.comet.opik.api.ModelParams;
-import com.comet.opik.domain.cost.CostService;
+import com.comet.opik.domain.cost.ModelPriceTable;
 import com.comet.opik.infrastructure.llm.LlmModelRegistryService;
 import com.comet.opik.infrastructure.llm.antropic.AnthropicModelName;
 import com.google.common.annotations.VisibleForTesting;
@@ -130,6 +130,19 @@ public class ModelCapabilities {
     public boolean thinksByDefault(String modelName, @NonNull LlmModelRegistryService registryService) {
         return isAnthropicModelWithout(modelName, registryService,
                 params -> Boolean.FALSE.equals(params.thinksByDefault()));
+    }
+
+    /**
+     * Whether the model answers a forced tool_choice (any, or a named tool) with a 400. An Anthropic id we cannot place
+     * keeps the forced choice every Claude took until the 5.5 generation.
+     */
+    public boolean refusesForcedToolChoice(String modelName, @NonNull LlmModelRegistryService registryService) {
+        return isAnthropicModelWithout(modelName, registryService, ModelCapabilities::acceptsForcedToolChoice);
+    }
+
+    private boolean acceptsForcedToolChoice(ModelParams params) {
+        var forcedChoice = params.tools() == null ? null : params.tools().forcedChoice();
+        return forcedChoice == null || !Boolean.FALSE.equals(forcedChoice.accepted());
     }
 
     private boolean isAnthropicModelWithout(String modelName, LlmModelRegistryService registryService,
@@ -315,7 +328,7 @@ public class ModelCapabilities {
 
     private Map<String, ModelCapability> loadCapabilities() {
         var capabilities = new HashMap<String, ModelCapability>();
-        CostService.readModelCosts().forEach((modelName, modelData) -> {
+        ModelPriceTable.readModelCosts().forEach((modelName, modelData) -> {
             if (StringUtils.isBlank(modelName)) {
                 return;
             }

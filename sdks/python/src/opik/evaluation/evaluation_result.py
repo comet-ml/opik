@@ -5,6 +5,7 @@ import logging
 import dataclasses
 
 from . import score_statistics, test_result
+from .engine import helpers as engine_helpers
 from .metrics import score_result
 
 if TYPE_CHECKING:
@@ -37,7 +38,9 @@ def compute_experiment_scores(
                 exc_info=True,
             )
 
-    return all_scores
+    # Checked like per-item scores: a NaN, infinity or None can't be shown as a
+    # number and the backend rejects it, after every item has been evaluated.
+    return engine_helpers.mark_invalid_score_values_as_failed(all_scores)
 
 
 def merge_resume_results(
@@ -62,6 +65,10 @@ def merge_resume_results(
     the resume call runs new trials — otherwise the resume's own freshly
     written experiment items would be reconstructed back into the merge
     and double-counted.
+
+    When ``previous_test_results`` is non-empty, ``failed_count_incomplete`` is
+    set to ``True`` on the returned ``EvaluationResult`` because the backend
+    does not persist failed score records on prior completed runs.
     """
     merged_test_results = previous_test_results + list(new_result.test_results)
 
@@ -73,6 +80,7 @@ def merge_resume_results(
         experiment_url=new_result.experiment_url,
         trial_count=new_result.trial_count,
         experiment_scores=[],
+        failed_count_incomplete=bool(previous_test_results),
     )
 
 
@@ -116,6 +124,9 @@ class EvaluationResultAggregatedScoresView:
         test_results: Collection of test results from the experiment.
         aggregated_scores: Aggregated statistical scores for evaluation
             results keyed by score name.
+        failed_count_incomplete: True when aggregated over a resumed evaluation
+            that reconstructed prior completed items whose scoring failures were
+            not persisted, so ``failed_count`` may under-report earlier failures.
     """
 
     experiment_id: str
@@ -125,6 +136,7 @@ class EvaluationResultAggregatedScoresView:
     trial_count: int
     test_results: List[test_result.TestResult]
     aggregated_scores: Dict[str, score_statistics.ScoreStatistics]
+    failed_count_incomplete: bool = False
 
 
 @dataclasses.dataclass
@@ -138,6 +150,7 @@ class EvaluationResult:
     experiment_scores: List[score_result.ScoreResult] = dataclasses.field(
         default_factory=list
     )
+    failed_count_incomplete: bool = False
 
     def aggregate_evaluation_scores(self) -> EvaluationResultAggregatedScoresView:
         """
@@ -155,7 +168,8 @@ class EvaluationResult:
             experiment and the aggregated scores calculated from test results.
         """
         aggregated_scores = score_statistics.calculate_aggregated_statistics(
-            self.test_results
+            self.test_results,
+            failed_count_incomplete=self.failed_count_incomplete,
         )
         return EvaluationResultAggregatedScoresView(
             experiment_id=self.experiment_id,
@@ -165,6 +179,7 @@ class EvaluationResult:
             trial_count=self.trial_count,
             test_results=self.test_results,
             aggregated_scores=aggregated_scores,
+            failed_count_incomplete=self.failed_count_incomplete,
         )
 
     def group_by_dataset_item_view(self) -> EvaluationResultGroupByDatasetItemsView:
@@ -205,7 +220,8 @@ class EvaluationResult:
         for dataset_item_id, dataset_item_results in results_by_dataset_item.items():
             dataset_item_results.sort(key=lambda x: x.trial_id)
             aggregated_scores = score_statistics.calculate_aggregated_statistics(
-                dataset_item_results
+                dataset_item_results,
+                failed_count_incomplete=self.failed_count_incomplete,
             )
 
             dataset_items_results[dataset_item_id] = DatasetItemResults(

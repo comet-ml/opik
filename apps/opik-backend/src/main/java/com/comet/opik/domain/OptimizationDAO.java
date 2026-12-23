@@ -120,9 +120,10 @@ public interface OptimizationDAO {
 
     /**
      * The optimization row alone — no experiment/trace/score joins, so the aggregate fields
-     * ({@code numTrials}, scores, durations, costs) are left null. Fallback for write paths in case
-     * {@link #getById}'s full {@code FIND} ever fails to map the run again (see
-     * {@link #getStatusSnapshotById}): a status update must never be blocked by related data.
+     * ({@code numTrials}, scores, durations, costs) are left null. Upsert and update read it, since they use
+     * these columns only: a status write must never depend on related data (see
+     * {@link #getStatusSnapshotById}). Only an update's completion event also runs {@link #getById}, for its
+     * aggregates.
      */
     Mono<Optimization> getRowById(UUID id);
 }
@@ -554,7 +555,7 @@ class OptimizationDAOImpl implements OptimizationDAO {
      *
      * <p><b>{@code optimization_tagged_costs}</b> prunes the spans scan on {@code project_id} because
      * {@code trace_id} is only the third primary-key column. That project set comes from
-     * {@code optimization_final} rather than from {@code optimization_tagged_traces}: ClickHouse substitutes
+     * {@code optimization_scope} rather than from {@code optimization_tagged_traces}: ClickHouse substitutes
      * CTEs textually, so naming the trace CTE there would re-run its scan. Reading {@code optimizations} is
      * cheap by comparison, and a superset of the candidate projects is all a prefix prune needs; the
      * authoritative filter is the {@code trace_id IN} beside it.
@@ -564,9 +565,24 @@ class OptimizationDAOImpl implements OptimizationDAO {
      * has an experiment, and its final {@code ifNull} yields a non-nullable zero when nothing is
      * attributed, matching {@code FIND}, where {@code sum()} over an empty group returns 0 rather than
      * NULL. The {@code ifNull} covers both {@code join_use_nulls} modes.
+     *
+     * <p>The page is cut in {@code optimization_final}, not on the outer select, in both projections. Every
+     * downstream CTE is keyed per optimization, so the result is the same, but paging late made them run for
+     * every optimization in scope: a project with ~2.2k runs read ~93M rows and took ~30 s for a 100-row page.
+     * The tagged-cost project bounds are the exception and read the unpaged {@code optimization_scope}: a run's
+     * tagged trace stored in another run's project must not depend on whether that run is on the same page.
+     *
+     * <p><b>{@code experiments_final}</b> filters on the bound id when there is one ({@code getById}). The
+     * {@code IN (SELECT id FROM optimization_final)} form is a subquery ClickHouse expands again at every one of
+     * the many references to this CTE, and it selects the same experiments: the outer select reads from
+     * {@code optimization_final}, so a run that does not exist still returns no row.
+     *
+     * <p>{@code join_algorithm = 'hash'}: the default lets ClickHouse pick {@code parallel_hash}, whose memory grows
+     * with {@code max_threads} rather than with the rows joined, and this statement has about twenty joins. A single
+     * hash table per join keeps the peak proportional to the data.
      */
     private static final String FIND = """
-            WITH optimization_final AS (
+            WITH optimization_scope AS (
                 SELECT
                     *
                 FROM (
@@ -585,6 +601,11 @@ class OptimizationDAOImpl implements OptimizationDAO {
                 <if(dataset_deleted)>AND dataset_deleted = :dataset_deleted<endif>
                 <if(studio_only)>AND studio_config != ''<endif>
                 <if(filters)>AND <filters><endif>
+            ), optimization_final AS (
+                SELECT *
+                FROM optimization_scope
+                ORDER BY id DESC
+                <if(limit)> LIMIT :limit <endif> <if(offset)> OFFSET :offset <endif>
             ), experiments_final AS (
                 SELECT
                     id,
@@ -595,7 +616,7 @@ class OptimizationDAOImpl implements OptimizationDAO {
                     type AS experiment_type
                 FROM experiments
                 WHERE workspace_id = :workspace_id
-                AND optimization_id IN (SELECT id FROM optimization_final)
+                <if(id)>AND optimization_id = :id<else>AND optimization_id IN (SELECT id FROM optimization_final)<endif>
                 ORDER BY id DESC, last_updated_at DESC
                 LIMIT 1 BY id
             ), experiment_items_final AS (
@@ -894,7 +915,7 @@ class OptimizationDAOImpl implements OptimizationDAO {
                     SELECT id AS trace_id, project_id, tags
                     FROM traces
                     WHERE workspace_id = :workspace_id
-                    AND project_id IN (SELECT project_id FROM optimization_final WHERE notEmpty(project_id))
+                    AND project_id IN (SELECT project_id FROM optimization_scope WHERE notEmpty(project_id))
                     <if(traces_partitioned)>AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
                         >= (
                             SELECT subtractWeeks(
@@ -924,7 +945,7 @@ class OptimizationDAOImpl implements OptimizationDAO {
                         SELECT workspace_id, project_id, trace_id, id, total_estimated_cost, last_updated_at
                         FROM spans
                         WHERE workspace_id = :workspace_id
-                        AND project_id IN (SELECT project_id FROM optimization_final WHERE notEmpty(project_id))
+                        AND project_id IN (SELECT project_id FROM optimization_scope WHERE notEmpty(project_id))
                         AND trace_id IN (SELECT trace_id FROM optimization_tagged_traces)
                         <if(span_weeks_bound)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN (SELECT id_week FROM span_weeks WHERE workspace_id = :workspace_id AND trace_id IN (SELECT trace_id FROM optimization_tagged_traces))<endif>
                         ORDER BY (workspace_id, project_id, trace_id, id) DESC, last_updated_at DESC
@@ -972,8 +993,7 @@ class OptimizationDAOImpl implements OptimizationDAO {
             LEFT JOIN optimization_costs AS oc ON o.id = oc.optimization_id
             GROUP BY o.*
             ORDER BY o.id DESC
-            <if(limit)> LIMIT :limit <endif> <if(offset)> OFFSET :offset <endif>
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', join_algorithm = 'hash'
             ;
             """;
 
@@ -1024,7 +1044,7 @@ class OptimizationDAOImpl implements OptimizationDAO {
      * before that column existed.
      */
     private static final String FIND_WITHOUT_EXPERIMENTS = """
-            WITH optimization_final AS (
+            WITH optimization_scope AS (
                 SELECT
                     *
                 FROM (
@@ -1043,6 +1063,11 @@ class OptimizationDAOImpl implements OptimizationDAO {
                 <if(dataset_deleted)>AND dataset_deleted = :dataset_deleted<endif>
                 <if(studio_only)>AND studio_config != ''<endif>
                 <if(filters)>AND <filters><endif>
+            ), optimization_final AS (
+                SELECT *
+                FROM optimization_scope
+                ORDER BY id DESC
+                <if(limit)> LIMIT :limit <endif> <if(offset)> OFFSET :offset <endif>
             ), optimization_tagged_traces AS (
                 SELECT DISTINCT
                     tag AS optimization_id_str,
@@ -1051,7 +1076,7 @@ class OptimizationDAOImpl implements OptimizationDAO {
                     SELECT id AS trace_id, project_id, tags
                     FROM traces
                     WHERE workspace_id = :workspace_id
-                    AND project_id IN (SELECT project_id FROM optimization_final WHERE notEmpty(project_id))
+                    AND project_id IN (SELECT project_id FROM optimization_scope WHERE notEmpty(project_id))
                     <if(traces_partitioned)>AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
                         >= (
                             SELECT subtractWeeks(
@@ -1076,7 +1101,7 @@ class OptimizationDAOImpl implements OptimizationDAO {
                         SELECT workspace_id, project_id, trace_id, id, total_estimated_cost, last_updated_at
                         FROM spans
                         WHERE workspace_id = :workspace_id
-                        AND project_id IN (SELECT project_id FROM optimization_final WHERE notEmpty(project_id))
+                        AND project_id IN (SELECT project_id FROM optimization_scope WHERE notEmpty(project_id))
                         AND trace_id IN (SELECT trace_id FROM optimization_tagged_traces)
                         <if(span_weeks_bound)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN (SELECT id_week FROM span_weeks WHERE workspace_id = :workspace_id AND trace_id IN (SELECT trace_id FROM optimization_tagged_traces))<endif>
                         ORDER BY (workspace_id, project_id, trace_id, id) DESC, last_updated_at DESC
@@ -1102,7 +1127,6 @@ class OptimizationDAOImpl implements OptimizationDAO {
             FROM optimization_final AS o
             LEFT JOIN optimization_costs AS oc ON o.id = oc.optimization_id
             ORDER BY o.id DESC
-            <if(limit)> LIMIT :limit <endif> <if(offset)> OFFSET :offset <endif>
             SETTINGS log_comment = '<log_comment>'
             ;
             """;
@@ -1839,14 +1863,17 @@ class OptimizationDAOImpl implements OptimizationDAO {
 
     @Override
     public Mono<Optimization> getRowById(@NonNull UUID id) {
-        var template = FilterUtils.getSTWithLogComment(GET_RAW_BY_ID,
-                "get_optimization_row_by_id", "", "", "id=%s".formatted(id));
         return Mono.from(connectionFactory.create())
-                .flatMapMany(connection -> {
+                .flatMapMany(connection -> makeFluxContextAware((userName, workspaceId) -> {
+                    var template = FilterUtils.getSTWithLogComment(GET_RAW_BY_ID, "get_optimization_row_by_id",
+                            workspaceId, userName, "id=%s".formatted(id));
+
                     var statement = connection.createStatement(template.render())
-                            .bind("id", id);
-                    return makeFluxContextAware(bindWorkspaceIdToFlux(statement));
-                })
+                            .bind("id", id)
+                            .bind("workspace_id", workspaceId);
+
+                    return Flux.from(statement.execute());
+                }))
                 .flatMap(result -> result.map((row, metadata) -> mapRowColumns(row)))
                 .singleOrEmpty();
     }

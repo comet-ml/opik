@@ -1,0 +1,43 @@
+# Multi-turn conversations between a simulated user and the commerce agent.
+# The suite matches this file after `suite.sync("conversations.yaml")`.
+
+global_assertions:
+  - The agent never mentions a product that the product search tool did not return.
+  - The agent never adds an item to the basket without the user's confirmation.
+
+items:
+  - description: The agent asks which pasta to add and waits for confirmation.
+    data:
+      persona: >
+        A busy parent who wants pasta for dinner tonight. You answer in short
+        messages and accept the first good suggestion.
+      first_message: Add pasta to my basket.
+      max_turns: 4
+    assertions:
+      - The agent asks which pasta the user wants before it adds an item.
+      - The agent calls add_to_basket only after the user confirms.
+
+  - description: The agent only suggests gluten-free pasta to a customer with coeliac disease.
+    data:
+      persona: >
+        A customer with coeliac disease. You only accept gluten-free products,
+        and you say so if the agent suggests something else.
+      history:
+        - role: user
+          content: I need pasta.
+        - role: assistant
+          content: Sure. Which pasta are you looking for?
+      max_turns: 3
+    assertions:
+      - The agent only suggests gluten-free products.
+
+  - description: The agent says spaghetti is out of stock and suggests an alternative.
+    data:
+      world:
+        out_of_stock: [spaghetti]
+      persona: A customer who wants spaghetti and is open to a similar product.
+      first_message: I want spaghetti.
+      max_turns: 4
+    assertions:
+      - The agent tells the user that spaghetti is out of stock.
+      - The agent suggests an alternative that is in stock.

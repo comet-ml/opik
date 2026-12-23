@@ -27,6 +27,7 @@ import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MinIOContainerUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.OptimizationStudioJobTestUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.StatsUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -39,21 +40,27 @@ import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.domain.OptimizationStudioJobMessage;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.OpikConfiguration;
+import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
-import com.comet.opik.infrastructure.queues.Queue;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.google.common.eventbus.EventBus;
+import com.google.inject.Injector;
 import com.redis.testcontainers.RedisContainer;
+import io.dropwizard.jersey.errors.ErrorMessage;
 import org.apache.commons.collections4.SetUtils;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.http.HttpStatus;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -61,15 +68,13 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.redisson.Redisson;
-import org.redisson.api.RMapReactive;
-import org.redisson.api.RQueueReactive;
 import org.redisson.api.RedissonReactiveClient;
-import org.redisson.client.codec.StringCodec;
 import org.redisson.config.Config;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
@@ -79,14 +84,19 @@ import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
 
+import javax.crypto.AEADBadTagException;
+
 import java.math.BigDecimal;
+import java.security.GeneralSecurityException;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -102,8 +112,10 @@ import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -121,6 +133,7 @@ class OptimizationsResourceTest {
     private static final String TEST_WORKSPACE_NAME = "workspace" + RandomStringUtils.secure().nextAlphanumeric(36);
     private static final String USER = "user-" + RandomStringUtils.secure().nextAlphanumeric(36);
     private static final TimeBasedEpochGenerator ID_GENERATOR = Generators.timeBasedEpochGenerator();
+    private static final byte[] JOB_CREDENTIAL_KEY = OptimizationStudioJobTestUtils.randomJobCredentialKey();
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer MYSQL_CONTAINER = MySQLContainerUtils.newMySQLContainer();
@@ -158,6 +171,8 @@ class OptimizationsResourceTest {
                 .mockEventBus(Mockito.mock(EventBus.class))
                 .minioUrl(minioUrl)
                 .isMinIO(true)
+                .customConfigs(List.of(new TestDropwizardAppExtensionUtils.CustomConfig(
+                        "optimizerJobCredential.key", Base64.getEncoder().encodeToString(JOB_CREDENTIAL_KEY))))
                 .build();
 
         APP = newTestDropwizardAppExtension(contextConfig);
@@ -175,9 +190,10 @@ class OptimizationsResourceTest {
     private ProjectResourceClient projectResourceClient;
     private TraceResourceClient traceResourceClient;
     private SpanResourceClient spanResourceClient;
+    private ServiceTogglesConfig serviceToggles;
 
     @BeforeAll
-    void beforeAll(ClientSupport client) {
+    void beforeAll(ClientSupport client, Injector injector) {
         this.baseURI = TestUtils.getBaseUrl(client);
         this.client = client;
 
@@ -197,6 +213,7 @@ class OptimizationsResourceTest {
         this.projectResourceClient = new ProjectResourceClient(this.client, baseURI, podamFactory);
         this.traceResourceClient = new TraceResourceClient(this.client, baseURI);
         this.spanResourceClient = new SpanResourceClient(this.client, baseURI);
+        this.serviceToggles = injector.getInstance(OpikConfiguration.class).getServiceToggles();
 
         mockTargetWorkspace(API_KEY, TEST_WORKSPACE_NAME, WORKSPACE_ID);
     }
@@ -254,6 +271,51 @@ class OptimizationsResourceTest {
 
     static Stream<Instant> getLastUpdatedAt() {
         return Stream.of(null, Instant.now());
+    }
+
+    @Nested
+    @DisplayName("Optimization Studio runs paused")
+    class StudioRunsPausedTest {
+
+        @BeforeEach
+        void pauseStudioRuns() {
+            serviceToggles.setOptimizationStudioRunsEnabled(false);
+        }
+
+        @AfterEach
+        void resumeStudioRuns() {
+            serviceToggles.setOptimizationStudioRunsEnabled(true);
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = {"POST", "PUT"})
+        @DisplayName("A new Studio run is refused with 503 before anything is saved or queued")
+        void newStudioRunIsRefused(String method) {
+            var optimization = optimizationResourceClient.createPartialOptimization()
+                    .studioConfig(optimizationResourceClient.createStudioConfig())
+                    .build();
+
+            try (var response = "POST".equals(method)
+                    ? optimizationResourceClient.callCreate(optimization, API_KEY, TEST_WORKSPACE_NAME)
+                    : optimizationResourceClient.callUpsert(optimization, API_KEY, TEST_WORKSPACE_NAME)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_SERVICE_UNAVAILABLE);
+                assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(new ErrorMessage(
+                        HttpStatus.SC_SERVICE_UNAVAILABLE, OptimizationsResource.STUDIO_RUNS_PAUSED));
+            }
+
+            optimizationResourceClient.get(optimization.id(), API_KEY, TEST_WORKSPACE_NAME, HttpStatus.SC_NOT_FOUND);
+            assertThat(OptimizationStudioJobTestUtils.findJobHash(redisClient, optimization.id())).isEmpty();
+        }
+
+        @Test
+        @DisplayName("An optimization logged from the SDK is still created")
+        void sdkOptimizationIsStillCreated() {
+            var optimization = optimizationResourceClient.createPartialOptimization().build();
+
+            var id = optimizationResourceClient.create(optimization, API_KEY, TEST_WORKSPACE_NAME);
+
+            assertThat(optimizationResourceClient.get(id, API_KEY, TEST_WORKSPACE_NAME, HttpStatus.SC_OK)).isNotNull();
+        }
     }
 
     @Nested
@@ -629,7 +691,8 @@ class OptimizationsResourceTest {
             linkItemWithTrace(unfinishedTrialId, Instant.now(), null);
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(id, API_KEY, TEST_WORKSPACE_NAME, 200);
 
@@ -684,7 +747,8 @@ class OptimizationsResourceTest {
             trialIds.forEach(trialId -> linkItemWithTrace(trialId, traceStart, traceStart.plusMillis(1_000)));
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         // The run must still be reachable — that is the whole point of the guard.
                         var actual = optimizationResourceClient.get(id, API_KEY, TEST_WORKSPACE_NAME, 200);
@@ -886,7 +950,8 @@ class OptimizationsResourceTest {
 
             // Wait for ClickHouse data to be queryable and verify aggregation fields
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actualOptimization = optimizationResourceClient.get(
                                 optimizationId, apiKey, workspaceName, 200);
@@ -995,7 +1060,8 @@ class OptimizationsResourceTest {
             // Without this the query's experiment-item exclusion would be trivially
             // satisfied and this test could not detect the trial cost being counted twice.
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         Trace storedTrial = traceResourceClient.getById(
                                 trialTraces.getFirst().id(), workspaceName, apiKey);
@@ -1019,7 +1085,8 @@ class OptimizationsResourceTest {
             // the tagged branch reads, and a single query sees one snapshot of both. So there is
             // no window where the total is momentarily right for the wrong reason.
             await().atMost(30, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var trialOnly = optimizationResourceClient.get(
                                 optimizationId, apiKey, workspaceName, 200);
@@ -1067,7 +1134,8 @@ class OptimizationsResourceTest {
             var expectedTotalCost = expectedTrialCost.add(reflectionCost);
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actualOptimization = optimizationResourceClient.get(
                                 optimizationId, apiKey, workspaceName, 200);
@@ -1146,7 +1214,8 @@ class OptimizationsResourceTest {
             var expectedTrialCost = trialCostPerSpan.multiply(BigDecimal.valueOf(items.size()));
 
             await().atMost(30, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var trialOnly = optimizationResourceClient.get(
                                 optimizationId, apiKey, workspaceName, 200);
@@ -1184,7 +1253,8 @@ class OptimizationsResourceTest {
                     .build()), apiKey, workspaceName);
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(optimizationId, apiKey, workspaceName, 200);
 
@@ -1271,7 +1341,8 @@ class OptimizationsResourceTest {
                     apiKey, workspaceName);
 
             await().atMost(30, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var y = optimizationResourceClient.get(optimizationYId, apiKey, workspaceName, 200);
 
@@ -1289,7 +1360,8 @@ class OptimizationsResourceTest {
                     apiKey, workspaceName);
 
             await().atMost(30, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var x = optimizationResourceClient.get(optimizationXId, apiKey, workspaceName, 200);
                         assertThat(x.totalOptimizationCost()).isEqualByComparingTo(costPerSpan);
@@ -1376,7 +1448,8 @@ class OptimizationsResourceTest {
             spanResourceClient.batchCreateSpans(List.of(span), apiKey, workspaceName);
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(optimizationId, apiKey, workspaceName, 200);
                         assertThat(actual.totalOptimizationCost()).isEqualByComparingTo(cost);
@@ -1385,7 +1458,8 @@ class OptimizationsResourceTest {
             // Same number from the list, which reaches this optimization through the
             // no-experiments fast path rather than through FIND.
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var page = optimizationResourceClient.find(
                                 apiKey, workspaceName, 1, 10, datasetId, null, null, 200);
@@ -1404,7 +1478,8 @@ class OptimizationsResourceTest {
             traceResourceClient.batchCreateTraces(List.of(untaggedVersion), apiKey, workspaceName);
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(optimizationId, apiKey, workspaceName, 200);
                         assertThat(actual.totalOptimizationCost()).isEqualByComparingTo(BigDecimal.ZERO);
@@ -1415,6 +1490,110 @@ class OptimizationsResourceTest {
                         assertThat(page.content()).hasSize(1);
                         assertThat(page.content().getFirst().totalOptimizationCost())
                                 .isEqualByComparingTo(BigDecimal.ZERO);
+                    });
+        }
+
+        /**
+         * The list is paged before its per-run aggregates, but the tagged-cost project bound must not be: run X's
+         * tagged trace is stored in run Y's project, so X's spend is found only when Y's project is in the bound.
+         * Bounding on the page instead would charge X on a page that also holds Y and read it as free on a page
+         * that does not. With a trial on Y the list takes {@code FIND}, without one {@code FIND_WITHOUT_EXPERIMENTS}.
+         */
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        @DisplayName("Tagged cost in another run's project does not depend on the page")
+        void find__whenTaggedTraceIsInAnotherRunsProject__costDoesNotDependOnThePage(boolean withTrial) {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+            String workspaceId = UUID.randomUUID().toString();
+
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var datasetName = "paged-tag-scope-test-" + UUID.randomUUID();
+            var datasetId = datasetResourceClient.createDataset(
+                    Dataset.builder().name(datasetName).build(), apiKey, workspaceName);
+
+            Project projectY = podamFactory.manufacturePojo(Project.class);
+            var projectYId = projectResourceClient.createProject(projectY, apiKey, workspaceName);
+            Project projectX = podamFactory.manufacturePojo(Project.class);
+            var projectXId = projectResourceClient.createProject(projectX, apiKey, workspaceName);
+
+            var optimizationY = optimizationResourceClient.createPartialOptimization()
+                    .datasetId(datasetId)
+                    .datasetName(datasetName)
+                    .projectName(projectY.name())
+                    .build();
+            var optimizationYId = optimizationResourceClient.create(optimizationY, apiKey, workspaceName);
+            if (withTrial) {
+                createTrialWithUnfinishedTraceItem(optimizationYId, true, apiKey, workspaceName);
+            }
+
+            // Created last, so X alone fills a page of size 1.
+            var optimizationX = optimizationResourceClient.createPartialOptimization()
+                    .datasetId(datasetId)
+                    .datasetName(datasetName)
+                    .projectName(projectX.name())
+                    .build();
+            var optimizationXId = optimizationResourceClient.create(optimizationX, apiKey, workspaceName);
+
+            var expectedX = optimizationX.toBuilder()
+                    .id(optimizationXId)
+                    .projectId(projectXId)
+                    .build();
+            var expectedY = optimizationY.toBuilder()
+                    .id(optimizationYId)
+                    .projectId(projectYId)
+                    .numTrials(withTrial ? 1L : 0L)
+                    .build();
+
+            Trace taggedTrace = podamFactory.manufacturePojo(Trace.class).toBuilder()
+                    .projectId(projectYId)
+                    .projectName(projectY.name())
+                    .startTime(Instant.now().minusSeconds(2))
+                    .endTime(Instant.now().minusSeconds(1))
+                    .tags(Set.of(optimizationXId.toString()))
+                    .guardrailsValidations(null)
+                    .threadId(null)
+                    .feedbackScores(null)
+                    .usage(null)
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(taggedTrace), apiKey, workspaceName);
+
+            var expectedCost = BigDecimal.valueOf(0.07);
+            Span span = podamFactory.manufacturePojo(Span.class).toBuilder()
+                    .projectId(projectYId)
+                    .projectName(projectY.name())
+                    .traceId(taggedTrace.id())
+                    .parentSpanId(null)
+                    .startTime(Instant.now().minusSeconds(2))
+                    .endTime(Instant.now().minusSeconds(1))
+                    .totalEstimatedCost(expectedCost)
+                    .feedbackScores(null)
+                    .build();
+            spanResourceClient.batchCreateSpans(List.of(span), apiKey, workspaceName);
+
+            await().atMost(10, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
+                    .untilAsserted(() -> {
+                        var pageWithBoth = optimizationResourceClient.find(
+                                apiKey, workspaceName, 1, 10, datasetId, null, null, 200);
+                        var pageWithXOnly = optimizationResourceClient.find(
+                                apiKey, workspaceName, 1, 1, datasetId, null, null, 200);
+
+                        assertThat(pageWithBoth.content())
+                                .usingRecursiveComparison()
+                                .ignoringFields(OPTIMIZATION_IGNORED_FIELDS)
+                                .isEqualTo(List.of(expectedX, expectedY));
+                        assertThat(pageWithBoth.content().getFirst().totalOptimizationCost())
+                                .isEqualByComparingTo(expectedCost);
+
+                        assertThat(pageWithXOnly.content())
+                                .usingRecursiveComparison()
+                                .ignoringFields(OPTIMIZATION_IGNORED_FIELDS)
+                                .isEqualTo(List.of(expectedX));
+                        assertThat(pageWithXOnly.content().getFirst().totalOptimizationCost())
+                                .isEqualByComparingTo(expectedCost);
                     });
         }
 
@@ -1477,7 +1656,8 @@ class OptimizationsResourceTest {
                     .build();
 
             await().atMost(30, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actualOptimization = optimizationResourceClient.get(
                                 optimizationId, apiKey, workspaceName, 200);
@@ -1556,7 +1736,8 @@ class OptimizationsResourceTest {
                     .build();
 
             await().atMost(30, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actualOptimization = optimizationResourceClient.get(
                                 optimizationId, apiKey, workspaceName, 200);
@@ -1636,6 +1817,10 @@ class OptimizationsResourceTest {
             assertThat(largeParent.toString()).isGreaterThan(smallParent.toString());
 
             var staleCost = BigDecimal.valueOf(0.07);
+            // last_updated_at is the version the dedup orders on and the API takes it from the client. Podam draws a
+            // random one and toBuilder() would copy it to the rewrite: a tie the dedup may break either way. So the
+            // stale write gets one now and the rewrite a later one, making it the newest write as described above.
+            var staleWrittenAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
             Span original = podamFactory.manufacturePojo(Span.class).toBuilder()
                     .projectId(project.id())
                     .projectName(project.name())
@@ -1644,12 +1829,14 @@ class OptimizationsResourceTest {
                     .startTime(Instant.now().minusSeconds(2))
                     .endTime(Instant.now().minusSeconds(1))
                     .totalEstimatedCost(staleCost)
+                    .lastUpdatedAt(staleWrittenAt)
                     .feedbackScores(null)
                     .build();
             spanResourceClient.batchCreateSpans(List.of(original), apiKey, workspaceName);
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(optimizationId, apiKey, workspaceName, 200);
                         assertThat(actual.totalOptimizationCost()).isEqualByComparingTo(staleCost);
@@ -1672,12 +1859,14 @@ class OptimizationsResourceTest {
                     List.of(original.toBuilder()
                             .parentSpanId(smallParent)
                             .totalEstimatedCost(rewriteCost)
+                            .lastUpdatedAt(staleWrittenAt.plusMillis(1))
                             .build(), companion),
                     apiKey, workspaceName);
 
             var expected = rewriteCost.add(companionCost);
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(optimizationId, apiKey, workspaceName, 200);
                         assertThat(actual.totalOptimizationCost()).isEqualByComparingTo(expected);
@@ -1771,7 +1960,8 @@ class OptimizationsResourceTest {
                     Instant.now().minusSeconds(30), Instant.now().minusSeconds(1), laterCost);
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(optimizationId, apiKey, workspaceName, 200);
 
@@ -1857,7 +2047,8 @@ class OptimizationsResourceTest {
                     BigDecimal.valueOf(0.8));
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(optimizationId, apiKey, workspaceName, 200);
 
@@ -1932,7 +2123,8 @@ class OptimizationsResourceTest {
                     objectiveName, BigDecimal.valueOf(0.5));
 
             await().atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(1, TimeUnit.SECONDS)
+                    .pollDelay(0, TimeUnit.MILLISECONDS)
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> {
                         var actual = optimizationResourceClient.get(optimizationId, apiKey, workspaceName, 200);
 
@@ -2252,6 +2444,56 @@ class OptimizationsResourceTest {
         assertThat(afterStatusOnly.metadata().get("scoring_health").get("failed_count").asInt()).isEqualTo(2);
     }
 
+    @ParameterizedTest
+    @EnumSource(value = OptimizationStatus.class, names = {"RUNNING", "COMPLETED"})
+    @DisplayName("Update and upsert land and keep the row for an id stored under two datasets")
+    void writesLandForIdStoredUnderTwoDatasets(OptimizationStatus status) {
+        var optimization = optimizationResourceClient.createPartialOptimization()
+                .studioConfig(optimizationResourceClient.createStudioConfig())
+                .lastUpdatedAt(null)
+                .build();
+        var id = optimizationResourceClient.upsert(optimization, API_KEY, TEST_WORKSPACE_NAME);
+
+        // The dataset is part of the table's sorting key, so this is a second row for the same id. The read by id
+        // then finds two runs and fails, so the row is read through the list of its dataset.
+        var otherDataset = Dataset.builder()
+                .name("dataset-" + RandomStringUtils.secure().nextAlphanumeric(32))
+                .build();
+        var otherDatasetId = datasetResourceClient.createDataset(otherDataset, API_KEY, TEST_WORKSPACE_NAME);
+        var underOtherDataset = optimization.toBuilder()
+                .id(id)
+                .datasetName(otherDataset.name())
+                .build();
+        optimizationResourceClient.upsert(underOtherDataset, API_KEY, TEST_WORKSPACE_NAME);
+
+        var update = podamFactory.manufacturePojo(OptimizationUpdate.class).toBuilder().status(status).build();
+        optimizationResourceClient.update(id, update, API_KEY, TEST_WORKSPACE_NAME, 204);
+
+        var expected = underOtherDataset.toBuilder()
+                .name(update.name())
+                .status(status)
+                .errorInfo(update.errorInfo())
+                .metadata(JsonUtils.merge(optimization.metadata(), update.metadata()))
+                .build();
+        assertOnlyOptimizationOfDataset(expected, otherDatasetId);
+
+        // The SDK re-upserts without these fields, so they must come from the stored row
+        var reUpsert = expected.toBuilder().name(null).studioConfig(null).errorInfo(null).build();
+        optimizationResourceClient.upsert(reUpsert, API_KEY, TEST_WORKSPACE_NAME);
+
+        assertOnlyOptimizationOfDataset(expected, otherDatasetId);
+    }
+
+    private void assertOnlyOptimizationOfDataset(Optimization expected, UUID datasetId) {
+        var actualPage = optimizationResourceClient.find(
+                API_KEY, TEST_WORKSPACE_NAME, 1, 10, datasetId, null, null, 200);
+
+        assertThat(actualPage.content()).hasSize(1);
+        var actual = actualPage.content().getFirst();
+        assertOptimization(expected, actual);
+        assertThat(actual.studioConfig()).isEqualTo(expected.studioConfig());
+    }
+
     @Nested
     @DisplayName("Find optimizations")
     class FindOptimizations {
@@ -2434,6 +2676,38 @@ class OptimizationsResourceTest {
         }
 
         @Test
+        @DisplayName("Find optimizations with pagination when runs have trials")
+        void findWithPaginationWhenRunsHaveTrials() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+            String workspaceId = UUID.randomUUID().toString();
+
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var optimizations = new ArrayList<Optimization>();
+
+            for (int i = 0; i < 5; i++) {
+                var optimization = optimizationResourceClient.createPartialOptimization().build();
+                var id = optimizationResourceClient.create(optimization, apiKey, workspaceName);
+                for (int t = 0; t <= i; t++) {
+                    createTrialWithUnfinishedTraceItem(id, true, apiKey, workspaceName);
+                }
+                optimizations.add(optimization.toBuilder().id(id).numTrials((long) i + 1).build());
+            }
+
+            var page1 = optimizationResourceClient.find(
+                    apiKey, workspaceName, 1, 2, null, null, null, null, 200);
+            var page2 = optimizationResourceClient.find(
+                    apiKey, workspaceName, 2, 2, null, null, null, null, 200);
+            var page3 = optimizationResourceClient.find(
+                    apiKey, workspaceName, 3, 2, null, null, null, null, 200);
+
+            assertOptimizationPage(page1, 1, 2, 2, optimizations.reversed().subList(0, 2));
+            assertOptimizationPage(page2, 2, 2, 2, optimizations.reversed().subList(2, 4));
+            assertOptimizationPage(page3, 3, 1, 1, optimizations.reversed().subList(4, 5));
+        }
+
+        @Test
         @DisplayName("Find optimizations with empty result")
         void findWithEmptyResult() {
             // Mock target workspace
@@ -2586,10 +2860,96 @@ class OptimizationsResourceTest {
     class OptimizationStudioTests {
 
         private OptimizationStudioConfig createStudioConfig() {
-            // opikApiKey is @JsonIgnore and populated server-side, so we don't include it
-            return podamFactory.manufacturePojo(OptimizationStudioConfig.class).toBuilder()
-                    .opikApiKey(null)
+            return optimizationResourceClient.createStudioConfig();
+        }
+
+        Stream<Arguments> studioModelParametersOutsideTheRunnersAreRejected() {
+            var value = "value-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(16));
+            return Stream.of(
+                    arguments(named("a model parameter the runner drops", """
+                            {"temperature": 0.2, "api_base": "%s"}""".formatted(value)), null,
+                            "llm_model.parameters has keys the Studio runner doesn't pass on, keys '[api_base]'"),
+                    arguments(named("an optimizer model parameter the runner drops", null), """
+                            {"base_url": "%s", "model_list": []}""".formatted(value), """
+                            optimizer.parameters.model_parameters has keys the Studio runner doesn't pass on, \
+                            keys '[base_url, model_list]'"""),
+                    arguments(named("a body key picking a destination or a credential", """
+                            {"custom_parameters": {"api_key": "%s", "OPENAI_BASE_URL": "%s", "top_k": 5}}"""
+                            .formatted(value, value)), null, """
+                                    llm_model.parameters.custom_parameters can't pick a destination or a credential, \
+                                    keys '[OPENAI_BASE_URL, api_key]'"""),
+                    arguments(named("parameters that aren't an object", """
+                            ["%s"]""".formatted(value)), null, "llm_model.parameters must be an object"));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource
+        @DisplayName("Create Studio optimization - model parameters the runner wouldn't pass on are rejected")
+        void studioModelParametersOutsideTheRunnersAreRejected(String llmModelParameters,
+                String optimizerModelParameters, String expectedMessage) {
+            var optimization = studioOptimization(llmModelParameters, optimizerModelParameters);
+            var expectedError = new ErrorMessage(HttpStatus.SC_BAD_REQUEST,
+                    expectedMessage);
+
+            try (var response = optimizationResourceClient.callCreate(optimization, API_KEY, TEST_WORKSPACE_NAME)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
+                assertThat(response.readEntity(ErrorMessage.class))
+                        .isEqualTo(expectedError);
+            }
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("studioModelParametersOutsideTheRunnersAreRejected")
+        @DisplayName("Upsert Studio optimization - model parameters the runner wouldn't pass on are rejected")
+        void studioModelParametersOutsideTheRunnersAreRejectedOnUpsert(String llmModelParameters,
+                String optimizerModelParameters, String expectedMessage) {
+            var optimization = studioOptimization(llmModelParameters, optimizerModelParameters);
+            var expectedError = new ErrorMessage(HttpStatus.SC_BAD_REQUEST,
+                    expectedMessage);
+
+            try (var response = optimizationResourceClient.callUpsert(optimization, API_KEY, TEST_WORKSPACE_NAME)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
+                assertThat(response.readEntity(ErrorMessage.class))
+                        .isEqualTo(expectedError);
+            }
+        }
+
+        private Optimization studioOptimization(String llmModelParameters, String optimizerModelParameters) {
+            var studioConfig = createStudioConfig();
+            if (llmModelParameters != null) {
+                studioConfig = studioConfig.toBuilder().llmModel(studioConfig.llmModel().toBuilder()
+                        .parameters(JsonUtils.getJsonNodeFromString(llmModelParameters)).build()).build();
+            }
+            if (optimizerModelParameters != null) {
+                studioConfig = studioConfig.toBuilder().optimizer(studioConfig.optimizer().toBuilder()
+                        .parameters(JsonUtils.getJsonNodeFromString("{\"model_parameters\": %s}"
+                                .formatted(optimizerModelParameters)))
+                        .build()).build();
+            }
+            return optimizationResourceClient.createPartialOptimization()
+                    .studioConfig(studioConfig)
                     .build();
+        }
+
+        @Test
+        @DisplayName("Create Studio optimization - the parameters the Studio UI saves are accepted")
+        void studioModelParametersTheUiSavesAreAccepted() {
+            var studioConfig = createStudioConfig();
+            var optimizerParameters = JsonUtils.getJsonNodeFromString("""
+                    {"model": "openrouter/some-model", "model_parameters": {"temperature": 0.7, "max_tokens": 512,
+                     "seed": 3, "reasoning_effort": "low", "custom_parameters": {"top_k": 40, "min_p": 0.1,
+                     "reasoning": {"effort": "low"}, "output_config": {"effort": "high"}}}}""");
+            studioConfig = studioConfig.toBuilder()
+                    .optimizer(studioConfig.optimizer().toBuilder().parameters(optimizerParameters).build())
+                    .build();
+            var optimization = optimizationResourceClient.createPartialOptimization()
+                    .studioConfig(studioConfig)
+                    .build();
+
+            var id = optimizationResourceClient.create(optimization, API_KEY, TEST_WORKSPACE_NAME);
+            var actualOptimization = optimizationResourceClient.get(id, API_KEY, TEST_WORKSPACE_NAME, 200);
+
+            assertThat(actualOptimization.studioConfig()).isEqualTo(studioConfig);
         }
 
         @Test
@@ -2615,8 +2975,8 @@ class OptimizationsResourceTest {
         }
 
         @Test
-        @DisplayName("Create Studio optimization and verify Redis job enqueued with opikApiKey")
-        void createStudioOptimization__thenVerifyRedisJobEnqueued() {
+        @DisplayName("Create Studio optimization and verify Redis job enqueued with the encrypted opikApiKey")
+        void createStudioOptimization__thenVerifyRedisJobEnqueued() throws GeneralSecurityException {
             Mockito.reset(defaultEventBus);
 
             var studioConfig = createStudioConfig();
@@ -2624,46 +2984,31 @@ class OptimizationsResourceTest {
                     .studioConfig(studioConfig)
                     .build();
 
-            String queueKey = "rq:queue:" + Queue.OPTIMIZER_CLOUD.toString();
-            RQueueReactive<String> queue = redisClient.getQueue(queueKey, StringCodec.INSTANCE);
-            Integer initialSize = queue.size().block();
-            assertThat(initialSize).isNotNull();
-
             // Create Studio optimization with custom opikApiKey header
-            var customOpikApiKey = "test-opik-api-key-" + UUID.randomUUID();
+            var customOpikApiKey = "test-opik-api-key-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
             var id = optimizationResourceClient.create(optimization, API_KEY, TEST_WORKSPACE_NAME, customOpikApiKey);
 
-            // Wait for async job enqueueing to complete (max 2 seconds)
-            await().atMost(2, java.util.concurrent.TimeUnit.SECONDS)
-                    .pollInterval(100, java.util.concurrent.TimeUnit.MILLISECONDS)
-                    .untilAsserted(() -> assertThat(queue.size().block()).isGreaterThan(initialSize));
+            var jobHash = awaitJobHash(id);
+            var studioResponse = optimizationResourceClient.get(id, API_KEY, TEST_WORKSPACE_NAME, 200);
 
-            // Verify a job was enqueued for our optimization
-            // The optimization ID is inside the job's payload data
-            var allJobIds = queue.readAll().block();
-            assertThat(allJobIds).isNotEmpty();
-
-            // Find the job containing our optimization ID in its data
-            boolean foundJob = allJobIds.stream()
-                    .anyMatch(jobId -> {
-                        String jobKey = "rq:job:" + jobId;
-                        RMapReactive<String, Object> jobMap = redisClient.getMap(jobKey, StringCodec.INSTANCE);
-                        String jobData = (String) jobMap.get("data").block();
-
-                        // Verify job data contains our optimization ID, workspace name, and opikApiKey
-                        return jobData != null
-                                && jobData.contains(id.toString())
-                                && jobData.contains(TEST_WORKSPACE_NAME)
-                                && jobData.contains(customOpikApiKey);
-                    });
-
-            assertThat(foundJob)
-                    .as("Expected to find RQ job with optimization ID: %s, workspace name: %s, and opikApiKey: %s",
-                            id, TEST_WORKSPACE_NAME, customOpikApiKey)
-                    .isTrue();
+            // The key is in no field of the job hash, only its ciphertext, which decrypts for this job alone.
+            assertThat(jobHash.values()).allSatisfy(value -> assertThat(value.toString())
+                    .doesNotContain(customOpikApiKey));
+            assertThat((String) jobHash.get("data")).doesNotContain("\"opik_api_key\"");
+            var actualJobMessage = OptimizationStudioJobTestUtils.jobMessage(jobHash);
+            assertThat(actualJobMessage)
+                    .usingRecursiveComparison()
+                    .ignoringFields("opikApiKeyEnc")
+                    .isEqualTo(expectedJobMessage(id, studioConfig, studioResponse.projectName()));
+            String token = actualJobMessage.opikApiKeyEnc();
+            assertThat(decryptJobCredential(token, id, WORKSPACE_ID)).isEqualTo(customOpikApiKey);
+            var otherOptimizationId = TestIdGeneratorFactory.create().generateId();
+            assertThatThrownBy(() -> decryptJobCredential(token, otherOptimizationId, WORKSPACE_ID))
+                    .isExactlyInstanceOf(AEADBadTagException.class);
+            assertThatThrownBy(() -> decryptJobCredential(token, id, UUID.randomUUID().toString()))
+                    .isExactlyInstanceOf(AEADBadTagException.class);
 
             // Verify opikApiKey is NOT returned when retrieving the optimization
-            var studioResponse = optimizationResourceClient.get(id, API_KEY, TEST_WORKSPACE_NAME, 200);
             assertThat(studioResponse.studioConfig()).isNotNull();
             assertThat(studioResponse.studioConfig().opikApiKey()).isNull();
 
@@ -2674,10 +3019,10 @@ class OptimizationsResourceTest {
 
         @Test
         @DisplayName("Studio job carries project_name when optimization has projectId (OPIK-6383)")
-        void createStudioOptimization__thenJobIncludesProjectName() {
+        void createStudioOptimization__thenJobIncludesProjectName() throws GeneralSecurityException {
             Mockito.reset(defaultEventBus);
 
-            String projectName = "studio-project-" + UUID.randomUUID();
+            String projectName = "studio-project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
             var projectId = projectResourceClient.createProject(projectName, API_KEY, TEST_WORKSPACE_NAME);
 
             var studioConfig = createStudioConfig();
@@ -2687,52 +3032,49 @@ class OptimizationsResourceTest {
                     .studioConfig(studioConfig)
                     .build();
 
-            String queueKey = "rq:queue:" + Queue.OPTIMIZER_CLOUD.toString();
-            RQueueReactive<String> queue = redisClient.getQueue(queueKey, StringCodec.INSTANCE);
-            Integer initialSize = queue.size().block();
-            assertThat(initialSize).isNotNull();
-
-            String customOpikApiKey = "test-opik-api-key-" + UUID.randomUUID();
+            String customOpikApiKey = "test-opik-api-key-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
             var id = optimizationResourceClient.create(optimization, API_KEY, TEST_WORKSPACE_NAME, customOpikApiKey);
 
             // Ensure project_id was indeed resolved to a matching projectName on the optimization.
             var stored = optimizationResourceClient.get(id, API_KEY, TEST_WORKSPACE_NAME, 200);
 
-            await().atMost(2, TimeUnit.SECONDS)
-                    .pollInterval(100, TimeUnit.MILLISECONDS)
-                    .untilAsserted(() -> assertThat(queue.size().block()).isGreaterThan(initialSize));
-
-            var allJobIds = queue.readAll().block();
-            assertThat(allJobIds).isNotEmpty();
-
-            // RQ data format: [function, null, [args...], {kwargs}] — args[0] is our message.
-            var actualJobMessage = allJobIds.stream()
-                    .map(jobId -> (String) redisClient.getMap("rq:job:" + jobId, StringCodec.INSTANCE)
-                            .get("data").block())
-                    .filter(data -> data != null && data.contains(id.toString()))
-                    .map(data -> JsonUtils.treeToValue(
-                            JsonUtils.getJsonNodeFromString(data).get(2).get(0),
-                            OptimizationStudioJobMessage.class))
-                    .findFirst()
-                    .orElseThrow(() -> new AssertionError(
-                            "No RQ job payload found for optimization id: " + id));
+            var actualJobMessage = OptimizationStudioJobTestUtils.jobMessage(awaitJobHash(id));
 
             // studioConfig.opikApiKey is @JsonIgnore, so it is not present in the wire format;
-            // the top-level opikApiKey on the message is what reaches the Python worker.
-            var expected = OptimizationStudioJobMessage.builder()
-                    .optimizationId(id)
+            // the key reaches the Python worker only as the top-level opikApiKeyEnc, a random-IV ciphertext.
+            assertThat(actualJobMessage)
+                    .usingRecursiveComparison()
+                    .ignoringFields("opikApiKeyEnc")
+                    .isEqualTo(expectedJobMessage(id, studioConfig, projectName));
+            assertThat(decryptJobCredential(actualJobMessage.opikApiKeyEnc(), id, WORKSPACE_ID))
+                    .isEqualTo(customOpikApiKey);
+
+            assertThat(stored.projectId()).isEqualTo(projectId);
+        }
+
+        private Map<String, Object> awaitJobHash(UUID optimizationId) {
+            return await().atMost(5, TimeUnit.SECONDS)
+                    .pollInterval(100, TimeUnit.MILLISECONDS)
+                    .until(() -> OptimizationStudioJobTestUtils.findJobHash(redisClient, optimizationId),
+                            Optional::isPresent)
+                    .orElseThrow();
+        }
+
+        private OptimizationStudioJobMessage expectedJobMessage(UUID optimizationId,
+                OptimizationStudioConfig studioConfig, String projectName) {
+            return OptimizationStudioJobMessage.builder()
+                    .optimizationId(optimizationId)
                     .workspaceId(WORKSPACE_ID)
                     .workspaceName(TEST_WORKSPACE_NAME)
                     .config(studioConfig.toBuilder().opikApiKey(null).build())
-                    .opikApiKey(customOpikApiKey)
                     .projectName(projectName)
                     .build();
+        }
 
-            assertThat(actualJobMessage)
-                    .usingRecursiveComparison()
-                    .isEqualTo(expected);
-
-            assertThat(stored.projectId()).isEqualTo(projectId);
+        private String decryptJobCredential(String token, UUID optimizationId, String workspaceId)
+                throws GeneralSecurityException {
+            return OptimizationStudioJobTestUtils.decryptJobCredential(JOB_CREDENTIAL_KEY, token, optimizationId,
+                    workspaceId);
         }
 
         @Test

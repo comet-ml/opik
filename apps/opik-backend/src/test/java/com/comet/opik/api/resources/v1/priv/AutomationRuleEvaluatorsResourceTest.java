@@ -1,7 +1,19 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.BatchDelete;
+import com.comet.opik.api.DatasetItem;
+import com.comet.opik.api.DatasetItemBatch;
+import com.comet.opik.api.DatasetItemSource;
+import com.comet.opik.api.EvaluatorItem;
+import com.comet.opik.api.EvaluatorType;
+import com.comet.opik.api.LlmProvider;
+import com.comet.opik.api.ManualEvaluationEntityType;
+import com.comet.opik.api.ManualEvaluationRequest;
+import com.comet.opik.api.ProviderApiKey;
 import com.comet.opik.api.ReactServiceErrorResponse;
+import com.comet.opik.api.Source;
+import com.comet.opik.api.TestSuiteMetadataKeys;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.TraceThread;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluator;
@@ -11,6 +23,7 @@ import com.comet.opik.api.evaluators.AutomationRuleEvaluatorSpanUserDefinedMetri
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorTraceThreadLlmAsJudge;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorTraceThreadUserDefinedMetricPython;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorTraceThreadUserDefinedMetricPython.TraceThreadUserDefinedMetricPythonCode;
+import com.comet.opik.api.evaluators.AutomationRuleEvaluatorType;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorUpdate;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorUpdateLlmAsJudge;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorUpdateSpanLlmAsJudge;
@@ -22,9 +35,11 @@ import com.comet.opik.api.evaluators.AutomationRuleEvaluatorUserDefinedMetricPyt
 import com.comet.opik.api.evaluators.EvalTriggerScope;
 import com.comet.opik.api.evaluators.LlmAsJudgeMessage;
 import com.comet.opik.api.evaluators.LlmAsJudgeMessageContent;
+import com.comet.opik.api.evaluators.LlmAsJudgeModelApi;
 import com.comet.opik.api.evaluators.LlmAsJudgeModelParameters;
 import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchema;
 import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchemaType;
+import com.comet.opik.api.evaluators.OnlineScoringStatus;
 import com.comet.opik.api.evaluators.ProjectReference;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.filter.SpanField;
@@ -44,6 +59,9 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppCon
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.AutomationRuleEvaluatorResourceClient;
+import com.comet.opik.api.resources.utils.resources.DatasetResourceClient;
+import com.comet.opik.api.resources.utils.resources.LlmProviderApiKeyResourceClient;
+import com.comet.opik.api.resources.utils.resources.ManualEvaluationResourceClient;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.domain.evaluators.python.PythonEvaluatorRequest;
@@ -63,10 +81,11 @@ import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.google.inject.AbstractModule;
+import com.google.inject.Injector;
 import com.redis.testcontainers.RedisContainer;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessageType;
-import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.exception.HttpException;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import jakarta.ws.rs.core.MediaType;
@@ -78,26 +97,32 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
+import org.mockito.stubbing.Answer;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
+import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
@@ -114,6 +139,7 @@ import java.util.stream.Stream;
 
 import static com.comet.opik.api.LogItem.LogLevel;
 import static com.comet.opik.api.LogItem.LogPage;
+import static com.comet.opik.api.resources.utils.AutomationRuleEvaluatorTestUtils.answerEveryJudgeCall;
 import static com.comet.opik.api.resources.utils.AutomationRuleEvaluatorTestUtils.getPrimaryProjectId;
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
@@ -121,6 +147,8 @@ import static com.comet.opik.api.resources.utils.TestHttpClientUtils.FAKE_API_KE
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.NO_API_KEY_RESPONSE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.UNAUTHORIZED_RESPONSE;
 import static com.comet.opik.infrastructure.auth.RequestContext.SESSION_COOKIE;
+import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
+import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
@@ -129,10 +157,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.when;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @DisplayName("Automation Rule Evaluators Resource Test")
@@ -286,8 +312,7 @@ class AutomationRuleEvaluatorsResourceTest {
                         .customConfigs(List.of(
                                 new CustomConfig("pythonEvaluator.url",
                                         wireMock.runtimeInfo().getHttpBaseUrl() + "/pythonBackendMock"),
-                                new CustomConfig("serviceToggles.pythonEvaluatorEnabled", "true"),
-                                new CustomConfig("serviceToggles.traceThreadPythonEvaluatorEnabled", "true")))
+                                new CustomConfig("serviceToggles.pythonEvaluatorEnabled", "true")))
                         .build());
     }
 
@@ -299,9 +324,11 @@ class AutomationRuleEvaluatorsResourceTest {
     private AutomationRuleEvaluatorResourceClient evaluatorsResourceClient;
     private TraceResourceClient traceResourceClient;
     private ProjectResourceClient projectResourceClient;
+    private TransactionTemplate mySqlTemplate;
 
     @BeforeAll
-    void setUpAll(ClientSupport client) {
+    void setUpAll(ClientSupport client, Injector injector) {
+        this.mySqlTemplate = injector.getInstance(TransactionTemplate.class);
         this.baseURI = TestUtils.getBaseUrl(client);
         this.client = client;
         ClientSupportUtils.config(client);
@@ -435,6 +462,7 @@ class AutomationRuleEvaluatorsResourceTest {
                 String sessionToken, boolean isAuthorized, String workspaceName) {
             var projectId = generator.generate();
             var ruleEvaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .projectIds(Set.of(projectId))
                     .build();
             try (var actualResponse = evaluatorsResourceClient.createEvaluatorWithSessionToken(
@@ -468,6 +496,7 @@ class AutomationRuleEvaluatorsResourceTest {
 
             IntStream.range(0, samplesToCreate).forEach(i -> {
                 var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
+                        .triggerScope(EvalTriggerScope.PRODUCTION)
                         .projectIds(Set.of(projectId))
                         .build();
                 evaluatorsResourceClient.createEvaluator(evaluator, WORKSPACE_NAME, API_KEY);
@@ -529,6 +558,7 @@ class AutomationRuleEvaluatorsResourceTest {
                             .orElse(Set.of()));
 
             var updatedEvaluator = factory.manufacturePojo(AutomationRuleEvaluatorUpdateLlmAsJudge.class).toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .projectIds(projectIds)
                     .build();
             try (var actualResponse = evaluatorsResourceClient.updateEvaluatorWithSessionToken(
@@ -574,14 +604,17 @@ class AutomationRuleEvaluatorsResourceTest {
             var projectId = projectResourceClient.createProject(UUID.randomUUID().toString(), API_KEY,
                     WORKSPACE_NAME);
             var evaluator1 = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .projectIds(Set.of(projectId))
                     .build();
             var evalId1 = evaluatorsResourceClient.createEvaluator(evaluator1, WORKSPACE_NAME, API_KEY);
             var evaluator2 = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .projectIds(Set.of(projectId))
                     .build();
             var evalId2 = evaluatorsResourceClient.createEvaluator(evaluator2, WORKSPACE_NAME, API_KEY);
             var evaluator3 = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .projectIds(Set.of(projectId))
                     .build();
             evaluatorsResourceClient.createEvaluator(evaluator3, WORKSPACE_NAME, API_KEY);
@@ -624,12 +657,11 @@ class AutomationRuleEvaluatorsResourceTest {
                 String sessionToken, boolean isAuthorized, String workspaceName, LlmProviderFactory llmProviderFactory)
                 throws JsonProcessingException {
             var chatResponse = ChatResponse.builder().aiMessage(AiMessage.from(VALID_AI_MSG_TXT)).build();
-            when(llmProviderFactory.getLanguageModel(anyString(), any())
-                    .chat(any(ChatRequest.class)))
-                    .thenAnswer(invocationOnMock -> chatResponse);
+            answerEveryJudgeCall(llmProviderFactory, invocationOnMock -> chatResponse);
             var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
             var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
             var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .code(OBJECT_MAPPER.readValue(LLM_AS_A_JUDGE_EVALUATOR,
                             AutomationRuleEvaluatorLlmAsJudge.LlmAsJudgeCode.class))
                     .samplingRate(1f)
@@ -923,6 +955,124 @@ class AutomationRuleEvaluatorsResourceTest {
                     id, WORKSPACE_NAME, invalidUpdate, API_KEY, HttpStatus.SC_BAD_REQUEST)) {
                 assertThat(actualResponse.readEntity(ErrorMessage.class).getMessage())
                         .contains("Decisions models only support Boolean scores");
+            }
+        }
+
+        @Test
+        @DisplayName("create evaluator: when a gpt-6-luna rule asks for the Decisions API, then the api round-trips")
+        void createEvaluator__whenGpt6LunaRuleAsksForTheDecisionsApi__thenApiRoundTrips() {
+            var projectId = projectResourceClient.createProject(
+                    "project-" + RandomStringUtils.secure().nextAlphanumeric(36), API_KEY, WORKSPACE_NAME);
+            var lunaModel = LlmAsJudgeModelParameters.builder()
+                    .name("gpt-6-luna")
+                    .api(LlmAsJudgeModelApi.DECISIONS)
+                    .build();
+            var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
+                    .projectIds(Set.of(projectId))
+                    .code(jevCode(LlmAsJudgeOutputSchemaType.BOOLEAN).toBuilder().model(lunaModel).build())
+                    .build();
+
+            var id = evaluatorsResourceClient.createEvaluator(evaluator, WORKSPACE_NAME, API_KEY);
+
+            try (var response = evaluatorsResourceClient.getEvaluator(
+                    id, projectId, WORKSPACE_NAME, API_KEY, HttpStatus.SC_OK)) {
+                var actual = (AutomationRuleEvaluatorLlmAsJudge) response.readEntity(AutomationRuleEvaluator.class);
+                assertThat(actual.getCode().model().name()).isEqualTo(lunaModel.name());
+                assertThat(actual.getCode().model().api()).isEqualTo(LlmAsJudgeModelApi.DECISIONS);
+            }
+        }
+
+        @Test
+        @DisplayName("create evaluator: when a rule asks for the Decisions API on a model without one, then reject it")
+        void createEvaluator__whenDecisionsApiOnAModelWithoutOne__thenBadRequest() {
+            var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class);
+            var invalidEvaluator = evaluator.toBuilder()
+                    .code(evaluator.getCode().toBuilder()
+                            .model(evaluator.getCode().model().toBuilder()
+                                    .name("gpt-4o")
+                                    .api(LlmAsJudgeModelApi.DECISIONS)
+                                    .build())
+                            .build())
+                    .build();
+
+            try (var actualResponse = evaluatorsResourceClient.createEvaluator(
+                    invalidEvaluator, WORKSPACE_NAME, API_KEY, HttpStatus.SC_BAD_REQUEST)) {
+                assertThat(actualResponse.readEntity(ErrorMessage.class).getMessage())
+                        .contains("Model 'gpt-4o' has no Decisions API");
+            }
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = Operator.class, names = {"IS_EMPTY", "IS_NOT_EMPTY"})
+        @DisplayName("create and update evaluator: when a span rule filters on trace existence, then reject it")
+        void createAndUpdateEvaluator__whenSpanRuleFiltersOnTrace__thenBadRequest(Operator operator) {
+            var projectId = projectResourceClient.createProject(
+                    "project-" + RandomStringUtils.secure().nextAlphanumeric(36), API_KEY, WORKSPACE_NAME);
+            var traceFilters = List.of(SpanFilter.builder()
+                    .field(SpanField.TRACE)
+                    .operator(operator)
+                    .value("")
+                    .build());
+            var expectedError = new ErrorMessage(HttpStatus.SC_BAD_REQUEST,
+                    "Filter is not supported on automation rules, field 'trace'");
+
+            var invalidEvaluator = factory.manufacturePojo(AutomationRuleEvaluatorSpanLlmAsJudge.class).toBuilder()
+                    .projectIds(Set.of(projectId))
+                    .filters(traceFilters)
+                    .build();
+            try (var actualResponse = evaluatorsResourceClient.createEvaluator(
+                    invalidEvaluator, WORKSPACE_NAME, API_KEY, HttpStatus.SC_BAD_REQUEST)) {
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
+            }
+
+            var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorSpanLlmAsJudge.class).toBuilder()
+                    .projectIds(Set.of(projectId))
+                    .build();
+            var id = evaluatorsResourceClient.createEvaluator(evaluator, WORKSPACE_NAME, API_KEY);
+            var invalidUpdate = factory.manufacturePojo(AutomationRuleEvaluatorUpdateSpanLlmAsJudge.class).toBuilder()
+                    .projectIds(Set.of(projectId))
+                    .filters(traceFilters)
+                    .build();
+            try (var actualResponse = evaluatorsResourceClient.updateEvaluator(
+                    id, WORKSPACE_NAME, invalidUpdate, API_KEY, HttpStatus.SC_BAD_REQUEST)) {
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
+            }
+        }
+
+        @Test
+        @DisplayName("create and update evaluator: when the workspace's OpenRouter region doesn't serve Jev, then reject an enabled Jev rule")
+        void createAndUpdateEvaluator__whenOpenRouterRegionDoesNotServeJev__thenBadRequestUnlessDisabled() {
+            var apiKey = UUID.randomUUID().toString();
+            var workspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(20);
+            AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, UUID.randomUUID().toString(),
+                    USER);
+            new LlmProviderApiKeyResourceClient(client).createProviderApiKey(ProviderApiKey.builder()
+                    .provider(LlmProvider.OPEN_ROUTER)
+                    .apiKey(UUID.randomUUID().toString())
+                    .baseUrl("https://eu.openrouter.ai/api/v1")
+                    .build(), apiKey, workspaceName, HttpStatus.SC_CREATED);
+            var jevEvaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
+                    .code(jevCode(LlmAsJudgeOutputSchemaType.BOOLEAN))
+                    .enabled(true)
+                    .build();
+
+            try (var actualResponse = evaluatorsResourceClient.createEvaluator(
+                    jevEvaluator, workspaceName, apiKey, HttpStatus.SC_BAD_REQUEST)) {
+                assertThat(actualResponse.readEntity(ErrorMessage.class).getMessage())
+                        .isEqualTo("TypeSafe Jev is not available in OpenRouter's EU region (OpenRouter serves it"
+                                + " only on openrouter.ai), so this rule needs another model");
+            }
+
+            var id = evaluatorsResourceClient.createEvaluator(
+                    jevEvaluator.toBuilder().enabled(false).build(), workspaceName, apiKey);
+            var enablingUpdate = factory.manufacturePojo(AutomationRuleEvaluatorUpdateLlmAsJudge.class).toBuilder()
+                    .code(jevCode(LlmAsJudgeOutputSchemaType.BOOLEAN))
+                    .enabled(true)
+                    .build();
+            try (var actualResponse = evaluatorsResourceClient.updateEvaluator(
+                    id, workspaceName, enablingUpdate, apiKey, HttpStatus.SC_BAD_REQUEST)) {
+                assertThat(actualResponse.readEntity(ErrorMessage.class).getMessage())
+                        .contains("OpenRouter's EU region");
             }
         }
 
@@ -1550,6 +1700,193 @@ class AutomationRuleEvaluatorsResourceTest {
                     Arguments.of(true, false, "enabled to disabled"),
                     Arguments.of(false, true, "disabled to enabled"));
         }
+
+        private static final Map<AutomationRuleEvaluatorType, Class<? extends AutomationRuleEvaluator<?, ?>>> CREATE_CLASSES = Map
+                .of(
+                        AutomationRuleEvaluatorType.LLM_AS_JUDGE, AutomationRuleEvaluatorLlmAsJudge.class,
+                        AutomationRuleEvaluatorType.USER_DEFINED_METRIC_PYTHON,
+                        AutomationRuleEvaluatorUserDefinedMetricPython.class,
+                        AutomationRuleEvaluatorType.TRACE_THREAD_LLM_AS_JUDGE,
+                        AutomationRuleEvaluatorTraceThreadLlmAsJudge.class,
+                        AutomationRuleEvaluatorType.TRACE_THREAD_USER_DEFINED_METRIC_PYTHON,
+                        AutomationRuleEvaluatorTraceThreadUserDefinedMetricPython.class,
+                        AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE, AutomationRuleEvaluatorSpanLlmAsJudge.class,
+                        AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON,
+                        AutomationRuleEvaluatorSpanUserDefinedMetricPython.class);
+
+        private static final Map<AutomationRuleEvaluatorType, Class<? extends AutomationRuleEvaluatorUpdate<?, ?>>> UPDATE_CLASSES = Map
+                .of(
+                        AutomationRuleEvaluatorType.LLM_AS_JUDGE, AutomationRuleEvaluatorUpdateLlmAsJudge.class,
+                        AutomationRuleEvaluatorType.USER_DEFINED_METRIC_PYTHON,
+                        AutomationRuleEvaluatorUpdateUserDefinedMetricPython.class,
+                        AutomationRuleEvaluatorType.TRACE_THREAD_LLM_AS_JUDGE,
+                        AutomationRuleEvaluatorUpdateTraceThreadLlmAsJudge.class,
+                        AutomationRuleEvaluatorType.TRACE_THREAD_USER_DEFINED_METRIC_PYTHON,
+                        AutomationRuleEvaluatorUpdateTraceThreadUserDefinedMetricPython.class,
+                        AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE,
+                        AutomationRuleEvaluatorUpdateSpanLlmAsJudge.class,
+                        AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON,
+                        AutomationRuleEvaluatorUpdateSpanUserDefinedMetricPython.class);
+
+        Stream<Arguments> updateEvaluator__whenTypeChanges__thenConflictAndRuleUnchanged() {
+            return Arrays.stream(AutomationRuleEvaluatorType.values())
+                    .flatMap(storedType -> Arrays.stream(AutomationRuleEvaluatorType.values())
+                            .filter(requestedType -> requestedType != storedType)
+                            .map(requestedType -> arguments(
+                                    factory.manufacturePojo(CREATE_CLASSES.get(storedType)),
+                                    factory.manufacturePojo(UPDATE_CLASSES.get(requestedType)))));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void updateEvaluator__whenTypeChanges__thenConflictAndRuleUnchanged(
+                AutomationRuleEvaluator<Object, ?> automationRuleEvaluator,
+                AutomationRuleEvaluatorUpdate<?, ?> automationRuleEvaluatorUpdate) {
+            var projectId = projectResourceClient.createProject(UUID.randomUUID().toString(), API_KEY, WORKSPACE_NAME);
+            var evaluatorWithProject = automationRuleEvaluator.toBuilder()
+                    .projectIds(Set.of(projectId))
+                    .build();
+            var id = evaluatorsResourceClient.createEvaluator(evaluatorWithProject, WORKSPACE_NAME, API_KEY);
+            var update = automationRuleEvaluatorUpdate.toBuilder()
+                    .projectIds(Set.of(projectId))
+                    .build();
+
+            var expectedError = new ErrorMessage(HttpStatus.SC_CONFLICT,
+                    "Evaluator type can't be changed, delete the rule and create a new one with the new type, current type '%s', requested type '%s'"
+                            .formatted(evaluatorWithProject.getType().getType(), update.getType().getType()));
+            try (var actualResponse = evaluatorsResourceClient.updateEvaluator(
+                    id, WORKSPACE_NAME, update, API_KEY, HttpStatus.SC_CONFLICT)) {
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
+            }
+
+            var expectedAutomationRuleEvaluator = evaluatorWithProject.toBuilder()
+                    .id(id)
+                    .projectId(getPrimaryProjectId(evaluatorWithProject.getProjects()))
+                    .createdBy(USER)
+                    .lastUpdatedBy(USER)
+                    .build();
+            try (var actualResponse = evaluatorsResourceClient.getEvaluator(
+                    id, null, WORKSPACE_NAME, API_KEY, HttpStatus.SC_OK)) {
+                var actualAutomationRuleEvaluator = actualResponse.readEntity(AutomationRuleEvaluator.class);
+                assertThat(actualAutomationRuleEvaluator)
+                        .usingRecursiveComparison()
+                        .ignoringFields(AUTOMATION_RULE_EVALUATOR_IGNORED_FIELDS)
+                        .isEqualTo(expectedAutomationRuleEvaluator);
+                assertIgnoredFields(actualAutomationRuleEvaluator, expectedAutomationRuleEvaluator);
+            }
+        }
+
+        Stream<Arguments> updateEvaluator__whenStoredCodeBelongsToAnotherType__thenReadAsStoredTypeAndFixable() {
+            return Arrays.stream(AutomationRuleEvaluatorType.values())
+                    .flatMap(storedType -> Arrays.stream(AutomationRuleEvaluatorType.values())
+                            .filter(codeType -> codeType != storedType)
+                            .map(codeType -> arguments(
+                                    factory.manufacturePojo(CREATE_CLASSES.get(storedType)),
+                                    factory.manufacturePojo(CREATE_CLASSES.get(codeType)),
+                                    factory.manufacturePojo(UPDATE_CLASSES.get(storedType)))));
+        }
+
+        /**
+         * Updates used to accept a type change while writing only the code, leaving rules whose code belongs to
+         * another type. The API can't produce them anymore, so the code is copied between rows directly.
+         */
+        @ParameterizedTest
+        @MethodSource
+        void updateEvaluator__whenStoredCodeBelongsToAnotherType__thenReadAsStoredTypeAndFixable(
+                AutomationRuleEvaluator<Object, ?> automationRuleEvaluator,
+                AutomationRuleEvaluator<Object, ?> codeSourceEvaluator,
+                AutomationRuleEvaluatorUpdate<?, ?> automationRuleEvaluatorUpdate) {
+            var projectId = projectResourceClient.createProject(UUID.randomUUID().toString(), API_KEY, WORKSPACE_NAME);
+            var evaluatorWithProject = automationRuleEvaluator.toBuilder()
+                    .projectIds(Set.of(projectId))
+                    .build();
+            var id = evaluatorsResourceClient.createEvaluator(evaluatorWithProject, WORKSPACE_NAME, API_KEY);
+            var codeSourceId = evaluatorsResourceClient.createEvaluator(
+                    codeSourceEvaluator.toBuilder().projectIds(Set.of(projectId)).build(), WORKSPACE_NAME, API_KEY);
+            mySqlTemplate.inTransaction(WRITE, handle -> handle
+                    .createUpdate("""
+                            UPDATE automation_rule_evaluators evaluator
+                            JOIN automation_rule_evaluators code_source ON code_source.id = :codeSourceId
+                            SET evaluator.code = code_source.code
+                            WHERE evaluator.id = :id
+                            """)
+                    .bind("codeSourceId", codeSourceId.toString())
+                    .bind("id", id.toString())
+                    .execute());
+
+            AutomationRuleEvaluator<?, ?> actualMismatchedRule;
+            try (var actualResponse = evaluatorsResourceClient.getEvaluator(
+                    id, null, WORKSPACE_NAME, API_KEY, HttpStatus.SC_OK)) {
+                actualMismatchedRule = actualResponse.readEntity(AutomationRuleEvaluator.class);
+                assertThat(actualMismatchedRule.getType()).isEqualTo(evaluatorWithProject.getType());
+            }
+            try (var actualResponse = evaluatorsResourceClient.findEvaluator(
+                    projectId, null, 1, 10, WORKSPACE_NAME, API_KEY, HttpStatus.SC_OK)) {
+                var actualPage = actualResponse.readEntity(AutomationRuleEvaluator.AutomationRuleEvaluatorPage.class);
+                assertThat(actualPage.content())
+                        .usingRecursiveFieldByFieldElementComparatorIgnoringFields(
+                                AUTOMATION_RULE_EVALUATOR_IGNORED_FIELDS)
+                        .contains(actualMismatchedRule);
+            }
+
+            var update = automationRuleEvaluatorUpdate.toBuilder()
+                    .projectIds(Set.of(projectId))
+                    .build();
+            try (var actualResponse = evaluatorsResourceClient.updateEvaluator(
+                    id, WORKSPACE_NAME, update, API_KEY, HttpStatus.SC_NO_CONTENT)) {
+                assertThat(actualResponse.hasEntity()).isFalse();
+            }
+
+            var expectedAutomationRuleEvaluator = evaluatorWithProject.toBuilder()
+                    .id(id)
+                    .projectId(getPrimaryProjectId(evaluatorWithProject.getProjects()))
+                    .createdBy(USER)
+                    .lastUpdatedBy(USER)
+                    .name(update.getName())
+                    .samplingRate(update.getSamplingRate())
+                    .enabled(update.isEnabled())
+                    .triggerScope(update.getTriggerScope())
+                    .filters((List) update.getFilters())
+                    .code(update.getCode())
+                    .build();
+            try (var actualResponse = evaluatorsResourceClient.getEvaluator(
+                    id, null, WORKSPACE_NAME, API_KEY, HttpStatus.SC_OK)) {
+                var actualAutomationRuleEvaluator = actualResponse.readEntity(AutomationRuleEvaluator.class);
+                assertThat(actualAutomationRuleEvaluator)
+                        .usingRecursiveComparison()
+                        .ignoringFields(AUTOMATION_RULE_EVALUATOR_IGNORED_FIELDS)
+                        .isEqualTo(expectedAutomationRuleEvaluator);
+                assertIgnoredFields(actualAutomationRuleEvaluator, expectedAutomationRuleEvaluator);
+            }
+        }
+
+        @Test
+        void updateEvaluator__whenRuleInOtherWorkspaceAndTypeChanges__thenNotFound() {
+            var projectId = projectResourceClient.createProject(UUID.randomUUID().toString(), API_KEY, WORKSPACE_NAME);
+            var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorUserDefinedMetricPython.class).toBuilder()
+                    .projectIds(Set.of(projectId))
+                    .build();
+            var id = evaluatorsResourceClient.createEvaluator(evaluator, WORKSPACE_NAME, API_KEY);
+
+            var otherApiKey = UUID.randomUUID().toString();
+            var otherWorkspaceName = "workspace-" + UUID.randomUUID();
+            var otherWorkspaceId = UUID.randomUUID().toString();
+            AuthTestUtils.mockTargetWorkspace(wireMock.server(), otherApiKey, otherWorkspaceName, otherWorkspaceId,
+                    USER);
+            var otherProjectId = projectResourceClient.createProject(UUID.randomUUID().toString(), otherApiKey,
+                    otherWorkspaceName);
+            var update = factory.manufacturePojo(AutomationRuleEvaluatorUpdateLlmAsJudge.class).toBuilder()
+                    .projectIds(Set.of(otherProjectId))
+                    .build();
+
+            var expectedError = new com.comet.opik.api.error.ErrorMessage(
+                    List.of("AutomationRuleEvaluator not found"));
+            try (var actualResponse = evaluatorsResourceClient.updateEvaluator(
+                    id, otherWorkspaceName, update, otherApiKey, HttpStatus.SC_NOT_FOUND)) {
+                assertThat(actualResponse.readEntity(com.comet.opik.api.error.ErrorMessage.class))
+                        .isEqualTo(expectedError);
+            }
+        }
     }
 
     @Nested
@@ -1606,17 +1943,360 @@ class AutomationRuleEvaluatorsResourceTest {
 
     @Nested
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class GetScoringStatuses {
+
+        private DatasetResourceClient datasetResourceClient;
+        private ManualEvaluationResourceClient manualEvaluationResourceClient;
+
+        @BeforeAll
+        void setUpAll() {
+            datasetResourceClient = new DatasetResourceClient(client, baseURI);
+            manualEvaluationResourceClient = new ManualEvaluationResourceClient(client, baseURI);
+        }
+
+        Stream<Arguments> judgeOutcomes() {
+            return Stream.of(
+                    Arguments.of(Named.of("a rejected key fails at once", failingWith(401)),
+                            OnlineScoringStatus.builder()
+                                    .state(OnlineScoringStatus.State.FAILED)
+                                    .reason(OnlineScoringStatus.Reason.AUTHENTICATION)
+                                    .build()),
+                    Arguments.of(Named.of("a provider error the stream will retry", failingWith(503)),
+                            OnlineScoringStatus.builder()
+                                    .state(OnlineScoringStatus.State.RETRYING)
+                                    .reason(OnlineScoringStatus.Reason.SERVER_ERROR)
+                                    .attempt(1)
+                                    .maxAttempts(3)
+                                    .build()),
+                    Arguments.of(Named.of("an answer without a readable score", answering("{}")),
+                            OnlineScoringStatus.builder()
+                                    .state(OnlineScoringStatus.State.SKIPPED)
+                                    .reason(OnlineScoringStatus.Reason.NO_SCORE)
+                                    .build()));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("judgeOutcomes")
+        void anExperimentTraceShowsWhyItsJudgeHasNotScored(Answer<ChatResponse> judge, OnlineScoringStatus expected,
+                LlmProviderFactory llmProviderFactory) throws JsonProcessingException {
+            answerEveryJudgeCall(llmProviderFactory, judge);
+            var projectName = randomProjectName();
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+            var ruleId = createJudge(projectId);
+
+            var trace = createTrace(projectId, projectName, Source.EXPERIMENT);
+
+            awaitStatuses(trace.id(), expected.toBuilder().ruleId(ruleId).build());
+        }
+
+        @Test
+        void aProductionTraceGetsNoStatus(LlmProviderFactory llmProviderFactory) throws JsonProcessingException {
+            answerEveryJudgeCall(llmProviderFactory, failingWith(401));
+            var projectName = randomProjectName();
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+            var ruleId = createJudge(projectId);
+
+            var trace = createTrace(projectId, projectName, Source.SDK);
+
+            // By the time the rule logs the trace's failure, an experiment trace would have its status.
+            Awaitility.await().untilAsserted(() -> assertThat(
+                    evaluatorsResourceClient.getLogs(ruleId, WORKSPACE_NAME, API_KEY).content())
+                    .anySatisfy(log -> assertThat(log.markers()).containsEntry("trace_id", trace.id().toString())));
+            assertThat(evaluatorsResourceClient.getScoringStatuses(trace.id(), WORKSPACE_NAME, API_KEY)).isEmpty();
+        }
+
+        @Test
+        void aJudgeThatScoresLeavesNoStatus(LlmProviderFactory llmProviderFactory) throws JsonProcessingException {
+            answerEveryJudgeCall(llmProviderFactory, answering(VALID_AI_MSG_TXT));
+            var projectName = randomProjectName();
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+            var ruleId = createJudge(projectId);
+
+            var trace = createTrace(projectId, projectName, Source.EXPERIMENT);
+
+            Awaitility.await().untilAsserted(() -> assertThat(
+                    evaluatorsResourceClient.getLogs(ruleId, WORKSPACE_NAME, API_KEY).content())
+                    .anySatisfy(log -> assertThat(log.message()).contains("stored successfully")));
+            assertThat(evaluatorsResourceClient.getScoringStatuses(trace.id(), WORKSPACE_NAME, API_KEY)).isEmpty();
+        }
+
+        // The stream redelivers a failed message only after pendingMessageDuration (10 minutes here), so the trace
+        // is scored again through manual evaluation, which goes through the same scorer.
+        @Test
+        void aRetryingJudgeThatThenScoresClearsItsStatus(LlmProviderFactory llmProviderFactory)
+                throws JsonProcessingException {
+            answerEveryJudgeCall(llmProviderFactory, failingWith(503));
+            var projectName = randomProjectName();
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+            var ruleId = createJudge(projectId);
+            var trace = createTrace(projectId, projectName, Source.EXPERIMENT);
+            awaitStatuses(trace.id(), retrying(ruleId));
+
+            answerEveryJudgeCall(llmProviderFactory, answering(VALID_AI_MSG_TXT));
+            scoreAgain(projectId, trace.id(), ruleId);
+
+            Awaitility.await().untilAsserted(() -> assertThat(
+                    evaluatorsResourceClient.getScoringStatuses(trace.id(), WORKSPACE_NAME, API_KEY)).isEmpty());
+        }
+
+        @Test
+        void aRetryingJudgeThatThenFailsShowsAsFailed(LlmProviderFactory llmProviderFactory)
+                throws JsonProcessingException {
+            answerEveryJudgeCall(llmProviderFactory, failingWith(503));
+            var projectName = randomProjectName();
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+            var ruleId = createJudge(projectId);
+            var trace = createTrace(projectId, projectName, Source.EXPERIMENT);
+            awaitStatuses(trace.id(), retrying(ruleId));
+
+            answerEveryJudgeCall(llmProviderFactory, failingWith(401));
+            scoreAgain(projectId, trace.id(), ruleId);
+
+            awaitStatuses(trace.id(), failed(ruleId));
+        }
+
+        @Test
+        void everyRuleThatHasNotScoredHasItsOwnStatus(LlmProviderFactory llmProviderFactory)
+                throws JsonProcessingException {
+            answerEveryJudgeCall(llmProviderFactory, failingWith(401));
+            var projectName = randomProjectName();
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+            var firstRuleId = createJudge(projectId);
+            var secondRuleId = createJudge(projectId);
+
+            var trace = createTrace(projectId, projectName, Source.EXPERIMENT);
+
+            awaitStatuses(trace.id(), failed(firstRuleId), failed(secondRuleId));
+        }
+
+        @Test
+        void aStatusIsOnlyVisibleInItsWorkspace(LlmProviderFactory llmProviderFactory)
+                throws JsonProcessingException {
+            answerEveryJudgeCall(llmProviderFactory, failingWith(401));
+            var projectName = randomProjectName();
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+            var ruleId = createJudge(projectId);
+            var trace = createTrace(projectId, projectName, Source.EXPERIMENT);
+            awaitStatuses(trace.id(), failed(ruleId));
+            var otherApiKey = UUID.randomUUID().toString();
+            var otherWorkspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(20);
+            AuthTestUtils.mockTargetWorkspace(wireMock.server(), otherApiKey, otherWorkspaceName,
+                    UUID.randomUUID().toString(), USER);
+
+            assertThat(evaluatorsResourceClient.getScoringStatuses(trace.id(), otherWorkspaceName, otherApiKey))
+                    .isEmpty();
+        }
+
+        @Test
+        void aTestSuiteJudgeIsMarkedAsASuiteAssertion(LlmProviderFactory llmProviderFactory)
+                throws JsonProcessingException {
+            answerEveryJudgeCall(llmProviderFactory, failingWith(401));
+            var datasetId = datasetResourceClient.createDataset(
+                    DatasetResourceClient.buildDataset(factory).toBuilder().id(null).build(), API_KEY, WORKSPACE_NAME);
+            datasetResourceClient.createDatasetItems(DatasetItemBatch.builder()
+                    .datasetId(datasetId)
+                    .items(List.of(DatasetItem.builder()
+                            .source(DatasetItemSource.SDK)
+                            .data(Map.of("input", OBJECT_MAPPER.readTree(INPUT)))
+                            .evaluators(List.of(EvaluatorItem.builder()
+                                    .name(RandomStringUtils.secure().nextAlphanumeric(20))
+                                    .type(EvaluatorType.LLM_JUDGE)
+                                    .config(OBJECT_MAPPER.readTree(LLM_AS_A_JUDGE_EVALUATOR))
+                                    .build()))
+                            .build()))
+                    .build(), WORKSPACE_NAME, API_KEY);
+            var itemId = datasetResourceClient.getDatasetItems(datasetId, 1, 10, "latest", API_KEY, WORKSPACE_NAME)
+                    .content().getFirst().id();
+            var projectName = randomProjectName();
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+            var trace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .projectId(projectId)
+                    .projectName(projectName)
+                    .source(Source.EXPERIMENT)
+                    .threadId(null)
+                    .input(OBJECT_MAPPER.readTree(INPUT))
+                    .output(OBJECT_MAPPER.readTree(OUTPUT))
+                    .metadata(OBJECT_MAPPER.valueToTree(Map.of(
+                            TestSuiteMetadataKeys.DATASET_ID, datasetId.toString(),
+                            TestSuiteMetadataKeys.DATASET_ITEM_ID, itemId.toString(),
+                            TestSuiteMetadataKeys.MODEL, "gpt-4o-mini")))
+                    .build();
+
+            traceResourceClient.createTrace(trace, API_KEY, WORKSPACE_NAME);
+
+            // A suite assertion's rule id is generated for each run, so only its presence is checked.
+            Awaitility.await().untilAsserted(() -> assertThat(
+                    evaluatorsResourceClient.getScoringStatuses(trace.id(), WORKSPACE_NAME, API_KEY))
+                    .singleElement()
+                    .satisfies(status -> {
+                        assertThat(status.ruleId()).isNotNull();
+                        assertThat(status).usingRecursiveComparison()
+                                .ignoringFields("ruleId", "updatedAt")
+                                .isEqualTo(OnlineScoringStatus.builder()
+                                        .suiteAssertion(true)
+                                        .state(OnlineScoringStatus.State.FAILED)
+                                        .reason(OnlineScoringStatus.Reason.AUTHENTICATION)
+                                        .build());
+                    }));
+        }
+
+        @Test
+        void aPythonMetricWhoseArgumentsDoNotResolveIsSkipped() throws JsonProcessingException {
+            var projectName = randomProjectName();
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+            var ruleId = createPythonMetric(projectId,
+                    Map.of("output", "output." + RandomStringUtils.secure().nextAlphabetic(20)));
+
+            var trace = createTrace(projectId, projectName, Source.EXPERIMENT);
+
+            awaitStatuses(trace.id(), skipped(ruleId, OnlineScoringStatus.Reason.UNRESOLVED_ARGUMENTS));
+        }
+
+        @Test
+        void aPythonMetricThatReturnsNoUsableScoreIsSkipped() throws JsonProcessingException {
+            var reference = RandomStringUtils.secure().nextAlphanumeric(36);
+            var response = factory.manufacturePojo(PythonEvaluatorResponse.class);
+            wireMock.server().stubFor(post(urlPathEqualTo("/pythonBackendMock/v1/private/evaluators/python"))
+                    .withRequestBody(containing(reference))
+                    .willReturn(okJson(OBJECT_MAPPER.writeValueAsString(response.toBuilder()
+                            .scores(response.scores().stream()
+                                    .map(score -> score.toBuilder().scoringFailed(true).build())
+                                    .toList())
+                            .build()))));
+            var projectName = randomProjectName();
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+            var ruleId = createPythonMetric(projectId, Map.of("reference", reference));
+
+            var trace = createTrace(projectId, projectName, Source.EXPERIMENT);
+
+            awaitStatuses(trace.id(), skipped(ruleId, OnlineScoringStatus.Reason.NO_SCORE));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"not-a-uuid", "0"})
+        void aTraceIdThatIsNotAUuidIsNotFound(String traceId) {
+            try (var response = evaluatorsResourceClient.callGetScoringStatuses(traceId, WORKSPACE_NAME, API_KEY)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NOT_FOUND);
+            }
+        }
+
+        private Answer<ChatResponse> failingWith(int status) {
+            var message = RandomStringUtils.secure().nextAlphanumeric(20);
+            return invocation -> {
+                throw new HttpException(status, message);
+            };
+        }
+
+        private Answer<ChatResponse> answering(String text) {
+            var response = ChatResponse.builder().aiMessage(AiMessage.from(text)).build();
+            return invocation -> response;
+        }
+
+        private String randomProjectName() {
+            return "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
+        }
+
+        private UUID createJudge(UUID projectId) throws JsonProcessingException {
+            var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
+                    .triggerScope(EvalTriggerScope.BOTH)
+                    .code(OBJECT_MAPPER.readValue(LLM_AS_A_JUDGE_EVALUATOR,
+                            AutomationRuleEvaluatorLlmAsJudge.LlmAsJudgeCode.class))
+                    .samplingRate(1f)
+                    .filters(List.of())
+                    .projectIds(Set.of(projectId))
+                    .build();
+            return evaluatorsResourceClient.createEvaluator(evaluator, WORKSPACE_NAME, API_KEY);
+        }
+
+        private UUID createPythonMetric(UUID projectId, Map<String, String> arguments) {
+            var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorUserDefinedMetricPython.class).toBuilder()
+                    .triggerScope(EvalTriggerScope.BOTH)
+                    .code(AutomationRuleEvaluatorUserDefinedMetricPython.UserDefinedMetricPythonCode.builder()
+                            .metric(USER_DEFINED_METRIC)
+                            .arguments(arguments)
+                            .build())
+                    .samplingRate(1f)
+                    .filters(List.of())
+                    .projectIds(Set.of(projectId))
+                    .build();
+            return evaluatorsResourceClient.createEvaluator(evaluator, WORKSPACE_NAME, API_KEY);
+        }
+
+        private Trace createTrace(UUID projectId, String projectName, Source source) throws JsonProcessingException {
+            var trace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .projectId(projectId)
+                    .projectName(projectName)
+                    .source(source)
+                    .threadId(null)
+                    .input(OBJECT_MAPPER.readTree(INPUT))
+                    .output(OBJECT_MAPPER.readTree(OUTPUT))
+                    .build();
+            traceResourceClient.createTrace(trace, API_KEY, WORKSPACE_NAME);
+            return trace;
+        }
+
+        private void scoreAgain(UUID projectId, UUID traceId, UUID ruleId) {
+            manualEvaluationResourceClient.evaluateTraces(projectId, ManualEvaluationRequest.builder()
+                    .projectId(projectId)
+                    .entityIds(List.of(traceId))
+                    .ruleIds(List.of(ruleId))
+                    .entityType(ManualEvaluationEntityType.TRACE)
+                    .build(), API_KEY, WORKSPACE_NAME);
+        }
+
+        private OnlineScoringStatus retrying(UUID ruleId) {
+            return OnlineScoringStatus.builder()
+                    .ruleId(ruleId)
+                    .state(OnlineScoringStatus.State.RETRYING)
+                    .reason(OnlineScoringStatus.Reason.SERVER_ERROR)
+                    .attempt(1)
+                    .maxAttempts(3)
+                    .build();
+        }
+
+        private OnlineScoringStatus failed(UUID ruleId) {
+            return OnlineScoringStatus.builder()
+                    .ruleId(ruleId)
+                    .state(OnlineScoringStatus.State.FAILED)
+                    .reason(OnlineScoringStatus.Reason.AUTHENTICATION)
+                    .build();
+        }
+
+        private OnlineScoringStatus skipped(UUID ruleId, OnlineScoringStatus.Reason reason) {
+            return OnlineScoringStatus.builder()
+                    .ruleId(ruleId)
+                    .state(OnlineScoringStatus.State.SKIPPED)
+                    .reason(reason)
+                    .build();
+        }
+
+        /** Waits for exactly these statuses, oldest first, each written within the last minute. */
+        private void awaitStatuses(UUID traceId, OnlineScoringStatus... expected) {
+            Awaitility.await().untilAsserted(() -> {
+                var statuses = evaluatorsResourceClient.getScoringStatuses(traceId, WORKSPACE_NAME, API_KEY);
+                assertThat(statuses)
+                        .usingRecursiveFieldByFieldElementComparatorIgnoringFields("updatedAt")
+                        .containsExactlyInAnyOrder(expected);
+                assertThat(statuses)
+                        .isSortedAccordingTo(Comparator.comparing(OnlineScoringStatus::updatedAt))
+                        .allSatisfy(status -> assertThat(status.updatedAt())
+                                .isCloseTo(Instant.now(), within(1, ChronoUnit.MINUTES)));
+            });
+        }
+    }
+
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class GetLogs {
 
         @Test
         void getLogsLlmAsJudgeScorer(LlmProviderFactory llmProviderFactory) throws JsonProcessingException {
             var chatResponse = ChatResponse.builder().aiMessage(AiMessage.from(VALID_AI_MSG_TXT)).build();
-            when(llmProviderFactory.getLanguageModel(anyString(), any())
-                    .chat(any(ChatRequest.class)))
-                    .thenAnswer(invocationOnMock -> chatResponse);
+            answerEveryJudgeCall(llmProviderFactory, invocationOnMock -> chatResponse);
             var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
             var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
             var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .code(OBJECT_MAPPER.readValue(LLM_AS_A_JUDGE_EVALUATOR,
                             AutomationRuleEvaluatorLlmAsJudge.LlmAsJudgeCode.class))
                     .samplingRate(1f)
@@ -1642,15 +2322,49 @@ class AutomationRuleEvaluatorsResourceTest {
         }
 
         @Test
+        void getLogsLlmAsJudgeScorerNamesTheReasonWhenTheTraceIsOverTheRenderBudget()
+                throws JsonProcessingException {
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+            var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
+                    .code(OBJECT_MAPPER.readValue(LLM_AS_A_JUDGE_EVALUATOR,
+                            AutomationRuleEvaluatorLlmAsJudge.LlmAsJudgeCode.class))
+                    .samplingRate(1f)
+                    .filters(List.of())
+                    .projectIds(Set.of(projectId))
+                    .build();
+            var id = evaluatorsResourceClient.createEvaluator(evaluator, WORKSPACE_NAME, API_KEY);
+            var maxRenderedChars = TestConfigUtils.loadConfigTest().getTemplates().maxRenderedChars();
+            var trace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .projectId(projectId)
+                    .projectName(projectName)
+                    .source(null)
+                    .threadId(null)
+                    .input(OBJECT_MAPPER.readTree(INPUT))
+                    .output(OBJECT_MAPPER.createObjectNode()
+                            .put("output", RandomStringUtils.secure().nextAlphanumeric(maxRenderedChars + 1)))
+                    .build();
+            traceResourceClient.createTrace(trace, API_KEY, WORKSPACE_NAME);
+
+            var expectedMessage = "Error preparing LLM request for traceId '%s', reason '%s'".formatted(trace.id(),
+                    "Rendered template exceeds max characters '%d'".formatted(maxRenderedChars));
+            Awaitility.await().untilAsserted(() -> {
+                var logPage = evaluatorsResourceClient.getLogs(id, WORKSPACE_NAME, API_KEY);
+                assertThat(logPage.content())
+                        .anyMatch(log -> log.level() == LogLevel.ERROR && log.message().equals(expectedMessage));
+            });
+        }
+
+        @Test
         void getLogsTraceThreadLlmAsJudgeScorer(LlmProviderFactory llmProviderFactory) throws JsonProcessingException {
             var chatResponse = ChatResponse.builder().aiMessage(AiMessage.from(VALID_AI_MSG_TXT)).build();
-            when(llmProviderFactory.getLanguageModel(anyString(), any())
-                    .chat(any(ChatRequest.class)))
-                    .thenAnswer(invocationOnMock -> chatResponse);
+            answerEveryJudgeCall(llmProviderFactory, invocationOnMock -> chatResponse);
 
             var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
             var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
             var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorTraceThreadLlmAsJudge.class).toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .code(OBJECT_MAPPER.readValue(LLM_AS_A_JUDGE_EVALUATOR,
                             AutomationRuleEvaluatorTraceThreadLlmAsJudge.TraceThreadLlmAsJudgeCode.class))
                     .samplingRate(1f)
@@ -1706,6 +2420,7 @@ class AutomationRuleEvaluatorsResourceTest {
             var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
             var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
             var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorUserDefinedMetricPython.class).toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .code(AutomationRuleEvaluatorUserDefinedMetricPython.UserDefinedMetricPythonCode.builder()
                             .metric(USER_DEFINED_METRIC)
                             .arguments(Map.of(
@@ -1745,6 +2460,7 @@ class AutomationRuleEvaluatorsResourceTest {
             var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
             var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
             var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorUserDefinedMetricPython.class).toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .name(ruleName)
                     .code(AutomationRuleEvaluatorUserDefinedMetricPython.UserDefinedMetricPythonCode.builder()
                             .metric(USER_DEFINED_METRIC)
@@ -1833,6 +2549,7 @@ class AutomationRuleEvaluatorsResourceTest {
             var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
             var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorTraceThreadUserDefinedMetricPython.class)
                     .toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .code(TraceThreadUserDefinedMetricPythonCode.builder()
                             .metric(TRACE_THREAD_USER_DEFINED_METRIC)
                             .build())
@@ -1885,6 +2602,7 @@ class AutomationRuleEvaluatorsResourceTest {
             // Added a Python rule with sampling rate 0
             var evaluatorPython = factory.manufacturePojo(AutomationRuleEvaluatorUserDefinedMetricPython.class)
                     .toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .samplingRate(0f)
                     .filters(List.of())
                     .projectIds(Set.of(projectId))
@@ -1894,6 +2612,7 @@ class AutomationRuleEvaluatorsResourceTest {
             // Added a LLM rule with sampling rate 0
             var evaluatorLlm = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class)
                     .toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .samplingRate(0f)
                     .filters(List.of())
                     .projectIds(Set.of(projectId))
@@ -1918,6 +2637,35 @@ class AutomationRuleEvaluatorsResourceTest {
         }
 
         @Test
+        void getLogsOfOneTrace() {
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+            var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class)
+                    .toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
+                    .samplingRate(0f)
+                    .filters(List.of())
+                    .projectIds(Set.of(projectId))
+                    .build();
+            var id = evaluatorsResourceClient.createEvaluator(evaluator, WORKSPACE_NAME, API_KEY);
+            var traces = Stream.generate(() -> factory.manufacturePojo(Trace.class).toBuilder()
+                    .projectId(projectId)
+                    .projectName(projectName)
+                    .source(null)
+                    .threadId(null)
+                    .build())
+                    .limit(2)
+                    .toList();
+            traces.forEach(trace -> traceResourceClient.createTrace(trace, API_KEY, WORKSPACE_NAME));
+
+            Awaitility.await().untilAsserted(() -> assertThat(
+                    evaluatorsResourceClient.getLogs(id, WORKSPACE_NAME, API_KEY).content()).hasSize(2));
+
+            var logPage = evaluatorsResourceClient.getLogs(id, traces.getFirst().id(), WORKSPACE_NAME, API_KEY);
+            assertLogResponse(logPage, id, evaluator, traces.getFirst());
+        }
+
+        @Test
         void getLogsTraceThreadSkipped() {
             // Adding 2 rules to a project, as there was a bug in the sampler causing the logs to fail when having
             // multiple rules. This test should have at least 2 rules to ensure that the bug is fixed.
@@ -1928,6 +2676,7 @@ class AutomationRuleEvaluatorsResourceTest {
             var evaluatorPython = Optional.ofNullable(factory
                     .manufacturePojo(AutomationRuleEvaluatorTraceThreadUserDefinedMetricPython.class)
                     .toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .samplingRate(0f)
                     .filters(List.of())
                     .projectIds(Set.of(projectId))
@@ -1941,6 +2690,7 @@ class AutomationRuleEvaluatorsResourceTest {
             var evaluatorLlm = Optional.ofNullable(
                     factory.manufacturePojo(AutomationRuleEvaluatorTraceThreadLlmAsJudge.class)
                             .toBuilder()
+                            .triggerScope(EvalTriggerScope.PRODUCTION)
                             .samplingRate(0f)
                             .filters(List.of())
                             .projectIds(Set.of(projectId))
@@ -2007,6 +2757,7 @@ class AutomationRuleEvaluatorsResourceTest {
             // Create a disabled rule explicitly
             var automationRuleEvaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class)
                     .toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .enabled(false)
                     .build();
             var id = evaluatorsResourceClient.createEvaluator(automationRuleEvaluator, WORKSPACE_NAME, API_KEY);
@@ -2029,6 +2780,7 @@ class AutomationRuleEvaluatorsResourceTest {
                     .toBuilder()
                     .samplingRate(1.0f) // High sampling rate, but rule is disabled
                     .enabled(false)
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .projectIds(Set.of(projectId))
                     .build();
             var idPython = evaluatorsResourceClient.createEvaluator(evaluatorPython, WORKSPACE_NAME, API_KEY);
@@ -2038,6 +2790,7 @@ class AutomationRuleEvaluatorsResourceTest {
                     .toBuilder()
                     .samplingRate(1.0f) // High sampling rate, but rule is disabled
                     .enabled(false)
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .projectIds(Set.of(projectId))
                     .build();
             var idLlm = evaluatorsResourceClient.createEvaluator(evaluatorLlm, WORKSPACE_NAME, API_KEY);
@@ -2069,6 +2822,7 @@ class AutomationRuleEvaluatorsResourceTest {
             var evaluatorPython = Optional.ofNullable(factory
                     .manufacturePojo(AutomationRuleEvaluatorTraceThreadUserDefinedMetricPython.class)
                     .toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
                     .samplingRate(1.0f) // High sampling rate, but rule is disabled
                     .enabled(false)
                     .filters(List.of())
@@ -2082,6 +2836,7 @@ class AutomationRuleEvaluatorsResourceTest {
             var evaluatorLlm = Optional.ofNullable(
                     factory.manufacturePojo(AutomationRuleEvaluatorTraceThreadLlmAsJudge.class)
                             .toBuilder()
+                            .triggerScope(EvalTriggerScope.PRODUCTION)
                             .samplingRate(1.0f) // High sampling rate, but rule is disabled
                             .enabled(false)
                             .filters(List.of())
@@ -3235,9 +3990,7 @@ class AutomationRuleEvaluatorsResourceTest {
         void shouldCreateAutomationRuleWithMultipleProjects(LlmProviderFactory llmProviderFactory) {
             // Given
             var chatResponse = ChatResponse.builder().aiMessage(AiMessage.from(VALID_AI_MSG_TXT)).build();
-            when(llmProviderFactory.getLanguageModel(anyString(), any())
-                    .chat(any(ChatRequest.class)))
-                    .thenAnswer(invocationOnMock -> chatResponse);
+            answerEveryJudgeCall(llmProviderFactory, invocationOnMock -> chatResponse);
 
             AutomationRuleEvaluatorLlmAsJudge evaluator = factory
                     .manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class)
@@ -3267,9 +4020,7 @@ class AutomationRuleEvaluatorsResourceTest {
         void shouldUpdateAutomationRuleToDifferentSetOfProjects(LlmProviderFactory llmProviderFactory) {
             // Given - Create rule with 2 projects
             var chatResponse = ChatResponse.builder().aiMessage(AiMessage.from(VALID_AI_MSG_TXT)).build();
-            when(llmProviderFactory.getLanguageModel(anyString(), any())
-                    .chat(any(ChatRequest.class)))
-                    .thenAnswer(invocationOnMock -> chatResponse);
+            answerEveryJudgeCall(llmProviderFactory, invocationOnMock -> chatResponse);
 
             AutomationRuleEvaluatorLlmAsJudge evaluator = factory
                     .manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class)
@@ -3311,9 +4062,7 @@ class AutomationRuleEvaluatorsResourceTest {
         void shouldAllowSameProjectsForDifferentRules(LlmProviderFactory llmProviderFactory) {
             // Given - Same project set for both rules
             var chatResponse = ChatResponse.builder().aiMessage(AiMessage.from(VALID_AI_MSG_TXT)).build();
-            when(llmProviderFactory.getLanguageModel(anyString(), any())
-                    .chat(any(ChatRequest.class)))
-                    .thenAnswer(invocationOnMock -> chatResponse);
+            answerEveryJudgeCall(llmProviderFactory, invocationOnMock -> chatResponse);
 
             Set<UUID> sharedProjects = Set.of(projectId1, projectId2);
 
@@ -3362,9 +4111,7 @@ class AutomationRuleEvaluatorsResourceTest {
         void shouldDeleteRuleAndRemoveAllProjectAssociations(LlmProviderFactory llmProviderFactory) {
             // Given - Create rule with multiple projects
             var chatResponse = ChatResponse.builder().aiMessage(AiMessage.from(VALID_AI_MSG_TXT)).build();
-            when(llmProviderFactory.getLanguageModel(anyString(), any())
-                    .chat(any(ChatRequest.class)))
-                    .thenAnswer(invocationOnMock -> chatResponse);
+            answerEveryJudgeCall(llmProviderFactory, invocationOnMock -> chatResponse);
 
             AutomationRuleEvaluatorLlmAsJudge evaluator = factory
                     .manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class)
@@ -3390,9 +4137,7 @@ class AutomationRuleEvaluatorsResourceTest {
         void shouldHandleSingleProjectCase(LlmProviderFactory llmProviderFactory) {
             // Given
             var chatResponse = ChatResponse.builder().aiMessage(AiMessage.from(VALID_AI_MSG_TXT)).build();
-            when(llmProviderFactory.getLanguageModel(anyString(), any())
-                    .chat(any(ChatRequest.class)))
-                    .thenAnswer(invocationOnMock -> chatResponse);
+            answerEveryJudgeCall(llmProviderFactory, invocationOnMock -> chatResponse);
 
             AutomationRuleEvaluatorLlmAsJudge evaluator = factory
                     .manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class)

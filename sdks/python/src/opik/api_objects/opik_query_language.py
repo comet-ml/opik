@@ -119,6 +119,7 @@ class TraceOQLConfig(OQLConfig):
             "created_at": "date_time",
             "last_updated_at": "date_time",
             "annotation_queue_ids": "list",
+            "comments": "comments",
             "experiment_id": "string",
             "environment": "enum",
         }
@@ -152,6 +153,7 @@ class TraceOQLConfig(OQLConfig):
             "tags": LIST_OPERATORS,
             "annotation_queue_ids": LIST_OPERATORS,
             "error_info": ["is_empty", "is_not_empty"],
+            "comments": ["is_empty", "is_not_empty"],
             "default": STRING_OPERATORS,
         }
 
@@ -256,6 +258,7 @@ class ThreadOQLConfig(OQLConfig):
             "status": "enum",
             "tags": "list",
             "annotation_queue_ids": "list",
+            "comments": "comments",
             "environment": "enum",
         }
 
@@ -275,6 +278,7 @@ class ThreadOQLConfig(OQLConfig):
             "status": ENUM_OPERATORS,
             "tags": LIST_OPERATORS,
             "annotation_queue_ids": LIST_OPERATORS,
+            "comments": ["is_empty", "is_not_empty"],
             "environment": ENUM_OPERATORS,
             "default": STRING_OPERATORS,
         }
@@ -674,6 +678,15 @@ class OpikQueryLanguage:
                 operator = self.query_string[self._cursor]
                 self._cursor += 1
 
+            if operator not in supported_operators[parsed_field]:
+                raise ValueError(
+                    f"Operator {operator} is not supported for field {parsed_field}, only the operators {supported_operators[parsed_field]} are supported."
+                )
+            return {"operator": operator}
+        elif self.query_string.startswith("!=", self._cursor):
+            # A symbol like "=", so the value may follow without a space.
+            operator = "!="
+            self._cursor += 2
             if operator not in supported_operators[parsed_field]:
                 raise ValueError(
                     f"Operator {operator} is not supported for field {parsed_field}, only the operators {supported_operators[parsed_field]} are supported."

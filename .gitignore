@@ -88,16 +88,23 @@ sdks/python/uv.lock
 # VS Code
 .vscode
 
-# Claude Code
+# Coding agents: the shared config is committed (AGENTS.md, CLAUDE.md links,
+# .agents/skills, .claude/skills link, .claude/agents, .mcp.json and its
+# .cursor/mcp.json link). Everything else in these folders is personal.
 .claude/
-.mcp.json
-CLAUDE.md
-.codex
+!/.claude/
+/.claude/*
+!/.claude/skills
+!/.claude/agents/
+CLAUDE.local.md
 AGENTS.override.md
+# Written by the removed `make codex`; kept ignored so old clones cannot commit it.
 .agents/generated/
-
-# Cursor
-.cursor
+.codex/
+.cursor/
+!/.cursor/
+/.cursor/*
+!/.cursor/mcp.json
 !tests_end_to_end/.cursor/
 
 # charts
@@ -115,12 +122,6 @@ response.txt
 
 # Playwright
 .playwright-mcp/
-tests_end_to_end/visual-tests/node_modules/
-tests_end_to_end/visual-tests/test-results/
-tests_end_to_end/visual-tests/visual-report/
-tests_end_to_end/visual-tests/.auth/
-tests_end_to_end/visual-tests/.test-state.json
-tests_end_to_end/visual-tests/screenshots/
 *~
 
 # Generated diagrams (local artifacts from /share-diagram command)

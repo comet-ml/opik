@@ -22,7 +22,7 @@ on:
 
 jobs:
   tests:
-    name: Together Python ${{matrix.python_version}}
+    name: Together ${{matrix.together_version}} Python ${{matrix.python_version}}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -33,18 +33,20 @@ jobs:
       fail-fast: true
       matrix:
         python_version: ${{ fromJSON(vars.PYTHON_VERSIONS) }}
+        # Both majors are supported: 3.x moved type re-exports and the chat host.
+        together_version: ["together>=2,<3", "together>=3"]
 
     steps:
       - name: Check out code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Python ${{matrix.python_version}}
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{matrix.python_version}}
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Install opik
         run: uv pip install --system .
@@ -55,9 +57,11 @@ jobs:
           uv pip install --system -r test_requirements.txt
 
       - name: Install lib
+        env:
+          TOGETHER_VERSION: ${{ matrix.together_version }}
         run: |
           cd ./tests
-          uv pip install --system -r library_integration/together/requirements.txt
+          uv pip install --system -r library_integration/together/requirements.txt "$TOGETHER_VERSION"
 
       - name: Run tests
         run: |

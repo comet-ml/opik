@@ -54,10 +54,12 @@ const OptimizationModelSelect: React.FC<OptimizationModelSelectProps> = ({
   const [filterValue, setFilterValue] = useState("");
   const [openProviderMenu, setOpenProviderMenu] =
     useState<COMPOSED_PROVIDER_TYPE | null>(null);
+  const [isSelectOpen, setIsSelectOpen] = useState(false);
   const [openConfigDialog, setOpenConfigDialog] = useState(false);
 
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
-  const { providerModels } = useLLMProviderModelsData();
+  const { providerModels, getModelUnavailableReason, openRouterRegion } =
+    useLLMProviderModelsData();
 
   const {
     permissions: { canUpdateAIProviders },
@@ -71,7 +73,12 @@ const OptimizationModelSelect: React.FC<OptimizationModelSelectProps> = ({
   );
 
   const { freeModelOption, groupOptions, filteredFreeModel, filteredGroups } =
-    useModelOptions(configuredProvidersList, providerModels, filterValue);
+    useModelOptions(
+      configuredProvidersList,
+      providerModels,
+      filterValue,
+      openRouterRegion,
+    );
 
   const resolveInfo = useCallback(
     (modelValue: string) => {
@@ -101,11 +108,13 @@ const OptimizationModelSelect: React.FC<OptimizationModelSelectProps> = ({
   );
 
   const selectedInfo = useMemo(() => resolveInfo(value), [resolveInfo, value]);
+  const unavailableReason = getModelUnavailableReason(value);
 
   const handleOpenChange = useCallback((open: boolean) => {
+    setIsSelectOpen(open);
+    setOpenProviderMenu(null);
     if (!open) {
       setFilterValue("");
-      setOpenProviderMenu(null);
     }
   }, []);
 
@@ -209,7 +218,10 @@ const OptimizationModelSelect: React.FC<OptimizationModelSelectProps> = ({
         {groupOptions.map((group) => (
           <Popover
             key={group.label}
-            open={group.composedProviderType === openProviderMenu}
+            // The closed list still animates out under the pointer and can re-hover a row.
+            open={
+              isSelectOpen && group.composedProviderType === openProviderMenu
+            }
           >
             <PopoverTrigger asChild>
               <div
@@ -348,6 +360,14 @@ const OptimizationModelSelect: React.FC<OptimizationModelSelectProps> = ({
           </div>
         </SelectContent>
       </Select>
+      {unavailableReason && (
+        <span
+          className="comet-body-xs mt-1 block text-destructive"
+          data-testid="model-unavailable-reason"
+        >
+          {unavailableReason}
+        </span>
+      )}
       {canUpdateAIProviders && (
         <ManageAIProviderDialog
           key={resetDialogKeyRef.current}

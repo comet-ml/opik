@@ -8,10 +8,14 @@ import com.comet.opik.api.resources.v1.events.OnlineScoringEngine;
 import com.comet.opik.domain.LlmProviderApiKeyService;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.ParamResolver;
+import com.comet.opik.domain.llm.ProviderErrorMessageValidator;
+import com.comet.opik.domain.template.RenderBudget;
 import com.comet.opik.infrastructure.EncryptionUtils;
 import com.comet.opik.infrastructure.FreeModelConfig;
 import com.comet.opik.infrastructure.OpikConfiguration;
+import com.comet.opik.infrastructure.TemplateConfig;
 import com.comet.opik.infrastructure.llm.antropic.AnthropicModule;
+import com.comet.opik.infrastructure.llm.customllm.CustomLlmModule;
 import com.comet.opik.infrastructure.llm.openai.OpenAIModule;
 import com.comet.opik.utils.ChunkedOutputHandlers;
 import com.comet.opik.utils.JsonUtils;
@@ -65,6 +69,12 @@ import static org.mockito.Mockito.when;
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class WireBodyTableTest {
+
+    private static final TemplateConfig TEMPLATE_CONFIG = TestConfigUtils.loadConfigTest().getTemplates();
+
+    private static RenderBudget renderBudget() {
+        return new RenderBudget(TEMPLATE_CONFIG.maxRenderedChars());
+    }
 
     private static final String JUDGE_PATH = "judge";
     // Parsing would otherwise hide a duplicate key: Jackson keeps only the last of two.
@@ -191,16 +201,21 @@ class WireBodyTableTest {
         when(opikConfiguration.getFreeModel()).thenReturn(freeModelConfig);
 
         var registryService = new LlmModelRegistryService(registryConfig);
-        llmProviderFactory = new LlmProviderFactoryImpl(llmProviderApiKeyService, opikConfiguration, registryService);
+        llmProviderFactory = new LlmProviderFactoryImpl(llmProviderApiKeyService, opikConfiguration, registryService,
+                new CustomLlmModule().providerBaseUrlGuard(config.getLlmProviderClient()));
         var anthropicModule = new AnthropicModule();
         anthropicModule.llmServiceProvider(llmProviderFactory,
-                anthropicModule.clientGenerator(config.getLlmProviderClient(), registryService), registryService);
+                anthropicModule.clientGenerator(config.getLlmProviderClient(), registryService,
+                        LlmTestClients.LLM_HTTP_CLIENT_BUILDERS),
+                registryService);
         var openAiModule = new OpenAIModule();
         openAiModule.llmServiceProvider(llmProviderFactory,
-                openAiModule.clientGenerator(config.getLlmProviderClient()));
+                openAiModule.clientGenerator(config.getLlmProviderClient(), LlmTestClients.RESPONSES_API_HTTP_CLIENT,
+                        LlmTestClients.LLM_HTTP_CLIENT_BUILDERS));
 
         chatCompletionService = new ChatCompletionService(config.getLlmProviderClient(), llmProviderFactory,
-                new ParamResolver(llmProviderFactory, registryService));
+                new ParamResolver(llmProviderFactory, registryService),
+                new ProviderErrorMessageValidator(config.getLlmProviderClient()));
     }
 
     @AfterAll
@@ -313,7 +328,7 @@ class WireBodyTableTest {
     private void scoreTrace(Provider provider, Row row) {
         var code = JsonUtils.treeToValue(row.request(), LlmAsJudgeCode.class);
         var chatRequest = OnlineScoringEngine.prepareLlmRequest(code, null,
-                llmProviderFactory.getStructuredOutputStrategy(row.model()), List.of());
+                llmProviderFactory.getStructuredOutputStrategy(row.model()), List.of(), renderBudget());
         chatCompletionService.scoreTrace(chatRequest, code.model(), provider.name());
     }
 

@@ -318,6 +318,49 @@ class TestOutputCap:
             scan_module.TRUNCATION_SUFFIX
         )
 
+    def test_scan__single_value_over_cap__keeps_head_of_value(self):
+        # A truncation hint tells the judge to `scan` a long value to see it
+        # in full, so a value over the cap must come back cut, not dropped.
+        trace = _trace(input={"q": "x" * (scan_module.OUTPUT_BYTE_CAP + 500)})
+        ctx = _ctx(trace, [])
+        tool = scan_module.ScanTool()
+
+        result = tool.execute(
+            json.dumps(
+                {"type": "trace", "id": trace.id, "expression": ".trace.input.q"}
+            ),
+            ctx,
+        )
+
+        body = result.split("\n", 1)[1]
+        assert body == "x" * scan_module.OUTPUT_BYTE_CAP + (
+            scan_module.TRUNCATION_SUFFIX
+        )
+
+    def test_scan__value_crossing_cap__keeps_earlier_lines_and_head(self):
+        first = "a" * 100
+        second = "b" * scan_module.OUTPUT_BYTE_CAP
+        trace = _trace()
+        spans = [
+            _span("s-0", input={"k": first}),
+            _span("s-1", start_offset_s=1, input={"k": second}),
+        ]
+        ctx = _ctx(trace, spans)
+        tool = scan_module.ScanTool()
+
+        result = tool.execute(
+            json.dumps(
+                {"type": "trace", "id": trace.id, "expression": ".spans[].input.k"}
+            ),
+            ctx,
+        )
+
+        body = result.split("\n", 1)[1]
+        kept_of_second = scan_module.OUTPUT_BYTE_CAP - len(first) - 1
+        assert body == first + "\n" + "b" * kept_of_second + (
+            scan_module.TRUNCATION_SUFFIX
+        )
+
 
 class TestEnvelopeFormat:
     def test_scan__ok_response__envelope_header_format(self):

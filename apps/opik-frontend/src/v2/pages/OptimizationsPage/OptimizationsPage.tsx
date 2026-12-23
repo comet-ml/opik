@@ -33,10 +33,12 @@ import { buildDocsUrl } from "@/v2/lib/utils";
 import emptyOptStudioLightUrl from "/images/empty-optimization-studio-light.svg";
 import emptyOptStudioDarkUrl from "/images/empty-optimization-studio-dark.svg";
 import StudioTemplates from "@/v2/pages-shared/optimizations/StudioTemplates";
+import StudioRunsPausedNotice from "@/v2/pages-shared/optimizations/StudioRunsPausedNotice";
 import { Separator } from "@/ui/separator";
 import { useOptimizationsView } from "@/hooks/useOptimizationsView";
 import { useOptimizationsExistence } from "@/hooks/useOptimizationsExistence";
 import { usePermissions } from "@/contexts/PermissionsContext";
+import useCanUseOptimizationStudio from "@/v2/pages-shared/optimizations/useCanUseOptimizationStudio";
 import NewRunSidebar from "@/v2/pages/OptimizationsPage/OptimizationsNewPage/NewRunSidebar";
 import { ITEM_SOURCE_LABEL } from "@/v2/pages-shared/experiments/ItemSourceCell";
 import {
@@ -62,12 +64,9 @@ const OptimizationsPage: React.FunctionComponent = () => {
   const [openDialog, setOpenDialog] = useState<boolean>(false);
 
   const {
-    permissions: {
-      canViewDatasets,
-      canDeleteOptimizationRuns,
-      canUseOptimizationStudio,
-    },
+    permissions: { canViewDatasets, canDeleteOptimizationRuns },
   } = usePermissions();
+  const canUseOptimizationStudio = useCanUseOptimizationStudio();
 
   const [search = "", setSearch] = useQueryParam("search", StringParam, {
     updateType: "replaceIn",
@@ -294,6 +293,7 @@ const OptimizationsPage: React.FunctionComponent = () => {
           Optimization runs
         </h1>
       </div>
+      <StudioRunsPausedNotice className="mb-4" />
       {isEmpty ? (
         canUseOptimizationStudio ? (
           <OptimizationsEmptyState

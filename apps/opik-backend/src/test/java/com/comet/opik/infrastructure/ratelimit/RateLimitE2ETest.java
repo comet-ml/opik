@@ -53,6 +53,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.redisson.api.RedissonReactiveClient;
+import org.redisson.client.codec.LongCodec;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -83,6 +85,7 @@ import static com.comet.opik.infrastructure.RateLimitConfig.LimitConfig;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
 import static java.util.stream.Collectors.counting;
 import static java.util.stream.Collectors.groupingBy;
+import static org.apache.commons.codec.digest.DigestUtils.sha256Hex;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -96,9 +99,10 @@ class RateLimitE2ETest {
     private static final String SINGLE_TRACING_OPS_LIMIT = RateLimited.SINGLE_TRACING_OPS;
     private static final long LIMIT = 4L;
     private static final long WORKSPACE_LIMIT = 6L;
-    private static final long LIMIT_DURATION_IN_SECONDS = 1L;
+    /** Long enough for the requests of a test to fit in one window on a busy machine. */
+    private static final long LIMIT_DURATION_IN_SECONDS = 3L;
     private static final long SINGLE_TRACING_OPS_LIMIT_VALUE = 3L;
-    private static final long SINGLE_TRACING_OPS_DURATION_IN_SECONDS = 1L;
+    private static final long SINGLE_TRACING_OPS_DURATION_IN_SECONDS = 3L;
     private static final String IP_RATED_LIMIT_BUCKET_NAME = "ipRated";
     public static final String TOO_MANY_REQUESTS_MESSAGEE = "Too Many Requests: %s";
 
@@ -160,7 +164,8 @@ class RateLimitE2ETest {
 
         customLimit = new LimitConfig(CUSTOM_LIMIT, CUSTOM_LIMIT, 1, 1, "custom limit");
 
-        getSpanIdLimit = new LimitConfig("Get-Span-Id", GET_SPAN_ID_LIMIT, 3, 1, "get span id");
+        getSpanIdLimit = new LimitConfig("Get-Span-Id", GET_SPAN_ID_LIMIT, 3, LIMIT_DURATION_IN_SECONDS,
+                "get span id");
 
         singleTracingOpsLimit = new LimitConfig("Single-Tracing-Ops", SINGLE_TRACING_OPS_LIMIT,
                 SINGLE_TRACING_OPS_LIMIT_VALUE, SINGLE_TRACING_OPS_DURATION_IN_SECONDS,
@@ -182,6 +187,7 @@ class RateLimitE2ETest {
                         .customLimits(Map.of(CUSTOM_LIMIT, customLimit, GET_SPAN_ID_LIMIT, getSpanIdLimit,
                                 SINGLE_TRACING_OPS_LIMIT, singleTracingOpsLimit, ipRatedLimit.userFacingBucketName(),
                                 ipRatedLimit))
+                        .extensions(List.of(CustomRatedBean.class, ClientIpRatedBean.class))
                         .build());
     }
 
@@ -274,6 +280,59 @@ class RateLimitE2ETest {
         assertThat(page.total()).isEqualTo(LIMIT * 2);
         assertThat(page.size()).isEqualTo(LIMIT * 2);
 
+    }
+
+    @Test
+    @DisplayName("Rate limit: When using apiKey, Then the bucket is named after its digest and no Redis key holds the apiKey")
+    void rateLimit__whenUsingApiKey__thenNoRedisKeyHoldsIt(RedissonReactiveClient redisClient) {
+
+        String apiKey = UUID.randomUUID().toString();
+        String user = UUID.randomUUID().toString();
+        String workspaceId = UUID.randomUUID().toString();
+        String workspaceName = UUID.randomUUID().toString();
+
+        mockTargetWorkspace(apiKey, workspaceName, workspaceId, user);
+
+        assertThat(triggerBatchCallsWithApiKey(1, UUID.randomUUID().toString(), apiKey, workspaceName))
+                .isEqualTo(Map.of(HttpStatus.SC_NO_CONTENT, 1L));
+
+        List<String> keys = redisClient.getKeys().getKeys().collectList().block();
+
+        assertThat(keys)
+                .anyMatch(key -> key.contains("rate-limit:general_events-%s".formatted(sha256Hex(apiKey))))
+                .noneMatch(key -> key.contains(apiKey));
+    }
+
+    @Test
+    @DisplayName("Rate limit: When the counter is left without a TTL and the permits set is empty, Then fail open and self-heal")
+    void rateLimit__whenCounterHasNoTtlAndPermitsAreEmpty__thenFailOpenAndSelfHeal(
+            RedissonReactiveClient redisClient) {
+
+        String apiKey = UUID.randomUUID().toString();
+        String user = UUID.randomUUID().toString();
+        String workspaceId = UUID.randomUUID().toString();
+        String workspaceName = UUID.randomUUID().toString();
+
+        mockTargetWorkspace(apiKey, workspaceName, workspaceId, user);
+
+        String projectName = UUID.randomUUID().toString();
+
+        assertThat(triggerBatchCallsWithApiKey(1, projectName, apiKey, workspaceName))
+                .isEqualTo(Map.of(HttpStatus.SC_NO_CONTENT, 1L));
+
+        // No API produces this state: the old header path's SET dropped the counter's TTL, then the permits set
+        // expired first. The acquire script errors on it before its own pexpire, so only expireIfNotSet heals it.
+        String generalBucket = "{rate-limit:%s-%s}".formatted(RateLimited.GENERAL_EVENTS, sha256Hex(apiKey));
+        redisClient.getBucket(generalBucket + ":value", LongCodec.INSTANCE).set(0L).block();
+        redisClient.getKeys().delete(generalBucket + ":permits").block();
+
+        assertThat(triggerBatchCallsWithApiKey(1, projectName, apiKey, workspaceName))
+                .isEqualTo(Map.of(HttpStatus.SC_NO_CONTENT, 1L));
+
+        SingleDelay.timer(LIMIT_DURATION_IN_SECONDS * 2, TimeUnit.SECONDS).blockingGet();
+
+        assertThat(triggerBatchCallsWithApiKey(LIMIT * 2, projectName, apiKey, workspaceName))
+                .isEqualTo(Map.of(HttpStatus.SC_NO_CONTENT, LIMIT, HttpStatus.SC_TOO_MANY_REQUESTS, LIMIT));
     }
 
     @Test
@@ -761,7 +820,8 @@ class RateLimitE2ETest {
                 .forEach(i -> {
                     if (i < getSpanIdLimit.limit()) {
                         try (var response = spanResourceClient.callGetSpanIdApi(span.id(), workspaceName, apiKey)) {
-                            assertLimitHeaders(response, getSpanIdLimit.limit() - i - 1, GET_SPAN_ID_LIMIT, 1,
+                            assertLimitHeaders(response, getSpanIdLimit.limit() - i - 1, GET_SPAN_ID_LIMIT,
+                                    (int) LIMIT_DURATION_IN_SECONDS,
                                     getSpanIdLimit);
                         }
                     } else {
@@ -1002,5 +1062,4 @@ class RateLimitE2ETest {
         assertThat(responseMap.get(HttpStatus.SC_TOO_MANY_REQUESTS)).isEqualTo(SINGLE_TRACING_OPS_LIMIT_VALUE + 1); // 4 failures
         assertThat(responseMap.get(HttpStatus.SC_NO_CONTENT)).isEqualTo(SINGLE_TRACING_OPS_LIMIT_VALUE - 1); // 2 successes
     }
-
 }

@@ -7,6 +7,7 @@ import com.comet.opik.api.EnvironmentUpdate;
 import com.comet.opik.domain.EnvironmentService;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import io.swagger.v3.oas.annotations.Operation;
@@ -36,6 +37,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.UUID;
+
+import static com.comet.opik.utils.AsyncUtils.setRequestContext;
 
 @Path("/v1/private/environments")
 @Produces(MediaType.APPLICATION_JSON)
@@ -93,7 +96,10 @@ public class EnvironmentsResource {
 
         String workspaceId = requestContext.get().getWorkspaceId();
         log.info("Creating environment with name '{}' on workspaceId '{}'", environment.name(), workspaceId);
-        Environment created = service.create(environment);
+        Environment created = service.create(environment)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> setRequestContext(ctx, requestContext))
+                .block();
         log.info("Created environment with id '{}', name '{}' on workspaceId '{}'", created.id(), created.name(),
                 workspaceId);
 

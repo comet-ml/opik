@@ -14,8 +14,9 @@
  *    testable, rather than hidden inside the hook implementation.
  *
  * 3. Seeded at init. The cells start populated from the static
- *    PROVIDER_MODELS constant that this branch keeps in-tree (see
- *    useLLMProviderModelsData.ts, OPIK-5022 will delete it). This
+ *    PROVIDER_MODELS and HIDDEN_PROVIDER_MODELS constants that this
+ *    branch keeps in-tree (see useLLMProviderModelsData.ts, OPIK-5022
+ *    will delete them). This
  *    eliminates the hydration-window class of bugs where a pre-fetch
  *    read would return the wrong provider for every persisted
  *    non-OpenAI model on every cold load.
@@ -26,8 +27,12 @@
  *    render 1.
  */
 
-import { PROVIDER_MODELS } from "@/constants/providerModels";
+import {
+  HIDDEN_PROVIDER_MODELS,
+  PROVIDER_MODELS,
+} from "@/constants/providerModels";
 import { PROVIDER_TYPE, ProviderModelsMap } from "@/types/providers";
+import { ModelParams, ModelParamsByProvider } from "@/types/modelParams";
 
 export type ModelFlags = {
   reasoning: boolean;
@@ -47,11 +52,44 @@ const buildInitialFlags = (): Map<string, ModelFlags> => {
   return index;
 };
 
-const INITIAL_SNAPSHOT: ProviderModelsMap = PROVIDER_MODELS;
+const buildInitialSnapshot = (): ProviderModelsMap => {
+  const snapshot: ProviderModelsMap = { ...PROVIDER_MODELS };
+  for (const [provider, models] of Object.entries(HIDDEN_PROVIDER_MODELS)) {
+    snapshot[provider] = [
+      ...(snapshot[provider] ?? []),
+      ...models.map((model) => ({ value: model, label: model })),
+    ];
+  }
+  return snapshot;
+};
+
+const INITIAL_SNAPSHOT: ProviderModelsMap = buildInitialSnapshot();
 const INITIAL_FLAGS: Map<string, ModelFlags> = buildInitialFlags();
+
+export type ModelParamsIndex = Map<string, Map<string, ModelParams>>;
 
 let latestSnapshot: ProviderModelsMap = INITIAL_SNAPSHOT;
 let latestFlags: Map<string, ModelFlags> = INITIAL_FLAGS;
+let latestParams: ModelParamsIndex = new Map();
+let latestProfiles: ModelParamsByProvider = {};
+let paramsVersion = 0;
+const paramsListeners = new Set<() => void>();
+
+// The hook fills the params and profiles in an effect, after the render that received them, so a
+// component reading them while rendering subscribes here to render again once they land.
+export const subscribeToModelParams = (listener: () => void): (() => void) => {
+  paramsListeners.add(listener);
+  return () => {
+    paramsListeners.delete(listener);
+  };
+};
+
+export const getModelParamsVersion = (): number => paramsVersion;
+
+const notifyModelParamsChanged = (): void => {
+  paramsVersion += 1;
+  paramsListeners.forEach((listener) => listener());
+};
 
 export const getLatestProviderModelsSnapshot = (): ProviderModelsMap =>
   latestSnapshot;
@@ -61,6 +99,33 @@ export const getLatestModelFlags = (
 ): ModelFlags | undefined => {
   if (!model) return undefined;
   return latestFlags.get(model);
+};
+
+export const getLatestListedModelParams = (
+  provider: string,
+  model?: string | null,
+): ModelParams | undefined => {
+  if (!model) return undefined;
+  return latestParams.get(provider)?.get(model);
+};
+
+export const hasLatestModelList = (provider: string): boolean =>
+  latestParams.has(provider);
+
+export const getLatestProviderProfile = (
+  provider: string,
+): ModelParams | undefined => latestProfiles[provider];
+
+export const setLatestModelParams = (index: ModelParamsIndex): void => {
+  latestParams = index;
+  notifyModelParamsChanged();
+};
+
+export const setLatestProviderProfiles = (
+  profiles: ModelParamsByProvider,
+): void => {
+  latestProfiles = profiles;
+  notifyModelParamsChanged();
 };
 
 export const setLatestProviderModelsSnapshot = (
@@ -80,6 +145,9 @@ export const setLatestModelFlags = (flags: Map<string, ModelFlags>): void => {
 export const resetModelRegistryStoreForTesting = (): void => {
   latestSnapshot = INITIAL_SNAPSHOT;
   latestFlags = INITIAL_FLAGS;
+  latestParams = new Map();
+  latestProfiles = {};
+  notifyModelParamsChanged();
 };
 
 /**

@@ -100,6 +100,41 @@ clickhouse:
     annotations: <your clickhouse LB service annotations>
 ```
 
+## Configure Python code execution
+
+By default, the Helm chart runs custom Python evaluators and Optimization Studio code metrics with the `process`
+strategy, inside the Python backend container. If users you do not fully trust can create evaluators or run
+optimizations, switch to the `docker` strategy, which runs each evaluation in an isolated, non-root container without
+network access. See [Python code execution](/self-host/architecture#python-code-execution) for the differences.
+
+```yaml
+component:
+  python-backend:
+    env:
+      PYTHON_CODE_EXECUTOR_STRATEGY: "docker"
+      PYTHON_CODE_EXECUTOR_ALLOW_NETWORK: "false" # keep "false" so evaluation containers have no network access
+```
+
+With this strategy the chart runs the Python backend container in privileged mode, which its Docker daemon needs. The
+default `process` strategy runs it unprivileged.
+
+To limit Python online evaluation rules to some users, list their Comet user names. Once the list is set, only those
+users can create or edit a Python rule, of any scope (traces, threads and spans), and a rule runs only while the user
+who last saved it is on the list. Empty, the default, leaves Python rules to every user:
+
+```yaml
+component:
+  backend:
+    env:
+      TOGGLE_PYTHON_EVALUATOR_USERS: "<user-name-1>,<user-name-2>"
+```
+
+To stop Python online evaluation rules from running for everyone, set `TOGGLE_PYTHON_EVALUATOR_ENABLED: "false"`. It
+covers all three scopes, whatever the list holds.
+
+These toggles do not affect Optimization Studio code metrics, which always run through the configured execution
+strategy.
+
 ## Configure Clickhouse backup
 
 [Clickhouse Backup](./backup)

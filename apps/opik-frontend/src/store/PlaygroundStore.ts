@@ -27,7 +27,6 @@ interface PlaygroundOutput {
   stale: boolean;
   staleChanges?: PlaygroundRunInputChange[];
   traceId?: string;
-  selectedRuleIds?: string[] | null;
   usage?: {
     duration?: number;
     totalTokens?: number;
@@ -46,7 +45,7 @@ const markOutputStale = (
   output: PlaygroundOutput,
   changes: PlaygroundRunInputChange[],
 ): PlaygroundOutput => {
-  const previousChanges = output.stale ? output.staleChanges ?? [] : [];
+  const previousChanges = output.stale ? (output.staleChanges ?? []) : [];
   const staleChanges = union(previousChanges, changes);
 
   if (output.stale && staleChanges.length === previousChanges.length) {

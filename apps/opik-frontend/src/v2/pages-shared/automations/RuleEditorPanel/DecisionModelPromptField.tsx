@@ -1,24 +1,30 @@
 import React, { useState } from "react";
 import { UseFormReturn } from "react-hook-form";
 import get from "lodash/get";
+import { Plug } from "lucide-react";
 
 import { Button } from "@/ui/button";
-import { Description } from "@/ui/description";
-import { FormErrorSkeleton, FormField, FormItem, FormMessage } from "@/ui/form";
-import { Tag } from "@/ui/tag";
-import SelectBox from "@/shared/SelectBox/SelectBox";
+import { usePermissions } from "@/contexts/PermissionsContext";
 import useAppStore from "@/store/AppStore";
 import useProviderKeys from "@/api/provider-keys/useProviderKeys";
-import { usePermissions } from "@/contexts/PermissionsContext";
+import useOpenRouterRegion from "@/api/provider-keys/useOpenRouterRegion";
 import { PROVIDER_TYPE } from "@/types/providers";
-import { DECISION_MODELS } from "@/constants/decisionModels";
+import { PROVIDERS } from "@/constants/providers";
+import {
+  DECISION_MODELS,
+  DECISIONS_API_MODELS,
+} from "@/constants/decisionModels";
+import SelectBox from "@/shared/SelectBox/SelectBox";
+import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
+import {
+  getDecisionModelUnavailableReason,
+  getJevUnavailableReason,
+} from "@/lib/openRouterRegion";
+import { cn } from "@/lib/utils";
 import ManageAIProviderDialog from "@/v2/pages-shared/llm/ManageAIProviderDialog/ManageAIProviderDialog";
 import { EvaluationRuleFormType } from "@/v2/pages-shared/automations/RuleEditorPanel/schema";
 import { getRecordErrorKeys } from "@/v2/pages-shared/automations/RuleEditorPanel/helpers";
-import { SCOPE_ENTITY_LABEL } from "@/v2/pages-shared/automations/RuleEditorPanel/constants";
-import RuleEditorCard from "@/v2/pages-shared/automations/RuleEditorPanel/RuleEditorCard";
-import RuleEditorNotice from "@/v2/pages-shared/automations/RuleEditorPanel/RuleEditorNotice";
-import JudgePromptInput from "@/v2/pages-shared/automations/RuleEditorPanel/JudgePromptInput";
+import DataToJudgeField from "@/v2/pages-shared/automations/RuleEditorPanel/DataToJudgeField";
 import useRuleSampleData from "@/v2/pages-shared/automations/RuleEditorPanel/useRuleSampleData";
 
 const getDecisionModelErrors = (
@@ -34,50 +40,114 @@ const getDecisionModelErrors = (
         | string
         | undefined) ?? `Unknown variable {{${variable}}}.`,
   );
-  if (form.getValues("llmJudgeDetails.parsingVariablesError")) {
-    messages.push("The text has a variable that is not written correctly.");
-  }
   return messages;
 };
 
-const OpenRouterNotice: React.FC = () => {
+export const DecisionModelSelect: React.FC<{
+  form: UseFormReturn<EvaluationRuleFormType>;
+}> = ({ form }) => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
   const { data, isPending } = useProviderKeys({ workspaceName });
+  const { data: openRouterRegionInfo } = useOpenRouterRegion({
+    workspaceName,
+  });
   const {
     permissions: { canUpdateAIProviders },
   } = usePermissions();
-  const [open, setOpen] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
 
-  const isConnected = (data?.content ?? []).some(
-    (provider) => provider.provider === PROVIDER_TYPE.OPEN_ROUTER,
+  const model = form.watch("llmJudgeDetails.model");
+  const noModelReason = model
+    ? undefined
+    : getJevUnavailableReason(openRouterRegionInfo);
+  // DECISION_MODELS (Jev) are all OpenRouter's. With no model picked because Jev can't run here, connecting a
+  // Decisions API model's provider is what helps.
+  const provider =
+    DECISIONS_API_MODELS.find((decisionModel) => decisionModel.value === model)
+      ?.provider ??
+    (noModelReason
+      ? DECISIONS_API_MODELS[0].provider
+      : PROVIDER_TYPE.OPEN_ROUTER);
+  const hasModelError = Boolean(
+    get(form.formState.errors, ["llmJudgeDetails", "model", "message"]),
   );
-  if (isPending || isConnected) return null;
+  const providerLabel = PROVIDERS[provider].label;
+  const isConnected = (data?.content ?? []).some(
+    (providerKey) => providerKey.provider === provider,
+  );
+  const unavailableReason = getDecisionModelUnavailableReason(
+    model,
+    openRouterRegionInfo,
+  );
+  const options = [
+    ...DECISION_MODELS.map((decisionModel) => {
+      const reason = getDecisionModelUnavailableReason(
+        decisionModel.value,
+        openRouterRegionInfo,
+      );
+      return reason
+        ? { ...decisionModel, disabled: true, description: reason }
+        : decisionModel;
+    }),
+    ...DECISIONS_API_MODELS,
+  ];
 
   return (
-    <RuleEditorNotice>
-      <span>
-        Decision models run through OpenRouter. Connect OpenRouter so that this
-        evaluator can run.
-      </span>
-      {canUpdateAIProviders && (
-        <>
-          <Button
-            type="button"
-            variant="outline"
-            size="2xs"
-            className="self-start"
-            onClick={() => setOpen(true)}
-          >
-            Connect OpenRouter
-          </Button>
-          <ManageAIProviderDialog
-            open={open}
-            setOpen={setOpen}
-            configuredProvidersList={data?.content}
-          />
-        </>
+    <>
+      <SelectBox
+        variant="ghost"
+        value={model}
+        onChange={(nextModel: string) =>
+          form.setValue("llmJudgeDetails.model", nextModel, {
+            shouldDirty: true,
+          })
+        }
+        options={options}
+        placeholder="Select a model"
+        testId="decision-model-select"
+        className={cn(
+          "comet-body-xs h-6 w-auto shrink-0 gap-1 px-1 text-muted-slate",
+          hasModelError &&
+            "text-destructive data-[placeholder]:text-destructive",
+        )}
+      />
+      {(unavailableReason ?? noModelReason) && (
+        <TooltipWrapper content={unavailableReason ?? noModelReason}>
+          <span className="comet-body-xs min-w-0 truncate text-destructive">
+            {unavailableReason ?? noModelReason}
+          </span>
+        </TooltipWrapper>
       )}
-    </RuleEditorNotice>
+      {!unavailableReason &&
+        !isPending &&
+        !isConnected &&
+        (canUpdateAIProviders ? (
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              size="2xs"
+              className="gap-1 px-0 hover:bg-transparent hover:text-primary-hover"
+              onClick={() => setConnectOpen(true)}
+            >
+              <Plug className="size-3 shrink-0" />
+              <span>{`Connect ${providerLabel}`}</span>
+            </Button>
+            {connectOpen && (
+              <ManageAIProviderDialog
+                open
+                setOpen={setConnectOpen}
+                configuredProvidersList={data?.content}
+                defaultProvider={provider}
+              />
+            )}
+          </>
+        ) : (
+          <span className="comet-body-xs text-muted-slate">
+            {`Ask an admin to connect ${providerLabel}`}
+          </span>
+        ))}
+    </>
   );
 };
 
@@ -100,56 +170,12 @@ const DecisionModelPromptField: React.FC<DecisionModelPromptFieldProps> = ({
   );
 
   return (
-    <FormField
-      control={form.control}
+    <DataToJudgeField
+      form={form}
       name="llmJudgeDetails.messages.0.content"
-      render={({ field, fieldState }) => (
-        <FormItem className="flex flex-1 flex-col gap-1">
-          <OpenRouterNotice />
-          <RuleEditorCard
-            hasError={
-              Boolean(fieldState.error) || decisionModelErrors.length > 0
-            }
-            header={
-              <SelectBox
-                variant="ghost"
-                value={form.watch("llmJudgeDetails.model")}
-                onChange={(model: string) =>
-                  form.setValue("llmJudgeDetails.model", model, {
-                    shouldDirty: true,
-                  })
-                }
-                options={DECISION_MODELS}
-                testId="decision-model-select"
-                className="comet-body-xs h-6 w-auto gap-1 px-1 text-muted-slate"
-              />
-            }
-          >
-            <JudgePromptInput
-              value={field.value}
-              onChange={field.onChange}
-              onBlur={field.onBlur}
-              sampleData={sampleData}
-              showMedia={false}
-            />
-          </RuleEditorCard>
-          <Description className="px-0.5">
-            <span>
-              The decision model reads this text and answers each question with
-              yes or no. A score is true when the probability is 0.5 or higher,
-              and the reason shows the probability. Use
-            </span>{" "}
-            <Tag variant="green" className="px-1 align-top font-mono">
-              {"{{"}
-            </Tag>{" "}
-            <span>{`to insert data from ${SCOPE_ENTITY_LABEL[scope]}.`}</span>
-          </Description>
-          <FormMessage />
-          {decisionModelErrors.map((message) => (
-            <FormErrorSkeleton key={message}>{message}</FormErrorSkeleton>
-          ))}
-        </FormItem>
-      )}
+      sampleData={sampleData}
+      showMedia={false}
+      errors={decisionModelErrors}
     />
   );
 };

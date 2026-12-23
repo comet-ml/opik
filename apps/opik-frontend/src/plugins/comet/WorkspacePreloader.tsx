@@ -20,6 +20,8 @@ import { identifyReoUser } from "./analytics/reo";
 import useSegment from "./analytics/useSegment";
 import { ORGANIZATION_ROLE_TYPE, Organization, Workspace } from "./types";
 import { isAiSpendWorkspace, isHiddenSpendWorkspace } from "./lib/aiSpend";
+import usePendingWorkspaceInvites from "./api/usePendingWorkspaceInvites";
+import { PendingInviteQuestion } from "./PendingInviteAnswer";
 import useOrganizations from "./useOrganizations";
 import useUser from "./useUser";
 import { buildUrl } from "./utils";
@@ -66,13 +68,19 @@ const WorkspacePreloader: React.FunctionComponent<WorkspacePreloaderProps> = ({
 }) => {
   const setAppUser = useSetAppUser();
   const { data: user, isLoading } = useUser();
+  // Comet refuses these until the email is verified
+  const canLoadWorkspaces = !!user?.loggedIn && !user.emailVerificationRequired;
 
   const { data: allWorkspaces } = useAllWorkspaces({
-    enabled: !!user?.loggedIn,
+    enabled: canLoadWorkspaces,
   });
 
   const { data: organizations } = useOrganizations({
-    enabled: !!user?.loggedIn,
+    enabled: canLoadWorkspaces,
+  });
+
+  const { data: pendingInvites = [] } = usePendingWorkspaceInvites({
+    enabled: canLoadWorkspaces,
   });
 
   const matchRoute = useMatchRoute();
@@ -155,6 +163,13 @@ const WorkspacePreloader: React.FunctionComponent<WorkspacePreloaderProps> = ({
     return null;
   }
 
+  // Comet refuses everything but sign-in until the email is verified; its own page takes over
+  if (user.emailVerificationRequired) {
+    persistMcpOAuthReturn();
+    window.location.href = buildUrl("email-verification");
+    return null;
+  }
+
   if (
     isLandingRoute(pathname) &&
     workspaceNameFromURL &&
@@ -203,6 +218,11 @@ const WorkspacePreloader: React.FunctionComponent<WorkspacePreloaderProps> = ({
         return null;
       }
 
+      // an invite to the workspace in the URL can be answered right here: this screen has no user menu
+      const inviteForUrl = pendingInvites.find(
+        (invite) => invite.workspaceName === workspaceNameFromURL,
+      );
+
       if (isRootPath) {
         useAppStore
           .getState()
@@ -229,9 +249,13 @@ const WorkspacePreloader: React.FunctionComponent<WorkspacePreloaderProps> = ({
           </nav>
 
           <div className="flex flex-col items-center gap-4 px-10 py-24">
-            <div className="comet-title-m text-muted-slate">
-              This is a private project
-            </div>
+            {inviteForUrl ? (
+              <PendingInviteQuestion invite={inviteForUrl} />
+            ) : (
+              <div className="comet-title-m text-muted-slate">
+                This is a private project
+              </div>
+            )}
             <Link
               to="/$workspaceName"
               params={{ workspaceName: defaultWorkspace.workspaceName }}

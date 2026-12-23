@@ -28,6 +28,10 @@ on:
           - t1
           - t2
           - t3
+      suite_ref:
+        description: 'comet-automation-tests ref to take the e2e suite from'
+        required: false
+        default: 'master'
       ALLURE_JOB_RUN_ID:
         description: ALLURE_JOB_RUN_ID service parameter. Leave blank.
       ALLURE_USERNAME:
@@ -35,7 +39,12 @@ on:
   pull_request:
     paths:
       - 'sdks/code_generation/fern/openapi/openapi.yaml'
-      - 'tests_end_to_end/e2e/**'
+      # Dependency and base-image bumps change what's under test without touching a spec.
+      - 'apps/opik-frontend/package.json'
+      - 'apps/opik-frontend/package-lock.json'
+      - 'apps/opik-frontend/Dockerfile'
+      - 'apps/opik-frontend/nginx/**'
+      - 'apps/opik-frontend/patch-nginx.conf.sh'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -49,6 +58,8 @@ permissions:
 jobs:
   run_suite:
     name: "Run v2 suite: ${{ github.event.inputs.tier || 't1' }}"
+    # Fork PRs get no secrets, so they cannot fetch the suite.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -57,22 +68,46 @@ jobs:
       OPIK_BASE_URL: http://localhost:5173
       OPIK_WORKSPACE: default
       WORKERS: 2
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY_E2E_APP }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_E2E_TESTS }}
 
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # The suite lives in comet-ml/comet-automation-tests; installer_utils stays here.
+      - name: Mint comet-ci App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.COMET_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.COMET_CI_APP_PRIVATE_KEY }}
+          owner: comet-ml
+          repositories: comet-automation-tests
+          permission-contents: read
+
+      - name: Check out the e2e suite
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: comet-ml/comet-automation-tests
+          ref: ${{ inputs.suite_ref || 'master' }}
+          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: false
+          sparse-checkout: tests_end_to_end
+          path: .e2e-suite
+
+      - name: Lay the e2e suite over tests_end_to_end
+        run: cp -a .e2e-suite/tests_end_to_end/. tests_end_to_end/
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: '20'
+          node-version: '26'
           cache: 'npm'
           cache-dependency-path: tests_end_to_end/e2e/package-lock.json
 
       - name: Setup uv & Python
-        uses: astral-sh/setup-uv@v10.3.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: '3.12'
 
@@ -87,7 +122,8 @@ jobs:
         run: uv sync
 
       - name: Install allurectl
-        uses: allure-framework/setup-allurectl@v1
+        if: ${{ env.ALLURE_TOKEN != '' }}
+        uses: allure-framework/setup-allurectl@2d89ee0b7ba2f59dbe9849b6df5763cab78e14db # v1
 
       - name: Install Opik (Local)
         env:
@@ -96,6 +132,9 @@ jobs:
           COMPOSE_BAKE: false
         run: |
           cd ${{ github.workspace }}
+          # The suites point the backend at mocks on loopback and the runner, which the strict default refuses
+          export LLM_PROVIDER_DESTINATION_GUARD=relaxed LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD=relaxed \
+            LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD=relaxed WEBHOOK_DESTINATION_GUARD=relaxed
           TOGGLE_WELCOME_WIZARD_ENABLED="false" ./opik.sh --build
 
       - name: Check Docker pods are up (Local)
@@ -118,30 +157,50 @@ jobs:
           # The dockerized backend reaches the host-run mock token service via the docker0 host IP
           MOCK_AUTH_URL_FOR_BACKEND: http://172.17.0.1:9878
         run: |
-          # Point both the allure-playwright reporter and allurectl at the same
-          # absolute results dir, then stream results to TestOps via allurectl watch.
+          # Keep the Playwright reporter results path consistent whether or not
+          # TestOps credentials are available (fork PRs have no secret token).
           export ALLURE_RESULTS="${{ github.workspace }}/tests_end_to_end/e2e/allure-results"
-          allurectl watch -- npm run "test:${TIER}"
+          if [[ -n "${ALLURE_TOKEN:-}" ]]; then
+            allurectl watch -- npm run "test:${TIER}"
+          else
+            npm run "test:${TIER}"
+          fi
+
+      # Artifacts of this public repo are downloadable by anyone, and GitHub masks
+      # secrets only in logs: refuse to upload a report that contains a key.
+      - name: Check reports for provider keys
+        id: secret-scan
+        if: always()
+        env:
+          SCAN_SECRET_OPENAI_API_KEY_E2E_APP: ${{ secrets.OPENAI_API_KEY_E2E_APP }}
+          SCAN_SECRET_ANTHROPIC_API_KEY_E2E_TESTS: ${{ secrets.ANTHROPIC_API_KEY_E2E_TESTS }}
+          SCAN_SECRET_ALLURE_TOKEN: ${{ secrets.ALLURE_TOKEN }}
+          SCAN_SECRET_COMET_CI_APP_PRIVATE_KEY: ${{ secrets.COMET_CI_APP_PRIVATE_KEY }}
+        run: |
+          python3 .github/scripts/check_reports_for_secrets.py \
+            tests_end_to_end/e2e/allure-results \
+            tests_end_to_end/e2e/playwright-report \
+            tests_end_to_end/e2e/test-results
 
       - name: Upload Allure Results
-        if: always()
-        uses: actions/upload-artifact@v7
+        if: always() && steps.secret-scan.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: allure-results-v2
           path: tests_end_to_end/e2e/allure-results
           retention-days: 7
 
       - name: Upload Playwright Report
-        if: always()
-        uses: actions/upload-artifact@v7
+        if: always() && steps.secret-scan.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playwright-report-v2
           path: tests_end_to_end/e2e/playwright-report
           retention-days: 7
 
       - name: Upload Test Results (traces, videos)
-        if: always()
-        uses: actions/upload-artifact@v7
+        if: always() && steps.secret-scan.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: test-results-v2
           path: tests_end_to_end/e2e/test-results

@@ -74,6 +74,7 @@ class OpikConfigurator:
         announce: Optional[Announce] = None,
         report_configured: Optional[ReportConfigured] = None,
         connection_only: bool = False,
+        needs_api_key: Optional[Callable[[str], bool]] = None,
     ):
         self.api_key = api_key
         self.workspace = workspace
@@ -93,6 +94,11 @@ class OpikConfigurator:
         # MCP server), not configuring this SDK. The answers reach it through
         # `assistant_setup`.
         self.connection_only = connection_only
+        # Only with `connection_only` and `self_hosted_comet`. Called with the base
+        # URL, which is then the first question: an MCP client signs in to some
+        # Comet platforms without a key.
+        self._needs_api_key = needs_api_key
+        self._url_already_asked = False
         self._saved = False
 
         # Handle URL
@@ -173,6 +179,13 @@ class OpikConfigurator:
         Configure the non-local Opik instance by handling API key and workspace settings.
         Non-local means both cloud and onprem.
         """
+        if self._needs_api_key is not None:
+            self._ask_for_url()
+            self._url_already_asked = True
+            if not self._needs_api_key(self.base_url):
+                self.workspace = config.OPIK_WORKSPACE_DEFAULT_NAME
+                return
+
         # Handle API key: get or prompt for one if needed
         update_config_with_api_key = self._set_api_key()
 
@@ -297,6 +310,10 @@ class OpikConfigurator:
         """
         config_file_needs_updating = False
 
+        if isinstance(self.api_key, str):
+            # configure() arguments don't go through OpikConfig's validator.
+            self.api_key = self.api_key.strip() or None
+
         if self.api_key:
             extracted_base_url = _extract_base_url_from_api_key(self.api_key)
             if extracted_base_url is None and self.self_hosted_comet:
@@ -368,7 +385,11 @@ class OpikConfigurator:
             user_input_api_key = getpass.getpass("  Opik API key: ")
 
             extracted_base_url = _extract_base_url_from_api_key(user_input_api_key)
-            if extracted_base_url is None and self.self_hosted_comet:
+            if (
+                extracted_base_url is None
+                and self.self_hosted_comet
+                and not self._url_already_asked
+            ):
                 self._ask_for_url()
 
             current_iteration_url = extracted_base_url or self.base_url
@@ -387,6 +408,8 @@ class OpikConfigurator:
                     f"  That API key is not valid on {current_iteration_url}. "
                     "Please try again."
                 )
+                # The address may be the wrong one of the two.
+                self._url_already_asked = False
                 retries -= 1
         raise ConfigurationError("API key is incorrect.")
 
@@ -667,13 +690,25 @@ class OpikConfigurator:
 
             user_input_opik_url = url_helpers.get_base_url(user_input_opik_url)
 
-            if opik_rest_helpers.is_instance_active(user_input_opik_url):
+            # A Comet platform serves Opik under /opik/; at its root is the web
+            # app, which answers no health check.
+            opik_url = (
+                urllib.parse.urljoin(user_input_opik_url, "opik/")
+                if self.self_hosted_comet
+                else user_input_opik_url
+            )
+            if opik_rest_helpers.is_instance_active(opik_url):
                 self.base_url = user_input_opik_url
                 return
             else:
+                example_url = (
+                    "https://comet.example.com/"
+                    if self.self_hosted_comet
+                    else OPIK_BASE_URL_LOCAL
+                )
                 LOGGER.error(
                     f"Opik is not accessible at {user_input_opik_url}. "
-                    f"Please try again, the URL should follow a format similar to {OPIK_BASE_URL_LOCAL}"
+                    f"Please try again, the URL should follow a format similar to {example_url}"
                 )
                 retries -= 1
         raise ConfigurationError(

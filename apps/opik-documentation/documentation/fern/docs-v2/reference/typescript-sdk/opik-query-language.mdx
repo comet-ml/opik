@@ -196,6 +196,12 @@ const recentThreads = await client.searchThreads({
   projectName: "my-project",
   filterString: 'start_time >= "2024-01-01T00:00:00Z"'
 });
+
+// Filter to threads that have comments
+const commentedThreads = await client.searchThreads({
+  projectName: "my-project",
+  filterString: 'comments is_not_empty'
+});
 ```
 
 ### Searching Traces
@@ -228,6 +234,12 @@ const goodProdTraces = await client.searchTraces({
   projectName: "my-project",
   filterString: 'environment = "production" AND feedback_scores.accuracy > 0.9'
 });
+
+// Filter to traces nobody has commented on yet
+const uncommentedTraces = await client.searchTraces({
+  projectName: "my-project",
+  filterString: 'comments is_empty'
+});
 ```
 
 <Note>
@@ -252,6 +264,21 @@ await client.searchPrompts("name = my-prompt"); // Will fail
 // ❌ Incorrect - single quotes
 await client.searchPrompts("name = 'my-prompt'"); // Will fail
 ```
+
+### Metadata Keys That Contain a Dot
+
+In a quoted metadata key, a dot separates nested keys: `metadata."service.name"` looks for `{"service": {"name": ...}}`.
+For a key stored with a dot in its name, such as the OpenTelemetry resource attribute `service.name`, put the key in
+brackets inside double quotes:
+
+```typescript wordWrap
+await client.searchTraces({
+  projectName: "my-project",
+  filterString: `metadata."['service.name']" = "checkout"`,
+});
+```
+
+See [Filtering on a key that contains a dot](/integrations/opentelemetry#filtering-on-a-key-that-contains-a-dot).
 
 ### Error Handling
 

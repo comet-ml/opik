@@ -1,3 +1,4 @@
+import importlib.util
 import logging
 from typing import Optional
 
@@ -8,7 +9,6 @@ from . import litellm_wrappers
 from .adk_otel_tracer import opik_adk_otel_tracer
 
 import google.adk.models
-from google.adk.models import lite_llm
 from google.adk import telemetry as adk_telemetry
 from google.adk.agents import base_agent
 
@@ -18,20 +18,29 @@ LOGGER = logging.getLogger(__name__)
 def patch_adk(
     distributed_headers: Optional[DistributedTraceHeadersDict] = None,
 ) -> None:
+    _patch_adk_llm_response_create()
     _patch_adk_lite_llm()
     if semantic_version.SemanticVersion.parse(google.adk.__version__) >= "1.3.0":  # type: ignore
         _patch_adk_opentelemetry_tracers(
             distributed_headers=distributed_headers,
         )
+        _patch_adk_record_invocation()
 
 
-def _patch_adk_lite_llm() -> None:
+def _patch_adk_llm_response_create() -> None:
     old_function = google.adk.models.LlmResponse.create
     if not hasattr(old_function, "opik_patched"):
         create_wrapper = llm_response_wrapper.LlmResponseCreateWrapper(old_function)
         google.adk.models.LlmResponse.create = create_wrapper
         google.adk.models.LlmResponse.create.opik_patched = True  # type: ignore
         LOGGER.debug("Patched LlmResponse.create")
+
+
+def _patch_adk_lite_llm() -> None:
+    if importlib.util.find_spec("litellm") is None:
+        return
+
+    from google.adk.models import lite_llm
 
     if hasattr(lite_llm, "LiteLLMClient") and hasattr(
         lite_llm.LiteLLMClient, "acompletion"
@@ -96,3 +105,20 @@ def _patch_adk_opentelemetry_tracers(
         base_agent.tracer.start_as_current_span = opik_tracer.start_as_current_span
         base_agent.tracer.start_span = opik_tracer.start_span
     LOGGER.debug("Patched ADK tracers")
+
+
+def _patch_adk_record_invocation() -> None:
+    try:
+        from google.adk.telemetry import _instrumentation
+    except ImportError:
+        return
+
+    record_invocation = getattr(_instrumentation, "record_invocation", None)
+    if record_invocation is None or hasattr(record_invocation, "opik_patched"):
+        return
+
+    _instrumentation.record_invocation = (
+        opik_adk_otel_tracer.skip_opik_bookkeeping_for_runner_spans(record_invocation)
+    )
+    _instrumentation.record_invocation.opik_patched = True  # type: ignore
+    LOGGER.debug("Patched ADK record_invocation")

@@ -103,27 +103,23 @@ def _materialize_for_checkpoint(
     total_items: Optional[int],
     dataset_item_ids: Optional[List[str]],
     dataset_sampler: Optional[samplers.BaseDatasetSampler],
+    nb_samples: Optional[int],
+    dataset_filter_string: Optional[str],
 ) -> Tuple[Iterator[dataset_item.DatasetItem], Optional[int], Optional[List[str]]]:
     """
     Resolve the (iterator, total, resolved_ids) tuple for the engine + the
     resume checkpoint, without breaking lazy streaming when streaming is
     possible.
 
-    Three cases:
-      * Sampler (with or without explicit ids) → the iterator was already
-        built from a materialized list inside ``resolve_dataset_items``;
-        we drain it once to surface the post-sampler ids for the
-        checkpoint, then hand a fresh iterator over the same list to the
-        engine. Sampler precedence ensures the checkpoint reflects what
-        the engine actually iterated, not the raw input ids — otherwise a
-        resume would replay a different item set than the original eval.
-      * Explicit ``dataset_item_ids`` only → ids are known up front; the
-        checkpoint gets them directly and the iterator is left untouched
-        so the engine can still consume it lazily.
-      * Neither → streaming. No checkpoint needed; the iterator is passed
-        straight to the engine.
+    Resume treats checkpoint IDs as the final selection. A sampler, or a
+    limit or filter applied to explicit IDs, can narrow that selection.
+    Capture the IDs in stream order before the engine starts in those cases.
+    Explicit IDs alone and runs without a checkpoint can stay lazy.
     """
-    if dataset_sampler is not None:
+    if dataset_sampler is not None or (
+        dataset_item_ids is not None
+        and (nb_samples is not None or dataset_filter_string)
+    ):
         materialized = list(items_iter)
         return (
             iter(materialized),
@@ -350,6 +346,8 @@ def evaluate(
         total_items=total_items,
         dataset_item_ids=dataset_item_ids,
         dataset_sampler=dataset_sampler,
+        nb_samples=nb_samples,
+        dataset_filter_string=dataset_filter_string,
     )
     resume_integration.write_checkpoint_if_needed(
         experiment_id=experiment.id,
@@ -630,6 +628,7 @@ def _evaluate_task(
     experiment_scoring_functions: List[ExperimentScoreFunction],
     source: TraceSource,
     error_tolerance: ErrorTolerance,
+    display_results: bool = True,
 ) -> evaluation_result.EvaluationResult:
     start_time = time.time()
 
@@ -666,7 +665,7 @@ def _evaluate_task(
         test_results=test_results,
     )
 
-    if verbose >= 1:
+    if verbose >= 1 and display_results:
         report.display_experiment_results(
             dataset.name, total_time, test_results, computed_experiment_scores
         )
@@ -674,7 +673,7 @@ def _evaluate_task(
     experiment_url = _get_experiment_url(
         client, experiment_id=experiment.id, dataset_id=dataset.id
     )
-    if experiment_url is not None:
+    if experiment_url is not None and display_results:
         report.display_experiment_link(experiment_url=experiment_url)
 
     client.flush()
@@ -695,7 +694,7 @@ def _evaluate_task(
         experiment_scores=computed_experiment_scores,
     )
 
-    if verbose >= 2:
+    if verbose >= 2 and display_results:
         report.display_evaluation_scores_statistics(
             dataset_name=dataset.name,
             evaluation_results=evaluation_result_,
@@ -849,6 +848,9 @@ def evaluate_experiment(
             of the `score` method in metrics that you need to find out which keys
             are mandatory in `task`-returned dictionary.
 
+            Re-scoring runs no task, so `BaseMetric` metrics that use `task_span`
+            are skipped with a warning. Use `evaluate()` to score them.
+
         scoring_functions: List of scorer functions to be executed during evaluation.
             Each scorer function includes a scoring method that accepts predefined
             arguments supplied by the evaluation engine:
@@ -856,6 +858,8 @@ def evaluate_experiment(
             - dataset_item — a dictionary containing the dataset item content,
             - task_outputs — a dictionary containing the LLM task output.
             - task_span - the data collected during the LLM task execution [optional].
+              Re-scoring runs no task, so scoring functions that use `task_span`
+              are skipped with a warning. Use `evaluate()` to score them.
 
         scoring_threads: amount of thread workers to run scoring metrics.
 
@@ -1066,7 +1070,9 @@ def evaluate_prompt(
 
         messages: A list of prompt messages to evaluate.
 
-        model: The name of the model to use for evaluation. Defaults to "gpt-3.5-turbo".
+        model: The name of the model to use for evaluation, or an OpikBaseModel
+            instance. If omitted, uses the central default model (override with
+            `OPIK_DEFAULT_LLM`).
 
         scoring_metrics: List of metrics to calculate during evaluation.
             The LLM input and output will be passed as arguments to each metric `score(...)` method.
@@ -1137,7 +1143,7 @@ def evaluate_prompt(
     experiment_scoring_functions = (
         [] if experiment_scoring_functions is None else experiment_scoring_functions
     )
-    if isinstance(model, str):
+    if model is None or isinstance(model, str):
         opik_model = models_factory.get(model_name=model)
     elif not isinstance(model, base_model.OpikBaseModel):
         raise ValueError("`model` must be either a string or an OpikBaseModel instance")
@@ -1204,6 +1210,8 @@ def evaluate_prompt(
         total_items=total_items,
         dataset_item_ids=dataset_item_ids,
         dataset_sampler=dataset_sampler,
+        nb_samples=nb_samples,
+        dataset_filter_string=dataset_filter_string,
     )
     resume_integration.write_checkpoint_if_needed(
         experiment_id=experiment.id,
@@ -1480,6 +1488,8 @@ def evaluate_optimization_trial(
         total_items=total_items,
         dataset_item_ids=dataset_item_ids,
         dataset_sampler=dataset_sampler,
+        nb_samples=nb_samples,
+        dataset_filter_string=dataset_filter_string,
     )
     resume_integration.write_checkpoint_if_needed(
         experiment_id=experiment.id,
@@ -1564,7 +1574,12 @@ def evaluate_resume(
     Returns:
         ``EvaluationResult`` representing the full experiment after this
         resume call. ``test_results`` spans both reconstructed prior items
-        and items executed by this call.
+        and items executed by this call. When any prior completed items are
+        reconstructed, ``failed_count_incomplete`` is set to ``True`` on the
+        returned ``EvaluationResult`` and any derived ``ScoreStatistics``
+        because the backend does not persist failed score records (so
+        ``failed_count`` only reflects failures from items scored after
+        resume).
 
     Raises:
         opik.exceptions.ExperimentNotFound: when the experiment does not exist.
@@ -1607,6 +1622,8 @@ def evaluate_resume(
         dataset_=context.dataset,
     )
 
+    start_time = time.time()
+
     new_result = _evaluate_task(
         client=client,
         experiment=context.experiment,
@@ -1626,6 +1643,7 @@ def evaluate_resume(
         # resume state, so a resumed run does not silently become stricter than
         # the run it continues.
         error_tolerance=context.error_tolerance,
+        display_results=False,
     )
 
     merged = evaluation_result.merge_resume_results(
@@ -1646,6 +1664,25 @@ def evaluate_resume(
     if merged_scores:
         context.experiment.log_experiment_scores(score_results=merged_scores)
     merged.experiment_scores = merged_scores
+
+    total_time = time.time() - start_time
+
+    if verbose >= 1:
+        report.display_experiment_results(
+            context.dataset.name,
+            total_time,
+            merged.test_results,
+            merged_scores,
+        )
+
+    if merged.experiment_url is not None:
+        report.display_experiment_link(experiment_url=merged.experiment_url)
+
+    if verbose >= 2:
+        report.display_evaluation_scores_statistics(
+            dataset_name=context.dataset.name,
+            evaluation_results=merged,
+        )
 
     return merged
 
@@ -1680,6 +1717,14 @@ def _resolve_resume_items(
     return list(items_iter)
 
 
+def _dict_item_id(index: int, item: Dict[str, Any]) -> Any:
+    """The item's own id as given, unless it is None or a blank string; then a placeholder."""
+    item_id = item.get("id")
+    if item_id is None or (isinstance(item_id, str) and not item_id.strip()):
+        return f"temp_item_{index}"
+    return item_id
+
+
 def evaluate_on_dict_items(
     items: List[Dict[str, Any]],
     task: LLMTask,
@@ -1700,6 +1745,10 @@ def evaluate_on_dict_items(
 
     Args:
         items: List of dataset item contents (dictionaries with the data to evaluate).
+            An ``id`` key, as in the dicts ``Dataset.get_items()`` returns, is used as the
+            item's id as given. An id that is missing, ``None`` or a blank string is
+            replaced by ``temp_item_<i>``. Either way the id is part of the dict passed
+            to ``task``.
 
         task: A callable object that takes dict with dataset item content
             as input and returns dict which will later be used for scoring.
@@ -1776,7 +1825,7 @@ def evaluate_on_dict_items(
 
     with asyncio_support.async_http_connections_expire_immediately():
         dataset_items = [
-            dataset_item.DatasetItem(id=f"temp_item_{i}", **item)
+            dataset_item.DatasetItem(**{**item, "id": _dict_item_id(i, item)})
             for i, item in enumerate(items)
         ]
         policy = dataset_execution_policy.ExecutionPolicy(

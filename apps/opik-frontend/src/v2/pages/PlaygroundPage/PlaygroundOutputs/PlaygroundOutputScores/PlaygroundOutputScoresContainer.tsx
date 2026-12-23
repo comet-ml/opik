@@ -1,41 +1,122 @@
-import React, { useMemo, useRef, useEffect } from "react";
+import React, { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import get from "lodash/get";
+import isArray from "lodash/isArray";
 
 import useTraceById from "@/api/traces/useTraceById";
 import useRulesList from "@/api/automations/useRulesList";
+import useOnlineScoringStatuses, {
+  onlineScoringStatusesKey,
+  UseOnlineScoringStatusesResponse,
+} from "@/api/automations/useOnlineScoringStatuses";
 import useAppStore, { useActiveProjectId } from "@/store/AppStore";
+import { useSelectedRuleIds } from "@/store/PlaygroundStore";
 import { getScoreNamesFromRule } from "@/lib/rules";
-import { EvaluatorsRule } from "@/types/automations";
+import { EvaluatorsRule, OnlineScoringStatus } from "@/types/automations";
+import { Trace } from "@/types/traces";
 import {
   isAlwaysRunRule,
   isTraceRule,
 } from "@/v2/pages/PlaygroundPage/metricSelection";
 import PlaygroundOutputScores, { ScoreData } from "./PlaygroundOutputScores";
-
-const REFETCH_INTERVAL = 5000;
-const MAX_REFETCH_TIME = 300000;
+import {
+  REFETCH_INTERVAL,
+  isFinalStatus,
+  isRetryingRecently,
+  lateWaitEndOf,
+  scoringPollInterval,
+  useWaitOver,
+  waitEndOf,
+} from "./scoringStatus";
 
 const scoreNamesOf = (rules: EvaluatorsRule[]) =>
   [...new Set(rules.flatMap((rule) => getScoreNamesFromRule(rule)))].sort(
     (a, b) => a.localeCompare(b),
   );
 
+const pickedRuleIdsOf = (trace: Trace): string[] => {
+  const picked: unknown = get(trace.metadata, "selected_rule_ids");
+  return isArray(picked) ? picked : [];
+};
+
+const scoringRulesOf = (rules: EvaluatorsRule[], pickedRuleIds: string[]) => {
+  const pickedIds = new Set(pickedRuleIds);
+  return rules.filter(
+    (rule) =>
+      isTraceRule(rule) && (pickedIds.has(rule.id) || isAlwaysRunRule(rule)),
+  );
+};
+
+const statusByRuleIdOf = (
+  statuses: UseOnlineScoringStatusesResponse | undefined,
+): Record<string, OnlineScoringStatus> =>
+  Object.fromEntries(
+    (statuses?.content ?? []).map((status) => [status.rule_id, status]),
+  );
+
+// The rules the trace still waits on: those that have neither stored their scores nor said they never will.
+const pendingRulesOf = (
+  trace: Trace,
+  rules: EvaluatorsRule[],
+  statusByRuleId: Record<string, OnlineScoringStatus>,
+) => {
+  const scoringRules = scoringRulesOf(rules, pickedRuleIdsOf(trace));
+  const knownNames = scoreNamesOf(scoringRules);
+  const receivedNames = new Set(
+    (trace.feedback_scores ?? []).map((s) => s.name),
+  );
+  return scoringRules.filter((rule) => {
+    const status = statusByRuleId[rule.id];
+    if (isFinalStatus(status)) return false;
+    const names = getScoreNamesFromRule(rule);
+    // A Python rule's score names can't be predicted, so only its status or the lack of anything
+    // else to wait on keeps it pending.
+    if (names.length === 0) return knownNames.length === 0 || !!status;
+    return names.some((name) => !receivedNames.has(name));
+  });
+};
+
+const pollIntervalOf = (
+  trace: Trace | undefined,
+  rulesIncomplete: boolean,
+  rules: EvaluatorsRule[],
+  statusByRuleId: Record<string, OnlineScoringStatus>,
+  waitEnd: number,
+  lateWaitEnd: number,
+) => {
+  // Unloaded picks are unknown, not empty; an incomplete list may hide a scoring rule.
+  if (!trace || rulesIncomplete) {
+    return waitEnd > Date.now() ? REFETCH_INTERVAL : false;
+  }
+
+  const pending = pendingRulesOf(trace, rules, statusByRuleId);
+  if (pending.length === 0) return false;
+  return scoringPollInterval({
+    waitEnd,
+    lateWaitEnd,
+    retrying: pending.some((rule) =>
+      isRetryingRecently(statusByRuleId[rule.id]),
+    ),
+    // Only a rule whose score names are known is still owed a score: a Python rule with no status may well have
+    // scored already.
+    owed: pending.some((rule) => getScoreNamesFromRule(rule).length > 0),
+  });
+};
+
 interface PlaygroundOutputScoresContainerProps {
   traceId: string | null;
-  selectedRuleIds: string[] | null | undefined;
   notRun?: boolean;
   className?: string;
 }
 
 const PlaygroundOutputScoresContainer: React.FC<
   PlaygroundOutputScoresContainerProps
-> = ({ traceId, selectedRuleIds, notRun = false, className }) => {
+> = ({ traceId, notRun = false, className }) => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
   const activeProjectId = useActiveProjectId();
-  const pollingStartTimeRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    pollingStartTimeRef.current = traceId ? Date.now() : null;
-  }, [traceId]);
+  const pickerRuleIds = useSelectedRuleIds();
+  const [openedAt] = useState(Date.now);
+  const queryClient = useQueryClient();
 
   const {
     data: rulesData,
@@ -55,76 +136,89 @@ const PlaygroundOutputScoresContainer: React.FC<
 
   const rules = useMemo(() => rulesData?.content || [], [rulesData?.content]);
 
-  const selectedRuleIdsSet = useMemo(
-    () => new Set(selectedRuleIds ?? []),
-    [selectedRuleIds],
-  );
-
-  // A dataset run is logged as an experiment trace, so every enabled rule targeting experiments
-  // scores it alongside the picked ones. Both sets are known up front, so both get a pending tag
-  // and both are awaited, or the cell would stop refetching before the unpicked scores land.
-  const scoringRules = useMemo(
-    () =>
-      rules.filter(
-        (rule) =>
-          isTraceRule(rule) &&
-          (selectedRuleIdsSet.has(rule.id) || isAlwaysRunRule(rule)),
-      ),
-    [rules, selectedRuleIdsSet],
-  );
-
-  // With no rule to score this trace there is nothing to poll for. Two cases leave us unable to
-  // tell: the list is still loading, or it is capped at one page and a scoring rule may sit beyond
-  // it. Both keep polling. A failed lookup stops it, since guessing would poll to the timeout.
+  // Any trace rule may have been picked; which ones only shows once the trace loads. A loading or
+  // capped list may hide one, so both fetch. A failed lookup does not, or it would poll to timeout.
   const rulesPending = !!activeProjectId && !rulesLoaded && !rulesFailed;
   const rulesTruncated = (rulesData?.total ?? 0) > rules.length;
-  const hasScoringRules =
-    rulesPending || rulesTruncated || scoringRules.length > 0;
+  const mayBeScored =
+    rulesPending || rulesTruncated || rules.some((rule) => isTraceRule(rule));
 
-  const expectedMetricNames = useMemo(
-    () => scoreNamesOf(scoringRules),
-    [scoringRules],
-  );
-
-  const awaitedScoreNames = useMemo(
-    () => new Set(expectedMetricNames),
-    [expectedMetricNames],
-  );
-
-  const awaitedScoreNamesRef = useRef(awaitedScoreNames);
-  awaitedScoreNamesRef.current = awaitedScoreNames;
-
-  const rulesTruncatedRef = useRef(rulesTruncated);
-  rulesTruncatedRef.current = rulesTruncated;
+  const rulesIncomplete = rulesPending || rulesTruncated;
 
   const { data: trace } = useTraceById(
     { traceId: traceId! },
     {
-      enabled: !!traceId && hasScoringRules,
-      refetchInterval: (query) => {
-        const elapsed =
-          Date.now() - (pollingStartTimeRef.current || Date.now());
-        if (elapsed > MAX_REFETCH_TIME) return false;
-
-        const receivedScores = query.state.data?.feedback_scores ?? [];
-        const awaitedNames = awaitedScoreNamesRef.current;
-
-        // Those names come from page one of the rules list. When the list is capped, a rule
-        // beyond it may still score this trace, so they are not a complete stop condition.
-        if (awaitedNames.size > 0 && !rulesTruncatedRef.current) {
-          const receivedNames = new Set(receivedScores.map((s) => s.name));
-          if ([...awaitedNames].every((name) => receivedNames.has(name))) {
-            return false;
-          }
-        }
-        // The awaited set can still be empty while rules are scoring — a Python rule's score
-        // names cannot be extracted statically — so an empty set is not a reason to stop. The
-        // case where nothing scores the trace at all is handled by the `enabled` gate above.
-
-        return REFETCH_INTERVAL;
-      },
+      enabled: !!traceId && mayBeScored,
+      refetchInterval: (query) =>
+        pollIntervalOf(
+          query.state.data,
+          rulesIncomplete,
+          rules,
+          // The statuses query is declared below, as it waits on the trace, so read it from the cache.
+          statusByRuleIdOf(
+            queryClient.getQueryData<UseOnlineScoringStatusesResponse>(
+              onlineScoringStatusesKey(traceId!),
+            ),
+          ),
+          waitEndOf(query.state.data?.end_time, openedAt),
+          lateWaitEndOf(query.state.data?.end_time, openedAt),
+        ),
     },
   );
+
+  const waitEnd = waitEndOf(trace?.end_time, openedAt);
+  const lateWaitEnd = lateWaitEndOf(trace?.end_time, openedAt);
+
+  const traceScoringRules = useMemo(
+    () => (trace ? scoringRulesOf(rules, pickedRuleIdsOf(trace)) : []),
+    [rules, trace],
+  );
+
+  const { data: statusesData } = useOnlineScoringStatuses(
+    { traceId: traceId! },
+    {
+      enabled: !!traceId && !!trace && traceScoringRules.length > 0,
+      refetchInterval: (query) =>
+        pollIntervalOf(
+          trace,
+          rulesIncomplete,
+          rules,
+          statusByRuleIdOf(query.state.data),
+          waitEnd,
+          lateWaitEnd,
+        ),
+    },
+  );
+
+  const statusByRuleId = useMemo(
+    () => statusByRuleIdOf(statusesData),
+    [statusesData],
+  );
+
+  const waitOver = useWaitOver(waitEnd);
+
+  // Only the rules scoring this trace, as another rule may emit the same score name.
+  const metricRuleIds = useMemo(
+    () =>
+      Object.fromEntries(
+        traceScoringRules.flatMap((rule) =>
+          getScoreNamesFromRule(rule).map((name) => [name, rule.id]),
+        ),
+      ),
+    [traceScoringRules],
+  );
+
+  // The picker stands in until the trace loads, so picked metrics show pending from the start.
+  // It never affects when polling stops. A row that was not run never gets a trace, and the
+  // picker is free to change once the run is over, so it does not stand in there.
+  const expectedMetricNames = useMemo(() => {
+    const pickedRuleIds = trace
+      ? pickedRuleIdsOf(trace)
+      : notRun
+        ? []
+        : (pickerRuleIds ?? []);
+    return scoreNamesOf(scoringRulesOf(rules, pickedRuleIds));
+  }, [rules, trace, notRun, pickerRuleIds]);
 
   const metricScores = useMemo(() => {
     const scores: Record<string, ScoreData> = {};
@@ -144,18 +238,54 @@ const PlaygroundOutputScoresContainer: React.FC<
     return scores;
   }, [trace?.feedback_scores]);
 
+  // A rule whose score names can't be predicted gets a chip named after it, so its status shows.
+  const unnamedRuleStatuses = useMemo(
+    () =>
+      Object.fromEntries(
+        traceScoringRules
+          .filter(
+            (rule) =>
+              getScoreNamesFromRule(rule).length === 0 &&
+              statusByRuleId[rule.id],
+          )
+          .map((rule) => [rule.name, statusByRuleId[rule.id]]),
+      ),
+    [traceScoringRules, statusByRuleId],
+  );
+
   // Combine expected metric names (from rule analysis) with actual score names (from trace)
   // This ensures Python evaluator scores are shown even if they couldn't be predicted
   const allMetricNames = useMemo(() => {
     const actualScoreNames = Object.keys(metricScores);
-    const combined = new Set([...expectedMetricNames, ...actualScoreNames]);
+    const combined = new Set([
+      ...expectedMetricNames,
+      ...actualScoreNames,
+      ...Object.keys(unnamedRuleStatuses),
+    ]);
     return [...combined].sort((a, b) => a.localeCompare(b));
-  }, [expectedMetricNames, metricScores]);
+  }, [expectedMetricNames, metricScores, unnamedRuleStatuses]);
+
+  const metricStatuses = useMemo(
+    () => ({
+      ...unnamedRuleStatuses,
+      ...Object.fromEntries(
+        allMetricNames.flatMap((name) => {
+          const status = statusByRuleId[metricRuleIds[name]];
+          return status ? [[name, status]] : [];
+        }),
+      ),
+    }),
+    [allMetricNames, metricRuleIds, statusByRuleId, unnamedRuleStatuses],
+  );
 
   return (
     <PlaygroundOutputScores
       metricNames={allMetricNames}
       metricScores={metricScores}
+      metricRuleIds={metricRuleIds}
+      metricStatuses={metricStatuses}
+      traceId={traceId ?? undefined}
+      waitOver={waitOver && !!traceId}
       notRun={notRun}
       className={className}
     />

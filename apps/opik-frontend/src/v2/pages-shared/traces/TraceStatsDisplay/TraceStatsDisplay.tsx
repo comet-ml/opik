@@ -1,11 +1,13 @@
 import React from "react";
-import { Clock, Coins, Hash } from "lucide-react";
+import { Clock, Hash } from "lucide-react";
 import isNumber from "lodash/isNumber";
 import isUndefined from "lodash/isUndefined";
 
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
+import { CostBreakdownTarget } from "@/shared/CostBreakdown/types";
+import StatChip from "@/v2/pages-shared/traces/TraceStatsDisplay/StatChip";
+import CostStatChip from "@/v2/pages-shared/traces/TraceStatsDisplay/CostStatChip";
 import { formatDate, formatDuration } from "@/lib/date";
-import { formatCost } from "@/lib/money";
 
 type TraceStatsDisplayProps = {
   duration?: number | null;
@@ -13,9 +15,8 @@ type TraceStatsDisplayProps = {
   endTime?: string;
   totalTokens?: number;
   estimatedCost?: number;
+  costBreakdown?: CostBreakdownTarget;
 };
-
-const statClassName = "comet-body-s flex items-center gap-1 text-foreground";
 
 const TraceStatsDisplay: React.FC<TraceStatsDisplayProps> = ({
   duration,
@@ -23,6 +24,7 @@ const TraceStatsDisplay: React.FC<TraceStatsDisplayProps> = ({
   endTime,
   totalTokens,
   estimatedCost,
+  costBreakdown,
 }) => {
   const formattedDuration = formatDuration(duration);
 
@@ -49,31 +51,22 @@ const TraceStatsDisplay: React.FC<TraceStatsDisplayProps> = ({
     <>
       {isNumber(duration) && (
         <TooltipWrapper content={durationTooltip}>
-          <div className={statClassName}>
-            <Clock className="size-3.5 shrink-0 text-muted-slate" />{" "}
+          <StatChip>
+            <Clock className="size-3.5 shrink-0 text-muted-slate" />
             {formattedDuration}
-          </div>
+          </StatChip>
         </TooltipWrapper>
       )}
       {isNumber(totalTokens) && (
         <TooltipWrapper content={`Total amount of tokens: ${totalTokens}`}>
-          <div className={statClassName}>
-            <Hash className="size-3.5 shrink-0 text-muted-slate" />{" "}
+          <StatChip>
+            <Hash className="size-3.5 shrink-0 text-muted-slate" />
             {totalTokens}
-          </div>
+          </StatChip>
         </TooltipWrapper>
       )}
       {!isUndefined(estimatedCost) && (
-        <TooltipWrapper
-          content={`Estimated cost ${formatCost(estimatedCost, {
-            modifier: "full",
-          })}`}
-        >
-          <div className={statClassName}>
-            <Coins className="size-3.5 shrink-0 text-muted-slate" />{" "}
-            {formatCost(estimatedCost)}
-          </div>
-        </TooltipWrapper>
+        <CostStatChip cost={estimatedCost} target={costBreakdown} />
       )}
     </>
   );

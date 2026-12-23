@@ -21,6 +21,7 @@ import com.comet.opik.domain.evaluators.python.TraceThreadPythonEvaluatorRequest
 import com.comet.opik.domain.threads.TraceThreadService;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.infrastructure.llm.LlmModelRegistryTestUtils;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
@@ -69,6 +70,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -107,6 +109,7 @@ class OnlineScoringTraceThreadUserDefinedMetricPythonScorerTest {
     private String threadId;
     private String workspaceId;
     private String userName;
+    private String ruleAuthor;
     private String ruleName;
 
     @BeforeEach
@@ -133,7 +136,8 @@ class OnlineScoringTraceThreadUserDefinedMetricPythonScorerTest {
 
         // Real AgenticScoringServiceImpl (not a mock) so the bounded span preload runs for real over the
         // stubbed spanService.getByTraceIds Flux — toggle-on tests exercise the actual preload path.
-        var agenticScoringService = new AgenticScoringServiceImpl(onlineScoringConfig, new ToolRegistry(Set.of()));
+        var agenticScoringService = new AgenticScoringServiceImpl(onlineScoringConfig, new ToolRegistry(Set.of()),
+                LlmModelRegistryTestUtils.bundledRegistry());
 
         scorer = new OnlineScoringTraceThreadUserDefinedMetricPythonScorer(
                 onlineScoringConfig,
@@ -154,6 +158,8 @@ class OnlineScoringTraceThreadUserDefinedMetricPythonScorerTest {
         threadId = "thread-" + RandomStringUtils.secure().nextAlphanumeric(32);
         workspaceId = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
         userName = "user-" + RandomStringUtils.secure().nextAlphanumeric(32);
+        ruleAuthor = "author-" + RandomStringUtils.secure().nextAlphanumeric(32);
+        lenient().when(serviceTogglesConfig.isPythonEvaluatorAllowed(ruleAuthor)).thenReturn(true);
         ruleName = "rule-" + RandomStringUtils.secure().nextAlphanumeric(32);
     }
 
@@ -169,7 +175,7 @@ class OnlineScoringTraceThreadUserDefinedMetricPythonScorerTest {
 
         @Test
         void startsConsumerWhenToggleIsEnabled() {
-            when(serviceTogglesConfig.isTraceThreadPythonEvaluatorEnabled()).thenReturn(true);
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(true);
             RStreamReactive<Object, Object> stream = mock(RStreamReactive.class);
             when(redissonClient.getStream(any(PlainOptions.class))).thenReturn(stream);
             when(stream.createGroup(any())).thenReturn(Mono.empty());
@@ -179,7 +185,7 @@ class OnlineScoringTraceThreadUserDefinedMetricPythonScorerTest {
 
         @Test
         void skipsStartWhenToggleIsDisabled() {
-            when(serviceTogglesConfig.isTraceThreadPythonEvaluatorEnabled()).thenReturn(false);
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(false);
 
             scorer.start();
 
@@ -189,6 +195,18 @@ class OnlineScoringTraceThreadUserDefinedMetricPythonScorerTest {
 
     @Nested
     class ScoringTests {
+
+        @Test
+        void skipsScoringWhenRuleAuthorIsNotAllowed() {
+            var message = sampleMessage().toBuilder()
+                    .ruleLastUpdatedBy("author-" + RandomStringUtils.secure().nextAlphanumeric(32))
+                    .build();
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(message.ruleLastUpdatedBy())).thenReturn(false);
+
+            scorer.score(message).block();
+
+            verifyNoInteractions(pythonEvaluatorService, feedbackScoreService, traceService);
+        }
 
         // Common happy-path stubs shared by the scoring tests: everything except the agentic toggle, the
         // SpanService size/fetch, and the pythonEvaluatorService stub (captor vs plain), which each test
@@ -568,6 +586,7 @@ class OnlineScoringTraceThreadUserDefinedMetricPythonScorerTest {
                 .code(new TraceThreadUserDefinedMetricPythonCode("def score(context): return []"))
                 .workspaceId(workspaceId)
                 .userName(userName)
+                .ruleLastUpdatedBy(ruleAuthor)
                 .build();
     }
 

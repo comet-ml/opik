@@ -1,6 +1,7 @@
+import urllib.parse
+
 import pytest
 from opik import url_helpers
-from opik.config import OpikConfig
 
 
 @pytest.mark.parametrize(
@@ -76,14 +77,9 @@ def test_get_user_permissions_url__url_override__keeps_path_prefix(
     ],
 )
 def test_get_ui_url__url_override__only_strips_api_suffix(
-    url_override: str, expected_ui_url: str, monkeypatch: pytest.MonkeyPatch
+    url_override: str, expected_ui_url: str
 ) -> None:
-    monkeypatch.setattr(
-        url_helpers.opik.config,
-        "OpikConfig",
-        lambda: OpikConfig(url_override=url_override),
-    )
-    assert url_helpers.get_ui_url() == expected_ui_url
+    assert url_helpers.get_ui_url(url_override) == expected_ui_url
 
 
 @pytest.mark.parametrize(
@@ -91,7 +87,7 @@ def test_get_ui_url__url_override__only_strips_api_suffix(
     [
         (
             "http://localhost:5173/api",
-            "http://localhost:5173/opik/my-workspace/projects/project-id/datasets/dataset-id/items",
+            "http://localhost:5173/my-workspace/projects/project-id/datasets/dataset-id/items",
         ),
         (
             "https://www.comet.com/opik/api/",
@@ -118,7 +114,7 @@ def test_get_dataset_url_by_id__returns_direct_project_scoped_url(
     [
         (
             "http://localhost:5173/api",
-            "http://localhost:5173/opik/my-workspace/projects/project-id/test-suites/suite-id/items",
+            "http://localhost:5173/my-workspace/projects/project-id/test-suites/suite-id/items",
         ),
         (
             "https://www.comet.com/opik/api/",
@@ -145,7 +141,7 @@ def test_get_test_suite_url_by_id__returns_direct_project_scoped_url(
     [
         (
             "http://localhost:5173/api",
-            "http://localhost:5173/opik/my-workspace/experiments/dataset-id"
+            "http://localhost:5173/my-workspace/experiments/dataset-id"
             "/compare?experiments=%5B%22experiment-id%22%5D",
         ),
         (
@@ -167,3 +163,72 @@ def test_get_experiment_url_by_id__returns_direct_dataset_scoped_url(
         )
         == expected_experiment_url
     )
+
+
+def test_ui_url_builders__workspace_with_reserved_characters__encode_one_path_segment():
+    workspace = "Research #1/West?"
+    base_url = "https://www.comet.com/opik/api/"
+
+    urls = [
+        url_helpers.get_experiment_url_by_id(
+            dataset_id="dataset-id",
+            experiment_id="experiment-id",
+            base_url=base_url,
+            workspace=workspace,
+        ),
+        url_helpers.get_dataset_url_by_id(
+            base_url=base_url,
+            workspace=workspace,
+            project_id="project-id",
+            dataset_id="dataset-id",
+        ),
+        url_helpers.get_test_suite_url_by_id(
+            base_url=base_url,
+            workspace=workspace,
+            project_id="project-id",
+            test_suite_id="suite-id",
+        ),
+        url_helpers.get_project_url_by_id(
+            base_url=base_url,
+            project_id="project-id",
+            workspace=workspace,
+        ),
+        url_helpers.get_agent_playground_url_by_project_id(
+            base_url=base_url,
+            project_id="project-id",
+            workspace=workspace,
+        ),
+    ]
+
+    for url in urls:
+        parsed = urllib.parse.urlparse(url)
+        decoded_segments = [
+            urllib.parse.unquote(segment) for segment in parsed.path.split("/")
+        ]
+        assert workspace in decoded_segments
+        assert parsed.fragment == ""
+
+
+@pytest.mark.parametrize(
+    ("project_name", "expected_query"),
+    [
+        ("my-project", "name=my-project"),
+        ("Q&A bot", "name=Q%26A%20bot"),
+        ("a=b?c#d", "name=a%3Db%3Fc%23d"),
+        ("a+b", "name=a%2Bb"),
+    ],
+)
+def test_get_project_url_by_workspace__project_name_with_special_characters__fully_encoded(
+    monkeypatch: pytest.MonkeyPatch, project_name: str, expected_query: str
+) -> None:
+    monkeypatch.setenv("OPIK_URL_OVERRIDE", "https://www.comet.com/opik/api/")
+
+    url = url_helpers.get_project_url_by_workspace(
+        workspace="my-workspace", project_name=project_name
+    )
+
+    assert url == (
+        "https://www.comet.com/opik/my-workspace/redirect/projects?" + expected_query
+    )
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    assert query == {"name": [project_name]}

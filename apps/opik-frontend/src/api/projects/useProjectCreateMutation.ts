@@ -1,14 +1,14 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import get from "lodash/get";
 import api, {
   PROJECT_STATISTICS_KEY,
   PROJECTS_KEY,
   PROJECTS_REST_ENDPOINT,
 } from "@/api/api";
 import { Project } from "@/types/projects";
-import { AxiosError } from "axios";
+import { AxiosError, HttpStatusCode } from "axios";
 import { useToast } from "@/ui/use-toast";
 import { extractIdFromLocation } from "@/lib/utils";
+import { getApiErrorMessage } from "@/lib/api-error";
 
 type UseProjectCreateMutationParams = {
   project: Partial<Project>;
@@ -38,11 +38,10 @@ const useProjectCreateMutation = ({
     onError: (error: AxiosError) => {
       if (!showErrorToast) return;
 
-      const message = get(
-        error,
-        ["response", "data", "message"],
-        error.message,
-      );
+      const message =
+        error.response?.status === HttpStatusCode.Conflict
+          ? "Project with this name already exists"
+          : getApiErrorMessage(error);
 
       toast({
         title: "Error",

@@ -76,7 +76,8 @@ def test_evaluate_threads__happy_path(
     ):
         raise AssertionError(f"Failed to create threads in project '{project_name}'")
 
-    judge_model = LiteLLMChatModel(reasoning_effort="minimal")
+    # The least the default judge does; a model without "none" gets the nearest level it takes.
+    judge_model = LiteLLMChatModel(reasoning_effort="none")
 
     metrics_ = [
         metrics.ConversationalCoherenceMetric(model=judge_model),

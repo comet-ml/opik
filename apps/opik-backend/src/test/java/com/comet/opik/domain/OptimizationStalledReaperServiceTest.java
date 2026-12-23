@@ -702,14 +702,14 @@ class OptimizationStalledReaperServiceTest {
     }
 
     @Test
-    @DisplayName("raw row fallback reads a run whose unfinished-trace items break the heavyweight GET")
+    @DisplayName("raw row read returns a run whose unfinished-trace items break the heavyweight GET")
     void getRowByIdReadsRunUnmappableByGetById() {
         var id = seedStudioRun(OptimizationStatus.RUNNING);
         var experimentId = createTrialExperiment(id);
         // An item pointing at a still-unfinished trace is what a worker killed mid-trial leaves behind —
         // the state that used to make the aggregating FIND drop the run entirely. The raw-row read is the
-        // defense-in-depth fallback for both the status update and the upsert path, so it must return the
-        // run regardless of what the aggregates would do.
+        // read of both the status update and the upsert path, so it must return the run regardless of
+        // what the aggregates would do.
         createExperimentItem(experimentId, false);
 
         var optimization = injector.getInstance(OptimizationDAO.class)
@@ -722,7 +722,7 @@ class OptimizationStalledReaperServiceTest {
         assertThat(optimization).isNotNull();
         assertThat(optimization.id()).isEqualTo(id);
         assertThat(optimization.status()).isEqualTo(OptimizationStatus.RUNNING);
-        // The fallback carries no aggregates — that is the documented tradeoff for FIND-independence.
+        // The row read carries no aggregates — that is the documented tradeoff for FIND-independence.
         assertThat(optimization.numTrials()).isNull();
     }
 
@@ -988,10 +988,7 @@ class OptimizationStalledReaperServiceTest {
     }
 
     private OptimizationStudioConfig studioConfig() {
-        // opikApiKey is @JsonIgnore and populated server-side, so we omit it.
-        return podamFactory.manufacturePojo(OptimizationStudioConfig.class).toBuilder()
-                .opikApiKey(null)
-                .build();
+        return optimizationResourceClient.createStudioConfig();
     }
 
     private OptimizationStatus statusOf(UUID id) {

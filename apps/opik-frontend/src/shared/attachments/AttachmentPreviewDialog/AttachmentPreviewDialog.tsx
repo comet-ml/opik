@@ -1,8 +1,9 @@
 import React from "react";
-import ReactPlayer from "react-player/lazy";
+import ReactPlayer from "@/lib/react-player";
 
 import { ATTACHMENT_TYPE } from "@/types/attachments";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/ui/dialog";
+import CSVPreview from "@/shared/attachments/CSVPreview/CSVPreview";
 import PDFPreview from "@/shared/attachments/PDFPreview/PDFPreview";
 import TextPreview from "@/shared/attachments/TextPreview/TextPreview";
 import ZoomPanContainer from "@/shared/ZoomPanContainer/ZoomPanContainer";
@@ -30,6 +31,7 @@ const AttachmentPreviewDialog: React.FC<AttachmentPreviewProps> = ({
       case ATTACHMENT_TYPE.IMAGE:
       case ATTACHMENT_TYPE.PDF:
       case ATTACHMENT_TYPE.TEXT:
+      case ATTACHMENT_TYPE.CSV:
         return "w-[90vw]";
       case ATTACHMENT_TYPE.OTHER:
       default:
@@ -51,6 +53,8 @@ const AttachmentPreviewDialog: React.FC<AttachmentPreviewProps> = ({
         return renderPdfContent();
       case ATTACHMENT_TYPE.TEXT:
         return renderTextContent();
+      case ATTACHMENT_TYPE.CSV:
+        return renderCsvContent();
       case ATTACHMENT_TYPE.OTHER:
       default:
         return null;
@@ -117,6 +121,14 @@ const AttachmentPreviewDialog: React.FC<AttachmentPreviewProps> = ({
     return (
       <div className="h-[80vh] w-full">
         <TextPreview url={url}></TextPreview>
+      </div>
+    );
+  };
+
+  const renderCsvContent = () => {
+    return (
+      <div className="h-[80vh] w-full">
+        <CSVPreview url={url}></CSVPreview>
       </div>
     );
   };

@@ -5,6 +5,7 @@ import com.comet.opik.api.Project;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.attachment.Attachment;
+import com.comet.opik.api.attachment.AttachmentInfo;
 import com.comet.opik.api.attachment.DeleteAttachmentsRequest;
 import com.comet.opik.api.attachment.EntityType;
 import com.comet.opik.api.attachment.StartMultipartUploadRequest;
@@ -26,13 +27,17 @@ import com.comet.opik.domain.ProjectService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
+import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.podam.PodamFactoryUtils;
+import com.comet.opik.utils.AttachmentPayloadUtilsTest;
 import com.comet.opik.utils.AttachmentUtilsTest;
+import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.redis.testcontainers.RedisContainer;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.IOUtils;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.tuple.Pair;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
@@ -44,6 +49,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -52,8 +58,10 @@ import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
 import java.util.Set;
@@ -61,6 +69,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
+import java.util.zip.GZIPOutputStream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -121,10 +130,12 @@ class AttachmentResourceMinIOTest {
     private String baseURI;
     private String baseURIEncoded;
     private ProjectService projectService;
+    private long maxRequestSizeBytes;
     private final TimeBasedEpochGenerator generator = Generators.timeBasedEpochGenerator();
 
     @BeforeAll
-    void setUpAll(ClientSupport client, ProjectService projectService) {
+    void setUpAll(ClientSupport client, ProjectService projectService, OpikConfiguration config) {
+        this.maxRequestSizeBytes = config.getJacksonConfig().getMaxRequestSizeBytes();
 
         mockTargetWorkspace(API_KEY, TEST_WORKSPACE, WORKSPACE_ID);
 
@@ -292,6 +303,82 @@ class AttachmentResourceMinIOTest {
                 API_KEY, TEST_WORKSPACE, 200).total()).isEqualTo(1);
     }
 
+    @ParameterizedTest
+    @MethodSource
+    @DisplayName("Direct upload stores a body up to the size limit, plain or gzip-encoded")
+    void directUploadStoresBodyUpToSizeLimit(int size, boolean gzipEncoded) throws IOException {
+        var trace = createTrace();
+        var traceId = traceResourceClient.createTrace(trace, API_KEY, TEST_WORKSPACE);
+        var projectId = projectService.findByNames(WORKSPACE_ID, List.of(trace.projectName())).getFirst().id();
+        // Letters, so that the gzip body at the limit compresses under it.
+        var fileData = RandomStringUtils.insecure().nextAlphabetic(size).getBytes(StandardCharsets.US_ASCII);
+        var attachmentInfo = attachmentInfo(trace.projectName(), traceId);
+
+        if (gzipEncoded) {
+            attachmentResourceClient.uploadAttachmentGzip(attachmentInfo, gzip(fileData), API_KEY, TEST_WORKSPACE,
+                    204);
+        } else {
+            attachmentResourceClient.uploadAttachment(attachmentInfo, fileData, API_KEY, TEST_WORKSPACE, 204);
+        }
+
+        var page = attachmentResourceClient.attachmentList(projectId, EntityType.TRACE, traceId, baseURIEncoded,
+                API_KEY, TEST_WORKSPACE, 200);
+        assertThat(page.content()).singleElement()
+                .satisfies(attachment -> assertThat(attachment.fileSize()).isEqualTo(size));
+        assertThat(attachmentResourceClient.downloadFile(page.content().getFirst().link(), API_KEY, 200))
+                .isEqualTo(fileData);
+    }
+
+    Stream<Arguments> directUploadStoresBodyUpToSizeLimit() {
+        int limit = (int) maxRequestSizeBytes;
+        return Stream.of(
+                Arguments.of(1024, false),
+                Arguments.of(1024, true),
+                Arguments.of(limit, false),
+                Arguments.of(limit, true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("Direct upload rejects a gzip-encoded or chunked body one byte over the size limit")
+    void directUploadRejectsBodyOverSizeLimit(boolean gzipEncoded) throws IOException {
+        var trace = createTrace();
+        var traceId = traceResourceClient.createTrace(trace, API_KEY, TEST_WORKSPACE);
+        var projectId = projectService.findByNames(WORKSPACE_ID, List.of(trace.projectName())).getFirst().id();
+        var attachmentInfo = attachmentInfo(trace.projectName(), traceId);
+        var data = new byte[(int) maxRequestSizeBytes + 1];
+
+        if (gzipEncoded) {
+            var body = gzip(data);
+            assertThat((long) body.length).isLessThan(maxRequestSizeBytes);
+            attachmentResourceClient.uploadAttachmentGzip(attachmentInfo, body, API_KEY, TEST_WORKSPACE, 413);
+        } else {
+            attachmentResourceClient.uploadAttachmentChunked(attachmentInfo, data, API_KEY, TEST_WORKSPACE, 413);
+        }
+
+        var page = attachmentResourceClient.attachmentList(projectId, EntityType.TRACE, traceId, baseURIEncoded,
+                API_KEY, TEST_WORKSPACE, 200);
+        assertThat(page.content()).isEmpty();
+    }
+
+    private AttachmentInfo attachmentInfo(String projectName, UUID traceId) {
+        return AttachmentInfo.builder()
+                .fileName("upload.bin")
+                .projectName(projectName)
+                .mimeType("application/octet-stream")
+                .entityType(EntityType.TRACE)
+                .entityId(traceId)
+                .build();
+    }
+
+    private static byte[] gzip(byte[] data) throws IOException {
+        var out = new ByteArrayOutputStream();
+        try (var gzip = new GZIPOutputStream(out)) {
+            gzip.write(data);
+        }
+        return out.toByteArray();
+    }
+
     Pair<StartMultipartUploadRequest, byte[]> uploadFile(String projectName, EntityType type, UUID entityId)
             throws IOException {
         // Initiate upload
@@ -322,6 +409,47 @@ class AttachmentResourceMinIOTest {
                 startUploadRequest.entityId());
 
         return Pair.of(startUploadRequest, fileData);
+    }
+
+    @Test
+    @DisplayName("Re-sending a span deletes its earlier auto-stripped attachment files from storage")
+    void resendSpanDeletesEarlierAutoStrippedAttachmentFiles() throws IOException {
+        var span = factory.manufacturePojo(Span.class).toBuilder()
+                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
+                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .output(JsonUtils.readTree("{}"))
+                .metadata(JsonUtils.readTree("{}"))
+                .build();
+        spanResourceClient.batchCreateSpans(List.of(span), API_KEY, TEST_WORKSPACE);
+        var projectId = projectService.findByNames(WORKSPACE_ID, List.of(span.projectName())).getFirst().id();
+
+        var earlier = Awaitility.await().pollInterval(500, TimeUnit.MILLISECONDS).until(
+                () -> attachmentResourceClient.attachmentList(projectId, EntityType.SPAN, span.id(), baseURIEncoded,
+                        API_KEY, TEST_WORKSPACE, 200).content(),
+                content -> content.size() == 1).getFirst();
+        attachmentResourceClient.downloadFile(earlier.link(), API_KEY, 200);
+
+        var resentImage = AttachmentPayloadUtilsTest.createLargeJpegBase64();
+        var resent = span.toBuilder()
+                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(resentImage)))
+                .build();
+        // Only the resent image is left; its file name and link are generated, so they are not compared
+        var expected = Attachment.builder()
+                .fileSize(Base64.getDecoder().decode(resentImage).length)
+                .mimeType("image/jpeg")
+                .build();
+        spanResourceClient.batchCreateSpans(List.of(resent), API_KEY, TEST_WORKSPACE);
+
+        Awaitility.await().pollInterval(500, TimeUnit.MILLISECONDS).untilAsserted(() -> {
+            var actual = attachmentResourceClient.attachmentList(projectId, EntityType.SPAN, span.id(),
+                    baseURIEncoded, API_KEY, TEST_WORKSPACE, 200).content();
+            assertThat(actual).singleElement()
+                    .isNotEqualTo(earlier)
+                    .usingRecursiveComparison()
+                    .ignoringFields("fileName", "link")
+                    .isEqualTo(expected);
+            attachmentResourceClient.downloadFile(earlier.link(), API_KEY, 404);
+        });
     }
 
     private StartMultipartUploadRequest prepareStartUploadRequest(String baseURIEncoded) {

@@ -10,6 +10,7 @@ from . import (
     groq_usage_extractor,
     anthropic_vertexai_usage_extractor,
     bedrock_usage_extractor,
+    ollama_usage_extractor,
 )
 from . import provider_usage_extractor_protocol
 
@@ -25,6 +26,7 @@ _REGISTERED_PROVIDER_USAGE_EXTRACTORS: List[
     groq_usage_extractor.GroqUsageExtractor(),
     anthropic_vertexai_usage_extractor.AnthropicVertexAIUsageExtractor(),
     bedrock_usage_extractor.BedrockUsageExtractor(),
+    ollama_usage_extractor.OllamaUsageExtractor(),
 ]
 
 

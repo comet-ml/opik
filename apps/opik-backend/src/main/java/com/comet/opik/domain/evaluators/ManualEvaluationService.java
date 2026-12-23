@@ -1,5 +1,6 @@
 package com.comet.opik.domain.evaluators;
 
+import com.comet.opik.api.ManualEvaluationEntityType;
 import com.comet.opik.api.ManualEvaluationRequest;
 import com.comet.opik.api.ManualEvaluationResponse;
 import com.comet.opik.api.PromptType;
@@ -19,7 +20,10 @@ import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.TraceService;
 import com.comet.opik.domain.threads.TraceThreadService;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.infrastructure.auth.OrganizationResolver;
+import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.google.inject.ImplementedBy;
+import jakarta.annotation.Nullable;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import jakarta.ws.rs.BadRequestException;
@@ -34,6 +38,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -71,6 +76,7 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
     private final ProjectService projectService;
     private final TraceThreadService traceThreadService;
     private final ServiceTogglesConfig serviceTogglesConfig;
+    private final OrganizationResolver organizationResolver;
 
     @Inject
     public ManualEvaluationServiceImpl(@NonNull AutomationRuleEvaluatorService automationRuleEvaluatorService,
@@ -79,7 +85,8 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
             @NonNull SpanService spanService,
             @NonNull ProjectService projectService,
             @NonNull TraceThreadService traceThreadService,
-            @NonNull @Config("serviceToggles") ServiceTogglesConfig serviceTogglesConfig) {
+            @NonNull @Config("serviceToggles") ServiceTogglesConfig serviceTogglesConfig,
+            @NonNull OrganizationResolver organizationResolver) {
         this.automationRuleEvaluatorService = automationRuleEvaluatorService;
         this.onlineScorePublisher = onlineScorePublisher;
         this.traceService = traceService;
@@ -87,6 +94,7 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
         this.projectService = projectService;
         this.traceThreadService = traceThreadService;
         this.serviceTogglesConfig = serviceTogglesConfig;
+        this.organizationResolver = organizationResolver;
     }
 
     @Override
@@ -97,7 +105,13 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                 "Starting manual evaluation for '{}' entities of type '{}' with '{}' rules in project '{}', workspace '{}'",
                 request.entityIds().size(), request.entityType(), request.ruleIds().size(), projectId, workspaceId);
 
-        return Mono.fromCallable(() -> {
+        // Span messages can't carry an organization, so a span request has nothing to wait for
+        var organization = request.entityType() == ManualEvaluationEntityType.SPAN
+                ? Mono.just(Optional.<String>empty())
+                : organizationResolver.organizationId().singleOptional();
+
+        // First in the zip, so it runs while findByIds blocks the thread instead of after it
+        return Mono.zip(organization, Mono.fromCallable(() -> {
             Set<UUID> ruleIdSet = new HashSet<>(request.ruleIds());
             List<?> rawRules = automationRuleEvaluatorService.findByIds(ruleIdSet, Set.of(projectId), workspaceId);
             @SuppressWarnings("unchecked")
@@ -120,12 +134,16 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
             }
 
             return rules;
-        })
-                .flatMap(rules -> {
+        }))
+                .flatMap(tuple -> {
+                    String organizationId = tuple.getT1().orElse(null);
+                    var rules = tuple.getT2();
                     // Process based on entity type
                     return switch (request.entityType()) {
-                        case TRACE -> evaluateTraces(request.entityIds(), rules, projectId, workspaceId, userName);
-                        case THREAD -> evaluateThreads(request.entityIds(), rules, projectId, workspaceId, userName);
+                        case TRACE -> evaluateTraces(request.entityIds(), rules, projectId, workspaceId, userName,
+                                organizationId);
+                        case THREAD -> evaluateThreads(request.entityIds(), rules, projectId, workspaceId, userName,
+                                organizationId);
                         case SPAN -> evaluateSpans(request.entityIds(), rules, projectId, workspaceId, userName);
                     };
                 })
@@ -142,7 +160,7 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
      * Handles both span-level evaluators (which need full trace objects) and trace-thread evaluators (which need only IDs).
      */
     private Mono<Integer> evaluateTraces(List<UUID> traceIds, List<AutomationRuleEvaluator<?, ?>> rules, UUID projectId,
-            String workspaceId, String userName) {
+            String workspaceId, String userName, @Nullable String organizationId) {
         log.info("Evaluating '{}' traces with '{}' rules", traceIds.size(), rules.size());
 
         // Separate rules by type - only trace-level rules are valid for trace evaluation
@@ -174,7 +192,7 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
         Mono<Void> spanLevelMono = Mono.empty();
         if (!spanLevelLlmAsJudgeRules.isEmpty() || !spanLevelPythonRules.isEmpty()) {
             spanLevelMono = enqueueSpanLevelEvaluations(traceIds, spanLevelLlmAsJudgeRules,
-                    spanLevelPythonRules, projectId, workspaceId, userName);
+                    spanLevelPythonRules, projectId, workspaceId, userName, organizationId);
         }
 
         // Handle trace-thread evaluators - can use IDs directly. Compose the enqueues into the returned chain so
@@ -188,7 +206,7 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                     log.info("Enqueueing trace-thread evaluation for rule '{}' with '{}' trace IDs", rule.getId(),
                             traceIdStrings.size());
                     return onlineScorePublisher.enqueueThreadMessage(traceIdStrings, rule, projectId, workspaceId,
-                            userName);
+                            userName, organizationId);
                 })
                 .then();
 
@@ -201,7 +219,7 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
     private Mono<Void> enqueueSpanLevelEvaluations(List<UUID> traceIds,
             List<AutomationRuleEvaluatorLlmAsJudge> llmAsJudgeRules,
             List<AutomationRuleEvaluatorUserDefinedMetricPython> pythonRules,
-            UUID projectId, String workspaceId, String userName) {
+            UUID projectId, String workspaceId, String userName, @Nullable String organizationId) {
 
         log.info("Fetching '{}' traces for span-level evaluation", traceIds.size());
 
@@ -236,7 +254,7 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                                         .toList();
                                 log.info("Enqueued '{}' span-level LLM as Judge messages for rule '{}'",
                                         messages.size(), rule.getId());
-                                return onlineScorePublisher.enqueueMessage(messages, rule.getType());
+                                return onlineScorePublisher.enqueueMessage(messages, rule.getType(), organizationId);
                             })
                             .then();
 
@@ -244,8 +262,13 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                     var pythonMono = Flux.fromIterable(pythonRules)
                             .flatMap(rule -> {
                                 if (!serviceTogglesConfig.isPythonEvaluatorEnabled()) {
-                                    log.warn("Span-level Python evaluator is disabled, skipping rule '{}'",
-                                            rule.getId());
+                                    log.warn("Python evaluator is disabled, skipping rule '{}'", rule.getId());
+                                    return Mono.<Void>empty();
+                                }
+                                if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
+                                    UserLog.logPythonEvaluatorNotAllowed(
+                                            UserFacingLoggingFactory.getLogger(ManualEvaluationServiceImpl.class), log,
+                                            workspaceId, rule.getId());
                                     return Mono.<Void>empty();
                                 }
                                 List<TraceToScoreUserDefinedMetricPython> messages = traces.stream()
@@ -256,11 +279,12 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                                                 .code(rule.getCode())
                                                 .workspaceId(workspaceId)
                                                 .userName(userName)
+                                                .ruleLastUpdatedBy(rule.getLastUpdatedBy())
                                                 .build())
                                         .toList();
                                 log.info("Enqueued '{}' span-level Python messages for rule '{}'", messages.size(),
                                         rule.getId());
-                                return onlineScorePublisher.enqueueMessage(messages, rule.getType());
+                                return onlineScorePublisher.enqueueMessage(messages, rule.getType(), null);
                             })
                             .then();
 
@@ -326,15 +350,21 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                                         .toList();
                                 log.info("Enqueued '{}' span LLM as Judge messages for rule '{}'", messages.size(),
                                         rule.getId());
-                                return onlineScorePublisher.enqueueMessage(messages, rule.getType());
+                                return onlineScorePublisher.enqueueMessage(messages, rule.getType(), null);
                             })
                             .then();
 
                     // Enqueue Span Python evaluations (if enabled)
                     var pythonMono = Flux.fromIterable(spanPythonRules)
                             .flatMap(rule -> {
-                                if (!serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()) {
-                                    log.warn("Span Python evaluator is disabled, skipping rule '{}'", rule.getId());
+                                if (!serviceTogglesConfig.isPythonEvaluatorEnabled()) {
+                                    log.warn("Python evaluator is disabled, skipping rule '{}'", rule.getId());
+                                    return Mono.<Void>empty();
+                                }
+                                if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
+                                    UserLog.logPythonEvaluatorNotAllowed(
+                                            UserFacingLoggingFactory.getLogger(ManualEvaluationServiceImpl.class), log,
+                                            workspaceId, rule.getId());
                                     return Mono.<Void>empty();
                                 }
                                 List<SpanToScoreUserDefinedMetricPython> messages = spans.stream()
@@ -345,11 +375,12 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                                                 .code(rule.getCode())
                                                 .workspaceId(workspaceId)
                                                 .userName(userName)
+                                                .ruleLastUpdatedBy(rule.getLastUpdatedBy())
                                                 .build())
                                         .toList();
                                 log.info("Enqueued '{}' span Python messages for rule '{}'", messages.size(),
                                         rule.getId());
-                                return onlineScorePublisher.enqueueMessage(messages, rule.getType());
+                                return onlineScorePublisher.enqueueMessage(messages, rule.getType(), null);
                             })
                             .then();
 
@@ -363,7 +394,7 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
      */
     private Mono<Integer> evaluateThreads(List<UUID> threadModelIds, List<AutomationRuleEvaluator<?, ?>> rules,
             UUID projectId,
-            String workspaceId, String userName) {
+            String workspaceId, String userName, @Nullable String organizationId) {
         log.info("Evaluating '{}' threads with '{}' rules", threadModelIds.size(), rules.size());
 
         // Fetch thread IDs from thread model IDs
@@ -387,7 +418,7 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                                 log.info("Enqueueing evaluation for rule '{}' with '{}' thread IDs", rule.getId(),
                                         threadIds.size());
                                 return onlineScorePublisher.enqueueThreadMessage(threadIds, rule, projectId,
-                                        workspaceId, userName);
+                                        workspaceId, userName, organizationId);
                             })
                             .then(Mono.just(threadModelIds.size()));
                 });

@@ -4,13 +4,17 @@ import com.comet.opik.api.evaluators.LlmAsJudgeModelParameters;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.infrastructure.LlmProviderClientConfig;
 import com.comet.opik.infrastructure.llm.LlmProviderClientApiConfig;
+import com.comet.opik.infrastructure.llm.LlmTestClients;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import io.dropwizard.util.Duration;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,6 +25,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -59,7 +65,8 @@ class GeminiClientGeneratorTest {
         clientConfig.setCallTimeout(Duration.seconds(10));
         clientConfig.setLogRequests(false);
         clientConfig.setLogResponses(false);
-        generator = new GeminiClientGenerator(clientConfig);
+        generator = new GeminiClientGenerator(clientConfig, LlmTestClients.REMOTE_MEDIA_INLINER,
+                LlmTestClients.VIDEO_MIME_TYPE_UTILS, LlmTestClients.LLM_HTTP_CLIENT_BUILDERS);
     }
 
     @AfterAll
@@ -163,7 +170,7 @@ class GeminiClientGeneratorTest {
     @DisplayName("judge: the rule's temperature, seed and thinking level")
     void judgeSendsTemperatureSeedAndThinking() {
         var modelParameters = new LlmAsJudgeModelParameters(GEMINI_3_MODEL, 0.2, 7,
-                JsonUtils.getJsonNodeFromString("{\"thinking\": {\"level\": \"high\"}}"));
+                JsonUtils.getJsonNodeFromString("{\"thinking\": {\"level\": \"high\"}}"), null);
         var judge = GeminiTestClients.pointedAt(
                 generator.generateChat(LlmProviderClientApiConfig.builder().apiKey("test-key").build(),
                         modelParameters),
@@ -174,6 +181,126 @@ class GeminiClientGeneratorTest {
         assertThat(only(sentGenerationConfig(GENERATE_CONTENT_PATH), "temperature", "seed", "thinkingConfig"))
                 .isEqualTo(JsonUtils.getJsonNodeFromString(
                         "{\"temperature\": 0.2, \"seed\": 7, \"thinkingConfig\": {\"thinkingLevel\": \"high\"}}"));
+    }
+
+    @Test
+    @DisplayName("judge: a tool loop's next round sends back the thought signature of each function call")
+    void judgeSendsBackTheThoughtSignature() {
+        var signature = Base64.getEncoder()
+                .encodeToString(RandomStringUtils.secure().nextAlphanumeric(12).getBytes(StandardCharsets.UTF_8));
+        wireMock.server().stubFor(post(urlPathMatching(GENERATE_CONTENT_PATH))
+                .willReturn(aResponse()
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(
+                                """
+                                        {"candidates": [{"content": {"role": "model", "parts": [\
+                                        {"functionCall": {"name": "read", "args": {"id": "t1"}}, "thoughtSignature": "%s"}]}, \
+                                        "finishReason": "STOP"}], \
+                                        "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 4, "totalTokenCount": 7}}"""
+                                        .formatted(signature))));
+        var judge = GeminiTestClients.pointedAt(
+                generator.generateChat(LlmProviderClientApiConfig.builder().apiKey("test-key").build(),
+                        new LlmAsJudgeModelParameters(GEMINI_3_MODEL, null, null, null, null)),
+                stubBaseUrl());
+        var question = UserMessage.from("Read trace t1");
+
+        var call = judge.chat(ChatRequest.builder().messages(question).build()).aiMessage();
+        judge.chat(ChatRequest.builder()
+                .messages(question, call,
+                        ToolExecutionResultMessage.from(call.toolExecutionRequests().getFirst(), "banana"))
+                .build());
+
+        var requests = wireMock.server().findAll(postRequestedFor(urlPathMatching(GENERATE_CONTENT_PATH)));
+        assertThat(requests).hasSize(2);
+        var sentCalls = JsonUtils.getJsonNodeFromString(requests.get(1).getBodyAsString()).findParents("functionCall");
+        assertThat(sentCalls).hasSize(1);
+        assertThat(sentCalls.getFirst().path("thoughtSignature").asText()).isEqualTo(signature);
+    }
+
+    private static final Map<String, Object> AI_STUDIO_SETTINGS = Map.ofEntries(
+            Map.entry("temperature", 1.5),
+            Map.entry("topP", 0.9),
+            Map.entry("topK", 40),
+            Map.entry("seed", 7),
+            Map.entry("frequencyPenalty", 0.4),
+            Map.entry("presencePenalty", 0.6),
+            Map.entry("maxOutputTokens", 300),
+            Map.entry("stopSequences", List.of("END")),
+            Map.entry("responseLogprobs", true),
+            Map.entry("logprobs", 3),
+            Map.entry("mediaResolution", "MEDIA_RESOLUTION_LOW"),
+            Map.entry("safetySettings", List.of(
+                    Map.of("category", "HARM_CATEGORY_HATE_SPEECH", "threshold", "BLOCK_NONE"))));
+
+    private static final String AI_STUDIO_GENERATION_CONFIG = """
+            {"temperature": 1.5, "topP": 0.9, "topK": 40, "seed": 7, "frequencyPenalty": 0.4, \
+            "presencePenalty": 0.6, "maxOutputTokens": 300, "stopSequences": ["END"], "responseLogprobs": true, \
+            "logprobs": 3, "mediaResolution": "MEDIA_RESOLUTION_LOW"}""";
+
+    private static final String[] AI_STUDIO_GENERATION_FIELDS = {"temperature", "topP", "topK", "seed",
+            "frequencyPenalty", "presencePenalty", "maxOutputTokens", "stopSequences", "responseLogprobs", "logprobs",
+            "mediaResolution"};
+
+    @Test
+    @DisplayName("playground chat: each custom setting AI Studio takes is sent instead of the panel's value")
+    void chatSendsTheCustomSettings() {
+        assertThat(only(sendChat(customRequest(AI_STUDIO_SETTINGS)), AI_STUDIO_GENERATION_FIELDS))
+                .isEqualTo(JsonUtils.getJsonNodeFromString(AI_STUDIO_GENERATION_CONFIG));
+        assertThat(sentBody(GENERATE_CONTENT_PATH).get("safetySettings")).isEqualTo(JsonUtils.getJsonNodeFromString(
+                """
+                        [{"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_NONE"}]"""));
+    }
+
+    @Test
+    @DisplayName("playground streaming: each custom setting AI Studio takes is sent instead of the panel's value")
+    void streamingSendsTheCustomSettings() throws Exception {
+        assertThat(only(sendStreaming(customRequest(AI_STUDIO_SETTINGS)), AI_STUDIO_GENERATION_FIELDS))
+                .isEqualTo(JsonUtils.getJsonNodeFromString(AI_STUDIO_GENERATION_CONFIG));
+        assertThat(sentBody(STREAM_GENERATE_CONTENT_PATH).get("safetySettings")).isEqualTo(
+                JsonUtils.getJsonNodeFromString(
+                        """
+                                [{"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_NONE"}]"""));
+    }
+
+    @Test
+    @DisplayName("playground chat: the thinking level goes out next to the custom settings")
+    void chatSendsTheThinkingLevelWithCustomSettings() {
+        var generationConfig = sendChat(
+                thinkingRequest(GEMINI_3_MODEL, Map.of("thinking", Map.of("level", "low"), "topK", 40)));
+
+        assertThat(only(generationConfig, "thinkingConfig", "topK")).isEqualTo(JsonUtils.getJsonNodeFromString(
+                """
+                        {"thinkingConfig": {"thinkingLevel": "low"}, "topK": 40}"""));
+    }
+
+    @Test
+    @DisplayName("judge: still reads only the thinking level from custom_parameters")
+    void judgeReadsOnlyTheThinkingLevel() {
+        var modelParameters = new LlmAsJudgeModelParameters(GEMINI_3_MODEL, null, null,
+                JsonUtils.getJsonNodeFromString(
+                        """
+                                {"thinking": {"level": "high"}, "topK": 40, "reasoning_effort": "high"}"""),
+                null);
+        var judge = GeminiTestClients.pointedAt(
+                generator.generateChat(LlmProviderClientApiConfig.builder().apiKey("test-key").build(),
+                        modelParameters),
+                stubBaseUrl());
+
+        judge.chat(UserMessage.from("hello"));
+
+        assertThat(only(sentGenerationConfig(GENERATE_CONTENT_PATH), "thinkingConfig", "topK"))
+                .isEqualTo(JsonUtils.getJsonNodeFromString("""
+                        {"thinkingConfig": {"thinkingLevel": "high"}}"""));
+    }
+
+    private static ChatCompletionRequest customRequest(Map<String, Object> customParameters) {
+        return ChatCompletionRequest.builder()
+                .model(GEMINI_2_5_MODEL)
+                .addUserMessage("hello")
+                .temperature(0.2)
+                .maxCompletionTokens(1000)
+                .customParameters(customParameters)
+                .build();
     }
 
     private static ChatCompletionRequest samplingRequest(Double temperature, Double topP) {
@@ -233,6 +360,12 @@ class GeminiClientGeneratorTest {
 
     private String stubBaseUrl() {
         return wireMock.runtimeInfo().getHttpBaseUrl() + "/v1beta";
+    }
+
+    private JsonNode sentBody(String path) {
+        var requests = wireMock.server().findAll(postRequestedFor(urlPathMatching(path)));
+        assertThat(requests).hasSize(1);
+        return JsonUtils.getJsonNodeFromString(requests.getFirst().getBodyAsString());
     }
 
     private JsonNode sentGenerationConfig(String path) {

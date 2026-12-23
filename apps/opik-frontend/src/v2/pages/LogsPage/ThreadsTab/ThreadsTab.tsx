@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   JsonParam,
   NumberParam,
@@ -16,13 +16,14 @@ import { ExternalLink } from "lucide-react";
 import findIndex from "lodash/findIndex";
 import isNumber from "lodash/isNumber";
 import get from "lodash/get";
-import keyBy from "lodash/keyBy";
-import compact from "lodash/compact";
 import {
   useMetricDateRangeWithQueryAndStorage,
   DATE_RANGE_PRESET_ALLTIME,
 } from "@/v2/pages-shared/traces/MetricDateRangeSelect";
 import MetricDateRangeSelect from "@/v2/pages-shared/traces/MetricDateRangeSelect/MetricDateRangeSelect";
+import EnvironmentFilterSelect from "@/v2/pages-shared/traces/EnvironmentFilterSelect/EnvironmentFilterSelect";
+import { useLogsEnvironment } from "@/v2/pages/LogsPage/TracesSpansTab/useLogsEnvironment";
+import { generateEnvironmentFilter } from "@/lib/filters";
 import { ProjectDateRangeConfig } from "@/v2/pages-shared/traces/resolveProjectDateRangeConfig";
 
 import {
@@ -45,7 +46,10 @@ import {
   migrateSelectedColumns,
 } from "@/lib/table";
 import useQueryParamAndLocalStorageState from "@/hooks/useQueryParamAndLocalStorageState";
-import { generateSelectColumDef } from "@/shared/DataTable/utils";
+import {
+  generateSelectColumDef,
+  PAGE_BODY_SELECT_COLUMN_SIZE,
+} from "@/shared/DataTable/utils";
 import DataTableEmptyContent from "@/shared/DataTableNoData/DataTableEmptyContent";
 import { buildDocsUrl } from "@/v2/lib/utils";
 import { useOpenQuickStartDialog } from "@/v2/pages-shared/onboarding/QuickstartDialog/QuickstartDialog";
@@ -62,6 +66,7 @@ import IdCell from "@/shared/DataTableCells/IdCell";
 import DurationCell from "@/shared/DataTableCells/DurationCell";
 import PrettyCell from "@/shared/DataTableCells/PrettyCell";
 import CostCell from "@/shared/DataTableCells/CostCell";
+import { threadCostTarget } from "@/shared/CostBreakdown/types";
 import RefreshButton from "@/shared/RefreshButton/RefreshButton";
 import ThreadDetailsPanel from "@/v2/pages-shared/traces/ThreadDetailsPanel/ThreadDetailsPanel";
 import TraceDetailsPanel from "@/v2/pages-shared/traces/TraceDetailsPanel/TraceDetailsPanel";
@@ -93,18 +98,8 @@ import {
 } from "@/v2/pages/LogsPage/TracesSpansTab/constants";
 import FilterChipBar from "@/shared/filter-chips/FilterChipBar/FilterChipBar";
 import { useTagsChipActions } from "@/shared/filter-chips/hooks/useTagsChipActions";
-import {
-  ChipDefinition,
-  chipOptions,
-  chipOptionsValue,
-} from "@/shared/filter-chips/types";
-import {
-  TAGS_OPERATORS,
-  FEEDBACK_SCORE_OPERATORS,
-  STRING_OPERATORS,
-  LIST_OPERATORS,
-} from "@/shared/filter-chips/chips/QueryBuilderChip/operators";
-import { useTagsOptions } from "@/v2/pages-shared/TagsAutocomplete/useTagsOptions";
+import { ChipDefinition } from "@/shared/filter-chips/types";
+import { buildThreadChipDefinitions } from "@/v2/pages-shared/traces/threadChipDefinitions";
 import ListCell from "@/shared/DataTableCells/ListCell";
 import ResourceListCell from "@/shared/DataTableCells/ResourceListCell";
 import { RESOURCE_TYPE } from "@/shared/ResourceLink/ResourceLink";
@@ -236,6 +231,7 @@ const DEFAULT_COLUMNS: ColumnData<Thread>[] = [
     label: "Estimated cost",
     type: COLUMN_TYPE.cost,
     cell: CostExplainCell as never,
+    customMeta: { costBreakdownTarget: threadCostTarget },
     explainer: EXPLAINERS_MAP[EXPLAINER_ID.hows_the_thread_cost_estimated],
     size: 160,
     statisticKey: "total_estimated_cost",
@@ -301,92 +297,6 @@ const DEFAULT_THREADS_COLUMNS_ORDER: string[] = [
   COLUMN_ANNOTATION_QUEUES_ID,
   COLUMN_COMMENTS_ID,
   "created_by",
-];
-
-const THREAD_CHIP_DEFINITIONS: ChipDefinition[] = [
-  {
-    id: "start_time",
-    field: "start_time",
-    label: "Start time",
-    kind: "time",
-    columnType: COLUMN_TYPE.time,
-  },
-  {
-    id: "end_time",
-    field: "end_time",
-    label: "End time",
-    kind: "time",
-    columnType: COLUMN_TYPE.time,
-  },
-  {
-    id: "duration",
-    field: "duration",
-    label: "Duration",
-    kind: "numeric",
-    columnType: COLUMN_TYPE.duration,
-    format: "duration",
-  },
-  {
-    id: "number_of_messages",
-    field: "number_of_messages",
-    label: "Message count",
-    kind: "numeric",
-    columnType: COLUMN_TYPE.number,
-    format: "integer",
-  },
-  {
-    id: "first_message",
-    field: "first_message",
-    label: "First message",
-    kind: "query-builder",
-    columnType: COLUMN_TYPE.string,
-    operators: STRING_OPERATORS,
-    defaultOperator: "contains",
-    value: { placeholder: "Search first message" },
-  },
-  {
-    id: "last_message",
-    field: "last_message",
-    label: "Last message",
-    kind: "query-builder",
-    columnType: COLUMN_TYPE.string,
-    operators: STRING_OPERATORS,
-    defaultOperator: "contains",
-    value: { placeholder: "Search last message" },
-  },
-  {
-    id: "id",
-    field: "id",
-    label: "Thread ID",
-    kind: "query-builder",
-    columnType: COLUMN_TYPE.string,
-    operators: STRING_OPERATORS,
-    defaultOperator: "contains",
-    value: { placeholder: "Enter thread ID" },
-  },
-  {
-    id: "annotation_queue_ids",
-    field: "annotation_queue_ids",
-    label: "Annotation queue ID",
-    kind: "query-builder",
-    columnType: COLUMN_TYPE.list,
-    operators: LIST_OPERATORS,
-    defaultOperator: "contains",
-    value: { placeholder: "Enter annotation queue ID" },
-  },
-];
-
-const THREAD_CHIP_ORDER: string[] = [
-  "start_time",
-  "end_time",
-  "duration",
-  "number_of_messages",
-  "first_message",
-  "last_message",
-  "tags",
-  "id",
-  "annotation_queue_ids",
-  "feedback_scores",
 ];
 
 const THREAD_DEFAULT_PINNED_CHIPS = ["tags", "duration", "start_time"];
@@ -491,46 +401,10 @@ export const ThreadsTab: React.FC<ThreadsTabProps> = ({
     [feedbackScoresNames, isFeedbackScoresNamesPending],
   );
 
-  const threadChipDefinitions = useMemo<ChipDefinition[]>(() => {
-    const dynamicChips: Record<string, ChipDefinition> = {
-      tags: {
-        id: "tags",
-        field: "tags",
-        label: "Tags",
-        kind: "query-builder",
-        columnType: COLUMN_TYPE.list,
-        operators: TAGS_OPERATORS,
-        defaultOperator: "contains",
-        value: {
-          placeholder: "Type a tag…",
-          options: chipOptions(useTagsOptions, {
-            projectId,
-            entityType: "threads",
-          }),
-        },
-        addLabel: "Add tag",
-      },
-      feedback_scores: {
-        id: "feedback_scores",
-        field: COLUMN_FEEDBACK_SCORES_ID,
-        label: "Feedback scores",
-        kind: "query-builder",
-        columnType: COLUMN_TYPE.numberDictionary,
-        operators: FEEDBACK_SCORE_OPERATORS,
-        defaultOperator: ">=",
-        key: {
-          placeholder: "Select score",
-          options: chipOptionsValue(threadScoreOptions),
-        },
-        value: { type: "numeric", decimals: 2, placeholder: "0" },
-      },
-    };
-    const byId: Record<string, ChipDefinition> = {
-      ...keyBy(THREAD_CHIP_DEFINITIONS, "id"),
-      ...dynamicChips,
-    };
-    return compact(THREAD_CHIP_ORDER.map((id) => byId[id]));
-  }, [projectId, threadScoreOptions]);
+  const threadChipDefinitions = useMemo<ChipDefinition[]>(
+    () => buildThreadChipDefinitions({ projectId, threadScoreOptions }),
+    [projectId, threadScoreOptions],
+  );
 
   const {
     chipsPinned: threadChipsPinned,
@@ -554,6 +428,18 @@ export const ThreadsTab: React.FC<ThreadsTabProps> = ({
     onChange: handleChipFiltersChange,
     persistKey: getLogsFiltersMemoryKey(projectId, THREADS_FILTERS_URL_KEY),
   });
+
+  const { environment, envIsValid, changeEnvironment } =
+    useLogsEnvironment(projectId);
+
+  useEffect(() => {
+    if (envIsValid === false) setPage(1);
+  }, [envIsValid, setPage]);
+
+  const effectiveFilters = useMemo(() => {
+    if (!environment || envIsValid === false) return threadChipFilters;
+    return [...threadChipFilters, ...generateEnvironmentFilter(environment)];
+  }, [threadChipFilters, environment, envIsValid]);
 
   const { addTag: addThreadTagFilter } = useTagsChipActions({
     chipId: "tags",
@@ -613,7 +499,7 @@ export const ThreadsTab: React.FC<ThreadsTabProps> = ({
       {
         projectId,
         sorting: sortedColumns,
-        filters: threadChipFilters,
+        filters: effectiveFilters,
         page: page as number,
         size: size as number,
         search: trimmedSearch,
@@ -635,7 +521,7 @@ export const ThreadsTab: React.FC<ThreadsTabProps> = ({
     {
       projectId,
       sorting: sortedColumns,
-      filters: threadChipFilters,
+      filters: effectiveFilters,
       page: page as number,
       size: size as number,
       search: trimmedSearch,
@@ -655,7 +541,7 @@ export const ThreadsTab: React.FC<ThreadsTabProps> = ({
     useThreadsStatistic(
       {
         projectId,
-        filters: threadChipFilters,
+        filters: effectiveFilters,
         search: trimmedSearch,
         fromTime: intervalStart,
         toTime: intervalEnd,
@@ -685,8 +571,9 @@ export const ThreadsTab: React.FC<ThreadsTabProps> = ({
   const handleClearFilters = useCallback(() => {
     setSearch("");
     clearAllThreadChips();
+    changeEnvironment("");
     setPage(1);
-  }, [setSearch, clearAllThreadChips, setPage]);
+  }, [setSearch, clearAllThreadChips, changeEnvironment, setPage]);
 
   const dynamicScoresColumns = useMemo(() => {
     return (feedbackScoresNames?.scores ?? [])
@@ -801,7 +688,7 @@ export const ThreadsTab: React.FC<ThreadsTabProps> = ({
     );
 
     return [
-      generateSelectColumDef<Thread>(),
+      generateSelectColumDef<Thread>(undefined, PAGE_BODY_SELECT_COLUMN_SIZE),
       ...injectColumnCallback(convertedColumns, COLUMN_ID_ID, handleRowClick),
       ...convertColumnDataToColumn<Thread, Thread>(scoresColumnsData, {
         columnsOrder: scoresColumnsOrder,
@@ -907,6 +794,13 @@ export const ThreadsTab: React.FC<ThreadsTabProps> = ({
             size="xs"
           />
           <Separator orientation="vertical" className="mx-2 h-6" />
+          <EnvironmentFilterSelect
+            value={environment ?? ""}
+            onChange={(next) => {
+              changeEnvironment(next);
+              setPage(1);
+            }}
+          />
           <MetricDateRangeSelect
             value={dateRange}
             onChangeValue={handleDateRangeChange}
@@ -935,7 +829,7 @@ export const ThreadsTab: React.FC<ThreadsTabProps> = ({
           projectId={projectId}
           entityType="threads"
           countLabel="Threads"
-          filters={threadChipFilters}
+          filters={effectiveFilters}
           intervalStart={intervalStart}
           intervalEnd={intervalEnd}
           dateRange={dateRange}
@@ -1039,7 +933,7 @@ export const ThreadsTab: React.FC<ThreadsTabProps> = ({
           noData={
             <DataTableNoMatchingData
               onClearFilters={
-                search || threadChipFilters.length > 0
+                search || threadChipFilters.length > 0 || environment
                   ? handleClearFilters
                   : undefined
               }
