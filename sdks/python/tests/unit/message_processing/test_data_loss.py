@@ -1,3 +1,4 @@
+import logging
 from unittest import mock
 
 from opik.message_processing import data_loss, flush_reporter, messages
@@ -159,6 +160,43 @@ class TestFlushReporter:
         result = reporter.build_result(marker, flushed=True)
 
         assert result.success is True
+
+    def test_build_result__not_flushed_nothing_dropped__not_logged_as_data_loss(
+        self, caplog
+    ):
+        """A flush that stopped early but dropped nothing (messages still queued
+        or parked for retry) must not be reported as data loss."""
+        tracker = data_loss.DataLossTracker()
+        reporter = self._reporter(tracker)
+        marker = reporter.marker()
+
+        with caplog.at_level(logging.INFO, logger=flush_reporter.LOGGER.name):
+            result = reporter.build_result(marker, flushed=False)
+
+        assert result.success is False
+        assert result.dropped_messages == 0
+        messages_logged = [record.getMessage() for record in caplog.records]
+        assert not any("data loss" in message for message in messages_logged)
+        assert any("waiting for retry" in message for message in messages_logged)
+
+    def test_build_result__not_flushed_with_drops__still_logged_as_data_loss(
+        self, caplog
+    ):
+        tracker = data_loss.DataLossTracker()
+        reporter = self._reporter(tracker)
+        marker = reporter.marker()
+        tracker.record(_failure(item_count=2))
+
+        with caplog.at_level(logging.INFO, logger=flush_reporter.LOGGER.name):
+            result = reporter.build_result(marker, flushed=False)
+
+        assert result.success is False
+        errors = [
+            record.getMessage()
+            for record in caplog.records
+            if record.levelno >= logging.ERROR
+        ]
+        assert any("data loss" in message for message in errors)
 
     def test_build_errors_report__surfaces_drops_outside_flush_window(self):
         # A drop that happened before the flush window is not in the flush
