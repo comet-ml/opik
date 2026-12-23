@@ -2496,8 +2496,8 @@ class SpansResourceTest {
             // The errors are of the FORMAT Values fast path: 26 CANNOT_PARSE_QUOTED_STRING, 27
             // CANNOT_PARSE_INPUT_ASSERTION_FAILED, 43 ILLEGAL_TYPE_OF_ARGUMENT, 70 CANNOT_CONVERT_TYPE. system.errors
             // counts them for the whole server, so another test JVM on it can move a counter during one attempt. An
-            // insert that raises them moves it in every attempt. Only the counters are retried: a failed insert fails
-            // the test.
+            // insert that raises them moves it in every attempt, so each attempt inserts again: the counters never go
+            // down. A failed insert fails the test at once.
             Awaitility.await().atMost(30, TimeUnit.SECONDS).until(() -> {
                 var errorsBefore = readFastPathErrorCounts(templateAsync);
 

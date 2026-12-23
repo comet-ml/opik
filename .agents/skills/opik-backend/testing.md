@@ -510,8 +510,8 @@ The integration groups run in 2 JVMs (`-Dopik.test.databasePerFork=true`, see `F
 and one ClickHouse server, and each JVM has its own database there. So a test:
 
 - Takes the ClickHouse database name from `ClickHouseContainerUtils.DATABASE_NAME` and the MySQL one from the container,
-  never `opik`: on the shared ClickHouse that is a base database whose tables stay empty, so a wrong query finds
-  nothing instead of failing.
+  never `opik`: on the shared ClickHouse that is the base database, with the full schema and no test data. A schema
+  query then checks the wrong database, and a query for rows finds nothing instead of failing.
 - Doesn't read state of the whole server, such as `system.errors`, as if it were alone on it.
 
 ## Don't Run Two ClickHouse-Migrating Test Classes in One `mvn` Reactor
