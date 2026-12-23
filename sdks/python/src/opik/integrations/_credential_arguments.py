@@ -10,6 +10,10 @@ from typing import Any, Dict, FrozenSet, Set, Tuple
 
 HIDDEN_VALUE = "***"
 
+# Far deeper than any real request, and low enough to stay clear of Python's
+# recursion limit. Anything below it is hidden.
+_MAX_DEPTH = 100
+
 _CREDENTIAL_NAMES: FrozenSet[str] = frozenset(
     {
         "api_key",
@@ -92,9 +96,9 @@ def _clean_dict(arguments: Dict[Any, Any], ancestors: Set[int]) -> Dict[Any, Any
 def _clean_value(value: Any, ancestors: Set[int]) -> Any:
     if not isinstance(value, (dict, list, tuple)):
         return value
-    # `ancestors` holds the containers on the current path, so a container
-    # that contains itself is cut where it repeats instead of looping.
-    if id(value) in ancestors:
+    # `ancestors` holds the containers on the current path, so its size is the
+    # depth, and a container that contains itself is cut where it repeats.
+    if id(value) in ancestors or len(ancestors) >= _MAX_DEPTH:
         return HIDDEN_VALUE
     ancestors.add(id(value))
     try:

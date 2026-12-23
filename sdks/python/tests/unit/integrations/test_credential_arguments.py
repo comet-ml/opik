@@ -85,3 +85,12 @@ def test_remove_credentials__circular_arguments__repeated_container_hidden():
     assert cleaned == {"model": "gpt-4o-mini", "extra_body": {"parent": "***"}}
     assert arguments["api_key"] == "fake-key"
     assert arguments["extra_body"]["parent"] is arguments
+
+
+def test_remove_credentials__nested_past_depth_limit__rest_hidden():
+    arguments = {"extra_body": _nest(5_000, {"api_key": "fake-key"})}
+
+    cleaned = _credential_arguments.remove_credentials(arguments)
+
+    # 100 containers are kept: the call's arguments, 49 dict and list pairs, a dict.
+    assert cleaned == {"extra_body": _nest(49, {"options": "***"})}
