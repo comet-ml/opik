@@ -5,6 +5,7 @@
 - This file contains frontend-specific guidance only.
 - Follow `../../AGENTS.md` for shared monorepo workflow, PR, and security policy.
 - Before writing frontend code, read the `opik-frontend` skill (`.agents/skills/opik-frontend/SKILL.md`).
+- Before writing anything that renders, also read the `oort` skill (`.agents/skills/oort/SKILL.md`), Opik's design system. It decides which component, token and words to use, and it wins wherever another file disagrees on how the UI looks or reads.
 
 ## UI Structure
 

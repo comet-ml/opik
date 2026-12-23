@@ -297,18 +297,13 @@ const Component: React.FunctionComponent<ComponentProps> = ({
 - **E2E Tests**: Test complete user workflows with Playwright
 - **Test Data**: Use realistic test data and proper mocking
 
-### UI Component Patterns
+### UI Component Patterns and Styling
 
-- **Button Variants**: Use established variant system (default, secondary, outline, destructive, ghost, minimal)
-- **Data Tables**: Use DataTable wrapper with proper column definitions
-- **Loading States**: Use Skeleton components for loading states
-- **Error States**: Use proper error styling with destructive colors
+UI follows Oort, Opik's design system: `.agents/skills/oort/SKILL.md`. Review UI changes against it:
 
-### Styling Guidelines
-
-- **Design System**: Use custom CSS properties and typography classes
-- **Color System**: Use semantic color classes (primary, secondary, muted, destructive)
-- **Layout Classes**: Use consistent spacing and sizing patterns
+- **Components**: the component `components.md` names for the job, not a hand-built copy or a component marked as no longer used
+- **Tokens**: colors, type and spacing from `tokens.md`; no hex values, palette classes or one-off Tailwind values
+- **Checks**: the automatic and judgment checks in `checks.md`, on the lines the PR adds, reported by check name
 - **Responsive Design**: Use Tailwind responsive prefixes appropriately
 
 ---
