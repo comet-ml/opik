@@ -1,7 +1,9 @@
 package com.comet.opik.infrastructure;
 
+import com.comet.opik.utils.CommaSeparatedSetDeserializer;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import io.dropwizard.util.Duration;
 import io.dropwizard.validation.MaxDuration;
 import io.dropwizard.validation.MinDuration;
@@ -12,6 +14,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -23,6 +26,11 @@ public class AiLabelsConfig {
 
     @JsonProperty
     private boolean enabled = false;
+
+    /** The workspace ids labeled, or {@code *} for every one. Read it through {@code AiLabelWorkspaceService}. */
+    @NotNull @JsonProperty
+    @JsonDeserialize(using = CommaSeparatedSetDeserializer.class)
+    private Set<String> enabledWorkspaces;
 
     /** Optional directory of task YAML, loaded instead of the classpath tasks, so prompts can live outside the repo. */
     @JsonProperty
@@ -95,7 +103,11 @@ public class AiLabelsConfig {
     @JsonProperty
     @Min(1) @Max(10_000) private int chunkTraces = 1_000;
 
-    /** Finished jobs whose results are read in parallel. */
+    /**
+     * Calls to opik-inference a tick makes at once: finished jobs whose results are read in parallel, then the jobs its
+     * submit turns filled, sent in parallel. Loading and sending never overlap, so this is all the tick holds of the
+     * shared connection pool.
+     */
     @JsonProperty
     @Min(1) @Max(64) private int loadConcurrency = 4;
 
@@ -127,6 +139,15 @@ public class AiLabelsConfig {
 
     @JsonProperty
     @Min(1) @Max(64) private int renderThreads = 4;
+
+    /**
+     * Submit turns whose chunks render at once: a turn's chunk and those of the turns after it in the pass, each sized
+     * for the share it gets if the turns before it take theirs. A chunk render is mostly ClickHouse round trips, so this
+     * bounds the tick's concurrent render reads; at most this many chunks are rendered and not admitted when the turns
+     * stop.
+     */
+    @JsonProperty
+    @Min(1) @Max(64) private int renderConcurrency = 4;
 
     /**
      * A trace's spans are read in start order up to this many; the rest are left out. 200 keeps every span of 99.8% of

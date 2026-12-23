@@ -48,6 +48,10 @@ import {
   LLMMessage,
   ProviderMessageType,
 } from "@/types/llm";
+import {
+  EXAMPLE_VARIABLE,
+  WHOLE_OBJECT_VARIABLE,
+} from "@/v2/pages-shared/automations/RuleEditorPanel/constants";
 import { generateRandomString } from "@/lib/utils";
 import { COLUMN_TYPE } from "@/types/shared";
 import {
@@ -182,6 +186,13 @@ const isTextOnlyMessage = (message: LLMMessage) =>
   isString(message.content) ||
   message.content.every((part) => part.type === "text");
 
+// The user prompt is the last message: a judge's system prompt comes before it.
+const getUserPromptPath = (messages: LLMMessage[]) => [
+  "messages",
+  Math.max(messages.length - 1, 0),
+  "content",
+];
+
 const requirePrompt = (
   data: { messages: LLMMessage[]; parsingVariablesError?: boolean },
   ctx: z.RefinementCtx,
@@ -195,7 +206,30 @@ const requirePrompt = (
   ctx.addIssue({
     code: z.ZodIssueCode.custom,
     message,
-    path: ["messages", 0, "content"],
+    path: getUserPromptPath(data.messages),
+  });
+};
+
+const requireDataToJudge = (
+  data: LLMJudgeRefineData,
+  ctx: z.RefinementCtx,
+  scope: EVALUATORS_RULE_SCOPE,
+) => {
+  const message = isDecisionModel(data.model, data.api)
+    ? `Data to judge is required, for example ${EXAMPLE_VARIABLE[scope]}.`
+    : `Data to judge is required. Try ${WHOLE_OBJECT_VARIABLE[scope]} to send the whole ${scope}.`;
+  data.messages.forEach((judgeMessage, index) => {
+    // A judge's system prompt is optional: an empty one is left out on save.
+    if (
+      judgeMessage.role === LLM_MESSAGE_ROLE.system ||
+      judgeMessage.content.length
+    )
+      return;
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message,
+      path: ["messages", index, "content"],
+    });
   });
 };
 
@@ -207,7 +241,7 @@ const requirePromptVariable = (
   ctx.addIssue({
     code: z.ZodIssueCode.custom,
     message: "Add at least one variable, for example {{input}}",
-    path: ["messages", 0, "content"],
+    path: getUserPromptPath(data.messages),
   });
 };
 
@@ -310,26 +344,24 @@ const LLMJudgeBaseSchema = z.object({
     z.object({
       id: z.string(),
       content: z.union([
-        z.string().min(1, { message: "Prompt is required" }),
-        z
-          .array(
-            z.union([
-              z.object({ type: z.literal("text"), text: z.string() }),
-              z.object({
-                type: z.literal("image_url"),
-                image_url: z.object({ url: z.string() }),
-              }),
-              z.object({
-                type: z.literal("video_url"),
-                video_url: z.object({ url: z.string() }),
-              }),
-              z.object({
-                type: z.literal("audio_url"),
-                audio_url: z.object({ url: z.string() }),
-              }),
-            ]),
-          )
-          .min(1, { message: "Prompt is required" }),
+        z.string(),
+        z.array(
+          z.union([
+            z.object({ type: z.literal("text"), text: z.string() }),
+            z.object({
+              type: z.literal("image_url"),
+              image_url: z.object({ url: z.string() }),
+            }),
+            z.object({
+              type: z.literal("video_url"),
+              video_url: z.object({ url: z.string() }),
+            }),
+            z.object({
+              type: z.literal("audio_url"),
+              audio_url: z.object({ url: z.string() }),
+            }),
+          ]),
+        ),
       ]),
       role: z.nativeEnum(LLM_MESSAGE_ROLE),
     }),
@@ -375,6 +407,7 @@ export const LLMJudgeDetailsTraceFormSchema = LLMJudgeBaseSchema.extend({
       }),
   ),
 }).superRefine((data, ctx) => {
+  requireDataToJudge(data, ctx, EVALUATORS_RULE_SCOPE.trace);
   requirePrompt(data, ctx);
   refineDecisionModelRule(data, ctx, EVALUATORS_RULE_SCOPE.trace);
   requirePromptVariable(data, ctx);
@@ -430,6 +463,7 @@ export const LLMJudgeDetailsSpanFormSchema = LLMJudgeBaseSchema.extend({
       }),
   ),
 }).superRefine((data, ctx) => {
+  requireDataToJudge(data, ctx, EVALUATORS_RULE_SCOPE.span);
   requirePrompt(data, ctx);
   refineDecisionModelRule(data, ctx, EVALUATORS_RULE_SCOPE.span);
   requirePromptVariable(data, ctx);
@@ -477,6 +511,7 @@ export const LLMJudgeDetailsSpanFormSchema = LLMJudgeBaseSchema.extend({
 export const LLMJudgeDetailsThreadFormSchema = LLMJudgeBaseSchema.extend({
   variables: z.record(z.string(), z.string()),
 }).superRefine((data, ctx) => {
+  requireDataToJudge(data, ctx, EVALUATORS_RULE_SCOPE.thread);
   requirePrompt(data, ctx);
   if (isDecisionModel(data.model, data.api)) {
     ctx.addIssue({

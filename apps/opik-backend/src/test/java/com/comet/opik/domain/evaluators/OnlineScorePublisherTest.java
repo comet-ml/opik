@@ -10,6 +10,7 @@ import com.comet.opik.api.events.TraceThreadToScoreUserDefinedMetricPython;
 import com.comet.opik.api.events.TraceToScoreUserDefinedMetricPython;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.comet.opik.infrastructure.redis.RedisStreamCodec;
 import com.comet.opik.podam.PodamFactoryUtils;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -26,6 +27,7 @@ import org.redisson.api.RStreamReactive;
 import org.redisson.api.RedissonReactiveClient;
 import org.redisson.api.stream.StreamAddParams;
 import org.redisson.api.stream.StreamMessageId;
+import org.slf4j.Logger;
 import reactor.core.publisher.Mono;
 import uk.co.jemos.podam.api.PodamFactory;
 
@@ -42,6 +44,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -142,7 +146,8 @@ class OnlineScorePublisherTest {
         @ParameterizedTest(name = "python: {0} thread ids -> {0} entries, one id each")
         @ValueSource(ints = {1, 2, 5})
         void shouldPublishOnePythonEntryPerThreadId(int threadCount) {
-            serviceTogglesConfig.setTraceThreadPythonEvaluatorEnabled(true);
+            var ruleAuthor = podamFactory.manufacturePojo(String.class);
+            serviceTogglesConfig.setPythonEvaluatorEnabled(true);
             var config = createConfig(AutomationRuleEvaluatorType.TRACE_THREAD_USER_DEFINED_METRIC_PYTHON);
             var publisher = createPublisher(config);
             var threadIds = threadIds(threadCount);
@@ -150,6 +155,7 @@ class OnlineScorePublisherTest {
                     .id(UUID.randomUUID())
                     .name(podamFactory.manufacturePojo(String.class))
                     .code(podamFactory.manufacturePojo(TraceThreadUserDefinedMetricPythonCode.class))
+                    .lastUpdatedBy(ruleAuthor)
                     .build();
 
             publisher.enqueueThreadMessage(threadIds, rule, UUID.randomUUID(),
@@ -159,8 +165,36 @@ class OnlineScorePublisherTest {
             var published = capturePayloads(TraceThreadToScoreUserDefinedMetricPython.class);
             assertThat(published).hasSize(threadCount);
             assertThat(published).allSatisfy(message -> assertThat(message.threadIds()).hasSize(1));
+            assertThat(published).allSatisfy(message -> assertThat(message.ruleLastUpdatedBy()).isEqualTo(ruleAuthor));
             assertThat(published.stream().map(message -> message.threadIds().getFirst()).toList())
                     .containsExactlyInAnyOrderElementsOf(threadIds);
+        }
+
+        @Test
+        void shouldPublishNothingForAPythonRuleWhoseLastSaverIsNotListed() {
+            serviceTogglesConfig.setPythonEvaluatorEnabled(true);
+            serviceTogglesConfig.setPythonEvaluatorUsers(Set.of(podamFactory.manufacturePojo(String.class)));
+            var config = createConfig(AutomationRuleEvaluatorType.TRACE_THREAD_USER_DEFINED_METRIC_PYTHON);
+            var publisher = new OnlineScorePublisherImpl(config, serviceTogglesConfig, redisClient,
+                    automationRuleEvaluatorService);
+            var rule = AutomationRuleEvaluatorTraceThreadUserDefinedMetricPython.builder()
+                    .id(UUID.randomUUID())
+                    .name(podamFactory.manufacturePojo(String.class))
+                    .code(podamFactory.manufacturePojo(TraceThreadUserDefinedMetricPythonCode.class))
+                    .lastUpdatedBy(podamFactory.manufacturePojo(String.class))
+                    .build();
+
+            var userFacingLogger = mock(Logger.class);
+
+            try (var factory = mockStatic(UserFacingLoggingFactory.class)) {
+                factory.when(() -> UserFacingLoggingFactory.getLogger(any(Class.class))).thenReturn(userFacingLogger);
+                publisher.enqueueThreadMessage(threadIds(2), rule, UUID.randomUUID(),
+                        podamFactory.manufacturePojo(String.class), podamFactory.manufacturePojo(String.class), null)
+                        .block();
+            }
+
+            verify(redisClient, never()).getStream(anyString(), any());
+            verify(userFacingLogger).warn(anyString());
         }
 
         /**

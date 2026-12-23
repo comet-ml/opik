@@ -2,6 +2,7 @@ import isNil from "lodash/isNil";
 import isNumber from "lodash/isNumber";
 import uniqBy from "lodash/uniqBy";
 import { Span, SPAN_TYPE } from "@/types/traces";
+import { ANY_PROVIDER_LABEL } from "@/lib/model-prices";
 
 type UnpricedCandidate = Pick<
   Span,
@@ -44,7 +45,7 @@ export const unpricedReason = ({
     ? `Opik has no price for ${model} on ${provider}, so this span's cost isn't counted.`
     : `This span has ${NO_PROVIDER_REASON} for ${model}.`;
 
-type UnpricedModel = { model: string; provider: string };
+export type UnpricedModel = { model: string; provider: string };
 
 export const modelKey = ({ model, provider }: UnpricedModel) =>
   `${model}\u0000${provider}`;
@@ -62,6 +63,23 @@ export const unpricedModelsOf = (
 
 export const unpricedModelLabel = ({ model, provider }: UnpricedModel) =>
   provider ? `${model} (${provider})` : `${model} (${NO_PROVIDER_REASON})`;
+
+const listOf = (names: string[]) =>
+  names.length > 1
+    ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
+    : names.join("");
+
+const ONLY_ANY_PROVIDER = `only an ${ANY_PROVIDER_LABEL} row prices spans with no provider`;
+
+export const rowProvidersReason = (model: string, rowProviders: string[]) =>
+  `Your organization's ${model} ${
+    rowProviders.length === 1 ? "row is" : "rows are"
+  } for ${listOf(rowProviders)}, but ${ONLY_ANY_PROVIDER}.`;
+
+export const rowProvidersModelLabel = (model: string, rowProviders: string[]) =>
+  `${model} (no provider: your rows for it are for ${listOf(
+    rowProviders,
+  )}, and ${ONLY_ANY_PROVIDER})`;
 
 export const unpricedSpansLabel = (count: number) =>
   count === 1 ? "1 LLM span has no price" : `${count} LLM spans have no price`;

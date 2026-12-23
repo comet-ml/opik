@@ -19,6 +19,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -146,7 +147,7 @@ class TopicEmbedderTest {
         topics.getVectors().setEmbedBatchSize(batchSize);
         topics.getVectors().setEmbedTimeout(Duration.seconds(timeoutSeconds));
         var client = new InferenceClient(TestHttpClientUtils.client(), opikConfig.getInference(),
-                opikConfig.getAiLabels());
+                opikConfig.getAiLabels(), Clock.systemUTC());
         // The name lookup is not used by an embed call's metrics.
         var metrics = new TopicVectorsMetrics(mock(WorkspaceNameService.class),
                 TopicsMetricsReader.meter(InMemoryMetricReader.create()));

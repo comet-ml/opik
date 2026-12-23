@@ -58,14 +58,14 @@ expect "unit job forks" "2" "$(jq -c ".include[0].forkCount" <<< "$matrix")"
 expect "forks of the 16 groups" "[1]" "$(jq -c "[.include[1:][].forkCount] | unique" <<< "$matrix")"
 
 echo "with run times, the slowest class goes first"
-# Medians: SlowShortTest 200, MiddleTest 40, FastLongTest 10. Lines that are not "class<TAB>seconds" are skipped.
+# Means: SlowShortTest 400, MiddleTest 40, FastLongTest 10. Lines that are not "class<TAB>seconds" are skipped.
 printf 'x.SlowShortTest\t200\nx.FastLongTest\t10.4\nx.MiddleTest\t40\nx.NewTest\t\n' > times/run1/group/class-times.tsv
 printf 'x.SlowShortTest\t900\nx.FastLongTest\t9\nx.MiddleTest\t30\nx.NewTest\t1e999\nx.GoneTest\t50\n' > times/run2/group/class-times.tsv
 printf 'x.SlowShortTest\t100\nx.FastLongTest\t10\nx.MiddleTest\t50\nnot a time\n' > times/run3/group/class-times.tsv
 split times
 expect "group 1" "x.SlowShortTest" "$(group 1)"
-expect "group 1 size" "200 seconds" "$(size 1)"
-# No time for NewTest: its 50 lines at 2 seconds per line, the median of 20, 2 and 0.1
+expect "group 1 size" "400 seconds" "$(size 1)"
+# No time for NewTest: its 50 lines at 2 seconds per line, the median of 40, 2 and 0.098
 expect "group 2" "x.NewTest" "$(group 2)"
 expect "group 2 size" "100 seconds" "$(size 2)"
 expect "group 3" "x.MiddleTest" "$(group 3)"

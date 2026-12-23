@@ -63,7 +63,7 @@ const LIST: ModelPriceList = {
   ],
 };
 
-const catalog = catalogEntriesOf([
+const ENTRIES: ModelPriceCatalogEntry[] = [
   {
     model: "gpt-4o",
     provider: "openai",
@@ -99,7 +99,8 @@ const catalog = catalogEntriesOf([
     alias_prices: null,
     row: null,
   },
-]);
+];
+const catalog = catalogEntriesOf(ENTRIES);
 const pricedByDefault: ModelPriceCatalogEntry = {
   model: "gpt-4o",
   provider: "azure",
@@ -131,6 +132,7 @@ describe("toExportRows", () => {
       cache_write_price_per_1m: "",
       note: "",
       last_updated_at: "",
+      custom_rates: [],
     });
     expect(rowOf("acme-llama").provider).toBe("Any provider");
   });
@@ -170,10 +172,12 @@ describe("toExportRows", () => {
     const entries = [...catalog, ...catalogEntriesOf([pricedByDefault])];
     const rows = toExportRows(entries);
 
-    rows.forEach((row) => expect(Object.keys(row)).toEqual(PRICE_FILE_COLUMNS));
-    expect(parsePriceUpload(toCsv(toCsvExportRows(entries))).errors).toEqual(
-      [],
+    rows.forEach((row) =>
+      expect(Object.keys(row)).toEqual([...PRICE_FILE_COLUMNS, "custom_rates"]),
     );
+    expect(
+      parsePriceUpload(toCsv(toCsvExportRows(entries, []))).errors,
+    ).toEqual([]);
     expect(parsePriceUpload(JSON.stringify(rows)).errors).toEqual([]);
   });
 
@@ -184,7 +188,7 @@ describe("toExportRows", () => {
   });
 
   it("changes nothing when the exported file is imported again", () => {
-    const upload = parsePriceCsv(toCsv(toExportRows(catalog)));
+    const upload = parsePriceCsv(toCsv(toCsvExportRows(catalog, [])));
     const { request } = upsertMany(LIST, upload.rows);
 
     expect(upload.errors).toEqual([]);
@@ -198,7 +202,7 @@ describe("toExportRows", () => {
   });
 
   it("clears a price and a note emptied in the exported file", () => {
-    const edited = toExportRows(catalog).map((row) => {
+    const edited = toCsvExportRows(catalog, []).map((row) => {
       if (row.model === "acme-llama") {
         return { ...row, input_price_per_1m: "", output_price_per_1m: "0.8" };
       }
@@ -209,12 +213,19 @@ describe("toExportRows", () => {
 
     expect(upload.errors).toEqual([]);
     expect(request.rows.slice(0, 2)).toEqual([
-      { model: "gpt-4o", provider: "openai", kind: "fixed", input_price: "2" },
+      {
+        model: "gpt-4o",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "2",
+        custom_rates: [],
+      },
       {
         model: "acme-llama",
         provider: "",
         kind: "fixed",
         output_price: "0.8",
+        custom_rates: [],
       },
     ]);
   });
@@ -232,6 +243,133 @@ describe("toExportRows", () => {
     expect(request.rows).toHaveLength(LIST.rows.length);
     request.rows.forEach((row, index) =>
       expect(isSameRow(row, LIST.rows[index])).toBe(true),
+    );
+  });
+});
+
+describe("custom rates in an export", () => {
+  const HEADER_WITHOUT_RATES =
+    "model,provider,type,priced_like,input_price_per_1m,output_price_per_1m,cache_read_price_per_1m,cache_write_price_per_1m,note,last_updated_at";
+  const FIELDS = [
+    {
+      field_key: "web_search_requests",
+      label: "Web searches",
+      category: "request" as const,
+      unit: "request" as const,
+      rate_per: 1000,
+    },
+    {
+      field_key: "video_duration_seconds",
+      label: "Video seconds",
+      category: "video" as const,
+      unit: "second" as const,
+      rate_per: 1,
+      built_in: true,
+    },
+  ];
+  const RATED: ModelPriceList = {
+    ...LIST,
+    rows: [
+      {
+        ...LIST.rows[0],
+        custom_rates: [
+          { field_key: "web_search_requests", rate: "10.00" },
+          { field_key: "video_duration_seconds", rate: "0.5" },
+        ],
+      },
+      {
+        model: "search-only",
+        provider: "",
+        kind: "fixed",
+        custom_rates: [{ field_key: "web_search_requests", rate: "25" }],
+      },
+      ...LIST.rows.slice(1),
+    ],
+  };
+  const ratedCatalog = catalogEntriesOf([
+    { ...ENTRIES[0], row: RATED.rows[0] },
+    customEntryOf(RATED.rows[1]),
+    ...ENTRIES.slice(1),
+  ]);
+
+  it("adds a custom_rates field to both files", () => {
+    const json = toExportRows(ratedCatalog);
+    const csv = toCsvExportRows(ratedCatalog, FIELDS);
+
+    json.forEach((row) => expect(row).toHaveProperty("custom_rates"));
+    expect(toCsv(csv).split("\n")[0]).toBe(
+      `${HEADER_WITHOUT_RATES},custom_rates,custom_rate_units`,
+    );
+  });
+
+  it("writes each row's rates as the API has them to JSON, with what each is quoted per and its unit", () => {
+    const rows = toExportRows(ratedCatalog, FIELDS);
+    expect(rows.find((row) => row.model === "gpt-4o")!.custom_rates).toEqual([
+      {
+        field_key: "web_search_requests",
+        rate: "10.00",
+        rate_per: 1000,
+        unit: "request",
+      },
+      {
+        field_key: "video_duration_seconds",
+        rate: "0.5",
+        rate_per: 1,
+        unit: "second",
+      },
+    ]);
+    expect(
+      toExportRows(ratedCatalog).find((row) => row.model === "gpt-4o")!
+        .custom_rates,
+    ).toEqual([
+      { field_key: "web_search_requests", rate: "10.00" },
+      { field_key: "video_duration_seconds", rate: "0.5" },
+    ]);
+    expect(
+      rows.find((row) => row.model === "claude-haiku-4-5")!.custom_rates,
+    ).toEqual([]);
+  });
+
+  it("writes them to one CSV column with the units each rate is quoted per, and their units to another", () => {
+    const rows = toCsvExportRows(ratedCatalog, FIELDS);
+    const gpt4o = rows.find((row) => row.model === "gpt-4o")!;
+    expect(gpt4o.custom_rates).toBe(
+      "web_search_requests=10/1000; video_duration_seconds=0.5/1",
+    );
+    expect(gpt4o.custom_rate_units).toBe(
+      "web_search_requests=request; video_duration_seconds=second",
+    );
+    expect(rows.find((row) => row.model === "team-model")).toMatchObject({
+      custom_rates: "",
+      custom_rate_units: "",
+    });
+    expect(toCsv(rows).split("\n")[0]).toContain(
+      ",custom_rates,custom_rate_units",
+    );
+  });
+
+  it.each([
+    [
+      "CSV",
+      () => parsePriceCsv(toCsv(toCsvExportRows(ratedCatalog, FIELDS)), FIELDS),
+    ],
+    [
+      "JSON",
+      () =>
+        parsePriceUpload(
+          JSON.stringify(toExportRows(ratedCatalog, FIELDS)),
+          FIELDS,
+        ),
+    ],
+  ])("reads the %s file back, units and all, as unchanged", (_, upload) => {
+    const parsed = upload();
+    const { request, changedPositions } = upsertMany(RATED, parsed.rows);
+
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.newFields).toEqual([]);
+    expect(changedPositions).toEqual([]);
+    request.rows.forEach((row, index) =>
+      expect(isSameRow(row, RATED.rows[index])).toBe(true),
     );
   });
 });
@@ -259,7 +397,7 @@ describe("toCsvExportRows", () => {
   };
   const formulaCatalog = catalogEntriesOf(formulaList.rows.map(customEntryOf));
   const csvRowOf = (model: string) =>
-    toCsvExportRows(formulaCatalog).find(
+    toCsvExportRows(formulaCatalog, []).find(
       (row) => row.model.replace(/^'/, "") === model,
     )!;
 
@@ -280,7 +418,7 @@ describe("toCsvExportRows", () => {
   });
 
   it("gives back the exact values when the CSV is imported again", () => {
-    const upload = parsePriceCsv(toCsv(toCsvExportRows(formulaCatalog)));
+    const upload = parsePriceCsv(toCsv(toCsvExportRows(formulaCatalog, [])));
     const { request } = upsertMany(formulaList, upload.rows);
 
     expect(upload.errors).toEqual([]);

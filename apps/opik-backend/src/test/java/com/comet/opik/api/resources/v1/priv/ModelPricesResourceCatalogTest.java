@@ -12,7 +12,6 @@ import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
-import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
@@ -53,8 +52,8 @@ class ModelPricesResourceCatalogTest {
             .thenComparing(CustomModelPriceCatalogEntry::model, String.CASE_INSENSITIVE_ORDER);
 
     // LiteLLM's gpt-4o on openai, which has no cache write rate.
-    private static final CustomModelPriceRates GPT_4O_RATES = rates("2.5", "10", "1.25", null);
-    private static final CustomModelPriceCatalogEntry GPT_4O_DEFAULT = CustomModelPriceCatalogEntry.builder()
+    static final CustomModelPriceRates GPT_4O_RATES = rates("2.5", "10", "1.25", null);
+    static final CustomModelPriceCatalogEntry GPT_4O_DEFAULT = CustomModelPriceCatalogEntry.builder()
             .model("gpt-4o")
             .provider("openai")
             .type(CustomModelPriceCatalogType.DEFAULT)
@@ -84,7 +83,6 @@ class ModelPricesResourceCatalogTest {
                         .jdbcUrl(MYSQL.getJdbcUrl())
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(REDIS.getRedisURI())
-                        .customConfigs(List.of(new CustomConfig("serviceToggles.modelPricesEnabled", "true")))
                         .build());
     }
 

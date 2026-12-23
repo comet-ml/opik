@@ -39,10 +39,16 @@ def read_and_parse_full_stream(
     parsed_item_class: Type[T],
     max_results: Optional[int],
     max_endpoint_batch_size: int = MAX_ENDPOINT_BATCH_SIZE,
+    cursor_field: str = "id",
     strict: bool = False,
 ) -> List[T]:
     """
     Args:
+        cursor_field: The record field the backend pages by. Most endpoints
+            page by ``id``; the trace-threads endpoint pages by
+            ``thread_model_id``. The cursor is that field's value on the last
+            line the backend sent, whether or not the record parsed, so a page
+            ending in unreadable records is never served twice.
         strict: When True, a page that drops any record raises instead of
             returning a short result. Callers that turn a short read into
             deletions (the migrate paths) must fail loudly rather than replay
@@ -55,9 +61,10 @@ def read_and_parse_full_stream(
     # couldn't serve N items is unlikely to serve N again later).
     batch_size = max_endpoint_batch_size
     dropped_records_total = 0
-    # The backend pages with `id < :last_received_id`, so the cursor has to be
-    # the last id the backend *sent*, not the last one that parsed: a page that
-    # ends with unreadable records would otherwise be served again.
+    # The backend pages by the cursor field, so the cursor has to be that
+    # field's value on the last line the backend *sent*, not the last record
+    # that parsed: a page ending in unreadable records would otherwise be
+    # served again.
     cursor: Optional[str] = None
     while True:
         if max_results is None:
@@ -73,6 +80,7 @@ def read_and_parse_full_stream(
         last_retrieved_id = cursor
         dropped_records: Dict[str, int] = {"count": 0}
         page_last_id: Dict[str, Optional[str]] = {"id": None}
+        page_cursor_known: Dict[str, bool] = {"known": False}
         try:
             results_stream = read_source(current_batch_size, last_retrieved_id)
             parsed_items = read_and_parse_stream(
@@ -80,12 +88,14 @@ def read_and_parse_full_stream(
                 item_class=parsed_item_class,
                 dropped_records_out=dropped_records,
                 last_id_out=page_last_id,
+                cursor_known_out=page_cursor_known,
+                cursor_field=cursor_field,
             )
         except _SIZE_CORRELATED_ERRORS as exc:
-            if batch_size <= MIN_ENDPOINT_BATCH_SIZE:
+            if current_batch_size <= MIN_ENDPOINT_BATCH_SIZE:
                 # Already at the floor — the failure isn't size-correlated.
                 raise
-            batch_size = max(batch_size // 2, MIN_ENDPOINT_BATCH_SIZE)
+            batch_size = max(current_batch_size // 2, MIN_ENDPOINT_BATCH_SIZE)
             LOGGER.warning(
                 "Stream read failed with %s; halving page size to %d and "
                 "retrying from the same cursor.",
@@ -97,17 +107,19 @@ def read_and_parse_full_stream(
         result.extend(parsed_items)
         dropped_records_total += dropped_records["count"]
         cursor_before_page = cursor
-        if page_last_id["id"] is not None:
+        if page_cursor_known["known"]:
+            # A decoded line carried the cursor field, so the backend
+            # position is known even when its value is NULL: keep None as
+            # the cursor and let the stop checks below end the read. NULL
+            # rows sort last, so nothing past them is lost, and the next
+            # request would only re-fetch the same NULL rows.
             cursor = page_last_id["id"]
         elif parsed_items:
-            # No line on this page decoded to an object with an id; fall back to
-            # this page's last parsed record so the read still advances. Never to
-            # an earlier page's, which would move the cursor backwards, and never
-            # to None, which would restart the stream. Otherwise the cursor stays
-            # where it was, which ends the read below.
             last_item = parsed_items[-1]
             fallback_cursor = (
-                last_item.get("id") if isinstance(last_item, dict) else last_item.id  # type: ignore[attr-defined]
+                last_item.get(cursor_field)
+                if isinstance(last_item, dict)
+                else getattr(last_item, cursor_field, None)
             )
             if fallback_cursor is not None:
                 cursor = fallback_cursor
@@ -172,6 +184,21 @@ def read_and_parse_full_stream(
         if current_batch_size > records_received:
             break
 
+        # A missing (e.g. NULL thread_model_id) or repeated cursor would re-request the
+        # same page: stop, and warn on a full page since the list may be truncated.
+        if cursor is None or cursor == last_retrieved_id:
+            if len(parsed_items) == current_batch_size:
+                reason = (
+                    "the last item carries no cursor"
+                    if cursor is None
+                    else "the cursor repeats the previous page's cursor"
+                )
+                LOGGER.warning(
+                    "Stopping paginated stream after a full page (%s); "
+                    "the returned list may be truncated.",
+                    reason,
+                )
+            break
     if dropped_records_total:
         LOGGER.warning(
             "Stream read of %s finished with %d record(s) dropped because they "
@@ -189,6 +216,8 @@ def read_and_parse_stream(
     nb_samples: Optional[int] = None,
     dropped_records_out: Optional[Dict[str, int]] = None,
     last_id_out: Optional[Dict[str, Optional[str]]] = None,
+    cursor_known_out: Optional[Dict[str, bool]] = None,
+    cursor_field: str = "id",
 ) -> List[T]:
     """Parse an NDJSON stream into ``item_class`` instances.
 
@@ -196,14 +225,18 @@ def read_and_parse_stream(
     ``dropped_records_out`` is given, its ``"count"`` key is set to how many
     were skipped, which is what a paginating caller needs to tell a short page
     (end of data) apart from a full page with unreadable records. When
-    ``last_id_out`` is given, its ``"id"`` key is set to the ``id`` of the last
-    line that decoded to an object, even if that record failed validation: a
-    paginating caller needs the backend's own position, not the last record it
-    managed to use.
+    ``last_id_out`` is given, its ``"id"`` key is set to the ``cursor_field``
+    value of the last line that decoded to an object, even if that record
+    failed validation: a paginating caller needs the backend's own position,
+    not the last record it managed to use. When ``cursor_known_out`` is given,
+    its ``"known"`` key says whether any line decoded to an object at all, so
+    the caller can tell an explicit NULL cursor apart from no cursor
+    reported: only the former must stop the read.
     """
     result: List[T] = []
     dropped_records = 0
-    last_id: Optional[str] = None
+    last_cursor: Optional[str] = None
+    last_cursor_known = False
 
     # last record in chunk may be incomplete, we will use this buffer to concatenate strings
     buffer = b""
@@ -214,9 +247,12 @@ def read_and_parse_stream(
 
         # last record in chunk may be incomplete
         for line in lines[:-1]:
-            item, raw_id = _parse_stream_line(line=line, item_class=item_class)
-            if raw_id is not None:
-                last_id = raw_id
+            item, line_cursor, line_cursor_known = _parse_stream_line(
+                line=line, item_class=item_class, cursor_field=cursor_field
+            )
+            if line_cursor_known:
+                last_cursor = line_cursor
+                last_cursor_known = True
             if item is None:
                 dropped_records += 1
             else:
@@ -224,7 +260,8 @@ def read_and_parse_stream(
 
                 if nb_samples is not None and len(result) == nb_samples:
                     _report_dropped_records(dropped_records_out, dropped_records)
-                    _report_last_id(last_id_out, last_id)
+                    _report_last_id(last_id_out, last_cursor)
+                    _report_cursor_known(cursor_known_out, last_cursor_known)
                     return result
 
         # Keep the last potentially incomplete line in buffer
@@ -232,16 +269,20 @@ def read_and_parse_stream(
 
     # Process any remaining data in the buffer after the stream ends
     if buffer:
-        item, raw_id = _parse_stream_line(line=buffer, item_class=item_class)
-        if raw_id is not None:
-            last_id = raw_id
+        item, line_cursor, line_cursor_known = _parse_stream_line(
+            line=buffer, item_class=item_class, cursor_field=cursor_field
+        )
+        if line_cursor_known:
+            last_cursor = line_cursor
+            last_cursor_known = True
         if item is None:
             dropped_records += 1
         else:
             result.append(item)
 
     _report_dropped_records(dropped_records_out, dropped_records)
-    _report_last_id(last_id_out, last_id)
+    _report_last_id(last_id_out, last_cursor)
+    _report_cursor_known(cursor_known_out, last_cursor_known)
     return result
 
 
@@ -261,23 +302,36 @@ def _report_last_id(
         last_id_out["id"] = last_id
 
 
+def _report_cursor_known(
+    cursor_known_out: Optional[Dict[str, bool]],
+    cursor_known: bool,
+) -> None:
+    if cursor_known_out is not None:
+        cursor_known_out["known"] = cursor_known
+
+
 def _parse_stream_line(
     line: bytes,
     item_class: Type[T],
-) -> Tuple[Optional[T], Optional[str]]:
+    cursor_field: str = "id",
+) -> Tuple[Optional[T], Optional[str], bool]:
     """Parse one NDJSON line.
 
-    Returns the parsed item (or None when the record is unusable) together with
-    the ``id`` the record carried, which is reported even when validation of the
-    rest of the record failed.
+    Returns the parsed item (or None when the record is unusable), the
+    ``cursor_field`` value the record carried, and whether the line decoded
+    to an object at all. The value is reported even when validation of the
+    rest of the record failed, and is None when the field was NULL or absent;
+    the flag is what tells those cases apart from a line that never decoded.
     """
-    raw_id: Optional[str] = None
+    cursor_value: Optional[str] = None
+    cursor_known = False
     try:
         item_dict = json.loads(line.decode("utf-8"))
         if isinstance(item_dict, dict):
-            raw_id = item_dict.get("id")
+            cursor_value = item_dict.get(cursor_field)
+            cursor_known = True
         item_obj = item_class(**item_dict)
-        return item_obj, raw_id
+        return item_obj, cursor_value, cursor_known
 
     except json.JSONDecodeError as e:
         LOGGER.error(f"Error decoding {item_class.__name__}, reason: {e}")
@@ -286,4 +340,4 @@ def _parse_stream_line(
     except Exception as e:
         LOGGER.error(f"Error decoding or parsing {item_class.__name__}, reason: {e}")
 
-    return None, raw_id
+    return None, cursor_value, cursor_known

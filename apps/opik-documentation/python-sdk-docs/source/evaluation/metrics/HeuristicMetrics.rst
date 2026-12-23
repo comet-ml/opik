@@ -69,6 +69,13 @@ Rank & Readability
     :special-members: __init__
     :members: score
 
+Judge & Human Agreement
+-----------------------
+
+.. autoclass:: JudgeHumanAgreement
+    :special-members: __init__
+    :members: score
+
 Prompt Safety & Sentiment
 -------------------------
 

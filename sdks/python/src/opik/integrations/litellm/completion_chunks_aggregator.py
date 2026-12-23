@@ -12,7 +12,7 @@ def _initialize_aggregated_response(
     first_chunk: litellm.types.utils.ModelResponse,
 ) -> Dict[str, Any]:
     return {
-        "choices": [{"index": 0, "message": {"role": "", "content": ""}}],
+        "choices": [],
         "created": getattr(first_chunk, "created", 0),
         "id": getattr(first_chunk, "id", ""),
         "model": getattr(first_chunk, "model", ""),
@@ -69,59 +69,98 @@ def _extract_usage_from_chunk(
         return None
 
 
+class _StreamedChoice:
+    """Reassembles one choice of the stream from its deltas."""
+
+    def __init__(self, index: int) -> None:
+        self._index = index
+        self._role = ""
+        self._finish_reason: Optional[str] = None
+        self._text_chunks: List[str] = []
+        self._reasoning_chunks: List[str] = []
+        self._tool_calls = _streamed_tool_calls.StreamedToolCalls()
+
+    def add(self, choice: Any) -> None:
+        if hasattr(choice, "delta") and choice.delta:
+            delta = choice.delta
+
+            self._role = _extract_role_from_delta(delta, self._role)
+
+            content = _extract_content_from_delta(delta)
+            if content:
+                self._text_chunks.append(content)
+
+            # LiteLLM normalises provider reasoning (e.g. DeepSeek, Anthropic
+            # thinking, Gemini) to `reasoning_content` deltas; a non-streamed
+            # response message carries the joined text.
+            reasoning = getattr(delta, "reasoning_content", None)
+            if isinstance(reasoning, str) and reasoning:
+                self._reasoning_chunks.append(reasoning)
+
+            for tool_call in getattr(delta, "tool_calls", None) or []:
+                self._tool_calls.add(tool_call)
+
+        finish_reason = _extract_finish_reason_from_choice(choice)
+        if finish_reason:
+            self._finish_reason = finish_reason
+
+    def to_dict(self) -> Dict[str, Any]:
+        message: Dict[str, Any] = {
+            "role": self._role,
+            "content": "".join(self._text_chunks),
+        }
+        if self._reasoning_chunks:
+            message["reasoning_content"] = "".join(self._reasoning_chunks)
+        if tool_calls := self._tool_calls.to_list():
+            message["tool_calls"] = tool_calls
+
+        result: Dict[str, Any] = {"index": self._index, "message": message}
+        if self._finish_reason:
+            result["finish_reason"] = self._finish_reason
+        return result
+
+
 def aggregate(
     items: List[litellm.types.utils.ModelResponse],
 ) -> Optional[litellm.types.utils.ModelResponse]:
     """Combine the chunks of a streamed completion into one ``ModelResponse``.
 
-    Text deltas are joined into ``message["content"]``. Tool call fragments are
-    merged into ``message["tool_calls"]`` by their ``index`` (a fragment without
-    one continues the call with the same ``id``, or opens a new call), their
+    Text deltas are joined into ``message["content"]`` and reasoning deltas into
+    ``message["reasoning_content"]``. Tool call fragments are merged into
+    ``message["tool_calls"]`` by their ``index`` (a fragment without one
+    continues the call with the same ``id``, or opens a new call), their
     ``function.arguments`` are concatenated, and the calls are returned in index
     order. A stream without tool calls leaves ``tool_calls`` unset.
+
+    With ``n`` > 1 the deltas of the choices arrive interleaved, so each choice is
+    reassembled on its own by ``choice.index``.
     """
     try:
         if not items:
             return None
 
         aggregated_response = _initialize_aggregated_response(items[0])
-        text_chunks: List[str] = []
-        tool_calls = _streamed_tool_calls.StreamedToolCalls()
+        choices_by_index: Dict[int, _StreamedChoice] = {}
 
         for chunk in items:
             if not hasattr(chunk, "choices") or not chunk.choices:
                 continue
 
-            choice = chunk.choices[0]
-
-            if hasattr(choice, "delta") and choice.delta:
-                delta = choice.delta
-
-                current_role = aggregated_response["choices"][0]["message"]["role"]
-                aggregated_response["choices"][0]["message"]["role"] = (
-                    _extract_role_from_delta(delta, current_role)
-                )
-
-                content = _extract_content_from_delta(delta)
-                if content:
-                    text_chunks.append(content)
-
-                for tool_call in getattr(delta, "tool_calls", None) or []:
-                    tool_calls.add(tool_call)
-
-            finish_reason = _extract_finish_reason_from_choice(choice)
-            if finish_reason:
-                aggregated_response["choices"][0]["finish_reason"] = finish_reason
+            for choice in chunk.choices:
+                index = getattr(choice, "index", None) or 0
+                if index not in choices_by_index:
+                    choices_by_index[index] = _StreamedChoice(index)
+                choices_by_index[index].add(choice)
 
             chunk_usage = _extract_usage_from_chunk(chunk)
             if chunk_usage:
                 aggregated_response["usage"] = chunk_usage
 
-        aggregated_response["choices"][0]["message"]["content"] = "".join(text_chunks)
-        if aggregated_tool_calls := tool_calls.to_list():
-            aggregated_response["choices"][0]["message"]["tool_calls"] = (
-                aggregated_tool_calls
-            )
+        if not choices_by_index:
+            choices_by_index[0] = _StreamedChoice(0)
+        aggregated_response["choices"] = [
+            choices_by_index[index].to_dict() for index in sorted(choices_by_index)
+        ]
         return litellm.types.utils.ModelResponse(**aggregated_response)
 
     except Exception as exception:

@@ -1,5 +1,6 @@
 package com.comet.opik.domain.topics;
 
+import com.comet.opik.infrastructure.ShippedConfig;
 import com.comet.opik.infrastructure.inference.InferenceJson;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.hash.Hashing;
@@ -11,6 +12,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.SplittableRandom;
@@ -97,6 +99,32 @@ class KMeansTopicAlgorithmTest {
         assertThat(clustering.stats().get("author_task_version").asInt()).isEqualTo(task.version());
         assertThat(discovered.topics()).isEmpty();
         assertThat(discovered.labels()).containsOnly(TopicAlgorithm.OTHER);
+    }
+
+    @Test
+    @DisplayName("with the shipped config a discovery run keeps two topics with near centres and asks no rename; a merge "
+            + "cosine of 0.96 folds them")
+    void nearTopicsStayByDefault() throws Exception {
+        var near = axis(0);
+        near[0] = 0.98f;
+        near[1] = 0.199f;
+        // Two unique texts, so each is its own group and topic.
+        var window = window(List.of(axis(0), axis(0), axis(0), near, near));
+        var answer = AuthorAnswer.parse(InferenceJson.MAPPER.readTree("""
+                {"topics": [{"name": "First", "definition": "F."}, {"name": "Second", "definition": "S."}],
+                 "assignment": [{"cluster": 0, "topic": "First"}, {"cluster": 1, "topic": "Second"}]}
+                """));
+
+        var step = shipped(Map.of()).cluster(window, 10).finish(answer);
+
+        assertThat(step).isInstanceOf(NightStep.Done.class);
+        var discovered = TopicsTestAlgorithm.finished(step);
+        assertThat(discovered.topics()).extracting(NewTopic::name).containsExactly("First", "Second");
+        assertThat(discovered.labels()).containsOnly(0, 1);
+
+        var merging = shipped(Map.of("TOPICS_ALGORITHM_MERGE_COSINE", "0.96")).cluster(window, 10).finish(answer);
+        assertThat(merging).isInstanceOf(NightStep.Ask.class);
+        assertThat(TopicsTestAlgorithm.finished(merging).topics()).hasSize(1);
     }
 
     /**
@@ -198,6 +226,21 @@ class KMeansTopicAlgorithmTest {
         }
         var texts = IntStream.range(0, unique).mapToObj(i -> "text " + i).toArray(String[]::new);
         return TopicWindow.builder().texts(texts).vectors(vectors).build();
+    }
+
+    /** config.yml's algorithm, with {@code environment} set. */
+    private static KMeansTopicAlgorithm shipped(Map<String, String> environment) throws Exception {
+        return TopicsTestAlgorithm.algorithm(ShippedConfig.load(environment).getTopics().getAlgorithm());
+    }
+
+    /** One trace per vector; equal vectors have the same text. */
+    private static TopicWindow window(List<float[]> vectors) {
+        var texts = vectors.stream().map(Arrays::toString).toArray(String[]::new);
+        var flat = new float[vectors.size() * D];
+        for (int i = 0; i < vectors.size(); i++) {
+            System.arraycopy(vectors.get(i), 0, flat, i * D, D);
+        }
+        return TopicWindow.builder().texts(texts).vectors(flat).build();
     }
 
     private static TopicWindow randomWindow(int unique) {

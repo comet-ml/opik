@@ -11,12 +11,12 @@ from ..core.serialization import FieldMetadata
 class ServiceTogglesConfig(UniversalBaseModel):
     python_evaluator_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="pythonEvaluatorEnabled")]
     trace_thread_python_evaluator_enabled: typing_extensions.Annotated[
-        bool, FieldMetadata(alias="traceThreadPythonEvaluatorEnabled")
-    ]
+        typing.Optional[bool], FieldMetadata(alias="traceThreadPythonEvaluatorEnabled")
+    ] = None
     span_llm_as_judge_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="spanLlmAsJudgeEnabled")]
     span_user_defined_metric_python_enabled: typing_extensions.Annotated[
-        bool, FieldMetadata(alias="spanUserDefinedMetricPythonEnabled")
-    ]
+        typing.Optional[bool], FieldMetadata(alias="spanUserDefinedMetricPythonEnabled")
+    ] = None
     guardrails_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="guardrailsEnabled")]
     guardrails_validations_enabled: typing_extensions.Annotated[
         bool, FieldMetadata(alias="guardrailsValidationsEnabled")
@@ -30,6 +30,10 @@ class ServiceTogglesConfig(UniversalBaseModel):
     export_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="exportEnabled")]
     cost_intelligence_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="costIntelligenceEnabled")]
     model_prices_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="modelPricesEnabled")]
+    custom_rates_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="customRatesEnabled")]
+    custom_rates_organizations: typing_extensions.Annotated[
+        typing.Optional[str], FieldMetadata(alias="customRatesOrganizations")
+    ] = None
     dataset_versioning_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="datasetVersioningEnabled")]
     dataset_export_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="datasetExportEnabled")]
     demo_data_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="demoDataEnabled")]
@@ -46,9 +50,14 @@ class ServiceTogglesConfig(UniversalBaseModel):
     agent_insights_guidance_enabled: typing_extensions.Annotated[
         bool, FieldMetadata(alias="agentInsightsGuidanceEnabled")
     ]
+    evaluation_starters_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="evaluationStartersEnabled")]
+    opik_connect_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="opikConnectEnabled")]
     project_homepage_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="projectHomepageEnabled")]
     annotation_queue_automation_enabled: typing_extensions.Annotated[
         bool, FieldMetadata(alias="annotationQueueAutomationEnabled")
+    ]
+    optimization_studio_runs_enabled: typing_extensions.Annotated[
+        bool, FieldMetadata(alias="optimizationStudioRunsEnabled")
     ]
     event_bridge_alerts_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="eventBridgeAlertsEnabled")]
     default_page_size: typing_extensions.Annotated[typing.Optional[int], FieldMetadata(alias="defaultPageSize")] = None

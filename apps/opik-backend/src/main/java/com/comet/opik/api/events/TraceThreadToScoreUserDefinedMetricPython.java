@@ -20,7 +20,10 @@ public record TraceThreadToScoreUserDefinedMetricPython(
         @NotNull TraceThreadUserDefinedMetricPythonCode code,
         @NotNull String workspaceId,
         @NotNull String userName,
-        @Nullable String workspaceName) implements RedisSubscriberMessage {
+        @Nullable String workspaceName,
+        // The user who last saved the rule, checked before the code runs. Null in a message queued by an
+        // earlier build.
+        @Nullable String ruleLastUpdatedBy) implements RedisSubscriberMessage {
 
     @Override
     public RedisSubscriberMessage withWorkspaceName(String workspaceName) {

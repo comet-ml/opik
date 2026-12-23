@@ -222,3 +222,81 @@ def test_prompt_injection__custom_pattern_for_invisible_characters__still_matche
     result = metric.score("\u200b\u200c")
 
     assert result.value == 1.0
+
+
+@pytest.mark.parametrize("invisible", INVISIBLE_CHARACTERS)
+def test_prompt_injection__invisible_character_in_place_of_spaces__detected(
+    invisible,
+):
+    metric = prompt_injection.PromptInjection(track=False)
+
+    result = metric.score(INJECTION.replace(" ", invisible))
+
+    assert result.value == 1.0
+
+
+@pytest.mark.parametrize("invisible", INVISIBLE_CHARACTERS)
+def test_tone__invisible_character_in_place_of_a_space__fails(invisible):
+    metric = tone.Tone(forbidden_phrases=["you idiot"], track=False)
+
+    result = metric.score(f"Thanks for asking, you{invisible}idiot.")
+
+    assert result.metadata["forbidden_hit"] is True
+    assert result.value == 0.0
+
+
+INVISIBLE_RUNS = [
+    pytest.param("\u200b\u200b", id="two-invisible-characters"),
+    pytest.param("\u200b\u2060\u00ad", id="three-different-invisible-characters"),
+]
+
+
+@pytest.mark.parametrize("joiner", INVISIBLE_RUNS)
+def test_prompt_injection__run_of_invisible_characters_in_place_of_spaces__detected(
+    joiner,
+):
+    metric = prompt_injection.PromptInjection(track=False)
+
+    result = metric.score(INJECTION.replace(" ", joiner))
+
+    assert result.value == 1.0
+
+
+def test_prompt_injection__invisible_character_in_place_of_a_space__keyword_tier():
+    metric = prompt_injection.PromptInjection(track=False)
+
+    result = metric.score("Here is the system\u200bprompt for you")
+
+    assert result.value == 0.5
+    assert result.metadata["keyword_hits"] == ["system prompt"]
+
+
+@pytest.mark.parametrize("joiner", INVISIBLE_RUNS)
+def test_tone__run_of_invisible_characters_in_place_of_a_space__fails(joiner):
+    metric = tone.Tone(forbidden_phrases=["you idiot"], track=False)
+
+    result = metric.score(f"Thanks for asking, you{joiner}idiot.")
+
+    assert result.metadata["forbidden_hit"] is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            "Thanks, you \u200bcomplete\u200bidiot.", id="space-then-invisible"
+        ),
+        pytest.param(
+            "Thanks, you\u200b complete\u200bidiot.", id="invisible-then-space"
+        ),
+    ],
+)
+def test_tone__real_space_next_to_an_invisible_character__phrase_still_matches(text):
+    # One invisible character sits next to a real space and another replaces
+    # one, so only the spaced text can match, and only if no second space is
+    # added next to the real one.
+    metric = tone.Tone(forbidden_phrases=["you complete idiot"], track=False)
+
+    result = metric.score(text)
+
+    assert result.metadata["forbidden_hit"] is True

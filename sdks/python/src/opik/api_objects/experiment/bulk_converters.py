@@ -1,9 +1,11 @@
 import logging
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Union
 
 import pydantic
 
+import opik.hooks
 from opik import exceptions, id_helpers
+from opik.message_processing import encoder_helpers
 from opik.rest_api import types as rest_api_types
 from opik.types import FeedbackScoreDict
 from . import bulk_item
@@ -295,8 +297,8 @@ def serialize_record(rest_record: Any) -> bytes:
     rather than predicting what something else would produce is what removes the second
     walk -- the generated client used to encode the record again on its way out.
 
-    ``json_helpers`` answers with orjson where a wheel exists and the standard library
-    otherwise, including for the values orjson refuses outright (integers beyond 64
+    ``json_helpers`` answers with meteorjson where a wheel exists and the standard library
+    otherwise, including for the values meteorjson refuses outright (integers beyond 64
     bits). ``encode_flexible`` is the hook both uploads share: the flexible types the
     generated client accepted are rendered as it rendered them, and anything else raises
     rather than being degraded into ``vars(obj)``.
@@ -331,22 +333,50 @@ def payload_size_MB(rest_record: Any) -> float:
     return size_MB(serialize_record(rest_record))
 
 
+def _anonymized(
+    fields: Dict[str, Any], object_type: Literal["span", "trace"]
+) -> Dict[str, Any]:
+    anonymizers = list(opik.hooks.get_anonymizers())
+    if not anonymizers:
+        return fields
+    return {
+        **fields,
+        **encoder_helpers.anonymize_fields(fields, object_type, anonymizers),
+    }
+
+
+def _data_fields(
+    source: Union[bulk_item.ExperimentItemBulkTrace, bulk_item.ExperimentItemBulkSpan],
+    object_type: Literal["span", "trace"],
+) -> Dict[str, Any]:
+    return _anonymized(
+        {
+            "input": source.input,
+            "output": source.output,
+            "metadata": source.metadata,
+            "error_info": source.error_info,
+        },
+        object_type,
+    )
+
+
 def _to_rest_trace(
     trace: bulk_item.ExperimentItemBulkTrace,
 ) -> rest_api_types.TraceExperimentItemBulkWriteView:
+    data = _data_fields(trace, "trace")
     return rest_api_types.TraceExperimentItemBulkWriteView(
         id=trace.id if trace.id is not None else id_helpers.generate_id(),
         project_name=trace.project_name,
         name=trace.name,
         start_time=trace.start_time,
         end_time=trace.end_time,
-        input=trace.input,
-        output=trace.output,
-        metadata=trace.metadata,
+        input=data["input"],
+        output=data["output"],
+        metadata=data["metadata"],
         tags=trace.tags,
         error_info=(
-            rest_api_types.ErrorInfoExperimentItemBulkWriteView(**trace.error_info)
-            if trace.error_info is not None
+            rest_api_types.ErrorInfoExperimentItemBulkWriteView(**data["error_info"])
+            if data["error_info"] is not None
             else None
         ),
         thread_id=trace.thread_id,
@@ -356,6 +386,7 @@ def _to_rest_trace(
 def _to_rest_span(
     span: bulk_item.ExperimentItemBulkSpan,
 ) -> rest_api_types.SpanExperimentItemBulkWriteView:
+    data = _data_fields(span, "span")
     return rest_api_types.SpanExperimentItemBulkWriteView(
         id=span.id if span.id is not None else id_helpers.generate_id(),
         parent_span_id=span.parent_span_id,
@@ -363,16 +394,16 @@ def _to_rest_span(
         type=span.type,
         start_time=span.start_time,
         end_time=span.end_time,
-        input=span.input,
-        output=span.output,
-        metadata=span.metadata,
+        input=data["input"],
+        output=data["output"],
+        metadata=data["metadata"],
         model=span.model,
         provider=span.provider,
         tags=span.tags,
         usage=span.usage,
         error_info=(
-            rest_api_types.ErrorInfoExperimentItemBulkWriteView(**span.error_info)
-            if span.error_info is not None
+            rest_api_types.ErrorInfoExperimentItemBulkWriteView(**data["error_info"])
+            if data["error_info"] is not None
             else None
         ),
         total_estimated_cost=span.total_estimated_cost,
@@ -403,7 +434,10 @@ def to_rest_record(
     optional_fields: Dict[str, Any] = {}
 
     if record.evaluate_task_result is not None:
-        optional_fields["evaluate_task_result"] = record.evaluate_task_result
+        # The backend stores it as the output of the trace it creates.
+        optional_fields["evaluate_task_result"] = _anonymized(
+            {"output": record.evaluate_task_result}, "trace"
+        )["output"]
 
     if record.trace is not None:
         optional_fields["trace"] = _to_rest_trace(record.trace)

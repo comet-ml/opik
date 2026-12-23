@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { processInputDataInternal } from "@/lib/images";
+import PrettyLLMMessage from "@/shared/PrettyLLMMessage";
 import { mapOpenAIMessages } from "./mapper";
 
 describe("mapOpenAIMessages", () => {
@@ -63,6 +64,36 @@ describe("mapOpenAIMessages", () => {
           "What is 2+2?",
         );
       }
+    });
+
+    it("should map the custom input when the messages are not valid OpenAI messages", () => {
+      const data = {
+        input: [{ role: "user", text: "What is 2+2?", files: [] }],
+        messages: [{ role: "narrator", content: "Not an OpenAI message" }],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(result).toEqual({
+        messages: [
+          {
+            id: "input-0",
+            role: "user",
+            label: undefined,
+            blocks: [
+              {
+                blockType: "text",
+                component: PrettyLLMMessage.TextBlock,
+                props: {
+                  children: "What is 2+2?",
+                  role: "user",
+                  showMoreButton: true,
+                },
+              },
+            ],
+          },
+        ],
+      });
     });
 
     it("should handle multimodal content in custom input format", () => {
@@ -525,6 +556,110 @@ describe("mapOpenAIMessages", () => {
           ],
         ],
       ]);
+    });
+  });
+
+  describe("GenAI system instructions", () => {
+    it("should read string system instructions as one text part", () => {
+      const data = {
+        messages: [{ role: "user", parts: [{ type: "text", content: "Hi" }] }],
+        "gen_ai.system_instructions": "Be brief.",
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(result).toEqual({
+        messages: [
+          {
+            id: "input-0",
+            role: "system",
+            label: undefined,
+            blocks: [
+              {
+                blockType: "text",
+                component: PrettyLLMMessage.TextBlock,
+                props: {
+                  children: "Be brief.",
+                  role: "system",
+                  showMoreButton: true,
+                },
+              },
+            ],
+          },
+          {
+            id: "input-1",
+            role: "user",
+            label: undefined,
+            blocks: [
+              {
+                blockType: "text",
+                component: PrettyLLMMessage.TextBlock,
+                props: { children: "Hi", role: "user", showMoreButton: true },
+              },
+            ],
+          },
+        ],
+      });
+    });
+    it("should keep a system message from messages after the system instructions", () => {
+      const data = {
+        messages: [
+          { role: "system", content: "Sys A" },
+          { role: "user", content: "hi" },
+        ],
+        "gen_ai.system_instructions": [{ type: "text", content: "Sys B" }],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(result).toEqual({
+        messages: [
+          {
+            id: "input-0",
+            role: "system",
+            label: undefined,
+            blocks: [
+              {
+                blockType: "text",
+                component: PrettyLLMMessage.TextBlock,
+                props: {
+                  children: "Sys B",
+                  role: "system",
+                  showMoreButton: true,
+                },
+              },
+            ],
+          },
+          {
+            id: "input-1",
+            role: "system",
+            label: undefined,
+            blocks: [
+              {
+                blockType: "text",
+                component: PrettyLLMMessage.TextBlock,
+                props: {
+                  children: "Sys A",
+                  role: "system",
+                  showMoreButton: true,
+                },
+              },
+            ],
+          },
+          {
+            id: "input-2",
+            role: "user",
+            label: undefined,
+            blocks: [
+              {
+                blockType: "text",
+                component: PrettyLLMMessage.TextBlock,
+                props: { children: "hi", role: "user", showMoreButton: true },
+              },
+            ],
+          },
+        ],
+      });
     });
   });
 
@@ -997,6 +1132,488 @@ describe("mapOpenAIMessages", () => {
 
       expect(result.messages).toHaveLength(1);
       expect(result.messages[0].blocks).toHaveLength(0);
+    });
+  });
+
+  describe("GenAI semantic-convention v0.1.0 schemas", () => {
+    const withoutComponents = (result: ReturnType<typeof mapOpenAIMessages>) =>
+      result.messages.map((message) => ({
+        ...message,
+        blocks: message.blocks.map((block) => ({
+          blockType: block.blockType,
+          props: block.props,
+        })),
+      }));
+
+    it("should show gen_ai.system_instructions as a leading system message", () => {
+      const data = {
+        messages: [{ role: "user", parts: [{ type: "text", content: "Hi" }] }],
+        "gen_ai.system_instructions": [
+          { type: "text", content: "Be brief" },
+          { type: "text", content: "Answer in French" },
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(withoutComponents(result)).toEqual([
+        {
+          id: "input-0",
+          role: "system",
+          label: undefined,
+          blocks: [
+            {
+              blockType: "text",
+              props: {
+                children: "Be brief",
+                role: "system",
+                showMoreButton: true,
+              },
+            },
+            {
+              blockType: "text",
+              props: {
+                children: "Answer in French",
+                role: "system",
+                showMoreButton: true,
+              },
+            },
+          ],
+        },
+        {
+          id: "input-1",
+          role: "user",
+          label: undefined,
+          blocks: [
+            {
+              blockType: "text",
+              props: { children: "Hi", role: "user", showMoreButton: true },
+            },
+          ],
+        },
+      ]);
+    });
+
+    it("should not repeat gen_ai.system_instructions that duplicate the system message", () => {
+      const data = {
+        messages: [
+          { role: "system", content: "Be brief.  Answer in French" },
+          { role: "user", parts: [{ type: "text", content: "Hi" }] },
+        ],
+        "gen_ai.system_instructions": [
+          { type: "text", content: "Be brief." },
+          { type: "text", content: "Answer in French" },
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(withoutComponents(result)).toEqual([
+        {
+          id: "input-0",
+          role: "system",
+          label: undefined,
+          blocks: [
+            {
+              blockType: "text",
+              props: {
+                children: "Be brief.  Answer in French",
+                role: "system",
+                showMoreButton: true,
+              },
+            },
+          ],
+        },
+        {
+          id: "input-1",
+          role: "user",
+          label: undefined,
+          blocks: [
+            {
+              blockType: "text",
+              props: { children: "Hi", role: "user", showMoreButton: true },
+            },
+          ],
+        },
+      ]);
+    });
+
+    it("should keep the non-text gen_ai.system_instructions parts when their text duplicates the system message", () => {
+      const data = {
+        messages: [
+          {
+            role: "system",
+            parts: [{ type: "text", content: "Inspect this" }],
+          },
+          { role: "user", parts: [{ type: "text", content: "Hi" }] },
+        ],
+        "gen_ai.system_instructions": [
+          { type: "text", content: "Inspect this" },
+          {
+            type: "uri",
+            modality: "image",
+            uri: "https://example.com/cat.png",
+          },
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(
+        result.messages.map((message) => [
+          message.role,
+          message.blocks.map((block) => [block.blockType, block.props]),
+        ]),
+      ).toEqual([
+        [
+          "system",
+          [
+            [
+              "image",
+              {
+                images: [
+                  { url: "https://example.com/cat.png", name: "image 1" },
+                ],
+              },
+            ],
+          ],
+        ],
+        [
+          "system",
+          [
+            [
+              "text",
+              {
+                children: "Inspect this",
+                role: "system",
+                showMoreButton: true,
+              },
+            ],
+          ],
+        ],
+        [
+          "user",
+          [["text", { children: "Hi", role: "user", showMoreButton: true }]],
+        ],
+      ]);
+    });
+
+    it("should not add an empty system message for non-object gen_ai.system_instructions entries", () => {
+      const data = {
+        messages: [
+          {
+            role: "system",
+            parts: [{ type: "text", content: "Inspect this" }],
+          },
+          { role: "user", parts: [{ type: "text", content: "Hi" }] },
+        ],
+        "gen_ai.system_instructions": [
+          { type: "text", content: "Inspect this" },
+          "stray entry",
+          42,
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(
+        result.messages.map((message) => [
+          message.role,
+          message.blocks.map((block) => [block.blockType, block.props]),
+        ]),
+      ).toEqual([
+        [
+          "system",
+          [
+            [
+              "text",
+              {
+                children: "Inspect this",
+                role: "system",
+                showMoreButton: true,
+              },
+            ],
+          ],
+        ],
+        [
+          "user",
+          [["text", { children: "Hi", role: "user", showMoreButton: true }]],
+        ],
+      ]);
+    });
+
+    it("should not add a system message for gen_ai.system_instructions with only non-object entries", () => {
+      const data = {
+        messages: [{ role: "user", parts: [{ type: "text", content: "Hi" }] }],
+        "gen_ai.system_instructions": ["stray entry", 42, null],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(
+        result.messages.map((message) => [
+          message.role,
+          message.blocks.map((block) => [block.blockType, block.props]),
+        ]),
+      ).toEqual([
+        [
+          "user",
+          [["text", { children: "Hi", role: "user", showMoreButton: true }]],
+        ],
+      ]);
+    });
+
+    it.each([
+      ["an empty string", ""],
+      ["a blank string", "  "],
+      ["an empty text part", [{ type: "text", content: "" }]],
+    ])(
+      "should not add a system message for gen_ai.system_instructions of %s",
+      (_, instructions) => {
+        const data = {
+          messages: [
+            { role: "user", parts: [{ type: "text", content: "Hi" }] },
+          ],
+          "gen_ai.system_instructions": instructions,
+        };
+
+        const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+        expect(
+          result.messages.map((message) => [
+            message.role,
+            message.blocks.map((block) => [block.blockType, block.props]),
+          ]),
+        ).toEqual([
+          [
+            "user",
+            [["text", { children: "Hi", role: "user", showMoreButton: true }]],
+          ],
+        ]);
+      },
+    );
+
+    it("should show gen_ai.system_instructions that differ from the system message before it", () => {
+      const data = {
+        messages: [
+          { role: "system", parts: [{ type: "text", content: "Be brief" }] },
+          { role: "user", parts: [{ type: "text", content: "Hi" }] },
+        ],
+        "gen_ai.system_instructions": [
+          { type: "text", content: "Answer in French" },
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(withoutComponents(result)).toEqual([
+        {
+          id: "input-0",
+          role: "system",
+          label: undefined,
+          blocks: [
+            {
+              blockType: "text",
+              props: {
+                children: "Answer in French",
+                role: "system",
+                showMoreButton: true,
+              },
+            },
+          ],
+        },
+        {
+          id: "input-1",
+          role: "system",
+          label: undefined,
+          blocks: [
+            {
+              blockType: "text",
+              props: {
+                children: "Be brief",
+                role: "system",
+                showMoreButton: true,
+              },
+            },
+          ],
+        },
+        {
+          id: "input-2",
+          role: "user",
+          label: undefined,
+          blocks: [
+            {
+              blockType: "text",
+              props: { children: "Hi", role: "user", showMoreButton: true },
+            },
+          ],
+        },
+      ]);
+    });
+
+    it("should keep the finish reason of each GenAI output message", () => {
+      const data = {
+        messages: [
+          {
+            role: "assistant",
+            parts: [{ type: "text", content: "Paris." }],
+            finish_reason: "stop",
+          },
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "output" });
+
+      expect(withoutComponents(result)).toEqual([
+        {
+          id: "output-0",
+          role: "assistant",
+          label: undefined,
+          finishReason: "stop",
+          blocks: [
+            {
+              blockType: "text",
+              props: {
+                children: "Paris.",
+                role: "assistant",
+                showMoreButton: true,
+              },
+            },
+          ],
+        },
+      ]);
+    });
+
+    it("should map transcription, compaction, video, server tool and undocumented parts", () => {
+      const data = {
+        messages: [
+          {
+            role: "assistant",
+            parts: [
+              { type: "transcription", content: "It is sunny" },
+              {
+                type: "compaction",
+                id: "cmp_1",
+                content: "The user asked for the weather",
+              },
+              {
+                type: "uri",
+                modality: "video",
+                uri: "https://example.com/clip.mp4",
+              },
+              {
+                type: "blob",
+                modality: "video",
+                mime_type: "video/mp4",
+                content: "AAAAGGZ0eXBtcDQy",
+              },
+              {
+                type: "server_tool_call",
+                id: "srv_1",
+                name: "web_search",
+                server_tool_call: { type: "web_search", query: "weather" },
+              },
+              {
+                type: "server_tool_call_response",
+                id: "srv_1",
+                server_tool_call_response: {
+                  type: "web_search",
+                  results: ["sunny"],
+                },
+              },
+              {
+                type: "_OTHER",
+                type_original: "search_result",
+                source: "https://example.com",
+              },
+            ],
+          },
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(withoutComponents(result)).toEqual([
+        {
+          id: "input-0",
+          role: "assistant",
+          label: undefined,
+          blocks: [
+            {
+              blockType: "text",
+              props: {
+                children: "It is sunny",
+                role: "assistant",
+                showMoreButton: true,
+              },
+            },
+            {
+              blockType: "text",
+              props: {
+                children: "The user asked for the weather",
+                role: "assistant",
+                showMoreButton: true,
+              },
+            },
+            {
+              blockType: "video",
+              props: {
+                videos: [
+                  { url: "https://example.com/clip.mp4", name: "video 3" },
+                ],
+              },
+            },
+            {
+              blockType: "video",
+              props: {
+                videos: [
+                  {
+                    url: "data:video/mp4;base64,AAAAGGZ0eXBtcDQy",
+                    name: "video 4",
+                  },
+                ],
+              },
+            },
+            {
+              blockType: "code",
+              props: {
+                code: JSON.stringify(
+                  { type: "web_search", query: "weather" },
+                  null,
+                  2,
+                ),
+                label: "web_search",
+              },
+            },
+            {
+              blockType: "code",
+              props: {
+                code: JSON.stringify(
+                  { type: "web_search", results: ["sunny"] },
+                  null,
+                  2,
+                ),
+                label: "Server tool result",
+              },
+            },
+            {
+              blockType: "code",
+              props: {
+                code: JSON.stringify(
+                  {
+                    type: "_OTHER",
+                    type_original: "search_result",
+                    source: "https://example.com",
+                  },
+                  null,
+                  2,
+                ),
+                label: "search_result",
+              },
+            },
+          ],
+        },
+      ]);
     });
   });
 });

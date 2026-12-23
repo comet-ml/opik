@@ -24,7 +24,7 @@ See also `../../AGENTS.md#build-test-and-development-commands` for full monorepo
 - `npm run format` applies Prettier formatting.
 - `npm run typecheck` performs a compile-only TypeScript check.
 - `npm run test` runs the standard unit test suite.
-- `npm run test:integration` runs integration tests that may hit real Opik endpoints.
+- `npm run test:integration` runs integration tests that may hit real Opik endpoints. Run `npm run build` first, and again after changing `src`: the runner tests start the built SDK from `dist`.
 - `npm run build` compiles the distributable with tsup.
 - `npm run watch` starts incremental rebuild mode during local development.
 

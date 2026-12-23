@@ -8,6 +8,7 @@ import jakarta.ws.rs.core.Response;
 import org.stringtemplate.v4.ST;
 import reactor.core.publisher.Mono;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 
@@ -74,6 +75,19 @@ public class TagOperations {
 
     public static final int MAX_TAGS_PER_ITEM = 50;
     public static final String TAG_LIMIT_ERROR = "Tag limit exceeded: maximum " + MAX_TAGS_PER_ITEM + " tags per item";
+
+    /** One past the limit of tags per item: enough for an item over it to be refused, without holding every tag. */
+    public static final int OVER_LIMIT_TAG_COUNT = MAX_TAGS_PER_ITEM + 1;
+
+    /** Adds the tags in order, up to {@link #OVER_LIMIT_TAG_COUNT} in all. */
+    public static void addTagsUpToOverLimit(Set<String> tags, Collection<String> tagsToAdd) {
+        for (var tag : tagsToAdd) {
+            if (tags.size() >= OVER_LIMIT_TAG_COUNT) {
+                return;
+            }
+            tags.add(tag);
+        }
+    }
 
     /**
      * Maps a ClickHouse tag-limit throwIf error to a 422 response.
