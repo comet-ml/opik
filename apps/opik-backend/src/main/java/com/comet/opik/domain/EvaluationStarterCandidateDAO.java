@@ -30,6 +30,8 @@ class EvaluationStarterCandidateDAO {
     private static final int MAX_CANDIDATES = 30;
     // Leaves room for 'recent' traces, to compare with. Those are not capped: each is its own group in the LIMIT BY.
     private static final int MAX_PER_SIGNAL = 15;
+    // Lower where two signals come before 'recent', or they would fill the list between them.
+    private static final int MAX_PER_TOOL_SIGNAL = 10;
     // A long conversation would otherwise fill the list on its own.
     private static final int MAX_PER_THREAD = 2;
 
@@ -110,7 +112,7 @@ class EvaluationStarterCandidateDAO {
                     .bind("id_to", idTo.toString())
                     .bind("max_candidates", MAX_CANDIDATES);
             if (mixed) {
-                statement.bind("max_per_signal", MAX_PER_SIGNAL);
+                statement.bind("max_per_signal", tools ? MAX_PER_TOOL_SIGNAL : MAX_PER_SIGNAL);
             }
             if (turns) {
                 statement.bind("max_per_thread", MAX_PER_THREAD);

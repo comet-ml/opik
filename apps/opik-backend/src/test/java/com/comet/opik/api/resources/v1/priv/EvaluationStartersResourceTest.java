@@ -1564,9 +1564,7 @@ class EvaluationStartersResourceTest {
 
             var expectedCandidates = Stream.concat(
                     Stream.of(candidate(failed, Signal.ERROR)),
-                    healthy.stream()
-                            .sorted(Comparator.comparing((Trace trace) -> trace.id().toString()).reversed())
-                            .limit(29)
+                    newest(healthy, 29)
                             .map(trace -> candidate(trace, Signal.RECENT)))
                     .toList();
             assertThat(actualGuide).isEqualTo(guide(EvaluationStarter.FIND_AND_FIX, expectedCandidates));
@@ -1611,6 +1609,38 @@ class EvaluationStartersResourceTest {
                     candidate(traces.get(0), Signal.FAILED_TOOL_CALL),
                     candidate(traces.get(1), Signal.TOOL_CALL),
                     candidate(traces.get(2), Signal.RECENT))));
+        }
+
+        @Test
+        void getGuideOfRightToolsLeavesRoomForTracesWithoutAToolCall() {
+            var project = createProject();
+            var failing = createTraces(project, 11);
+            var calling = createTraces(project, 11);
+            var withoutCall = createTraces(project, 11);
+            var spans = Stream.concat(
+                    failing.stream().map(trace -> span(project, trace, SpanType.tool).toBuilder()
+                            .errorInfo(factory.manufacturePojo(ErrorInfo.class))
+                            .build()),
+                    calling.stream().map(trace -> span(project, trace, SpanType.tool)))
+                    .toList();
+            spanResourceClient.batchCreateSpans(spans, API_KEY, TEST_WORKSPACE);
+
+            var actualGuide = startersClient.getGuide(project.id(), EvaluationStarter.RIGHT_TOOLS, API_KEY,
+                    TEST_WORKSPACE);
+
+            var expectedCandidates = Stream.of(
+                    newest(failing, 10).map(trace -> candidate(trace, Signal.FAILED_TOOL_CALL)),
+                    newest(calling, 10).map(trace -> candidate(trace, Signal.TOOL_CALL)),
+                    newest(withoutCall, 10).map(trace -> candidate(trace, Signal.RECENT)))
+                    .flatMap(candidates -> candidates)
+                    .toList();
+            assertThat(actualGuide).isEqualTo(guide(EvaluationStarter.RIGHT_TOOLS, expectedCandidates));
+        }
+
+        private Stream<Trace> newest(List<Trace> traces, int limit) {
+            return traces.stream()
+                    .sorted(Comparator.comparing((Trace trace) -> trace.id().toString()).reversed())
+                    .limit(limit);
         }
 
         @Test
