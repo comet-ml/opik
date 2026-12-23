@@ -12,12 +12,17 @@ import org.testcontainers.utility.MountableFile;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 public class ClickHouseContainerUtils {
 
     public static final String DATABASE_NAME = ForkDatabases.databaseName();
     public static final String DATABASE_NAME_VARIABLE = "ANALYTICS_DB_DATABASE_NAME";
-    private static final String IMAGE = "clickhouse/clickhouse-server:26.3.62.3-alpine";
+    private static final DockerImageName CLICKHOUSE_IMAGE = DockerImageName.parse(
+            "clickhouse/clickhouse-server:26.3.62.3-alpine");
+    private static final DockerImageName ZOOKEEPER_IMAGE = DockerImageName.parse("zookeeper:3.9.7");
+    private static final Map<String, String> CLICKHOUSE_ENV = Map.of("CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT", "1");
+    private static final Map<String, String> ZOOKEEPER_ENV = Map.of("JVMFLAGS", "-Xmx512m");
     private static final String CONFIG_FILE = "clickhouse.xml";
     private static final String TIMEZONE_FILE = "timezone.xml";
     /**
@@ -27,8 +32,12 @@ public class ClickHouseContainerUtils {
      */
     private static final long SHARED_SERVER_MEMORY_BYTES = Long.getLong("opik.test.sharedClickHouseMemoryMb", 10240L)
             * 1024 * 1024;
+    /** A new setting of the shared ClickHouse or ZooKeeper container also goes in this list, see {@code sharedNetwork}. */
     private static final Network NETWORK = ForkDatabases.ENABLED
-            ? ForkDatabases.sharedNetwork(List.of(IMAGE, String.valueOf(SHARED_SERVER_MEMORY_BYTES),
+            ? ForkDatabases.sharedNetwork(List.of(CLICKHOUSE_IMAGE.asCanonicalNameString(),
+                    ZOOKEEPER_IMAGE.asCanonicalNameString(), new TreeMap<>(CLICKHOUSE_ENV).toString(),
+                    new TreeMap<>(ZOOKEEPER_ENV).toString(),
+                    String.valueOf(SHARED_SERVER_MEMORY_BYTES),
                     ForkDatabases.resource(CONFIG_FILE), ForkDatabases.resource(TIMEZONE_FILE),
                     ForkDatabases.readOnlyUsersConfig()))
             : Network.newNetwork();
@@ -56,7 +65,7 @@ public class ClickHouseContainerUtils {
 
     public static ClickHouseContainer newClickHouseContainer(boolean reusable) {
         ClickHouseContainer container = new ForkAwareClickHouseContainer(
-                DockerImageName.parse(IMAGE))
+                CLICKHOUSE_IMAGE)
                 .withReuse(reusable)
                 // Same server default timezone as the Helm and docker-compose deployments.
                 .withCopyFileToContainer(MountableFile.forClasspathResource(TIMEZONE_FILE),
@@ -80,12 +89,12 @@ public class ClickHouseContainerUtils {
     }
 
     public static GenericContainer<?> newZookeeperContainer(boolean reusable, Network network) {
-        var container = new ForkAwareContainer(DockerImageName.parse("zookeeper:3.9.7"))
+        var container = new ForkAwareContainer(ZOOKEEPER_IMAGE)
                 .withExposedPorts(2181)
                 .withNetworkAliases("zookeeper")
                 .withNetwork(network)
                 .withReuse(reusable)
-                .withEnv("JVMFLAGS", "-Xmx512m");
+                .withEnv(ZOOKEEPER_ENV);
 
         CONTAINERS.add(container);
 
@@ -134,7 +143,7 @@ public class ClickHouseContainerUtils {
             return container
                     .withReuse(reusable)
                     .withNetworkAliases("clickhouse")
-                    .withEnv("CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT", "1")
+                    .withEnv(CLICKHOUSE_ENV)
                     .withNetwork(network)
                     // Default user and password for test containers are test:test while for clickhouse it's default user and no password.
                     // We need to override the default user and password so that we can use the same credentials as test containers.

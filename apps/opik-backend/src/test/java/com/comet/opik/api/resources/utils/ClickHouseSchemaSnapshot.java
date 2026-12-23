@@ -366,7 +366,8 @@ public class ClickHouseSchemaSnapshot {
 
     /**
      * Tables and columns that {@code source} and {@code target} do not hold in the same way. Comments are compared as
-     * they are: one that names the database must not change in the copy.
+     * they are: one that names the database must not change in the copy. The row counts are of the stored rows: a
+     * migration that leaves rows a merge would remove makes the copy differ.
      */
     static List<String> differences(ClickHouseContainer container, String source, String target) {
         return run(container, TemplateUtils.newST("""

@@ -96,6 +96,7 @@ import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.google.common.collect.Lists;
+import com.google.common.collect.Sets;
 import com.google.common.eventbus.EventBus;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.client.Entity;
@@ -3888,13 +3889,13 @@ class TracesResourceTest {
 
             var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(16);
 
-            // system.errors counts for the whole server, so another test JVM on it can move a counter during one
-            // attempt. An insert that raises these errors moves it in every attempt.
-            Awaitility.await().atMost(30, TimeUnit.SECONDS).untilAsserted(() -> {
-                long parseInputBefore = readClickHouseErrorCount(templateAsync, 27);
-                long convertTypeBefore = readClickHouseErrorCount(templateAsync, 70);
-                long illegalArgBefore = readClickHouseErrorCount(templateAsync, 43);
-                long parseQuotedBefore = readClickHouseErrorCount(templateAsync, 26);
+            // The errors are of the FORMAT Values fast path: 26 CANNOT_PARSE_QUOTED_STRING, 27
+            // CANNOT_PARSE_INPUT_ASSERTION_FAILED, 43 ILLEGAL_TYPE_OF_ARGUMENT, 70 CANNOT_CONVERT_TYPE. system.errors
+            // counts them for the whole server, so another test JVM on it can move a counter during one attempt. An
+            // insert that raises them moves it in every attempt. Only the counters are retried: a failed insert fails
+            // the test.
+            Awaitility.await().atMost(30, TimeUnit.SECONDS).until(() -> {
+                var errorsBefore = readFastPathErrorCounts(templateAsync);
 
                 // Cover every null/non-null branch of the nullable fields:
                 // - endTime: null (row A) + non-null (rows B / C)
@@ -3932,29 +3933,19 @@ class TracesResourceTest {
                     assertThat(retrieved.id()).isEqualTo(trace.id());
                 }
 
-                // The threads are inserted after the response
+                // The threads are inserted after the response. A thread has a model id once its row is inserted
                 var projectId = getProjectId(projectName, workspaceName, API_KEY);
                 Awaitility.await().untilAsserted(() -> assertThat(traces).allSatisfy(trace -> assertThat(
-                        traceResourceClient.getTraceThread(trace.threadId(), projectId, API_KEY, workspaceName))
+                        traceResourceClient.getTraceThread(trace.threadId(), projectId, API_KEY, workspaceName)
+                                .threadModelId())
                         .isNotNull()));
 
                 // The trace batch path writes JSONEachRow and cannot reach the Values fast-path; the
                 // side-effect trace_threads INSERT still goes through it, so that is the live arm here.
                 // These counters are silent in production (the inserts succeed) but pollute
                 // system.errors and pod stderr. See OPIK-5694.
-                assertThat(readClickHouseErrorCount(templateAsync, 70) - convertTypeBefore)
-                        .as("CANNOT_CONVERT_TYPE (70): NULL bound to non-nullable last_updated_at")
-                        .isZero();
-                assertThat(readClickHouseErrorCount(templateAsync, 27) - parseInputBefore)
-                        .as("CANNOT_PARSE_INPUT_ASSERTION_FAILED (27): function expressions in Values cells")
-                        .isZero();
-                assertThat(readClickHouseErrorCount(templateAsync, 43) - illegalArgBefore)
-                        .as("ILLEGAL_TYPE_OF_ARGUMENT (43): same fast-path fallback path")
-                        .isZero();
-                assertThat(readClickHouseErrorCount(templateAsync, 26) - parseQuotedBefore)
-                        .as("CANNOT_PARSE_QUOTED_STRING (26): same fast-path fallback path")
-                        .isZero();
-            });
+                return Sets.difference(readFastPathErrorCounts(templateAsync), errorsBefore);
+            }, Set::isEmpty);
         }
 
         @MethodSource("com.comet.opik.api.resources.v1.priv.TracesResourceTest#invalidIds")
@@ -3970,18 +3961,15 @@ class TracesResourceTest {
             }
         }
 
-        private long readClickHouseErrorCount(TransactionTemplateAsync templateAsync, int errorCode) {
-            return templateAsync.nonTransaction(connection -> {
-                var statement = connection.createStatement(
-                        "SELECT value FROM system.errors WHERE code = :code");
-                statement.bind("code", errorCode);
-                return Mono.from(statement.execute())
-                        .flatMap(result -> Mono.from(result.map((row, meta) -> {
-                            Long value = row.get("value", Long.class);
-                            return value != null ? value : 0L;
-                        })))
-                        .defaultIfEmpty(0L);
-            }).block();
+        private Set<Map.Entry<Integer, Long>> readFastPathErrorCounts(TransactionTemplateAsync templateAsync) {
+            return templateAsync.nonTransaction(connection -> Flux
+                    .from(connection
+                            .createStatement("SELECT code, value FROM system.errors WHERE code IN (26, 27, 43, 70)")
+                            .execute())
+                    .flatMap(result -> result.map((row, meta) -> Map.entry(row.get("code", Integer.class),
+                            row.get("value", Long.class))))
+                    .collect(Collectors.toSet()))
+                    .block();
         }
     }
 

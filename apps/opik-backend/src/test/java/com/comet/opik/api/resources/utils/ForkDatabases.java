@@ -100,7 +100,7 @@ public class ForkDatabases {
 
     /**
      * The network of the shared ClickHouse and ZooKeeper: the same Docker network in every test JVM. Its name follows
-     * {@code serverDefinition}, what the ClickHouse server is created from: ZooKeeper keeps the tables of the server it
+     * {@code serverDefinition}, what the two servers are created from: ZooKeeper keeps the tables of the server it
      * served, so a new ClickHouse server needs a new ZooKeeper too. If you remove one of the two containers by hand,
      * remove the other one as well.
      */
@@ -162,8 +162,7 @@ public class ForkDatabases {
 
     /**
      * Runs {@code action} while no other thread or test JVM of this machine runs one. It is one lock for all the
-     * shared servers on purpose: a file lock belongs to the process, so with a lock for each server the operating
-     * system reports a deadlock when two JVMs each hold one and each wait for the other, in different threads.
+     * shared servers on purpose: with a lock for each server, two JVMs could each hold one and wait for the other.
      */
     public static <T> T locked(Supplier<T> action) {
         LOCK.acquire();

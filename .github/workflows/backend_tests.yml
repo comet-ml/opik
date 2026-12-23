@@ -101,7 +101,8 @@ jobs:
               if: ${{ startsWith(matrix.name, 'Integration') }}
               shell: bash
               run: |
-                images=$(grep -hoE 'DockerImageName\.parse\("[^"]+"\)' src/test/java/com/comet/opik/api/resources/utils/*ContainerUtils.java | cut -d'"' -f2 | sort -u) || true
+                # Without spaces and line breaks: the formatter wraps a long call
+                images=$(cat src/test/java/com/comet/opik/api/resources/utils/*ContainerUtils.java | tr -d ' \n' | grep -oE 'DockerImageName\.parse\("[^"]+"\)' | cut -d'"' -f2 | sort -u) || true
                 if [[ -z "$images" ]]; then
                   echo "::warning::No container image was found in the *ContainerUtils classes, so none is pulled ahead of the tests"
                 fi

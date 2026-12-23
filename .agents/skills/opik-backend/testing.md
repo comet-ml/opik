@@ -504,6 +504,16 @@ AppContextConfig.builder()
 clock.set(midnight.plusMillis(millisAfterMidnight));
 ```
 
+## Two Test JVMs Share the Database Servers in CI
+
+The integration groups run in 2 JVMs (`-Dopik.test.databasePerFork=true`, see `ForkDatabases`). They share one MySQL
+and one ClickHouse server, and each JVM has its own database there. So a test:
+
+- Takes the ClickHouse database name from `ClickHouseContainerUtils.DATABASE_NAME` and the MySQL one from the container,
+  never `opik`: on the shared ClickHouse that is a base database whose tables stay empty, so a wrong query finds
+  nothing instead of failing.
+- Doesn't read state of the whole server, such as `system.errors`, as if it were alone on it.
+
 ## Don't Run Two ClickHouse-Migrating Test Classes in One `mvn` Reactor
 
 Each resource test class that touches ClickHouse runs its own Liquibase migration against the
