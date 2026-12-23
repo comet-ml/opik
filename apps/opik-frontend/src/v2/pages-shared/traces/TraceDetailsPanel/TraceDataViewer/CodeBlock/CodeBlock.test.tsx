@@ -214,5 +214,22 @@ describe("CodeBlock hide null values", () => {
       expect(body()).toContain("seed: 1");
       expect(body()).not.toContain("stop");
     });
+
+    it("stays in YAML when hiding nulls makes the data prettifiable", () => {
+      renderBlock({
+        withHideNulls: true,
+        data: { topic: "AI", style: null },
+        prettifyConfig: { fieldType: "input" },
+      });
+      expect(body()).toContain("topic: AI");
+      expect(screen.queryByText("YAML")).not.toBeNull();
+
+      fireEvent.click(toggle("Hide null values")!);
+
+      expect(body()).toContain("topic: AI");
+      expect(body()).not.toContain("style");
+      expect(screen.queryByText("YAML")).not.toBeNull();
+      expect(screen.queryByText(/Pretty/)).toBeNull();
+    });
   });
 });

@@ -114,20 +114,22 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
   // Nulls come back while searching, so a search never misses a logged field
   const isHidingNulls = canHideNulls && hideNullValues && !effectiveSearch;
 
+  // Built in the mode already shown: without its nulls the data may become
+  // prettifiable, and hiding them must not switch the block to Pretty
   const code = useMemo(
     () =>
       isHidingNulls
         ? generateSyntaxHighlighterCode(
             omitNullValues(data),
-            mode,
+            rawCode.mode,
             prettifyConfig,
           )
         : rawCode,
-    [isHidingNulls, data, mode, prettifyConfig, rawCode],
+    [isHidingNulls, data, prettifyConfig, rawCode],
   );
   const options = useSyntaxHighlighterOptions(
     prettifyConfig,
-    code.canBePrettified,
+    rawCode.canBePrettified,
   );
 
   const handleToggle = () => {
