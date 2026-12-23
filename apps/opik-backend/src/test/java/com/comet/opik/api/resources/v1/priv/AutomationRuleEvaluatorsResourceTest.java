@@ -2405,6 +2405,21 @@ class AutomationRuleEvaluatorsResourceTest {
             assertJudgedOnceOnTheAnswer(span.id());
         }
 
+        @Test
+        @DisplayName("ended by an update that arrives before its creation, as the Python SDK batches the creations")
+        void spanEndedBeforeItsCreation__isScoredOnceOnItsOutput() {
+            var span = endedSpan(startedSpan()).toBuilder().endTime(null).lastUpdatedAt(Instant.now()).build();
+            spanResourceClient.updateSpan(span.id(), SpanUpdate.builder()
+                    .traceId(span.traceId())
+                    .projectName(projectName)
+                    .endTime(Instant.now())
+                    .build(), API_KEY, WORKSPACE_NAME);
+
+            spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
+
+            assertJudgedOnceOnTheAnswer(span.id());
+        }
+
         Stream<JsonNode> spanNotEnded__isNotScored() {
             return Stream.of(null, NullNode.getInstance());
         }

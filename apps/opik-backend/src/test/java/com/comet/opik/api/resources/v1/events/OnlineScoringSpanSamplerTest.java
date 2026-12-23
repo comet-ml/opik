@@ -25,6 +25,7 @@ import com.comet.opik.domain.evaluators.SpanFilterEvaluationService;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.comet.opik.podam.PodamFactoryUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import dev.langchain4j.data.message.ChatMessageType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,6 +36,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
@@ -637,10 +639,15 @@ class OnlineScoringSpanSamplerTest {
             verifyNoInteractions(spanService, onlineScorePublisher);
         }
 
-        @Test
+        @ParameterizedTest(name = "with only its {0}")
+        @ValueSource(strings = {"input", "output"})
         @DisplayName("Should score the ended span, read without its attachments and with its project name")
-        void shouldScoreEndedSpan() {
-            var span = createTestSpan();
+        void shouldScoreEndedSpan(String field) {
+            var content = podamFactory.manufacturePojo(JsonNode.class);
+            var span = createTestSpan().toBuilder()
+                    .input("input".equals(field) ? content : null)
+                    .output("output".equals(field) ? content : null)
+                    .build();
             var projectName = "project-%s".formatted(UUID.randomUUID());
             var evaluator = createTestEvaluator(true, 1.0f, List.of());
             when(serviceTogglesConfig.isSpanLlmAsJudgeEnabled()).thenReturn(true);

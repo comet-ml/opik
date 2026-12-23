@@ -25,6 +25,7 @@ import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.log.LogContextAware;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.eventbus.Subscribe;
 import jakarta.inject.Inject;
 import lombok.NonNull;
@@ -91,7 +92,7 @@ public class OnlineScoringSpanSampler {
         // A span with neither end_time nor output was only sent because it started. It's scored once it ends, from its
         // second creation event or from onSpansUpdated.
         var spansWithContent = spansBatch.spans().stream()
-                .filter(span -> span.endTime() != null || hasOutput(span))
+                .filter(span -> span.endTime() != null || hasContent(span.output()))
                 .toList();
 
         log.info("Received SpansCreated, with content '{}', total '{}', workspace '{}'",
@@ -120,6 +121,9 @@ public class OnlineScoringSpanSampler {
 
         var spans = spanService.getByIds(event.spanIds(), true)
                 .filter(span -> span.endTime() != null)
+                // The Python SDK batches the creations, so the update can arrive first. With neither input nor output,
+                // the span is still partial, and judging it could overwrite the score of its creation.
+                .filter(span -> hasContent(span.input()) || hasContent(span.output()))
                 .collectList()
                 .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, event.workspaceId())
                         .put(RequestContext.USER_NAME, event.userName()))
@@ -129,8 +133,8 @@ public class OnlineScoringSpanSampler {
                 event.workspaceName());
     }
 
-    private boolean hasOutput(Span span) {
-        return span.output() != null && !span.output().isNull();
+    private boolean hasContent(JsonNode node) {
+        return node != null && !node.isNull();
     }
 
     private void sampleAndScore(List<Span> spansToScore, String workspaceId, String userName, String workspaceName) {
