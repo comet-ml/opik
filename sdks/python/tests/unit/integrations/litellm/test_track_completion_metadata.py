@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 
 import litellm
 
@@ -16,6 +17,10 @@ CONNECTION_ARGUMENTS = {
     "aws_external_id": "fake-external-id",
     "vertex_credentials": "fake-vertex-credentials",
     "langfuse_secret_key": "fake-langfuse-secret",
+    "token": "fake-provider-token",
+    "apikey": "fake-provider-apikey",
+    "oci_key": "fake-oci-key",
+    "gigachat_access_token": "fake-gigachat-token",
 }
 FAKE_VALUES = list(CONNECTION_ARGUMENTS.values()) + ["fake-header-value"]
 
@@ -104,3 +109,30 @@ def test_litellm_chat_model__connection_arguments__left_out_of_span_metadata(
     span = fake_backend.trace_trees[0].spans[0]
     _assert_metadata_has_no_connection_values(span.metadata)
     assert span.metadata["extra_headers"] == {"Authorization": "***"}
+
+
+class _UnreadableOptions(dict):
+    def items(self):
+        raise RuntimeError("cannot be read")
+
+
+def test_track_completion__option_that_cannot_be_read__span_logged_without_it(
+    fake_backend, caplog
+):
+    with caplog.at_level(logging.DEBUG, logger="opik"):
+        track_completion()(litellm.completion)(
+            model="gpt-4o-mini",
+            messages=MESSAGES,
+            mock_response="ok",
+            temperature=0.5,
+            api_key="fake-provider-key",
+            extra_body=_UnreadableOptions(api_key="fake-nested-key"),
+        )
+        opik.flush_tracker()
+
+    span = fake_backend.trace_trees[0].spans[0]
+    assert span.metadata["extra_body"] == "***"
+    assert span.metadata["temperature"] == 0.5
+    assert span.input == {"messages": MESSAGES}
+    assert "fake-provider-key" not in caplog.text
+    assert "fake-nested-key" not in caplog.text

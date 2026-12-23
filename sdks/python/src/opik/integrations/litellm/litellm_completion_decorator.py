@@ -64,6 +64,9 @@ SENSITIVE_PARAMS_TO_EXCLUDE: List[str] = [
     "arize_space_key",
     "signoz_ingestion_key",
     "secret_fields",
+    "token",
+    "apikey",
+    "oci_key",
 ]
 
 

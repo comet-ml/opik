@@ -6,7 +6,12 @@ Only the logged copy changes: the provider receives the arguments as given, and
 the caller's own dicts and lists are never modified.
 """
 
+from collections import abc
 from typing import Any, Dict, FrozenSet, Set, Tuple
+
+import pydantic
+
+from opik import jsonable_encoder
 
 HIDDEN_VALUE = "***"
 
@@ -24,12 +29,14 @@ _CREDENTIAL_NAMES: FrozenSet[str] = frozenset(
         "client_secret",
         "domain_secrets",
         "password",
+        "private_key",
         "refresh_token",
         "secret",
     }
 )
 _CREDENTIAL_NAME_SUFFIXES: Tuple[str, ...] = (
     "_api_key",
+    "_access_token",
     "_access_key_id",
     "_secret_access_key",
     "_secret",
@@ -60,15 +67,26 @@ _SCHEMA_ARGUMENTS: FrozenSet[str] = frozenset(
         "parameters",
         "input_schema",
         "schema",
+        "schema_",
         "json_schema",
         "schema_definition",
         "properties",
+        "$defs",
+        "definitions",
     }
 )
 
 
 def remove_credentials(arguments: Dict[str, Any]) -> Dict[str, Any]:
-    return _clean_dict(arguments, ancestors={id(arguments)})
+    cleaned: Dict[str, Any] = {}
+    for name, value in arguments.items():
+        try:
+            cleaned.update(_clean_dict({name: value}, ancestors={id(arguments)}))
+        except Exception:
+            # An option that cannot be walked (a container that fails to iterate,
+            # or no stack left) is hidden, so the rest is still logged.
+            cleaned[name] = HIDDEN_VALUE
+    return cleaned
 
 
 def _is_credential_name(name: str) -> bool:
@@ -86,14 +104,44 @@ def _clean_dict(arguments: Dict[Any, Any], ancestors: Set[int]) -> Dict[Any, Any
                 continue
             if _is_credential_name(name):
                 continue
-            if lowered in _NAME_VALUE_ARGUMENTS and isinstance(value, dict):
-                cleaned[name] = {key: HIDDEN_VALUE for key in value}
-                continue
+            if lowered in _NAME_VALUE_ARGUMENTS:
+                if isinstance(value, abc.Mapping):
+                    cleaned[name] = {key: HIDDEN_VALUE for key in value}
+                    continue
+                if _is_list_of_pairs(value):
+                    cleaned[name] = [[pair[0], HIDDEN_VALUE] for pair in value]
+                    continue
         cleaned[name] = _clean_value(value, ancestors)
     return cleaned
 
 
+def _is_list_of_pairs(value: Any) -> bool:
+    return (
+        isinstance(value, (list, tuple))
+        and len(value) > 0
+        and all(isinstance(pair, (list, tuple)) and len(pair) == 2 for pair in value)
+    )
+
+
+def _has_own_encoder(value: Any) -> bool:
+    return any(
+        isinstance(value, encoded_type)
+        for encoded_type, _ in jsonable_encoder._ENCODER_EXTENSIONS
+    )
+
+
 def _clean_value(value: Any, ancestors: Set[int]) -> Any:
+    if isinstance(value, pydantic.BaseModel) and not _has_own_encoder(value):
+        # Same fields the span encoder writes for a model object.
+        if id(value) in ancestors or len(ancestors) >= _MAX_DEPTH:
+            return HIDDEN_VALUE
+        ancestors.add(id(value))
+        try:
+            extra = value.__pydantic_extra__
+            fields = {**value.__dict__, **(extra if isinstance(extra, dict) else {})}
+            return _clean_dict(fields, ancestors)
+        finally:
+            ancestors.discard(id(value))
     if not isinstance(value, (dict, list, tuple)):
         return value
     # `ancestors` holds the containers on the current path, so its size is the
