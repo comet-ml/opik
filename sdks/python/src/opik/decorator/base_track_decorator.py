@@ -447,14 +447,16 @@ class BaseTrackDecorator(abc.ABC):
         should_process_span_data: bool,
     ) -> Optional[Any]:
         # Must run while this call's span/trace are still on the context stack so
-        # handlers that call pop_end_candidates() can claim ownership.
-        stream_or_stream_manager = self._streams_handler(
-            result,
-            track_options.capture_output,
-            track_options.generations_aggregator,
-        )
-        if stream_or_stream_manager is not None:
-            return stream_or_stream_manager
+        # handlers that call pop_end_candidates() can claim ownership. Stream handlers
+        # require an active span (create_duplicate_root_span=False omits the span).
+        if should_process_span_data:
+            stream_or_stream_manager = self._streams_handler(
+                result,
+                track_options.capture_output,
+                track_options.generations_aggregator,
+            )
+            if stream_or_stream_manager is not None:
+                return stream_or_stream_manager
 
         return self._track_returned_generator(
             result, track_options, should_process_span_data
