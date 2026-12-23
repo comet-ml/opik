@@ -136,7 +136,9 @@ export const withTracing = <T extends GenericMethod>(
             return result;
           })
           .catch((err) => {
-            handleError(err, rootTracer, observationData);
+            handleError(err, rootTracer, observationData, {
+              hasUserProvidedParent,
+            });
             throw err;
           });
 
@@ -190,7 +192,9 @@ export const withTracing = <T extends GenericMethod>(
 
       return res as ReturnType<T>;
     } catch (error) {
-      handleError(error as Error, rootTracer, observationData);
+      handleError(error as Error, rootTracer, observationData, {
+        hasUserProvidedParent,
+      });
       throw error;
     }
   };
@@ -232,7 +236,9 @@ function wrapAsyncIterable<T>(
       );
     } catch (error) {
       finished = true;
-      handleError(error as Error, rootTracer, initialObservationData);
+      handleError(error as Error, rootTracer, initialObservationData, {
+        hasUserProvidedParent,
+      });
       throw error;
     } finally {
       // The caller stopped reading early (`break`, or an error thrown in its
@@ -248,7 +254,9 @@ function wrapAsyncIterable<T>(
             initialObservationData
           );
         } catch (error) {
-          handleError(error as Error, rootTracer, initialObservationData);
+          handleError(error as Error, rootTracer, initialObservationData, {
+            hasUserProvidedParent,
+          });
         }
       }
     }
@@ -346,12 +354,14 @@ function logStreamedSpan(
 }
 
 /**
- * Handle errors by creating an error span and ending the trace
+ * Handle errors by creating an error span and ending the trace, unless the
+ * trace or span was passed in by the caller, who then ends it.
  */
 const handleError = (
   error: Error,
   rootTracer: OpikParent,
-  observationData: ObservationData
+  observationData: ObservationData,
+  { hasUserProvidedParent }: { hasUserProvidedParent: boolean }
 ): void => {
   rootTracer.span({
     ...observationData,
@@ -363,5 +373,7 @@ const handleError = (
       traceback: error.stack ?? "",
     },
   });
-  rootTracer.end();
+  if (!hasUserProvidedParent) {
+    rootTracer.end();
+  }
 };
