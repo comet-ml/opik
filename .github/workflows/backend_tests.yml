@@ -153,7 +153,7 @@ jobs:
               id: schema-cache
               shell: bash
               env:
-                INPUTS_HASH: ${{ hashFiles('apps/opik-backend/src/main/resources/liquibase/db-app-analytics/**', 'apps/opik-backend/src/test/resources/*.xml', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/ClickHouseContainerUtils.java', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/ClickHouseSchemaSnapshot.java', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/MigrationUtils.java', 'apps/opik-backend/pom.xml') }}
+                INPUTS_HASH: ${{ hashFiles('apps/opik-backend/src/main/resources/liquibase/db-app-analytics/**', 'apps/opik-backend/src/test/resources/*.xml', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/ClickHouseContainerUtils.java', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/ClickHouseSchemaSnapshot.java', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/ForkDatabases.java', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/MigrationUtils.java', 'apps/opik-backend/pom.xml') }}
               run: echo "prefix=clickhouse-schema-${RUNNER_OS}-${INPUTS_HASH}" >> "$GITHUB_OUTPUT"
 
             - name: Restore the ClickHouse schema snapshots

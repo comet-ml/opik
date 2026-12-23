@@ -30,7 +30,8 @@ public class RedisContainerUtils {
     public static RedisContainer newRedisContainer() {
         var container = new RedisContainer(REDIS_IMAGE)
                 .withReuse(true);
-        // A server for each test JVM: tests empty the whole server, and clients built in tests use database 0
+        // A server for each test JVM: the stream and consumer group names are fixed, so on one server the app of a JVM
+        // would consume the messages of the other
         return ForkDatabases.ENABLED ? container.withLabel(FORK_LABEL, ForkDatabases.forkLabel()) : container;
     }
 

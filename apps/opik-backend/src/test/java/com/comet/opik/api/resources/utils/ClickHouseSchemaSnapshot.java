@@ -87,7 +87,7 @@ public class ClickHouseSchemaSnapshot {
     private static final Path LOCK_DIRECTORY = Path.of(System.getProperty("java.io.tmpdir"),
             "opik-test-clickhouse-locks");
     /** A run stopped while it holds the lock (a breakpoint, a suspended process) fails the others, not hangs them. */
-    private static final Duration LOCK_WAIT = Duration.ofMinutes(5);
+    static final Duration LOCK_WAIT = Duration.ofMinutes(5);
     private static final ConcurrentMap<String, Object> SERVER_MONITORS = new ConcurrentHashMap<>();
 
     /** Runs {@code changelog} on the server. An empty server first gets the saved schema, when there is one. */
@@ -156,7 +156,7 @@ public class ClickHouseSchemaSnapshot {
         }
     }
 
-    private static boolean tryLock(FileChannel channel) {
+    static boolean tryLock(FileChannel channel) {
         try {
             return channel.tryLock() != null;
         } catch (IOException exception) {
@@ -324,9 +324,10 @@ public class ClickHouseSchemaSnapshot {
      * <p>
      * Every statement is the one ClickHouse holds for the source table with the database name replaced, so the
      * replicated tables of the copy get their own ZooKeeper paths. A database name that is also a word of a column
-     * default or a comment would be replaced there too, so the copy is compared with its source at the end.
+     * default or a comment would be replaced there too, so {@link #differences} compares the copy with its source at
+     * the end: the columns, the engines, the view queries, the comments and the row counts.
      */
-    static void copyDatabase(ClickHouseContainer container, String source, String target) {
+    public static void copyDatabase(ClickHouseContainer container, String source, String target) {
         run(container, TemplateUtils.newST("DROP DATABASE IF EXISTS `<target>` SYNC").add("target", target).render());
         Pattern sourceName = Pattern.compile("(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])".formatted(Pattern.quote(source)));
         List<String> tables = new ArrayList<>();
@@ -363,7 +364,10 @@ public class ClickHouseSchemaSnapshot {
                 tables.size() + late.size() - 1);
     }
 
-    /** Tables and columns that {@code source} and {@code target} do not hold in the same way. */
+    /**
+     * Tables and columns that {@code source} and {@code target} do not hold in the same way. Comments are compared as
+     * they are: one that names the database must not change in the copy.
+     */
     static List<String> differences(ClickHouseContainer container, String source, String target) {
         return run(container, TemplateUtils.newST("""
                 SELECT line FROM (
@@ -371,11 +375,13 @@ public class ClickHouseSchemaSnapshot {
                         SELECT line, side FROM (
                             SELECT concat(table, '.', name, ' ', type, ' ', default_kind, ' ', default_expression, ' ',
                                 toString(is_in_partition_key), toString(is_in_sorting_key),
-                                toString(is_in_primary_key)) AS line, if(database = '<source>', 1, 2) AS side
+                                toString(is_in_primary_key), ' ', comment) AS line,
+                                if(database = '<source>', 1, 2) AS side
                             FROM system.columns WHERE database IN ('<source>', '<target>')
                             UNION ALL
                             SELECT concat(name, ' ', engine, ' ', replaceAll(engine_full, database, '{database}'), ' ',
-                                replaceAll(as_select, database, '{database}')) AS line,
+                                replaceAll(as_select, database, '{database}'), ' ', comment, ' ',
+                                toString(ifNull(total_rows, 0))) AS line,
                                 if(database = '<source>', 1, 2) AS side
                             FROM system.tables
                             WHERE database IN ('<source>', '<target>') AND NOT startsWith(name, '.inner')

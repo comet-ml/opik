@@ -9,6 +9,7 @@ import org.testcontainers.containers.Network;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -16,15 +17,21 @@ public class ClickHouseContainerUtils {
 
     public static final String DATABASE_NAME = ForkDatabases.databaseName();
     public static final String DATABASE_NAME_VARIABLE = "ANALYTICS_DB_DATABASE_NAME";
-    private static final Network NETWORK = ForkDatabases.ENABLED
-            ? ForkDatabases.sharedNetwork()
-            : Network.newNetwork();
+    private static final String IMAGE = "clickhouse/clickhouse-server:26.3.62.3-alpine";
+    private static final String CONFIG_FILE = "clickhouse.xml";
+    private static final String TIMEZONE_FILE = "timezone.xml";
     /**
-     * The right value depends on the number of forks and on the memory of the machine. The default was measured with
-     * 2 forks on a machine with 16 GB, where 6144 was not enough.
+     * A limit, not a reservation. Measured with 2 forks on the slowest test classes, on a machine with 16 GB: queries
+     * failed on the memory limit with 6144 and with 8192, and none did with 10240. Other fork counts or machines need
+     * their own measurement.
      */
     private static final long SHARED_SERVER_MEMORY_BYTES = Long.getLong("opik.test.sharedClickHouseMemoryMb", 10240L)
             * 1024 * 1024;
+    private static final Network NETWORK = ForkDatabases.ENABLED
+            ? ForkDatabases.sharedNetwork(List.of(IMAGE, String.valueOf(SHARED_SERVER_MEMORY_BYTES),
+                    ForkDatabases.resource(CONFIG_FILE), ForkDatabases.resource(TIMEZONE_FILE),
+                    ForkDatabases.readOnlyUsersConfig()))
+            : Network.newNetwork();
     private static final Set<GenericContainer<?>> CONTAINERS = Sets.newConcurrentHashSet();
 
     /** From {@code config-test.yml}: a factory built in code is not validated, so it would otherwise carry 0. */
@@ -49,10 +56,10 @@ public class ClickHouseContainerUtils {
 
     public static ClickHouseContainer newClickHouseContainer(boolean reusable) {
         ClickHouseContainer container = new ForkAwareClickHouseContainer(
-                DockerImageName.parse("clickhouse/clickhouse-server:26.3.62.3-alpine"))
+                DockerImageName.parse(IMAGE))
                 .withReuse(reusable)
                 // Same server default timezone as the Helm and docker-compose deployments.
-                .withCopyFileToContainer(MountableFile.forClasspathResource("timezone.xml"),
+                .withCopyFileToContainer(MountableFile.forClasspathResource(TIMEZONE_FILE),
                         "/etc/clickhouse-server/config.d/timezone.xml");
 
         if (reusable && ForkDatabases.ENABLED) {
@@ -133,7 +140,7 @@ public class ClickHouseContainerUtils {
                     // We need to override the default user and password so that we can use the same credentials as test containers.
                     .withUsername("default")
                     .withPassword("")
-                    .withCopyFileToContainer(MountableFile.forClasspathResource("clickhouse.xml"),
+                    .withCopyFileToContainer(MountableFile.forClasspathResource(CONFIG_FILE),
                             "/etc/clickhouse-server/config.d/clickhouse.xml");
 
         } catch (Exception e) {
@@ -165,7 +172,8 @@ public class ClickHouseContainerUtils {
     /**
      * The database the changelog is applied to on this server. On a server the forks share it is the base database,
      * which every fork then copies: the changelog keeps one ledger for the whole server, so it can run for one
-     * database name only.
+     * database name only. On any other server it is the database of this JVM, so a schema snapshot of such a server is
+     * saved once for each fork number.
      */
     static String changelogDatabaseName(ClickHouseContainer container) {
         return ForkDatabases.isSharedByForks(container) ? ForkDatabases.BASE_NAME : DATABASE_NAME;

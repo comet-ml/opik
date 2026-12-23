@@ -2,8 +2,10 @@ package com.comet.opik.api.resources.utils;
 
 import com.google.common.hash.Hashing;
 import com.google.common.io.Resources;
+import lombok.RequiredArgsConstructor;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
+import org.awaitility.core.ConditionTimeoutException;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
@@ -12,12 +14,13 @@ import org.testcontainers.utility.TestcontainersConfiguration;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
@@ -26,6 +29,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
+import static org.awaitility.Awaitility.await;
+
 /**
  * Off by default: with {@code -Dopik.test.databasePerFork=true} the test JVMs that Surefire forks
  * share one MySQL server and one ClickHouse server (with its ZooKeeper), and each JVM gets its own database on them,
@@ -33,7 +38,8 @@ import java.util.stream.IntStream;
  * <p>
  * The servers are found by the other JVMs through Testcontainers reuse, so reuse must be enabled. Finding or starting
  * a shared server, and creating a database on it, happen under a lock that all the test JVMs of the machine share.
- * Without the property nothing here is used: one database named {@code opik}, as before.
+ * One run with the property at a time on a machine: a second run would use, and drop, the same databases.
+ * Without the property nothing here is used: one database named {@code opik}.
  */
 @Slf4j
 @UtilityClass
@@ -45,9 +51,8 @@ public class ForkDatabases {
 
     /** {@code _<fork number>}, set for every test JVM by the Surefire configuration in the pom. */
     private static final String FORK_SUFFIX_PROPERTY = "opik.test.forkSuffix";
-    private static final String NETWORK_NAME = "opik-test-forks";
     /** The read-only accounts of a ClickHouse server are granted on the databases of this many forks. */
-    private static final int MAX_FORKS = 8;
+    static final int MAX_FORKS = 8;
     private static final Pattern READ_ONLY_GRANT = Pattern.compile(
             "^( *<query>GRANT SELECT ON )%s(\\.\\w+</query>\\R)".formatted(BASE_NAME), Pattern.MULTILINE);
     private static final Pattern READ_ONLY_ROW_POLICIES = Pattern.compile(
@@ -56,7 +61,6 @@ public class ForkDatabases {
 
     private static final String FORK_SUFFIX = ENABLED ? readForkSuffix() : "";
     private static final Lock LOCK = new Lock();
-    private static final Network SHARED_NETWORK = new SharedNetwork();
 
     /** {@code opik}, or {@code opik_<fork number>} with a database for each fork. */
     public static String databaseName() {
@@ -94,9 +98,18 @@ public class ForkDatabases {
         return FORK_SUFFIX;
     }
 
-    /** The network of the shared ClickHouse and ZooKeeper: the same Docker network in every test JVM. */
-    public static Network sharedNetwork() {
-        return SHARED_NETWORK;
+    /**
+     * The network of the shared ClickHouse and ZooKeeper: the same Docker network in every test JVM. Its name follows
+     * {@code serverDefinition}, what the ClickHouse server is created from: ZooKeeper keeps the tables of the server it
+     * served, so a new ClickHouse server needs a new ZooKeeper too. If you remove one of the two containers by hand,
+     * remove the other one as well.
+     */
+    static Network sharedNetwork(List<String> serverDefinition) {
+        return new SharedNetwork("opik-test-forks-%s".formatted(digest(String.join("\n", serverDefinition))));
+    }
+
+    private static String digest(String content) {
+        return Hashing.sha256().hashString(content, StandardCharsets.UTF_8).toString().substring(0, 16);
     }
 
     /**
@@ -107,8 +120,7 @@ public class ForkDatabases {
      */
     public static Path readOnlyUsersFile() {
         String config = readOnlyUsersConfig();
-        Path file = LOCK_DIRECTORY.resolve("opik-test-users-%s.xml".formatted(
-                Hashing.sha256().hashString(config, StandardCharsets.UTF_8).toString().substring(0, 16)));
+        Path file = LOCK_DIRECTORY.resolve("opik-test-users-%s.xml".formatted(digest(config)));
         try {
             if (!Files.exists(file)) {
                 // Another JVM may write it at the same time: each writes its own file, then moves it in place
@@ -123,12 +135,7 @@ public class ForkDatabases {
     }
 
     static String readOnlyUsersConfig() {
-        String config;
-        try {
-            config = Resources.toString(Resources.getResource("users.xml"), StandardCharsets.UTF_8);
-        } catch (IOException exception) {
-            throw new UncheckedIOException(exception);
-        }
+        String config = resource("users.xml");
         for (var pattern : new Pattern[]{READ_ONLY_GRANT, READ_ONLY_ROW_POLICIES}) {
             var matcher = pattern.matcher(config);
             if (!matcher.find()) {
@@ -143,6 +150,14 @@ public class ForkDatabases {
                             .collect(Collectors.joining()))));
         }
         return config;
+    }
+
+    static String resource(String name) {
+        try {
+            return Resources.toString(Resources.getResource(name), StandardCharsets.UTF_8);
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
     }
 
     /**
@@ -186,7 +201,6 @@ public class ForkDatabases {
         private final ReentrantLock threads = new ReentrantLock();
         private final Path file = LOCK_DIRECTORY.resolve("opik-test-forks.lock");
         private FileChannel channel;
-        private FileLock fileLock;
 
         private void acquire() {
             threads.lock();
@@ -195,17 +209,31 @@ public class ForkDatabases {
             }
             try {
                 channel = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-                fileLock = channel.lock();
             } catch (IOException exception) {
                 threads.unlock();
                 throw new UncheckedIOException(exception);
+            }
+            try {
+                // Same thread: an interrupt during tryLock would close the channel
+                await().atMost(ClickHouseSchemaSnapshot.LOCK_WAIT).pollInSameThread().pollDelay(Duration.ZERO)
+                        .pollInterval(Duration.ofMillis(200))
+                        .until(() -> ClickHouseSchemaSnapshot.tryLock(channel));
+            } catch (ConditionTimeoutException exception) {
+                release();
+                throw new IllegalStateException(
+                        "Another test JVM held the lock of the shared servers too long, wait '%s', file '%s'"
+                                .formatted(ClickHouseSchemaSnapshot.LOCK_WAIT, file),
+                        exception);
+            } catch (RuntimeException exception) {
+                release();
+                throw exception;
             }
         }
 
         private void release() {
             try {
                 if (threads.getHoldCount() == 1) {
-                    fileLock.release();
+                    // Closing the channel releases the file lock
                     channel.close();
                 }
             } catch (IOException exception) {
@@ -221,28 +249,30 @@ public class ForkDatabases {
      * {@link Network#newNetwork()} creates differs from JVM to JVM, so the other JVMs would never find it for reuse.
      * It is not removed: it lives as long as the reused containers on it.
      */
+    @RequiredArgsConstructor
     private static final class SharedNetwork implements Network {
 
+        private final String name;
         private volatile String id;
 
         @Override
         public String getId() {
             if (id == null) {
-                id = locked(SharedNetwork::findOrCreate);
+                id = locked(this::findOrCreate);
             }
             return id;
         }
 
-        private static String findOrCreate() {
+        private String findOrCreate() {
             var client = DockerClientFactory.instance().client();
-            return client.listNetworksCmd().withNameFilter(NETWORK_NAME).exec().stream()
-                    .filter(network -> NETWORK_NAME.equals(network.getName()))
+            return client.listNetworksCmd().withNameFilter(name).exec().stream()
+                    .filter(network -> name.equals(network.getName()))
                     .map(com.github.dockerjava.api.model.Network::getId)
                     .findFirst()
                     .orElseGet(() -> {
-                        log.info("Creating the Docker network of the shared test servers, name '{}'", NETWORK_NAME);
+                        log.info("Creating the Docker network of the shared test servers, name '{}'", name);
                         return client.createNetworkCmd()
-                                .withName(NETWORK_NAME)
+                                .withName(name)
                                 .withLabels(Map.of("opik.test.forks", "true"))
                                 .exec()
                                 .getId();

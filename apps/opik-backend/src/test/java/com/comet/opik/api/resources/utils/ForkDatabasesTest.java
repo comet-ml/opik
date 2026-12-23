@@ -30,11 +30,12 @@ class ForkDatabasesTest {
 
         assertThat(baseGrants).isNotEmpty();
         assertThat(basePolicies).isNotEmpty();
-        IntStream.rangeClosed(1, 8).mapToObj(ForkDatabases::databaseName).forEach(database -> {
+        IntStream.rangeClosed(1, ForkDatabases.MAX_FORKS).mapToObj(ForkDatabases::databaseName).forEach(database -> {
             assertThat(grants(config, database)).as(database).isEqualTo(baseGrants);
             assertThat(policies(document, database)).as(database).isEqualTo(basePolicies);
         });
-        assertThat(GRANT.matcher(config).results().count()).isEqualTo(9L * baseGrants.size());
+        assertThat(GRANT.matcher(config).results().count())
+                .isEqualTo((ForkDatabases.MAX_FORKS + 1L) * baseGrants.size());
     }
 
     private static List<String> grants(String config, String database) {

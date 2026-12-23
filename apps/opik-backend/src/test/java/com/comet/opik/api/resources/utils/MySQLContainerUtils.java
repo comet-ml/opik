@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.utils;
 
+import com.comet.opik.utils.template.TemplateUtils;
 import org.testcontainers.mysql.MySQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -74,9 +75,13 @@ public class MySQLContainerUtils {
             String url = "jdbc:mysql://%s:%d/".formatted(getHost(), getMappedPort(MYSQL_PORT));
             try (var connection = DriverManager.getConnection(url, "root", getPassword());
                     var statement = connection.createStatement()) {
-                statement.execute("CREATE DATABASE IF NOT EXISTS `%s`".formatted(ForkDatabases.databaseName()));
-                statement.execute("GRANT ALL PRIVILEGES ON `%s`.* TO '%s'@'%%'"
-                        .formatted(ForkDatabases.databaseName(), getUsername()));
+                statement.execute(TemplateUtils.newST("CREATE DATABASE IF NOT EXISTS `<database>`")
+                        .add("database", ForkDatabases.databaseName())
+                        .render());
+                statement.execute(TemplateUtils.newST("GRANT ALL PRIVILEGES ON `<database>`.* TO '<user>'@'%'")
+                        .add("database", ForkDatabases.databaseName())
+                        .add("user", getUsername())
+                        .render());
             } catch (SQLException exception) {
                 throw new IllegalStateException(
                         "Could not create the MySQL database '%s'".formatted(ForkDatabases.databaseName()), exception);
