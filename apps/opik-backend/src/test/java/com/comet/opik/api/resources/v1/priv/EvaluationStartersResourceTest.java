@@ -6,6 +6,7 @@ import com.comet.opik.api.Dataset;
 import com.comet.opik.api.DatasetItem;
 import com.comet.opik.api.DatasetItemSource;
 import com.comet.opik.api.DatasetType;
+import com.comet.opik.api.DatasetUpdate;
 import com.comet.opik.api.DatasetVersion;
 import com.comet.opik.api.ErrorInfo;
 import com.comet.opik.api.EvaluationStarter;
@@ -98,6 +99,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -848,6 +850,37 @@ class EvaluationStartersResourceTest {
         }
 
         @Test
+        void createFromProposalWhenTheSetOfItsKeyWasRenamedReturnsTheSameSet() {
+            var project = createProject();
+            var proposal = codeProposal(project.id(), EvaluationStarter.GROUNDED);
+            var key = UUID.randomUUID().toString();
+            EvaluationStarterBuild firstBuild;
+            try (var actualResponse = startersClient.callCreateFromProposal(proposal, key, API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_CREATED);
+                firstBuild = actualResponse.readEntity(EvaluationStarterBuild.class);
+            }
+            var newName = randomText();
+            try (var actualResponse = datasetResourceClient.callUpdateDataset(firstBuild.datasetId(),
+                    DatasetUpdate.builder().name(newName).build(), API_KEY, TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_NO_CONTENT);
+            }
+
+            try (var actualResponse = startersClient.callCreateFromProposal(proposal, key, API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
+                assertThat(actualResponse.readEntity(EvaluationStarterBuild.class)).isEqualTo(firstBuild);
+            }
+            // The new name is another create, though the set carries it now.
+            try (var actualResponse = startersClient.callCreateFromProposal(
+                    proposal.toBuilder().name(newName).build(), key, API_KEY, TEST_WORKSPACE)) {
+                assertError(actualResponse, HttpStatus.SC_CONFLICT,
+                        "This idempotency key was used for another create");
+            }
+            assertThat(datasetsOf(project.id())).extracting(Dataset::id).containsExactly(firstBuild.datasetId());
+        }
+
+        @Test
         void createFromProposalWhenTheSetOfItsKeyWasDeletedCreatesItAgain() {
             var project = createProject();
             var proposal = codeProposal(project.id(), EvaluationStarter.GROUNDED);
@@ -897,7 +930,8 @@ class EvaluationStartersResourceTest {
                     .build());
             assertThat(actualBuild.datasetType()).isEqualTo(DatasetType.TEST_SUITE);
             // Cases written from the code live in the set alone.
-            assertThat(actualBuild.proposal().properties()).extracting(Map.Entry::getKey).containsExactly("checks");
+            assertThat(actualBuild.proposal().properties()).extracting(Map.Entry::getKey)
+                    .containsExactlyInAnyOrder("name", "checks");
             assertThat(JsonUtils.getMapper().convertValue(actualBuild.proposal().get("checks"), CHECKS))
                     .isEqualTo(proposal.checks());
             assertThat(startersClient.getBuild(actualBuild.id(), API_KEY, TEST_WORKSPACE)).isEqualTo(actualBuild);
@@ -1519,6 +1553,44 @@ class EvaluationStartersResourceTest {
         }
 
         @Test
+        void getGuideOfFindAndFixWithFewErrorsFillsUpWithRecentTraces() {
+            var project = createProject();
+            var healthy = createTraces(project, 30);
+            var failed = trace(project).toBuilder().errorInfo(factory.manufacturePojo(ErrorInfo.class)).build();
+            traceResourceClient.batchCreateTraces(List.of(failed), API_KEY, TEST_WORKSPACE);
+
+            var actualGuide = startersClient.getGuide(project.id(), EvaluationStarter.FIND_AND_FIX, API_KEY,
+                    TEST_WORKSPACE);
+
+            var expectedCandidates = Stream.concat(
+                    Stream.of(candidate(failed, Signal.ERROR)),
+                    healthy.stream()
+                            .sorted(Comparator.comparing((Trace trace) -> trace.id().toString()).reversed())
+                            .limit(29)
+                            .map(trace -> candidate(trace, Signal.RECENT)))
+                    .toList();
+            assertThat(actualGuide).isEqualTo(guide(EvaluationStarter.FIND_AND_FIX, expectedCandidates));
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = Source.class, names = {"PLAYGROUND", "EXPERIMENT"})
+        void getGuideOfRightToolsLeavesOutToolCallsTheApplicationDidNotLog(Source source) {
+            var project = createProject();
+            var trace = createTraces(project, 1).getFirst();
+            var failed = span(project, trace, SpanType.tool).toBuilder()
+                    .source(source)
+                    .errorInfo(factory.manufacturePojo(ErrorInfo.class))
+                    .build();
+            spanResourceClient.batchCreateSpans(List.of(failed), API_KEY, TEST_WORKSPACE);
+
+            var actualGuide = startersClient.getGuide(project.id(), EvaluationStarter.RIGHT_TOOLS, API_KEY,
+                    TEST_WORKSPACE);
+
+            assertThat(actualGuide).isEqualTo(guide(EvaluationStarter.RIGHT_TOOLS,
+                    List.of(candidate(trace, Signal.RECENT))));
+        }
+
+        @Test
         void getGuideOfRightToolsListsFailedToolCallsFirst() {
             var project = createProject();
             var traces = createTraces(project, 3);
@@ -1705,7 +1777,24 @@ class EvaluationStartersResourceTest {
             UnaryOperator<EvaluationStarterProposal> repeated = proposal -> proposal.toBuilder()
                     .cases(List.of(proposal.cases().getFirst(), proposal.cases().getFirst()))
                     .build();
+            UnaryOperator<EvaluationStarterProposal> tooMany = proposal -> proposal.toBuilder()
+                    .cases(IntStream.rangeClosed(0, MAX_CASES)
+                            .mapToObj(index -> traceCase(ID_GENERATOR.generateId()))
+                            .toList())
+                    .build();
+            UnaryOperator<EvaluationStarterProposal> withInput = proposal -> proposal.toBuilder()
+                    .cases(List.of(proposal.cases().getFirst().toBuilder().input(json("question")).build()))
+                    .build();
+            UnaryOperator<EvaluationStarterProposal> withExpectedOutput = proposal -> proposal.toBuilder()
+                    .cases(List.of(proposal.cases().getFirst().toBuilder().expectedOutput(json("answer")).build()))
+                    .build();
             return Stream.of(
+                    Arguments.of("with too many cases", tooMany,
+                            "More cases than a proposal from traces may have, limit '%d'".formatted(MAX_CASES)),
+                    Arguments.of("with a trace and an input", withInput,
+                            "A case with 'trace_id' takes no 'input' or 'expected_output'"),
+                    Arguments.of("with a trace and an expected output", withExpectedOutput,
+                            "A case with 'trace_id' takes no 'input' or 'expected_output'"),
                     Arguments.of("with a build", withABuild, "Flow 'traces' takes no 'build_id'"),
                     Arguments.of("with a case written out", mixed,
                             "Each case of this flow needs 'trace_id', flow 'traces'"),

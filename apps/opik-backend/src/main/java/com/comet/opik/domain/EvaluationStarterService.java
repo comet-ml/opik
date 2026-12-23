@@ -95,6 +95,7 @@ public class EvaluationStarterService {
     private static final String CREATED_EVENT = "opik_evaluation_starter_created";
     private static final String DISMISSED_EVENT = "opik_evaluation_starter_dismissed";
     private static final String TIMED_OUT = "timed_out";
+    private static final String PROPOSED_NAME = "name";
     private static final String INPUT = "input";
     private static final String EXPECTED_OUTPUT = "expected_output";
     private static final String RECORDED_OUTPUT = "recorded_output";
@@ -478,7 +479,8 @@ public class EvaluationStarterService {
     /**
      * What an earlier create with this key made, so a retry after a lost answer gets the same set. A key that was
      * used for another project, starter or name is a different request, and is refused: answering it with the
-     * earlier set would hide that nothing was created. Once that set is deleted the key is free again.
+     * earlier set would hide that nothing was created. The name is the one the set was created with, so a set renamed
+     * since still answers its own repeat. Once that set is deleted the key is free again.
      */
     public Optional<EvaluationStarterBuild> findCreated(String clientId, @NonNull EvaluationStarterProposal proposal) {
         if (StringUtils.isBlank(clientId)) {
@@ -495,9 +497,11 @@ public class EvaluationStarterService {
         if (dataset.isEmpty()) {
             return Optional.empty();
         }
+        // A row written before the name was kept has only the set's current one.
+        String createdName = build.proposal().path(PROPOSED_NAME).asText(dataset.get().name());
         if (!build.projectId().equals(proposal.projectId())
                 || build.starterId() != proposal.starterId()
-                || !dataset.get().name().equals(proposal.name())) {
+                || !createdName.equals(proposal.name())) {
             throw new ClientErrorException("This idempotency key was used for another create",
                     Response.Status.CONFLICT);
         }
@@ -514,8 +518,8 @@ public class EvaluationStarterService {
         // What the set was created with, so the build reads as what exists. Cases written from the code live in
         // the set alone.
         String accepted = JsonUtils.writeValueAsString(fromCode
-                ? Map.of("checks", proposal.checks())
-                : Map.of("cases", proposal.cases(), "checks", proposal.checks()));
+                ? Map.of(PROPOSED_NAME, proposal.name(), "checks", proposal.checks())
+                : Map.of(PROPOSED_NAME, proposal.name(), "cases", proposal.cases(), "checks", proposal.checks()));
 
         EvaluationStarterBuild build = transactionTemplate.inTransaction(WRITE, handle -> {
             var dao = handle.attach(EvaluationStarterBuildDAO.class);
@@ -605,6 +609,7 @@ public class EvaluationStarterService {
         }
         requireEachTraceOnce(proposal.cases());
         if (!fromABuild) {
+            validatePickedTraces(proposal.cases());
             return;
         }
         EvaluationStarterBuild build = findBuild(requestContext.get().getWorkspaceId(), proposal.buildId());
@@ -615,6 +620,18 @@ public class EvaluationStarterService {
                     "The build is not a ready build of this starter in this project, build '%s', starter '%s'"
                             .formatted(proposal.buildId(), proposal.starterId().getId()),
                     Response.Status.CONFLICT);
+        }
+    }
+
+    private void validatePickedTraces(List<EvaluationStarterCase> cases) {
+        if (cases.size() > config.maxCases()) {
+            throw new BadRequestException("More cases than a proposal from traces may have, limit '%d'"
+                    .formatted(config.maxCases()));
+        }
+        // The item is made from the trace, so either would be lost without a word.
+        if (cases.stream()
+                .anyMatch(starterCase -> starterCase.input() != null || starterCase.expectedOutput() != null)) {
+            throw new BadRequestException("A case with 'trace_id' takes no 'input' or 'expected_output'");
         }
     }
 

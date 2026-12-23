@@ -28,7 +28,7 @@ import static com.comet.opik.utils.AsyncUtils.makeMonoContextAware;
 class EvaluationStarterCandidateDAO {
 
     private static final int MAX_CANDIDATES = 30;
-    // Leaves room for traces without the signal, to compare with.
+    // Leaves room for 'recent' traces, to compare with. Those are not capped: each is its own group in the LIMIT BY.
     private static final int MAX_PER_SIGNAL = 15;
     // A long conversation would otherwise fill the list on its own.
     private static final int MAX_PER_THREAD = 2;
@@ -64,7 +64,7 @@ class EvaluationStarterCandidateDAO {
                 LEFT JOIN (
                     SELECT trace_id, count() AS calls, countIf(error_info != '') AS failed_calls
                     FROM (
-                        SELECT id, trace_id, type, error_info
+                        SELECT id, trace_id, type, error_info, source
                         FROM spans
                         WHERE workspace_id = :workspace_id
                         AND project_id = :project_id
@@ -74,6 +74,7 @@ class EvaluationStarterCandidateDAO {
                         LIMIT 1 BY id
                     )
                     WHERE type = 'tool'
+                    AND source IN ('sdk', 'unknown')
                     GROUP BY trace_id
                 ) AS tool_calls ON tool_calls.trace_id = recent_traces.id
                 <endif>
@@ -82,7 +83,7 @@ class EvaluationStarterCandidateDAO {
             )
             <if(turns)>WHERE turn > 1 AND turn_from_end \\<= :max_per_thread<endif>
             ORDER BY indexOf(['error', 'failed_tool_call', 'tool_call', 'later_turn', 'recent'], signal) ASC, id DESC
-            <if(mixed)>LIMIT :max_per_signal BY signal<endif>
+            <if(mixed)>LIMIT :max_per_signal BY signal, if(signal = 'recent', toString(id), '')<endif>
             LIMIT :max_candidates
             SETTINGS log_comment = '<log_comment>'
             """;
