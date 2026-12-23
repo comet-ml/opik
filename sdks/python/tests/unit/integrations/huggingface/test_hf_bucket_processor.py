@@ -148,6 +148,41 @@ def test_constructor__same_staging_root__isolates_bucket_processors(
         second.close(flush=False)
 
 
+def test_flush__new_processor__retries_files_from_previous_processor(
+    exporter_modules, tmp_path
+):
+    staging_root = tmp_path / "shared-staging"
+    previous = hf_bucket_processor.HFBucketMessageProcessor(
+        bucket_uri="hf://buckets/org/shared",
+        staging_dir=str(staging_root),
+        sync_interval_seconds=3600,
+    )
+    item = SimpleNamespace(as_payload_dict=lambda: {"id": "stale-trace"})
+    previous.process(_batch_message(messages.CreateTraceBatchMessage, [item]))
+    old_files = list(previous._staging_dir.rglob("*.parquet"))
+    previous.close(flush=False)
+
+    current = hf_bucket_processor.HFBucketMessageProcessor(
+        bucket_uri="hf://buckets/org/shared",
+        staging_dir=str(staging_root),
+        sync_interval_seconds=3600,
+    )
+    try:
+        assert current._staging_dir != previous._staging_dir
+        assert current.flush()
+        assert all(not file_path.exists() for file_path in old_files)
+        api = FakeBucketApi.instances[-1]
+        assert api.calls == [
+            (
+                str(previous._staging_dir),
+                "hf://buckets/org/shared",
+                True,
+            )
+        ]
+    finally:
+        current.close(flush=False)
+
+
 def test_process__repeated_batches__uses_distinct_filenames(exporter):
     item = SimpleNamespace(as_payload_dict=lambda: {"id": "same-record"})
     message = _batch_message(messages.CreateTraceBatchMessage, [item])
@@ -185,7 +220,9 @@ def test_process__batch_spans_dates__writes_one_file_per_utc_date(exporter):
     assert any("year=2026/month=12/day=24" in path for path in paths)
 
 
-def test_process__mixed_nested_values__normalizes_for_parquet(exporter, exporter_modules):
+def test_process__mixed_nested_values__normalizes_for_parquet(
+    exporter, exporter_modules
+):
     items = [
         SimpleNamespace(
             as_payload_dict=lambda: {
@@ -254,7 +291,9 @@ def test_flush__timeout_expires__returns_without_waiting_for_sync(exporter):
     assert list(exporter._staging_dir.rglob("*.parquet")) == []
 
 
-def test_constructor__invalid_bucket_uri__raises_value_error(exporter_modules, tmp_path):
+def test_constructor__invalid_bucket_uri__raises_value_error(
+    exporter_modules, tmp_path
+):
     with pytest.raises(ValueError, match="hf://buckets/"):
         hf_bucket_processor.HFBucketMessageProcessor(
             bucket_uri="https://huggingface.co/buckets/org/name",
