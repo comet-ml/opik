@@ -24,6 +24,7 @@ import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.glassfish.jersey.client.ClientProperties;
 import org.slf4j.Logger;
 import reactor.core.publisher.Mono;
@@ -114,9 +115,19 @@ public class WebhookHttpClient {
 
     private void logError(WebhookEvent<?> event, String workspaceId, String message, Throwable throwable) {
         try (var logContext = wrapWithMdc(buildMdcMap(event, workspaceId))) {
-            // the type only: a connection failure's message can carry the destination URL
-            userFacingLog.error("{}, error type '{}'", message, ProviderFailures.rootType(throwable));
+            userFacingLog.error("{}, {}", message, loggableFailure(throwable));
         }
+    }
+
+    /**
+     * A guard refusal's message names the host at most, so it's logged with its {@link #REFUSED_HINT}. Any other
+     * failure is logged by type only: a connection failure's message can carry the destination URL.
+     */
+    public static String loggableFailure(@NonNull Throwable throwable) {
+        var refusal = ExceptionUtils.throwableOfType(throwable, DestinationGuardException.class);
+        return refusal != null
+                ? refusal.getMessage()
+                : "error type '%s'".formatted(ProviderFailures.rootType(throwable));
     }
 
     private Mono<String> performWebhookRequest(WebhookEvent<?> event, String jsonPayload,

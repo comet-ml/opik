@@ -192,6 +192,43 @@ class WebhookSubscriberTest {
         wireMockServer.verify(0, postRequestedFor(urlEqualTo("/webhook")));
     }
 
+    @Test
+    void processEvent_whenStrictGuardRefusesTheDestination_shouldLogTheHintButNotTheToken() {
+        var config = createWebhookConfig();
+        config.setDestinationGuard(DestinationGuard.Mode.STRICT);
+        var token = RandomStringUtils.secure().nextAlphanumeric(24);
+        var webhookPath = "/services/T%s/B%s/%s".formatted(token, token, token);
+        var userFacingLogger = mock(Logger.class);
+        WebhookHttpClient webhookHttpClient;
+        try (MockedStatic<UserFacingLoggingFactory> mockedFactory = mockStatic(UserFacingLoggingFactory.class)) {
+            mockedFactory.when(() -> UserFacingLoggingFactory.getLogger(any(Class.class)))
+                    .thenReturn(userFacingLogger);
+            webhookHttpClient = new WebhookHttpClient(TestHttpClientUtils.client(), config);
+        }
+        var subscriber = new WebhookSubscriber(config, redisson, webhookHttpClient);
+        var webhookEvent = createWebhookEvent("http://localhost:%d%s".formatted(wireMockServer.port(), webhookPath));
+        var logger = ((LoggerContext) LoggerFactory.getILoggerFactory()).getLogger("com.comet.opik");
+        var appender = new ListAppender<ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+
+        try {
+            StepVerifier.create(subscriber.processEvent(webhookEvent)).verifyComplete();
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        wireMockServer.verify(0, postRequestedFor(urlEqualTo(webhookPath)));
+        var actualServerLogs = appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+        var actualUserFacingLogs = mockingDetails(userFacingLogger).getInvocations().stream()
+                .map(invocation -> Arrays.deepToString(invocation.getArguments()))
+                .toList();
+        assertThat(actualServerLogs).anyMatch(line -> line.contains(WebhookHttpClient.REFUSED_HINT))
+                .noneMatch(line -> line.contains(token));
+        assertThat(actualUserFacingLogs).anyMatch(line -> line.contains(WebhookHttpClient.REFUSED_HINT))
+                .noneMatch(line -> line.contains(token));
+    }
+
     /**
      * A Slack-style webhook URL carries its token in the path. Neither the server logs, at any level, nor the
      * user-facing ones show it, whether the delivery succeeds or keeps failing.
