@@ -391,6 +391,14 @@ class EvaluationStartersResourceTest {
         return Candidate.builder().traceId(trace.id()).signal(signal).build();
     }
 
+    /** What a create left behind before the request's hash was kept. */
+    private void storeWithoutARequestHash(UUID buildId) {
+        jdbi.useHandle(handle -> handle
+                .createUpdate("UPDATE evaluation_starter_builds SET request_hash = NULL WHERE id = :id")
+                .bind("id", buildId.toString())
+                .execute());
+    }
+
     private static EvaluationStarterProposal codeProposal(UUID projectId, EvaluationStarter starter) {
         return EvaluationStarterProposal.builder()
                 .projectId(projectId)
@@ -849,6 +857,93 @@ class EvaluationStartersResourceTest {
             assertThat(datasetsOf(project.id())).extracting(Dataset::id).containsExactly(firstBuild.datasetId());
         }
 
+        @ParameterizedTest(name = "{0}")
+        @MethodSource
+        void createFromProposalWhenItsKeyWasUsedForOtherContentReturnsConflict(String name,
+                UnaryOperator<EvaluationStarterProposal> change) {
+            var project = createProject();
+            var proposal = codeProposal(project.id(), EvaluationStarter.GROUNDED);
+            var key = UUID.randomUUID().toString();
+            EvaluationStarterBuild firstBuild;
+            try (var actualResponse = startersClient.callCreateFromProposal(proposal, key, API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_CREATED);
+                firstBuild = actualResponse.readEntity(EvaluationStarterBuild.class);
+            }
+
+            try (var actualResponse = startersClient.callCreateFromProposal(change.apply(proposal), key, API_KEY,
+                    TEST_WORKSPACE)) {
+                assertError(actualResponse, HttpStatus.SC_CONFLICT,
+                        "This idempotency key was used for another create");
+            }
+            assertThat(datasetsOf(project.id())).extracting(Dataset::id).containsExactly(firstBuild.datasetId());
+        }
+
+        static Stream<Arguments> createFromProposalWhenItsKeyWasUsedForOtherContentReturnsConflict() {
+            UnaryOperator<EvaluationStarterProposal> otherCases = proposal -> proposal.toBuilder()
+                    .cases(List.of(codeCase()))
+                    .build();
+            UnaryOperator<EvaluationStarterProposal> otherChecks = proposal -> proposal.toBuilder()
+                    .checks(List.of(assertion()))
+                    .build();
+            return Stream.of(
+                    Arguments.of("other cases", otherCases),
+                    Arguments.of("other checks", otherChecks));
+        }
+
+        @Test
+        void createFromProposalWhenRepeatedWithItsKeysInAnotherOrderReturnsTheSameSet() {
+            var project = createProject();
+            var first = randomText();
+            var second = randomText();
+            var input = JsonUtils.createObjectNode().put("first", first).put("second", second);
+            var reordered = JsonUtils.createObjectNode().put("second", second).put("first", first);
+            var proposal = codeProposal(project.id(), EvaluationStarter.GROUNDED).toBuilder()
+                    .cases(List.of(codeCase().toBuilder().input(input).build()))
+                    .build();
+            var repeated = proposal.toBuilder()
+                    .cases(List.of(proposal.cases().getFirst().toBuilder().input(reordered).build()))
+                    .build();
+            var key = UUID.randomUUID().toString();
+            EvaluationStarterBuild firstBuild;
+            try (var actualResponse = startersClient.callCreateFromProposal(proposal, key, API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_CREATED);
+                firstBuild = actualResponse.readEntity(EvaluationStarterBuild.class);
+            }
+
+            try (var actualResponse = startersClient.callCreateFromProposal(repeated, key, API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
+                assertThat(actualResponse.readEntity(EvaluationStarterBuild.class)).isEqualTo(firstBuild);
+            }
+        }
+
+        @Test
+        void createFromProposalWhenTheFirstCallKeptNoHashComparesTheName() {
+            var project = createProject();
+            var proposal = codeProposal(project.id(), EvaluationStarter.GROUNDED);
+            var key = UUID.randomUUID().toString();
+            UUID buildId;
+            try (var actualResponse = startersClient.callCreateFromProposal(proposal, key, API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_CREATED);
+                buildId = actualResponse.readEntity(EvaluationStarterBuild.class).id();
+            }
+            storeWithoutARequestHash(buildId);
+
+            try (var actualResponse = startersClient.callCreateFromProposal(proposal, key, API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
+                assertThat(actualResponse.readEntity(EvaluationStarterBuild.class).id()).isEqualTo(buildId);
+            }
+            try (var actualResponse = startersClient.callCreateFromProposal(
+                    proposal.toBuilder().name(randomText()).build(), key, API_KEY, TEST_WORKSPACE)) {
+                assertError(actualResponse, HttpStatus.SC_CONFLICT,
+                        "This idempotency key was used for another create");
+            }
+        }
+
         @Test
         void createFromProposalWhenTheSetOfItsKeyWasRenamedReturnsTheSameSet() {
             var project = createProject();
@@ -930,8 +1025,7 @@ class EvaluationStartersResourceTest {
                     .build());
             assertThat(actualBuild.datasetType()).isEqualTo(DatasetType.TEST_SUITE);
             // Cases written from the code live in the set alone.
-            assertThat(actualBuild.proposal().properties()).extracting(Map.Entry::getKey)
-                    .containsExactlyInAnyOrder("name", "checks");
+            assertThat(actualBuild.proposal().properties()).extracting(Map.Entry::getKey).containsExactly("checks");
             assertThat(JsonUtils.getMapper().convertValue(actualBuild.proposal().get("checks"), CHECKS))
                     .isEqualTo(proposal.checks());
             assertThat(startersClient.getBuild(actualBuild.id(), API_KEY, TEST_WORKSPACE)).isEqualTo(actualBuild);
@@ -1818,7 +1912,14 @@ class EvaluationStartersResourceTest {
             UnaryOperator<EvaluationStarterProposal> withExpectedOutput = proposal -> proposal.toBuilder()
                     .cases(List.of(proposal.cases().getFirst().toBuilder().expectedOutput(json("answer")).build()))
                     .build();
+            UnaryOperator<EvaluationStarterProposal> correctAnswer = proposal -> proposal.toBuilder()
+                    .starterId(EvaluationStarter.CORRECT_ANSWER)
+                    .checks(List.of())
+                    .build();
             return Stream.of(
+                    Arguments.of("for a starter that compares with an expected output", correctAnswer,
+                            "A case from a trace has no expected output to compare with, use flow 'code', "
+                                    + "starter 'correct_answer'"),
                     Arguments.of("with too many cases", tooMany,
                             "More cases than a proposal from traces may have, limit '%d'".formatted(MAX_CASES)),
                     Arguments.of("with a trace and an input", withInput,

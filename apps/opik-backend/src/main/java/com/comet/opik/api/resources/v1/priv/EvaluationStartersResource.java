@@ -141,7 +141,7 @@ public class EvaluationStartersResource {
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "403", description = "The caller lacks project data view or dataset create", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Project not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
-            @ApiResponse(responseCode = "409", description = "A dataset with this name already exists, or the Idempotency-Key was used for another create", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
+            @ApiResponse(responseCode = "409", description = "A dataset with this name already exists, or the Idempotency-Key was used with a different request", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RequiredPermissions({WorkspaceUserPermission.DATASET_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
     @RateLimited

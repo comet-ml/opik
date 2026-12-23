@@ -37,7 +37,9 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
 import com.comet.opik.utils.JsonUtils;
 import com.comet.opik.utils.Offload;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.inject.Inject;
@@ -50,7 +52,9 @@ import jakarta.ws.rs.core.Response;
 import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
+import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -95,7 +99,6 @@ public class EvaluationStarterService {
     private static final String CREATED_EVENT = "opik_evaluation_starter_created";
     private static final String DISMISSED_EVENT = "opik_evaluation_starter_dismissed";
     private static final String TIMED_OUT = "timed_out";
-    private static final String PROPOSED_NAME = "name";
     private static final String INPUT = "input";
     private static final String EXPECTED_OUTPUT = "expected_output";
     private static final String RECORDED_OUTPUT = "recorded_output";
@@ -477,10 +480,10 @@ public class EvaluationStarterService {
     }
 
     /**
-     * What an earlier create with this key made, so a retry after a lost answer gets the same set. A key that was
-     * used for another project, starter or name is a different request, and is refused: answering it with the
-     * earlier set would hide that nothing was created. The name is the one the set was created with, so a set renamed
-     * since still answers its own repeat. Once that set is deleted the key is free again.
+     * What an earlier create with this key made, so a retry after a lost answer gets the same set. A key sent with
+     * anything else in the request is refused: answering it with the earlier set would hide that nothing was
+     * created. The request is compared and not the set, so a set renamed or edited since still answers its own
+     * repeat. Once that set is deleted the key is free again.
      */
     public Optional<EvaluationStarterBuild> findCreated(String clientId, @NonNull EvaluationStarterProposal proposal) {
         if (StringUtils.isBlank(clientId)) {
@@ -497,15 +500,25 @@ public class EvaluationStarterService {
         if (dataset.isEmpty()) {
             return Optional.empty();
         }
-        // A row written before the name was kept has only the set's current one.
-        String createdName = build.proposal().path(PROPOSED_NAME).asText(dataset.get().name());
-        if (!build.projectId().equals(proposal.projectId())
-                || build.starterId() != proposal.starterId()
-                || !createdName.equals(proposal.name())) {
+        // A row written before the hash was kept is compared by what it has.
+        boolean repeated = build.requestHash() != null
+                ? build.requestHash().equals(requestHash(proposal))
+                : build.projectId().equals(proposal.projectId())
+                        && build.starterId() == proposal.starterId()
+                        && dataset.get().name().equals(proposal.name());
+        if (!repeated) {
             throw new ClientErrorException("This idempotency key was used for another create",
                     Response.Status.CONFLICT);
         }
         return created;
+    }
+
+    // Read as plain maps, whose keys the writer sorts: the same JSON with its keys in another order is a repeat.
+    @SneakyThrows(JsonProcessingException.class)
+    private static String requestHash(EvaluationStarterProposal proposal) {
+        var mapper = JsonUtils.getMapper();
+        return DigestUtils.sha256Hex(mapper.writer(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                .writeValueAsBytes(mapper.convertValue(proposal, Object.class)));
     }
 
     public EvaluationStarterBuild recordBuild(@NonNull Dataset dataset, @NonNull EvaluationStarterProposal proposal,
@@ -518,8 +531,9 @@ public class EvaluationStarterService {
         // What the set was created with, so the build reads as what exists. Cases written from the code live in
         // the set alone.
         String accepted = JsonUtils.writeValueAsString(fromCode
-                ? Map.of(PROPOSED_NAME, proposal.name(), "checks", proposal.checks())
-                : Map.of(PROPOSED_NAME, proposal.name(), "cases", proposal.cases(), "checks", proposal.checks()));
+                ? Map.of("checks", proposal.checks())
+                : Map.of("cases", proposal.cases(), "checks", proposal.checks()));
+        String requestHash = StringUtils.isBlank(clientId) ? null : requestHash(proposal);
 
         EvaluationStarterBuild build = transactionTemplate.inTransaction(WRITE, handle -> {
             var dao = handle.attach(EvaluationStarterBuildDAO.class);
@@ -532,8 +546,8 @@ public class EvaluationStarterService {
                 throw new ClientErrorException("The build is not ready to accept, build '%s'".formatted(id),
                         Response.Status.CONFLICT);
             }
-            if (StringUtils.isNotBlank(clientId)) {
-                dao.setClientId(workspaceId, id, clientId);
+            if (requestHash != null) {
+                dao.setClientRequest(workspaceId, id, clientId, requestHash);
             }
             return dao.findById(workspaceId, id).orElseThrow();
         });
@@ -609,7 +623,7 @@ public class EvaluationStarterService {
         }
         requireEachTraceOnce(proposal.cases());
         if (!fromABuild) {
-            validatePickedTraces(proposal.cases());
+            validatePickedTraces(proposal.starterId(), proposal.cases());
             return;
         }
         EvaluationStarterBuild build = findBuild(requestContext.get().getWorkspaceId(), proposal.buildId());
@@ -623,7 +637,12 @@ public class EvaluationStarterService {
         }
     }
 
-    private void validatePickedTraces(List<EvaluationStarterCase> cases) {
+    private void validatePickedTraces(EvaluationStarter starter, List<EvaluationStarterCase> cases) {
+        if (starter == EvaluationStarter.CORRECT_ANSWER) {
+            throw new BadRequestException(
+                    "A case from a trace has no expected output to compare with, use flow 'code', starter '%s'"
+                            .formatted(starter.getId()));
+        }
         if (cases.size() > config.maxCases()) {
             throw new BadRequestException("More cases than a proposal from traces may have, limit '%d'"
                     .formatted(config.maxCases()));

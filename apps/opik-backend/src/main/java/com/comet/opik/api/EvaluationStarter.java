@@ -17,7 +17,8 @@ public enum EvaluationStarter {
     FIND_AND_FIX("find_and_fix", "Find and fix where your agent goes wrong", "improves", DatasetType.DATASET,
             "Traces where something went wrong: an error, a low score, an open Diagnostics "
                     + "issue, or an answer that breaks the instructions. About three in five cases show a "
-                    + "problem; the rest show the agent doing it right.",
+                    + "problem; the rest show the agent doing it right. The candidates point only at errors: for "
+                    + "open issues, read the project's Diagnostics issues and the traces behind them.",
             "One check per failure pattern you found."),
     PROMPT_REGRESSION("prompt_regression", "Change your prompt or model without causing regression", "improves",
             DatasetType.TEST_SUITE,
@@ -40,7 +41,9 @@ public enum EvaluationStarter {
             "The answer is supported by that context."),
     CORRECT_ANSWER("correct_answer", "Check answers against the correct answer", "tells_the_truth",
             DatasetType.DATASET,
-            "Traces whose answer is a label or a fixed structure, and that a person rated.",
+            "Traces whose answer is a label or a fixed structure, and that a person rated. A trace holds only "
+                    + "the agent's own answer, so write each case out with flow 'code': the trace's input as "
+                    + "'input' and the answer a person confirmed as 'expected_output', without a 'trace_id'.",
             "The answer matches the expected one."),
     REMEMBERS("remembers", "Make sure agent remembers what was said earlier in the conversation",
             "handles_conversations", DatasetType.TEST_SUITE,

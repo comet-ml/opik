@@ -21,7 +21,8 @@ import static com.comet.opik.utils.AsyncUtils.makeMonoContextAware;
 
 /**
  * Recent traces worth reading first for a starter. Bounded and filtered as {@link EvaluationStarterSignalDAO}, so what
- * is listed is what the offer counted. Ids only: a trace's content is read through the trace API, which masks it.
+ * is listed is what the offer counted there. The open Diagnostics issues the offer also counts are not listed; the
+ * guide's text points to them. Ids only: a trace's content is read through the trace API, which masks it.
  */
 @Singleton
 @RequiredArgsConstructor(onConstructor_ = @Inject)

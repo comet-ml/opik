@@ -28,7 +28,7 @@ interface EvaluationStarterBuildDAO {
 
     String COLUMNS = """
             id, workspace_id, project_id, flow, starter_id, harness, status, goal, proposal, failure_reason,
-            dataset_id, created_at, created_by, last_updated_at
+            dataset_id, request_hash, created_at, created_by, last_updated_at
             """;
 
     @SqlUpdate("""
@@ -79,8 +79,15 @@ interface EvaluationStarterBuildDAO {
     void deleteByProjectIds(@Bind("workspaceId") String workspaceId,
             @BindList("projectIds") Set<UUID> projectIds);
 
-    @SqlUpdate("UPDATE evaluation_starter_builds SET client_id = :clientId WHERE workspace_id = :workspaceId AND id = :id")
-    void setClientId(@Bind("workspaceId") String workspaceId, @Bind("id") UUID id, @Bind("clientId") String clientId);
+    @SqlUpdate("""
+            UPDATE evaluation_starter_builds
+            SET client_id = :clientId, request_hash = :requestHash
+            WHERE workspace_id = :workspaceId AND id = :id
+            """)
+    void setClientRequest(@Bind("workspaceId") String workspaceId,
+            @Bind("id") UUID id,
+            @Bind("clientId") String clientId,
+            @Bind("requestHash") String requestHash);
 
     // The key a client sent with a create, so a repeat of that request finds what the first one made. The latest,
     // as a key is used again once its set is deleted.
@@ -124,6 +131,7 @@ interface EvaluationStarterBuildDAO {
                     .proposal(proposal == null ? null : JsonUtils.getJsonNodeFromString(proposal))
                     .failureReason(rs.getString("failure_reason"))
                     .datasetId(datasetId == null ? null : UUID.fromString(datasetId))
+                    .requestHash(rs.getString("request_hash"))
                     .createdAt(rs.getTimestamp("created_at").toInstant())
                     .createdBy(rs.getString("created_by"))
                     .lastUpdatedAt(rs.getTimestamp("last_updated_at").toInstant())
