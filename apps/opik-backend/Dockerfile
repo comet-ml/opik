@@ -6,8 +6,8 @@ WORKDIR /opt/opik-backend
 # Lombok drops copyable annotations such as @Config from generated @Inject constructors, and Guice injects an empty
 # config object instead of the configured one.
 COPY pom.xml spotless.xml lombok.config ./
-# Everything the offline package step below needs. go-offline misses some project dependencies (resolve gets them)
-# and the annotation processors of maven-compiler-plugin (get them here, with the version of the pom).
+# All that the package step below needs, so that it downloads nothing. go-offline alone misses some project
+# dependencies (resolve gets them) and the annotation processor (get, with the version of the pom).
 RUN mvn dependency:go-offline dependency:resolve \
         dependency:get -Dartifact="org.mapstruct:mapstruct-processor:\${org.mapstruct.version}"
 
@@ -21,9 +21,11 @@ ENV MAVEN_OPTS="-Xmx1G -XX:MaxMetaspaceSize=265m"
 # compilation (nothing consumes a test-jar), and source/javadoc skip drops
 # artifacts the runtime image never uses — trimming the package stage without
 # changing what ships. (-T is a no-op here: single-module build, no reactor.)
-# -Drevision names the jar opik-backend-${OPIK_VERSION}.jar, which entrypoint.sh runs. -o: this step downloads nothing,
-# so a new annotation processor, or a plugin that downloads while it runs, fails here until the step above gets it.
-RUN mvn -o clean package -Drevision=${OPIK_VERSION} -Dmaven.test.skip=true -Dmaven.source.skip=true -Dmaven.javadoc.skip=true -Dspotless.skip=true
+# sed sets the version, because the versions plugin is not in the dependency layer and would be downloaded each time.
+# The jar name has the version, and entrypoint.sh runs it by that name, so grep stops the build if it was not set.
+RUN sed -i "s|<version>1.0-SNAPSHOT</version>|<version>${OPIK_VERSION}</version>|" pom.xml && \
+    grep -q "^    <version>${OPIK_VERSION}</version>" pom.xml && \
+    mvn clean package -Dmaven.test.skip=true -Dmaven.source.skip=true -Dmaven.javadoc.skip=true -Dspotless.skip=true
 
 ###############################
 # Plain AL2023 pinned to a dated release, not the amazoncorretto image: AL2023 locks yum to the base image's

@@ -8,14 +8,12 @@
 
     <groupId>com.comet.opik</groupId>
     <artifactId>opik-backend</artifactId>
-    <version>${revision}</version>
+    <version>1.0-SNAPSHOT</version>
     <packaging>jar</packaging>
 
     <name>Opik</name>
 
     <properties>
-        <!-- The image build sets it with -Drevision, so it needs no plugin and runs offline. -->
-        <revision>1.0-SNAPSHOT</revision>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <dropwizard.version>5.0.2</dropwizard.version>
@@ -595,12 +593,6 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-javadoc-plugin</artifactId>
                     <version>3.12.0</version>
-                </plugin>
-                <!-- The image build fetches its dependencies with it (Dockerfile) -->
-                <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-dependency-plugin</artifactId>
-                    <version>3.11.0</version>
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
