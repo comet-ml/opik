@@ -79,7 +79,7 @@ Use the shared formatter, never format by hand. They live in `lib/date.ts`, `lib
 | --- | --- | --- | --- |
 | Date and time | Day, short month, year, 12-hour time | 8 Dec 2026, 4:29 PM | `formatDate` |
 | Recent date | Today, Yesterday or N days ago, up to 7 days, then the full date | Yesterday, 4:29 PM | `formatRelativeDateTime` |
-| Duration | Seconds, up to 3 decimals for short spans | 1.2s, 0.045s | `formatDuration` |
+| Duration | Seconds, up to 3 decimals for short spans | 1.2s, 0.008s | `formatDuration` |
 | Cost | Dollars, 2 decimals, rounded down. Under one cent shows as below a cent | $0.42, <$0.01 | `formatCost` |
 | Exact cost, in tooltips | Up to 6 significant digits | $0.004213 | `formatExactCost` |
 | Score | 2 decimals in tables, 4 in charts | 0.83 | `formatScoreDisplay`, `formatScoreChartValue` |

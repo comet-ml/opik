@@ -1,6 +1,6 @@
 Which component to use for each job. Find your case in the "Use when" column and import the component next to it. Never use what the "Don't use" column lists. If no row fits, follow step 4 in `SKILL.md`. Do not add a new component.
 
-Base components are imported from `@/ui/<name>`. Shared components are imported from `@/shared/<Name>/<Name>`. Import the component and use its props. Do not copy its code or override its classes to make a variant.
+Base components are imported from `@/ui/<name>`. Shared components are imported from `@/shared/<Name>/<Name>`, with a few exceptions: `SelectionActionBar` and `LoadableSelectBox` live in `@/v2/components/<Name>/`, `DateRangeSelect` and `PrettyLLMMessage` are folders of parts under `@/shared/<Name>/`, and `EnvironmentBadge` is in `@/shared/EnvironmentLabel/`. Import the component and use its props. Do not copy its code or override its classes to make a variant.
 
 Sections: Buttons and actions · Tables · Filters and search · Forms and inputs · Panels, dialogs and overlays · Messages and states · Tags and status · Content · Layout · No longer used
 
@@ -39,7 +39,7 @@ Opik is moving to DS 2.0: tokens named by meaning and one component per job. Unt
 | --- | --- | --- |
 | Any table | `DataTable` | The base `table`, a raw `<table>` |
 | A cell | The matching cell from `DataTableCells`: `TextCell`, `IdCell`, `TimeCell`, `DurationCell`, `CostCell`, `ListCell`, `TagCell`, `LinkCell`, `ResourceCell`, `StatusCell`, `FeedbackScoreCell`, `CodeCell`, `ErrorCell` | A custom cell |
-| A column header | `DataTableHeaders` |  |
+| A column header | A header from `DataTableHeaders`, such as `HeaderWrapper` or `TypeHeader` |  |
 | Pagination | `DataTablePagination` |  |
 | Empty table | `DataTableNoData` | `DataTableEmptyState` |
 | Choose columns | `ColumnsButton` |  |
@@ -165,7 +165,7 @@ Tags are being cleaned up, so until `Tag` ships, use the same tag the closest ex
 | A link to a project, dataset, experiment or prompt | `ResourceLink` | A plain link |
 | A comment | `UserComment` |  |
 | Images, audio and files | `attachments`, `AudioPlayer` |  |
-| A chart | `Charts` (line, bar, radar) |  |
+| A chart | A chart from `Charts`: `LineChart`, `BarChart` or `RadarChart` |  |
 | A chart in a custom view or custom widget | `VegaChart` |  |
 | A custom view or custom widget | `SandboxedView` |  |
 | A diagram | `MermaidDiagram` |  |

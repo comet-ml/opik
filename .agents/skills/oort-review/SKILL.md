@@ -27,10 +27,7 @@ git diff "$(git merge-base origin/main HEAD)" > /tmp/oort.diff
 List the added lines with their file and line number, keeping only frontend source and leaving out `src/ui/`, tests and stories:
 
 ```bash
-awk '/^\+\+\+ /{f=substr($0,7); next} /^--- /{next}
-  /^@@/{split($3,a,/[,+]/); n=a[2]; next}
-  /^\+/{if (f ~ /^apps\/opik-frontend\/src\// && f !~ /\/src\/ui\// && f !~ /\.(test|stories)\./) print f":"n": "substr($0,2); n++; next}
-  /^ /{n++}' /tmp/oort.diff > /tmp/oort-added.txt
+awk -f "$(git rev-parse --show-toplevel)/.agents/skills/oort-review/added-lines.awk" /tmp/oort.diff > /tmp/oort-added.txt
 ```
 
 If `/tmp/oort-added.txt` is empty, reply "No UI changes to review" and stop.
@@ -44,7 +41,7 @@ Read `.agents/skills/oort/checks.md` in full. Open `glossary.md`, `components.md
 Run each pattern from the "Automatic checks" section of `checks.md` on the added lines:
 
 ```bash
-grep -P '<pattern>' /tmp/oort-added.txt
+perl -ne 'print "$.:$_" if /<pattern>/' /tmp/oort-added.txt
 ```
 
 Look at each hit before reporting it. Drop hits that are not what the check means, such as "Error" in a type name rather than in text a user sees.
@@ -66,7 +63,7 @@ Reply in this shape and nothing else:
 
 | Check | Where | Problem | Fix |
 | --- | --- | --- | --- |
-| hex-color | `TracesPage.tsx:118` | `bg-[#5154F5]` on the header | `bg-primary`, see `tokens.md` |
+| hex-color | `TracesPage.tsx:118` | `text-[#64748B]` on a row label | `text-muted-slate`, see `tokens.md` |
 | unrequested-hint | `RuleDialog.tsx:42` | Info icon with a tooltip next to "Sampling rate", not in the design | Remove it, and propose a clearer label in the PR |
 
 ### Questions

@@ -13,7 +13,7 @@ Follow these steps in order. When a step leaves a choice open, decide by `princi
 
 1. **Find the component.** Look up the job in `components.md` and import that component. If two fit, pick the one whose "use when" matches and say why in the PR. Never copy a component's code or override its styles to make a variant.
 2. **Build only what the spec shows.** No extra buttons, links, hints, tooltips or helper text. Anything you think is missing goes under "Not in spec" in the PR.
-3. **Choose a pattern before writing text.** Check the table in `patterns.md`. Rename instead of adding a hint, use buttons instead of questions, show a diff instead of describing a change. Never say the same thing twice on one screen.
+3. **Choose a pattern before writing text.** Rename instead of adding a hint, use buttons instead of questions, show a diff instead of describing a change. Never say the same thing twice on one screen.
 4. **If something doesn't fit, stop.** A missing prop, no component for the job, or a rule that doesn't fit your case:
    - If a person is available, ask. Name what's missing and which existing screen comes closest.
    - If not, use the closest existing component, build nothing new, and describe the gap in the PR.
