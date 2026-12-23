@@ -9,7 +9,7 @@ COPY pom.xml spotless.xml lombok.config ./
 # Everything the offline package step below needs. go-offline misses some project dependencies (resolve gets them)
 # and the annotation processors of maven-compiler-plugin (get them here, with the version of the pom).
 RUN mvn dependency:go-offline dependency:resolve \
-        dependency:get -Dartifact='org.mapstruct:mapstruct-processor:${org.mapstruct.version}'
+        dependency:get -Dartifact="org.mapstruct:mapstruct-processor:\${org.mapstruct.version}"
 
 # Copy source code
 COPY src/main ./src/main
@@ -22,7 +22,7 @@ ENV MAVEN_OPTS="-Xmx1G -XX:MaxMetaspaceSize=265m"
 # artifacts the runtime image never uses — trimming the package stage without
 # changing what ships. (-T is a no-op here: single-module build, no reactor.)
 # -Drevision names the jar opik-backend-${OPIK_VERSION}.jar, which entrypoint.sh runs. -o: this step downloads nothing,
-# so a new plugin or annotation processor fails here until the dependency step above gets it.
+# so a new annotation processor, or a plugin that downloads while it runs, fails here until the step above gets it.
 RUN mvn -o clean package -Drevision=${OPIK_VERSION} -Dmaven.test.skip=true -Dmaven.source.skip=true -Dmaven.javadoc.skip=true -Dspotless.skip=true
 
 ###############################
