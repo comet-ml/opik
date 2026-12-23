@@ -1,7 +1,12 @@
-import type { AttributeValue, Tracer } from "@opentelemetry/api";
+import type {
+  Attributes,
+  AttributeValue,
+  HrTime,
+  SpanContext,
+  SpanStatus,
+  Tracer,
+} from "@opentelemetry/api";
 import { SpanStatusCode } from "@opentelemetry/api";
-import type { ExportResultCode } from "@opentelemetry/core";
-import type { NodeSDKConfiguration } from "@opentelemetry/sdk-node";
 import { Opik, generateId, logger } from "opik";
 import {
   getModel,
@@ -21,9 +26,27 @@ type ErrorInfo = {
   traceback: string;
 };
 
-type SpanExporter = NodeSDKConfiguration["traceExporter"];
-type ExportFunction = SpanExporter["export"];
-type ReadableSpan = Parameters<ExportFunction>[0][0];
+// The parts of the OpenTelemetry SDK types the exporter needs. The published
+// types must not import an SDK package: its version depends on the user's setup.
+type ReadableSpan = {
+  name: string;
+  startTime: HrTime;
+  endTime: HrTime;
+  status: SpanStatus;
+  attributes: Attributes;
+  events: { name: string; attributes?: Attributes }[];
+  parentSpanContext?: SpanContext;
+  spanContext: () => SpanContext;
+};
+type ExportFunction = (
+  spans: ReadableSpan[],
+  resultCallback: (result: { code: number; error?: Error }) => void
+) => void;
+type SpanExporter = {
+  export: ExportFunction;
+  shutdown: () => Promise<void>;
+  forceFlush?: () => Promise<void>;
+};
 
 type TelemetrySettings = {
   isEnabled?: boolean;
@@ -208,7 +231,7 @@ export class OpikExporter implements SpanExporter {
     if (aiSDKOtelSpans.length === 0) {
       logger.debug("No AI SDK spans found");
 
-      const code: ExportResultCode.SUCCESS = 0;
+      const code = 0;
       resultCallback({ code });
 
       return;
@@ -243,13 +266,13 @@ export class OpikExporter implements SpanExporter {
     try {
       await this.client.flush();
 
-      const code: ExportResultCode.SUCCESS = 0;
+      const code = 0;
 
       resultCallback({ code });
     } catch (error) {
       logger.error("Error exporting spans", error);
 
-      const code: ExportResultCode.FAILED = 1;
+      const code = 1;
 
       resultCallback({
         code,
