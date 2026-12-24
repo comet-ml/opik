@@ -4,6 +4,7 @@ import type { Opik, Trace, Span } from "opik";
 import { AIMessage, HumanMessage } from "@langchain/core/messages";
 import type { ChatGeneration } from "@langchain/core/outputs";
 import { RunnableLambda } from "@langchain/core/runnables";
+import { CallbackManager } from "@langchain/core/callbacks/manager";
 import { awaitAllCallbacks } from "@langchain/core/callbacks/promises";
 
 // Mock the opik module
@@ -528,6 +529,85 @@ describe("OpikCallbackHandler", () => {
           },
         })
       );
+    });
+  });
+
+  // LangChain reports an agent's actions and its end on the run of the agent
+  // chain, so these go through its callback manager to use the same run ids.
+  describe("agent runs", () => {
+    const serialized = (name: string) => ({
+      lc: 1 as const,
+      type: "not_implemented" as const,
+      id: ["langchain", "agents", name],
+    });
+    const question = { input: "What is the weather in Paris?" };
+    const answer = { output: "It is sunny in Paris." };
+
+    const runAgent = async (manager: CallbackManager) => {
+      const agent = await manager.handleChainStart(
+        serialized("AgentExecutor"),
+        question
+      );
+      await agent.handleAgentAction({
+        tool: "search",
+        toolInput: "weather in Paris",
+        log: "Thought: look it up",
+      });
+      await agent.handleAgentEnd({
+        returnValues: answer,
+        log: "Final Answer: It is sunny in Paris.",
+      });
+      await agent.handleChainEnd(answer);
+    };
+
+    let trace: Trace;
+    let manager: CallbackManager;
+
+    beforeEach(() => {
+      trace = createMockTrace();
+      (mockOpikClient.trace as ReturnType<typeof vi.fn>).mockReturnValue(trace);
+      handler = new OpikCallbackHandler({ client: mockOpikClient });
+      manager = new CallbackManager();
+      manager.addHandler(handler, true);
+    });
+
+    it("should log the output of the agent chain on its trace", async () => {
+      await runAgent(manager);
+      await awaitAllCallbacks();
+
+      expect(trace.update).toHaveBeenCalledTimes(1);
+      expect(trace.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          output: { output: { value: "It is sunny in Paris." } },
+        })
+      );
+    });
+
+    it("should keep the input of an agent that runs inside a chain", async () => {
+      const outer = await manager.handleChainStart(
+        serialized("Outer"),
+        question
+      );
+      await runAgent(outer.getChild());
+      await outer.handleChainEnd(answer);
+      await awaitAllCallbacks();
+
+      const outerSpan = (trace.span as ReturnType<typeof vi.fn>).mock.results[0]
+        .value as Span;
+      expect(outerSpan.span).toHaveBeenCalledTimes(1);
+      expect(outerSpan.span).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "AgentExecutor",
+          input: { input: { value: "What is the weather in Paris?" } },
+        })
+      );
+      const agentSpan = (outerSpan.span as ReturnType<typeof vi.fn>).mock
+        .results[0].value as Span;
+      const updates = (agentSpan.update as ReturnType<typeof vi.fn>).mock.calls;
+      expect(updates.map(([update]) => update.input)).toEqual([undefined]);
+      expect(updates[0][0].output).toEqual({
+        output: { value: "It is sunny in Paris." },
+      });
     });
   });
 
