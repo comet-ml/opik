@@ -1,7 +1,11 @@
+import gc
 import threading
 import time
+import weakref
 from typing import List, Optional, Tuple
 from unittest import mock
+
+import pytest
 
 from opik import config as opik_config
 from opik.api_objects import connection_resources
@@ -338,6 +342,99 @@ def test_acquire_release__concurrent_same_config__preserves_invariants():
     # Every bundle that was ever built must have been closed exactly once.
     for bundle in created:
         assert len(bundle.close_calls) == 1
+
+
+class _CollectGarbageOnEnterLock:
+    """A lock that runs one garbage collection right after it is taken, so a GC
+    finalizer fires inside the manager's critical section on the same thread."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.armed = False
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        return self._lock.acquire(blocking, timeout)
+
+    def release(self) -> None:
+        self._lock.release()
+
+    def __enter__(self) -> "_CollectGarbageOnEnterLock":
+        self._lock.acquire()
+        if self.armed:
+            self.armed = False
+            gc.collect()
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self._lock.release()
+
+
+class _DroppedHandle:
+    def __init__(self) -> None:
+        # A reference cycle, so only the garbage collector can free it.
+        self.cycle = self
+
+
+@pytest.mark.parametrize(
+    "operation, expected_reference_count",
+    [
+        (lambda manager, config, lease: manager.acquire(config, use_batching=True), 2),
+        (
+            lambda manager, config, lease: manager.acquire(
+                _config("ws-other"), use_batching=True
+            ),
+            1,
+        ),
+        (
+            lambda manager, config, lease: lease.release(
+                timeout=None, close_on_zero=True
+            ),
+            0,
+        ),
+        (lambda manager, config, lease: manager.close_all(), 0),
+        (
+            lambda manager, config, lease: manager.reference_count(
+                config, use_batching=True
+            ),
+            1,
+        ),
+    ],
+    ids=["acquire_reuse", "acquire_new", "release", "close_all", "reference_count"],
+)
+def test_gc_finalizer__runs_while_manager_lock_held__operation_completes(
+    operation, expected_reference_count
+):
+    manager, _ = _manager()
+    lock = _CollectGarbageOnEnterLock()
+    manager._lock = lock
+    config = _config()
+    kept_lease = manager.acquire(config, use_batching=True)
+    dropped_lease = manager.acquire(config, use_batching=True)
+
+    gc_was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        handle = _DroppedHandle()
+        finalizer = weakref.finalize(
+            handle, dropped_lease.release, None, close_on_zero=False
+        )
+        del handle
+        lock.armed = True
+
+        worker = threading.Thread(
+            target=operation, args=(manager, config, kept_lease), daemon=True
+        )
+        worker.start()
+        worker.join(timeout=5)
+    finally:
+        if gc_was_enabled:
+            gc.enable()
+
+    assert not worker.is_alive(), "the GC finalizer deadlocked on the manager lock"
+    assert not finalizer.alive
+    assert manager.reference_count(config, use_batching=True) == (
+        expected_reference_count
+    )
 
 
 def _bundle_with_mock_transport(flush_timeout=None):
