@@ -4,7 +4,7 @@ from typing import Any, Dict, List, Optional
 
 import pydantic
 import pytest
-from langchain_core import runnables
+from langchain_core import documents, retrievers, runnables
 from langchain_core.language_models import fake, llms
 from langchain_core.prompts import PromptTemplate
 from langchain_core.tools import tool
@@ -428,6 +428,10 @@ def test_opik_tracer__init_validation():
             'GraphInterrupt(Interrupt(value="line1\\nline2\\tindented\\rcarriage"))',
             "line1\nline2\tindented\rcarriage",
         ),
+        (
+            'GraphInterrupt(Interrupt(value="Café\\n确认预订？ 🌍\\\\path"))',
+            "Café\n确认预订？ 🌍\\path",
+        ),
         # Value with unicode escape (\u0020 -> space)
         (
             'GraphInterrupt(Interrupt(value="hello\\u0020world"))',
@@ -699,14 +703,18 @@ def langgraph_run_dicts() -> Dict[str, Dict[str, Any]]:
 
     The graph is shaped to surface every classification case the library actually emits:
     the root graph run (no langgraph metadata), node boundaries, a conditional-edge router
-    (framework plumbing), and a tool run (exercises the run_type guard) — all without any
-    LLM call, so the suite stays fast and deterministic.
+    (framework plumbing), and a tool and a retriever run (exercise the run_type guard) —
+    all without any LLM call, so the suite stays fast and deterministic.
     """
 
     @tool
     def get_weather(city: str) -> str:
         """Return the weather for a given city."""
         return f"sunny in {city}"
+
+    class CityRetriever(retrievers.BaseRetriever):
+        def _get_relevant_documents(self, query: str, *, run_manager):
+            return [documents.Document(page_content=f"{query} is a city")]
 
     class State(TypedDict):
         city: str
@@ -715,6 +723,7 @@ def langgraph_run_dicts() -> Dict[str, Dict[str, Any]]:
     def classify(state: State, config) -> Dict[str, Any]:
         # Invoke a real tool with the propagated config so it surfaces as a tool run.
         get_weather.invoke({"city": state["city"]}, config=config)
+        CityRetriever().invoke(state["city"], config=config)
         return {"route": "known"}
 
     def route(state: State) -> str:
@@ -745,8 +754,9 @@ def langgraph_run_dicts() -> Dict[str, Dict[str, Any]]:
         # Node boundaries (run name == langgraph_node) are the meaningful spans.
         ("classify", False),
         ("respond", False),
-        # A tool run keeps despite name != node, because the run_type guard wins.
+        # Tool and retriever runs keep despite name != node: the run_type guard wins.
         ("get_weather", False),
+        ("CityRetriever", False),
         # The conditional-edge router is framework plumbing (name != langgraph_node).
         ("route", True),
     ],

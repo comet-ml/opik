@@ -30,7 +30,7 @@ import { AgentAction, AgentFinish } from "@langchain/core/agents";
 
 type JsonNode = Record<string, unknown>;
 export interface OpikCallbackHandlerOptions {
-  tags?: [];
+  tags?: string[];
   metadata?: JsonNode;
   projectName?: string;
   client?: Opik;
@@ -100,10 +100,6 @@ export class OpikCallbackHandler
         threadId: options.threadId,
       };
     }
-
-    if (options?.projectName) {
-      this.client.config.projectName = options?.projectName;
-    }
   }
 
   private dropRoot(rootRunId: string) {
@@ -166,12 +162,17 @@ export class OpikCallbackHandler
       const now = Date.now();
       this.pruneStaleRoots(now);
 
+      // The project goes on each trace (and so its spans) rather than on the
+      // client, which the caller may share with other handlers or code.
       const trace = this.client.trace({
         name,
         input,
         tags: this.options.tags,
         metadata: { ...metadata, ...this.options.metadata },
         threadId: this.options.metadata?.threadId as string | undefined,
+        ...(this.options.projectName
+          ? { projectName: this.options.projectName }
+          : {}),
       });
 
       this.rootTraces.set(runId, trace);

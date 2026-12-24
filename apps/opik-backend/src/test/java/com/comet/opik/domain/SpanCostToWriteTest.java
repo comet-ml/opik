@@ -1,7 +1,9 @@
 package com.comet.opik.domain;
 
 import com.comet.opik.api.SpanUpdate;
+import com.comet.opik.domain.cost.CostService;
 import com.comet.opik.domain.cost.PriceLayers;
+import com.comet.opik.domain.cost.PriceLookupCaller;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.Test;
 
@@ -31,12 +33,16 @@ class SpanCostToWriteTest {
 
     @Test
     void costToWriteWhenTheLoadFailedMarksABuiltInCost() {
-        // 1M*2.5e-6 + 100k*1e-5
-        assertThat(SpanDAO.costToWrite(usageUpdate("gpt-4o", USAGE), false, PriceLayers.LOAD_FAILED))
-                .hasValueSatisfying(cost -> {
-                    assertThat(cost.cost()).isEqualByComparingTo(new BigDecimal("3.5"));
-                    assertThat(cost.version()).isEqualTo("1.1;fb");
-                });
+        var update = usageUpdate("gpt-4o", USAGE);
+        var builtInCost = CostService.price(update.model(), update.provider(), update.usage(), null,
+                PriceLayers.BUILT_IN_ONLY, PriceLookupCaller.SPAN).cost();
+        assertThat(builtInCost).isPositive();
+
+        assertThat(SpanDAO.costToWrite(update, false, PriceLayers.LOAD_FAILED))
+                .get()
+                .usingRecursiveComparison()
+                .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                .isEqualTo(new SpanDAO.SpanCost(builtInCost, "1.1;fb"));
     }
 
     @Test

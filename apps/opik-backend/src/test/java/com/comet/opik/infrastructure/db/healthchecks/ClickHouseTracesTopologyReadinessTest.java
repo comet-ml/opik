@@ -13,6 +13,7 @@ import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsDataModelConfig;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
+import com.comet.opik.utils.template.TemplateUtils;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.util.Duration;
 import jakarta.ws.rs.core.GenericType;
@@ -118,10 +119,6 @@ class ClickHouseTracesTopologyReadinessTest {
         ClientSupportUtils.config(clientSupport);
         this.template = template;
         this.clickHouseClient = clickHouseClient;
-        // applyDistributedWrap's DDL spells the database out, because SQL must not be assembled with Java string
-        // operations and ClickHouse cannot bind an identifier inside a Distributed() engine argument. This keeps that
-        // literal honest if the shared test database name ever changes.
-        assertThat(DATABASE_NAME).as("the wrap DDL hard-codes the database name").isEqualTo("opik");
     }
 
     @AfterAll
@@ -233,18 +230,17 @@ class ClickHouseTracesTopologyReadinessTest {
      * wrapper on top of a wrapper — so the guard is what keeps this suite correct if the wrap ever becomes a regular
      * migration and the container arrives already cut over.
      *
-     * <p>Both statements are literal text blocks: SQL is never assembled with Java string operations, and ClickHouse
-     * cannot bind an identifier inside a {@code Distributed()} engine argument, so the database name is spelled out
-     * and held to {@link #DATABASE_NAME} by the assertion in {@link #beforeAll} rather than interpolated in.
+     * <p>ClickHouse cannot bind an identifier inside a {@code Distributed()} engine argument, so the database name is a
+     * template fragment rendered through {@link TemplateUtils#newST}: it differs between test JVMs.
      */
     private void applyDistributedWrap() {
         if (isWrapped()) {
             return;
         }
-        execute("""
+        execute(TemplateUtils.newST("""
                 CREATE TABLE traces_dist ON CLUSTER '{cluster}' AS traces
-                ENGINE = Distributed('{cluster}', 'opik', 'traces_local', sipHash64(project_id))
-                """);
+                ENGINE = Distributed('{cluster}', '<database>', 'traces_local', sipHash64(project_id))
+                """).add("database", DATABASE_NAME).render());
         execute("""
                 RENAME TABLE
                     traces TO traces_local,

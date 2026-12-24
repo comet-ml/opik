@@ -17,8 +17,9 @@ import java.util.stream.Collectors;
 @Slf4j
 public final class PriceLayers {
 
-    /** Built-in prices only, with custom model prices switched off: spans are stamped exactly as before them. */
-    public static final PriceLayers BUILT_IN_ONLY = new PriceLayers(Origin.DISABLED, null, 0, List.of(), List.of());
+    /** Built-in prices only, for a caller that never looks up an organization's prices: spans are stamped plain. */
+    public static final PriceLayers BUILT_IN_ONLY = new PriceLayers(Origin.BUILT_IN_ONLY, null, 0, List.of(),
+            List.of());
 
     /** Built-in prices only, because no span in the write has usage to price, so nothing was looked up. */
     public static final PriceLayers NOT_NEEDED = new PriceLayers(Origin.NOT_NEEDED, null, 0, List.of(), List.of());
@@ -31,7 +32,7 @@ public final class PriceLayers {
     public static final PriceLayers LOAD_FAILED = new PriceLayers(Origin.LOAD_FAILED, null, 0, List.of(), List.of());
 
     enum Origin {
-        DISABLED,
+        BUILT_IN_ONLY,
         NOT_NEEDED,
         NO_ORGANIZATION,
         LOAD_FAILED,

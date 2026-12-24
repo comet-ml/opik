@@ -1,7 +1,7 @@
 {
   "name": "opik-openai",
   "description": "Opik TypeScript and JavaScript SDK integration with OpenAI",
-  "version": "2.5.7",
+  "version": "2.5.15",
   "engines": {
     "node": ">=18"
   },
@@ -58,7 +58,7 @@
   ],
   "peerDependencies": {
     "openai": "^6.0.1 || ^7.0.0",
-    "opik": "^1.8.61"
+    "opik": "^1.8.61 || ^2.0.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.20.0",

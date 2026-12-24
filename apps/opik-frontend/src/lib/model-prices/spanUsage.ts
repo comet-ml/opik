@@ -456,6 +456,7 @@ const OPENAI_CACHE_WRITES = [
   "prompt_tokens_details.cache_creation_tokens",
   "cache_creation_input_tokens",
   "cache_creation.input_tokens",
+  "cache_write.input_tokens",
   "cache_write_tokens",
   "cache_creation_tokens",
 ];
@@ -529,6 +530,7 @@ const OPENAI_VARIANTS: InputVariant[] = [
       ];
       const writeNames = [
         "cache_creation.input_tokens",
+        "cache_write.input_tokens",
         "cache_creation_input_tokens",
       ];
       return openAiBuckets(variant, {
@@ -635,17 +637,21 @@ const totalsOnly = (variant: VariantInput) =>
     outputSource: "completion_tokens",
   });
 
+const LITELLM_PROMPT_DETAILS = [
+  "prompt_tokens_details.cached_tokens",
+  "prompt_tokens_details.cache_creation_tokens",
+];
+
 const fromLiteLlmCacheOutside = (
   variant: VariantInput,
   cacheRead: number,
   cacheReadSource: string | undefined,
   writes: CacheWrites,
+  promptDetailNames: string[],
 ) => {
   const { keys } = variant;
   const promptTokens = keys.get("prompt_tokens");
-  const detailed =
-    keys.has("prompt_tokens_details.cached_tokens") ||
-    keys.has("prompt_tokens_details.cache_creation_tokens");
+  const detailed = promptDetailNames.some(keys.has);
   const cacheTokens = cacheRead + writes.fiveMinutes + writes.oneHour;
   const input = detailed
     ? excludingCache(
@@ -672,8 +678,14 @@ const fromLiteLlmCacheOutside = (
 // OTel GenAI usage, whose input counts the cache inside, for formats whose own input excludes it.
 const fromOtelGenAi = (variant: VariantInput) => {
   const { keys } = variant;
+  const writeNames = [
+    "cache_creation.input_tokens",
+    "cache_write.input_tokens",
+  ];
   const cacheRead = keys.get("cache_read.input_tokens");
-  const cacheWrite = keys.get("cache_creation.input_tokens");
+  const cacheWrite = keys.first(...writeNames);
+  const cacheWriteName =
+    keys.firstName(...writeNames) ?? "cache_creation.input_tokens";
   const inputName = keys.firstName("input_tokens", "prompt_tokens") ?? "";
   const reportedInput = keys.first("input_tokens", "prompt_tokens");
   const output = keys.first("output_tokens", "completion_tokens");
@@ -690,14 +702,14 @@ const fromOtelGenAi = (variant: VariantInput) => {
         ? inputName
         : minus(inputName, [
             cacheRead > 0 && "cache_read.input_tokens",
-            cacheWrite > 0 && "cache_creation.input_tokens",
+            cacheWrite > 0 && cacheWriteName,
           ]),
     cacheRead,
     cacheReadSource: "cache_read.input_tokens",
     writes: {
       fiveMinutes: cacheWrite,
       oneHour: 0,
-      source: "cache_creation.input_tokens",
+      source: cacheWriteName,
     },
     output,
     outputSource:
@@ -710,7 +722,8 @@ const ANTHROPIC_VARIANTS: InputVariant[] = [
     matches: (keys) =>
       (keys.has("input_tokens") || keys.has("prompt_tokens")) &&
       (keys.has("cache_read.input_tokens") ||
-        keys.has("cache_creation.input_tokens")),
+        keys.has("cache_creation.input_tokens") ||
+        keys.has("cache_write.input_tokens")),
     read: fromOtelGenAi,
   },
   {
@@ -792,6 +805,7 @@ const ANTHROPIC_VARIANTS: InputVariant[] = [
       [
         "cache_read_input_tokens",
         "prompt_tokens_details.cached_tokens",
+        "prompt_tokens_details.cache_write_tokens",
         "cache_creation_input_tokens",
         "cache_read_tokens",
         "cache_write_tokens",
@@ -810,6 +824,7 @@ const ANTHROPIC_VARIANTS: InputVariant[] = [
         "cache_creation_input_tokens",
         "cache_write_tokens",
         "cache_creation_tokens",
+        "prompt_tokens_details.cache_write_tokens",
       ];
       return fromLiteLlmCacheOutside(
         variant,
@@ -822,6 +837,7 @@ const ANTHROPIC_VARIANTS: InputVariant[] = [
           keys.first(...writeNames),
           keys.firstName(...writeNames),
         ),
+        [...LITELLM_PROMPT_DETAILS, "prompt_tokens_details.cache_write_tokens"],
       );
     },
   },
@@ -888,7 +904,8 @@ const BEDROCK_VARIANTS: InputVariant[] = withModalityHints(BEDROCK_MODALITIES, [
     matches: (keys) =>
       (keys.has("input_tokens") || keys.has("prompt_tokens")) &&
       (keys.has("cache_read.input_tokens") ||
-        keys.has("cache_creation.input_tokens")),
+        keys.has("cache_creation.input_tokens") ||
+        keys.has("cache_write.input_tokens")),
     read: fromOtelGenAi,
   },
   {
@@ -942,6 +959,7 @@ const BEDROCK_VARIANTS: InputVariant[] = withModalityHints(BEDROCK_MODALITIES, [
           keys.get("cache_creation_input_tokens"),
           "cache_creation_input_tokens",
         ),
+        LITELLM_PROMPT_DETAILS,
       );
     },
   },

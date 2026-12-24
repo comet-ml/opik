@@ -36,14 +36,12 @@ import {
   MAX_RATES_PER_ROW,
   CatalogEntry,
   CatalogType,
-  CopySource,
   CopySourceOf,
   DrawerValues,
   LITELLM_KEYS,
   ModelPriceFieldDef,
   ModelPriceList,
   ModelPriceProblem,
-  ModelPriceRate,
   ModelPriceRow,
   PRICE_FIELDS,
   PRICE_LABELS,
@@ -70,19 +68,15 @@ import {
   knownFieldOf,
   followInheritedCache,
   identityOf,
-  isSetAsideRow,
   inheritedPrice,
   isInformational,
   isSameSavedRow,
-  isSetAside,
   matchingNames,
   newFieldOf,
   overrideFields,
   priceKeyOf,
   problemsForRow,
   rateKeyNamedIn,
-  rebasePrices,
-  rebaseRates,
   rebaseValues,
   replaceOne,
   toEditableField,
@@ -96,6 +90,17 @@ import {
   looksPerToken,
   validateRow,
 } from "@/lib/model-prices";
+import {
+  Line,
+  rateLinesOf,
+  ratesOf,
+  rebaseLines,
+  rebasedRateLinesOf,
+} from "./priceLines";
+import useCopiedPrices, {
+  copiedLinesOf,
+  openingCopyOf,
+} from "./useCopiedPrices";
 import RatePriceLine, {
   KeyName,
   PRICE_ROW_GRID,
@@ -128,14 +133,6 @@ import WarningCallout from "@/shared/WarningCallout/WarningCallout";
 
 export type DrawerTarget = {
   entry?: CatalogEntry;
-};
-
-type Line = {
-  id: number;
-  field: PriceField;
-  value: string;
-  locked: boolean;
-  edited?: boolean;
 };
 
 const PROVIDER_EMPTY_MESSAGE =
@@ -218,52 +215,6 @@ const initialLines = (entry?: CatalogEntry): Line[] => {
   );
 };
 
-// Marked edited so followInheritedCache leaves them alone: a copied price is this model's own, not a built-in one to
-// keep in step with its input price.
-const copiedLinesOf = (
-  prices: CopySource["prices"],
-  newId: () => number,
-): Line[] =>
-  PRICE_FIELDS.filter((field) => prices[field]).map((field) => ({
-    id: newId(),
-    field,
-    value: prices[field] ?? "",
-    locked: true,
-    edited: true,
-  }));
-
-type Copied = CopySource & { key: string };
-
-const NOTHING_COPIED: Copied = { key: "", from: "", prices: {}, rates: [] };
-
-const copyFingerprintOf = (copy: CopySource) =>
-  JSON.stringify([
-    PRICE_FIELDS.map((field) => canonicalPrice(copy.prices[field])),
-    canonicalRates(copy.rates),
-  ]);
-
-const rebaseLines = (
-  lines: Line[],
-  prices: DrawerValues["prices"],
-  newId: () => number,
-): Line[] => {
-  const kept = lines.flatMap((line) => {
-    const value = prices[line.field];
-    if (value !== undefined) return [{ ...line, value }];
-    return line.locked ? [] : [{ ...line, value: "" }];
-  });
-  const shown = new Set(kept.map((line) => line.field));
-  const added = PRICE_FIELDS.filter(
-    (field) => prices[field] !== undefined && !shown.has(field),
-  ).map((field) => ({
-    id: newId(),
-    field,
-    value: prices[field] ?? "",
-    locked: true,
-  }));
-  return [...kept, ...added];
-};
-
 type Loaded = { row?: ModelPriceRow; values: DrawerValues };
 
 type ChangedElsewhere = { version: number; removed: boolean };
@@ -274,21 +225,8 @@ const typeOf = (
 ): CatalogType => {
   if (loadedRow?.kind === "alias") return "alias";
   if (!builtIn) return "custom";
-  return loadedRow && !isSetAside(loadedRow) ? "override" : "default";
+  return loadedRow ? "override" : "default";
 };
-
-const ratesOf = (row: ModelPriceRow | undefined): ModelPriceRate[] =>
-  row?.kind === "alias" ? [] : (row?.custom_rates ?? []);
-
-const rateLinesOf = (
-  rates: ModelPriceRate[],
-  nextId: () => number,
-): RateLine[] =>
-  rates.map((rate) => ({
-    id: nextId(),
-    fieldKey: rate.field_key,
-    rate: rate.rate,
-  }));
 
 const RATE_PROBLEM_INDEX = /^custom_rates\[(\d+)\]/;
 const FIELD_PROBLEM_INDEX = /^fields\[(\d+)\]/;
@@ -374,48 +312,18 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const [aliasProvider, setAliasProvider] = useState(
     entry?.row?.alias_of?.provider ?? "",
   );
-  const copySourceFor = (
-    target: { model: string; provider: string },
-    ownProvider: string,
-  ): Copied => {
-    const found =
-      copySourceOf(target, ownProvider) ??
-      (entry?.row?.kind === "alias" &&
-      entry.aliasPrices &&
-      identityOf(target) ===
-        identityOf({
-          model: entry.row.alias_of?.model ?? "",
-          provider: entry.row.alias_of?.provider ?? "",
-        })
-        ? {
-            from: `saved:${identityOf(target)}`,
-            prices: entry.aliasPrices,
-            rates: [],
-          }
-        : undefined);
-    return found ? { ...found, key: found.from } : NOTHING_COPIED;
-  };
-  const [copied, setCopied] = useState<Copied>(() =>
-    entry?.row?.kind === "alias"
-      ? copySourceFor(
-          {
-            model: entry.row.alias_of?.model?.trim() ?? "",
-            provider: entry.row.alias_of?.provider?.trim() ?? "",
-          },
-          entry.provider.trim(),
-        )
-      : NOTHING_COPIED,
-  );
+  const newId = () => (nextId.current += 1);
+  const [openingCopy] = useState(() => openingCopyOf(entry, copySourceOf));
   const [lines, setLines] = useState<Line[]>(() =>
-    copied.key
-      ? copiedLinesOf(copied.prices, () => (nextId.current += 1))
+    openingCopy.key
+      ? copiedLinesOf(openingCopy.prices, newId)
       : initialLines(entry),
   );
   const [note, setNote] = useState(entry?.row?.note ?? "");
   const [rateLines, setRateLines] = useState<RateLine[]>(() =>
     rateLinesOf(
-      copied.key ? copied.rates : ratesOf(entry?.row),
-      () => (nextId.current += 1),
+      openingCopy.key ? openingCopy.rates : ratesOf(entry?.row),
+      newId,
     ),
   );
   const [autoFocusId, setAutoFocusId] = useState<number>();
@@ -429,7 +337,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     openedFieldEditors.current.add(opened);
     setFieldEditorId(id);
   };
-  const customRatesEnabled = Boolean(list.custom_rates_enabled);
   const fields = useMemo(() => fieldsOf(list), [list]);
   const ownFieldCount = list.fields?.length ?? 0;
   const [fieldEdits, setFieldEdits] = useState<Record<string, FieldEdit>>({});
@@ -511,7 +418,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         heading: "Provider keys",
         options: known.map(({ usageKey, saved }) =>
           saved
-            ? { ...fieldOption(saved), label: usageKey.label }
+            ? fieldOption(saved)
             : {
                 ...fieldOption(knownFieldOf(usageKey)),
                 value: `${KNOWN_KEY_OPTION}${usageKey.key}`,
@@ -593,94 +500,24 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   }));
   const [changedElsewhere, setChangedElsewhere] = useState<ChangedElsewhere>();
 
-  const copyTarget = {
-    model: aliasModel.trim(),
-    provider: aliasProvider.trim(),
-  };
-  const source =
-    kind === "alias" ? copySourceFor(copyTarget, provider.trim()) : copied;
-  const rebasedRateLines = (
-    base: ModelPriceRate[],
-    theirs: ModelPriceRate[],
-  ): RateLine[] =>
-    rebaseRates(
-      base,
-      rateLines.map((line) => ({
-        id: line.id,
-        field_key: line.fieldKey,
-        rate: line.rate,
-        isTyped: line.isTyped,
-        pickedAsNew: line.pickedAsNew,
-      })),
-      theirs,
-      (rate) => ({
-        ...rate,
-        id: (nextId.current += 1),
-        isTyped: false,
-        pickedAsNew: false,
-      }),
-    ).map((rate) => ({
-      id: rate.id,
-      fieldKey: rate.field_key,
-      rate: rate.rate,
-      isTyped: rate.isTyped,
-      pickedAsNew: rate.pickedAsNew,
-    }));
-  // A target that finds no row, as while its provider is retyped, keeps the copy and the prices typed over it, hidden
-  // until the same row is found again.
-  if (source.key && source.key !== copied.key) {
-    setCopied(source);
-    setLines(copiedLinesOf(source.prices, () => (nextId.current += 1)));
-    setRateLines(rateLinesOf(source.rates, () => (nextId.current += 1)));
-  } else if (
-    source.key === copied.key &&
-    copyFingerprintOf(source) !== copyFingerprintOf(copied)
-  ) {
-    // The model copied from got new prices while the drawer was open: a price still as copied takes the new one, and
-    // an edited one stays.
-    const shown = Object.fromEntries(
-      lines.map((line) => [line.field, line.value]),
-    );
-    setCopied(source);
-    setLines(
-      rebaseLines(
-        lines,
-        rebasePrices(copied.prices, shown, source.prices),
-        () => (nextId.current += 1),
-      ).map((line) => ({ ...line, edited: true })),
-    );
-    setRateLines(rebasedRateLines(copied.rates, source.rates));
-  }
   const rateKeyOf = (fieldKey: string) =>
     (
       findField(fields, fieldKey)?.field_key ?? canonicalFieldKey(fieldKey)
     ).toLowerCase();
-  const ratesKeyOf = (rates: { fieldKey: string; rate: string }[]) =>
-    rates
-      .filter((rate) => rate.rate.trim())
-      .map((rate) => `${rateKeyOf(rate.fieldKey)}=${canonicalPrice(rate.rate)}`)
-      .sort()
-      .join();
-  const isCopyShown =
-    kind === "alias" && Boolean(copied.key) && source.key === copied.key;
-  const isCopyEdited =
-    isCopyShown &&
-    (PRICE_FIELDS.some(
-      (field) =>
-        canonicalPrice(lines.find((line) => line.field === field)?.value) !==
-        canonicalPrice(copied.prices[field]),
-    ) ||
-      ratesKeyOf(rateLines) !==
-        ratesKeyOf(
-          copied.rates.map((rate) => ({
-            fieldKey: rate.field_key,
-            rate: rate.rate,
-          })),
-        ));
-  // A copy left as it is stays tied to the model it came from, and follows its price changes; an edit to any of its
-  // prices saves them as this model's own.
-  const rowKind: ModelPriceRow["kind"] =
-    kind === "alias" && !isCopyEdited ? "alias" : "fixed";
+  const { isCopyShown, rowKind, findsCopy, forgetCopy } = useCopiedPrices({
+    opening: openingCopy,
+    entry,
+    kind,
+    target: { model: aliasModel, provider: aliasProvider },
+    ownProvider: provider,
+    copySourceOf,
+    lines,
+    setLines,
+    rateLines,
+    setRateLines,
+    newId,
+    rateKeyOf,
+  });
   const showsPrices = kind === "fixed" || isCopyShown;
 
   const builtIn = useMemo(
@@ -756,14 +593,19 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       theirs,
     );
     setKind(merged.kind);
-    if (merged.kind === "alias") setCopied(NOTHING_COPIED);
+    if (merged.kind === "alias") forgetCopy();
     setAliasModel(merged.aliasModel);
     setAliasProvider(merged.aliasProvider);
     setNote(merged.note);
-    setLines((current) =>
-      rebaseLines(current, merged.prices, () => (nextId.current += 1)),
+    setLines((current) => rebaseLines(current, merged.prices, newId));
+    setRateLines(
+      rebasedRateLinesOf(
+        rateLines,
+        ratesOf(loaded.row),
+        ratesOf(latestRow),
+        newId,
+      ),
     );
-    setRateLines(rebasedRateLines(ratesOf(loaded.row), ratesOf(latestRow)));
     setLoaded({ row: latestRow, values: theirs });
     setLoadedDraftKey(undefined);
     setChangedElsewhere({ version: list.version, removed: !latestRow });
@@ -779,9 +621,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       kind: rowKind,
       note: note.trim() || undefined,
     };
-    // Sent whole, even empty, which clears the saved rates. With custom rates off the backend refuses any, so
-    // none are sent and it keeps what is saved.
-    if (customRatesEnabled && rowKind === "fixed") {
+    // Sent whole, even empty, which clears the saved rates.
+    if (rowKind === "fixed") {
       base.custom_rates = sentRates.map((sent) => ({
         field_key: sent.key,
         rate: sent.rate.trim(),
@@ -1021,16 +862,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     return groups;
   };
 
-  const addLine = () => {
-    if (!freeFields.length) return;
-    resetFeedback();
-    nextId.current += 1;
-    setLines((current) => [
-      ...current,
-      { id: nextId.current, field: freeFields[0], value: "", locked: false },
-    ]);
-  };
-
   const removeLine = (id: number) => {
     resetFeedback();
     setLines((current) =>
@@ -1068,18 +899,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       (line) =>
         line.field === warning.field && kept[line.id]?.warning === line.value,
     );
-  const isSetAside = isSetAsideRow(loaded.row, list.custom_rates_enabled);
-  // A row sent without custom_rates keeps its saved ones, so a set-aside row can be saved once it has a token price;
-  // without one it would go out with no price at all.
-  const isSetAsideUnpriced =
-    isSetAside &&
-    PRICE_FIELDS.every((field) => !canonicalPrice(buildRow()[field]));
   const isUnchanged =
     !isNew &&
-    (isSetAsideUnpriced ||
-      (!hasOwnFieldEdit &&
-        ((Boolean(pricedBy) && !isDirty) ||
-          isSameSavedRow(rowToSaveOf(false), loaded.row))));
+    !hasOwnFieldEdit &&
+    ((Boolean(pricedBy) && !isDirty) ||
+      isSameSavedRow(rowToSaveOf(false), loaded.row));
 
   // The backend and validateRates number rates in the order they're sent, a stable sort by usage key. A problem is
   // matched to the line at its place in that order, not by key, as new lines with no field picked share the key "".
@@ -1244,15 +1068,14 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     if (field === "model" || field === "provider") return isNew;
     if (field.startsWith("alias_of")) return kind === "alias";
     if (field === "custom_rates" || field.startsWith("custom_rates[")) {
-      return customRatesEnabled && showsPrices;
+      return showsPrices;
     }
     if (field.startsWith("fields[")) {
-      return customRatesEnabled && showsPrices && Boolean(newFieldAt(field));
+      return showsPrices && Boolean(newFieldAt(field));
     }
     return isPriceShownByItsField(field);
   };
   const isRateWarning = (warning: ModelPriceProblem) =>
-    customRatesEnabled &&
     showsPrices &&
     Boolean(
       warning.field === "custom_rates" ||
@@ -1279,14 +1102,12 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
 
   const title = entry ? entry.model : "New model";
   const pinLabel = isPinned ? "Unpin" : "Pin to the top";
-  const hasRates = customRatesEnabled && showsPrices;
   const linePrices = Object.fromEntries(
     lines.map((line) => [line.field, line.value]),
   );
   const chargedPrices = chargedPriceFieldsOf(linePrices, builtIn, loaded.row);
-  const showsAddPrice = canEdit && (freeFields.length > 0 || hasRates);
   const isAtRateLimit =
-    hasRates && !freeFields.length && rateLines.length >= MAX_RATES_PER_ROW;
+    !freeFields.length && rateLines.length >= MAX_RATES_PER_ROW;
   const lastUpdated =
     loaded.row?.last_updated_at ??
     loaded.row?.created_at ??
@@ -1489,7 +1310,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               if (!value) return;
               resetFeedback();
               if (value === "alias") {
-                setCopied(NOTHING_COPIED);
+                forgetCopy();
               } else if (!lines.length) {
                 setLines(initialLines());
               }
@@ -1499,14 +1320,15 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             className="!-mb-2 !mt-3 w-fit"
           >
             <ToggleGroupItem value="fixed" size="xs" className="gap-1">
-              <Pencil className="size-3.5" />
+              <Pencil className="size-3" />
               {SET_PRICES_LABEL}
             </ToggleGroupItem>
             <ToggleGroupItem value="alias" size="xs" className="gap-1">
-              <Copy className="size-3.5" />
+              <Copy className="size-3" />
               {COPY_FROM_MODEL_LABEL}
               <ExplainerIcon
                 {...EXPLAINERS_MAP[EXPLAINER_ID.what_is_a_model_alias]}
+                className="size-3"
               />
             </ToggleGroupItem>
           </ToggleGroup>
@@ -1553,12 +1375,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                           SPANS_OWN_PROVIDER_LABEL,
                         ).trim(),
                       };
-                      if (
-                        target.model &&
-                        !copySourceFor(target, provider.trim()).key
-                      ) {
+                      if (target.model && !findsCopy(target)) {
                         setAliasModel("");
-                        setCopied(NOTHING_COPIED);
+                        forgetCopy();
                       }
                     }}
                   />
@@ -1755,55 +1574,53 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 {problem.message}
               </p>
             ))}
-            {hasRates &&
-              rateLines.map((line) => {
-                const { field, isNew: isNewField } = resolveRate(line);
-                return (
-                  <RatePriceLine
-                    key={line.id}
-                    line={line}
-                    field={field}
-                    isNewField={isNewField}
-                    groups={line.isTyped ? rateGroupsOf(line) : []}
-                    readOnly={readOnly}
-                    problems={rateProblemsOf(line)}
-                    warnings={rateWarningsOf(line).map((warning) =>
-                      describeFarFromSavedRate(warning, fields),
-                    )}
-                    autoFocus={line.id === autoFocusId}
-                    focusRate={line.id === focusRateId}
-                    onKeyChange={(fieldKey) =>
-                      changeRate(line.id, { fieldKey, pickedAsNew: false })
-                    }
-                    onPick={(option) => pickRate(line, option)}
-                    onCommit={() => commitRate(line)}
-                    onRateChange={(rate) => changeRate(line.id, { rate })}
-                    onRemove={() => removeRate(line.id)}
-                    fieldEditor={
-                      !readOnly && field && !field.built_in
-                        ? {
-                            usedBy: usedByOf(field.field_key, line),
-                            onDone: (edit) => editField(field.field_key, edit),
-                            autoOpen: line.id === fieldEditorId,
-                            onAutoOpened: () => setFieldEditorId(undefined),
-                          }
-                        : undefined
-                    }
-                  />
-                );
-              })}
-            {hasRates &&
-              problems
-                .filter(
-                  (problem) =>
-                    problem.field === "custom_rates" &&
-                    rateLineIdOf(problem) === undefined,
-                )
-                .map((problem, i) => (
-                  <p key={i} className="comet-body-xs text-destructive">
-                    {problem.message}
-                  </p>
-                ))}
+            {rateLines.map((line) => {
+              const { field, isNew: isNewField } = resolveRate(line);
+              return (
+                <RatePriceLine
+                  key={line.id}
+                  line={line}
+                  field={field}
+                  isNewField={isNewField}
+                  groups={line.isTyped ? rateGroupsOf(line) : []}
+                  readOnly={readOnly}
+                  problems={rateProblemsOf(line)}
+                  warnings={rateWarningsOf(line).map((warning) =>
+                    describeFarFromSavedRate(warning, fields),
+                  )}
+                  autoFocus={line.id === autoFocusId}
+                  focusRate={line.id === focusRateId}
+                  onKeyChange={(fieldKey) =>
+                    changeRate(line.id, { fieldKey, pickedAsNew: false })
+                  }
+                  onPick={(option) => pickRate(line, option)}
+                  onCommit={() => commitRate(line)}
+                  onRateChange={(rate) => changeRate(line.id, { rate })}
+                  onRemove={() => removeRate(line.id)}
+                  fieldEditor={
+                    !readOnly && field && !field.built_in
+                      ? {
+                          usedBy: usedByOf(field.field_key, line),
+                          onDone: (edit) => editField(field.field_key, edit),
+                          autoOpen: line.id === fieldEditorId,
+                          onAutoOpened: () => setFieldEditorId(undefined),
+                        }
+                      : undefined
+                  }
+                />
+              );
+            })}
+            {problems
+              .filter(
+                (problem) =>
+                  problem.field === "custom_rates" &&
+                  rateLineIdOf(problem) === undefined,
+              )
+              .map((problem, i) => (
+                <p key={i} className="comet-body-xs text-destructive">
+                  {problem.message}
+                </p>
+              ))}
             {ratesWarnings.map((warning, i) => (
               <p
                 key={i}
@@ -1813,7 +1630,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 {describeFarFromSavedRate(warning, fields)}
               </p>
             ))}
-            {showsAddPrice && (
+            {canEdit && (
               <TooltipWrapper
                 content={
                   isAtRateLimit
@@ -1826,7 +1643,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                     variant="outline"
                     size="sm"
                     disabled={isAtRateLimit}
-                    onClick={hasRates ? addRate : addLine}
+                    onClick={addRate}
                   >
                     <Plus className="mr-1.5 size-3.5" />
                     Add price
@@ -1868,7 +1685,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           </div>
         )}
 
-        {hasRates && (
+        {showsPrices && (
           <UsageHint
             fields={ratedFields}
             provider={provider}
@@ -1916,16 +1733,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             </AlertDescription>
           </Alert>
         )}
-        {canEdit && isSetAside && (
-          <Alert variant="callout" size="sm">
-            <Info />
-            <AlertDescription size="sm">
-              {isSetAsideUnpriced
-                ? "Custom rates are off for your organization, and they're this model's only saved prices. Add a token price to save it. Its custom rates stay as they are."
-                : "Custom rates are off for your organization. Saving keeps this model's custom rates, and they bill again once custom rates are back on."}
-            </AlertDescription>
-          </Alert>
-        )}
       </div>
 
       <div className="flex items-center gap-2 border-t px-6 py-3">
@@ -1935,7 +1742,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={isSaving || isSetAside}
+                disabled={isSaving}
                 onClick={() => save(true)}
               >
                 <RotateCcw className="mr-1.5 size-3.5" />
@@ -1946,7 +1753,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={isSaving || isSetAside}
+                disabled={isSaving}
                 onClick={() => setIsRemoveOpen(true)}
               >
                 <Trash className="mr-1.5 size-3.5" />

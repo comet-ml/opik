@@ -21,7 +21,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.stream.StreamSupport;
 
 /**
- * Read-only ClickHouse access for caller-supplied free-form SQL. Queries run on one of two dedicated accounts,
+ * Read-only ClickHouse access for caller-supplied free-form SQL. Queries run on one of the dedicated accounts,
  * chosen per call by {@link FreeFormSqlAccount}; the workspace/project bounds are passed as server settings
  * (URL params) so the SQL text is never modified. Higher-level validation, metrics and error mapping live in
  * {@link FreeFormSqlQueryService}.
@@ -110,20 +110,27 @@ class FreeFormSqlQueryDAOImpl implements FreeFormSqlQueryDAO {
 
     private final Client readOnlyClient;
     private final Client extendedReadOnlyClient;
+    private final Client costIntelligenceReadOnlyClient;
     private final Client analyticsClient;
 
     @Inject
     FreeFormSqlQueryDAOImpl(
             @Named(DatabaseAnalyticsModule.READ_ONLY_FREE_FORM_SQL_CLICKHOUSE_CLIENT) @NonNull Client readOnlyClient,
             @Named(DatabaseAnalyticsModule.READ_ONLY_FREE_FORM_EXTENDED_SQL_CLICKHOUSE_CLIENT) @NonNull Client extendedReadOnlyClient,
+            @Named(DatabaseAnalyticsModule.READ_ONLY_COST_INTELLIGENCE_SQL_CLICKHOUSE_CLIENT) @NonNull Client costIntelligenceReadOnlyClient,
             @NonNull Client analyticsClient) {
         this.readOnlyClient = readOnlyClient;
         this.extendedReadOnlyClient = extendedReadOnlyClient;
+        this.costIntelligenceReadOnlyClient = costIntelligenceReadOnlyClient;
         this.analyticsClient = analyticsClient;
     }
 
     private Client clientFor(FreeFormSqlAccount account) {
-        return account == FreeFormSqlAccount.EXTENDED ? extendedReadOnlyClient : readOnlyClient;
+        return switch (account) {
+            case STANDARD -> readOnlyClient;
+            case EXTENDED -> extendedReadOnlyClient;
+            case COST_INTELLIGENCE -> costIntelligenceReadOnlyClient;
+        };
     }
 
     @Override
