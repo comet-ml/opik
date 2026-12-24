@@ -17,13 +17,15 @@ _INITIAL_LABEL_PATTERN = re.compile(
 _LABEL_FIELD_PATTERN = re.compile(
     rf"""
     (?<![a-z])(?:\*\*|__)?(?:classification|verdict)(?:\*\*|__)?(?![a-z])
-    \s*(?::|=|\bis\b)(?:\*\*|__)?\s*(?:\*\*|__|`)?\s*
+    \s*(?::|=|\bis\b)(?:\*\*|__)?\s*(?:(?:\*\*|__|`)\s*)?
     (?P<label>{_LABEL})(?![a-z])
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+# Whitespace around the payload is left to the caller: `\s*` next to the payload
+# makes a long whitespace run cost polynomial time to reject.
 _FINAL_JSON_FENCE_PATTERN = re.compile(
-    r"```(?:json)?\s*(?P<payload>(?:(?!```).)*)\s*```\s*$",
+    r"```(?:json)?(?P<payload>(?:(?!```).)*)```\s*$",
     re.IGNORECASE | re.DOTALL,
 )
 
@@ -112,7 +114,7 @@ def _classification_from_final_json(
     if stripped.startswith("{") and stripped.endswith("}"):
         payload = stripped
     elif fence_match := _FINAL_JSON_FENCE_PATTERN.search(stripped):
-        payload = fence_match.group("payload")
+        payload = fence_match.group("payload").lstrip()
 
     if payload is None:
         return None
