@@ -64,6 +64,29 @@ class ProviderRegistryTest {
 
     @ParameterizedTest
     @CsvSource({
+            "openai.responses, openai",
+            "openai.chat, openai",
+            "openai.completion, text-completion-openai",
+            "azure.responses, azure",
+            "azure.chat, azure",
+            "azure.completion, azure_text",
+            "anthropic.messages, anthropic",
+            "google.generative-ai, gemini",
+            "google.vertex.chat, vertex_ai-language-models",
+            "vertex.anthropic.messages, vertex_ai-anthropic_models",
+            "amazon-bedrock, bedrock",
+            "xai.responses, xai",
+            "xai.chat, xai",
+            "mistral.chat, mistral",
+            "groq.chat, groq",
+            "deepseek.chat, deepseek",
+            "cohere.chat, cohere_chat"})
+    void resolveMapsTheVercelAiSdkModelNamesToTheirProvider(String provider, String expected) {
+        assertThat(ProviderRegistry.resolve(provider, null)).contains(expected);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
             "api.cerebras.ai, cerebras",
             "API.Cerebras.AI, cerebras",
             "cerebras.ai, cerebras",
