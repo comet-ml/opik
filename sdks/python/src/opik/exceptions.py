@@ -233,6 +233,16 @@ class EmptyLLMResponseError(BaseLLMError):
     """
 
 
+class LLMRefusalError(BaseLLMError):
+    """The model refused the request (OpenAI ``message.refusal``).
+
+    Permanent: the same request gets the same refusal, so it is not retried.
+    """
+
+    def __str__(self) -> str:
+        return f"LLM refused the request: {self.message}"
+
+
 class UnsupportedParameterError(BaseLLMError):
     def __init__(self, message: str, param: str) -> None:
         super().__init__(message)
