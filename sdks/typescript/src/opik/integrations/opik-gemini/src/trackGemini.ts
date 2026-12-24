@@ -104,6 +104,9 @@ export const trackGemini = <SDKType extends object>(
                   proxy
                 );
               }
+              if (nestedPropKey === "list") {
+                return nestedProperty.bind(nestedSdk);
+              }
               return withTracing(nestedProperty.bind(nestedSdk), config);
             }
 
