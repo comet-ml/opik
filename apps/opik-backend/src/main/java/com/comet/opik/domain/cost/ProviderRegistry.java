@@ -40,8 +40,8 @@ public class ProviderRegistry {
             // saved under them before the rename keep pricing those spans.
             Map.entry("moonshot_ai", "moonshot"),
             Map.entry("ibm.watsonx.ai", "watsonx"),
-            // The Vercel AI SDK's names, a provider and the API its model calls. Its other ones, like openai.chat,
-            // resolve as API hosts, since .chat is a registered domain suffix.
+            // The Vercel AI SDK's names, a provider and the API its model calls. A .chat name of a priced provider, like
+            // openai.chat, needs no entry: .chat is a registered domain suffix, so it resolves as an API host.
             Map.entry("openai.responses", "openai"),
             Map.entry("openai.completion", "text-completion-openai"),
             Map.entry("azure.responses", "azure"),
@@ -51,6 +51,8 @@ public class ProviderRegistry {
             Map.entry("google.vertex.chat", "vertex_ai-language-models"),
             Map.entry("vertex.anthropic.messages", "vertex_ai-anthropic_models"),
             Map.entry("amazon-bedrock", "bedrock"),
+            Map.entry("bedrock.anthropic.messages", "bedrock"),
+            Map.entry("azure.deepseek", "azure_ai"),
             Map.entry("xai.responses", "xai"));
 
     // Providers LiteLLM splits one vendor's models between: most Bedrock models are only under its Converse provider,

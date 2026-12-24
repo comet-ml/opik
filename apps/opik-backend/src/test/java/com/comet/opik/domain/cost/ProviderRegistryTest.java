@@ -75,6 +75,8 @@ class ProviderRegistryTest {
             "google.vertex.chat, vertex_ai-language-models",
             "vertex.anthropic.messages, vertex_ai-anthropic_models",
             "amazon-bedrock, bedrock",
+            "bedrock.anthropic.messages, bedrock",
+            "azure.deepseek, azure_ai",
             "xai.responses, xai",
             "xai.chat, xai",
             "mistral.chat, mistral",

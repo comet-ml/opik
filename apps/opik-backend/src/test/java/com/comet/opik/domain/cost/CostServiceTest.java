@@ -542,6 +542,8 @@ class CostServiceTest {
             "google.vertex.chat, vertex_ai, gemini-2.5-flash",
             "vertex.anthropic.messages, vertex_ai-anthropic_models, claude-sonnet-4-5",
             "amazon-bedrock, bedrock, anthropic.claude-3-5-sonnet-20241022-v2:0",
+            "bedrock.anthropic.messages, bedrock, anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "azure.deepseek, azure_ai, deepseek-v3.2",
             "xai.responses, xai, grok-4.3"})
     void calculateCostPricesVercelAiSdkProviderNames(String aiSdkProvider, String provider, String model) {
         var usage = Map.of("prompt_tokens", 1000, "completion_tokens", 500, "total_tokens", 1500);
