@@ -2,6 +2,7 @@ import type { BasePrompt } from "@/prompt/BasePrompt";
 import type { Prompt } from "@/prompt/Prompt";
 import type { ChatPrompt } from "@/prompt/ChatPrompt";
 import type * as OpikApi from "@/rest_api/api";
+import { filterUndefined } from "@/utils/common";
 import type { PromptInfoDict, TraceUpdateData, SpanUpdateData } from "./types";
 
 function isTextPrompt(p: BasePrompt): p is Prompt {
@@ -10,14 +11,6 @@ function isTextPrompt(p: BasePrompt): p is Prompt {
 
 function isChatPrompt(p: BasePrompt): p is ChatPrompt {
   return p.templateStructure === "chat";
-}
-
-// An update is merged over the values already logged, so a field it leaves
-// undefined would erase the logged value.
-function omitUndefined<T extends object>(fields: T): T {
-  return Object.fromEntries(
-    Object.entries(fields).filter(([, value]) => value !== undefined)
-  ) as T;
 }
 
 /**
@@ -138,7 +131,9 @@ export class UpdateService {
     existingMetadata?: OpikApi.JsonListString
   ): Omit<T, "prompts" | "appendPrompts"> {
     const { prompts, appendPrompts, ...rest } = updates;
-    const restUpdates = omitUndefined(rest);
+    // An update is merged over the values already logged, so a field it leaves
+    // undefined would erase the logged value.
+    const restUpdates = filterUndefined(rest) as typeof rest;
 
     if (!prompts || prompts.length === 0) {
       // Even without prompts, merge existing metadata with new metadata
