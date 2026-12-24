@@ -10,6 +10,7 @@ import { logger } from "@/utils/logger";
 import {
   mockAPIFunction,
   createMockHttpResponsePromise,
+  mockWorkspaceNameLookup,
 } from "../../mockUtils";
 import * as OpikApi from "@/rest_api/api";
 import { PromptTemplateStructure } from "@/prompt/types";
@@ -20,6 +21,10 @@ import { Trace } from "@/tracer/Trace";
 import { Span } from "@/tracer/Span";
 import type { PromptInfoDict } from "@/tracer/types";
 
+
+beforeEach(() => {
+  mockWorkspaceNameLookup();
+});
 describe("Opik prompt operations", () => {
   let client: Opik;
   let retrievePromptVersionSpy: MockInstance<
@@ -1426,6 +1431,8 @@ describe("Opik prompt operations", () => {
       // evicted) and one for an unrelated prompt in the same project (must be
       // preserved).
       const project = "opik-sdk-typescript";
+      const serverUrl = client.config.apiUrl;
+      const workspace = client.config.workspaceName;
       const targetPrompt = {
         name: "env-prompt",
         commit: "abc12345",
@@ -1447,7 +1454,9 @@ describe("Opik prompt operations", () => {
           300,
           undefined,
           undefined,
-          "staging"
+          "staging",
+          serverUrl,
+          workspace
         );
         await getOrFetch(
           "other-prompt",
@@ -1458,7 +1467,9 @@ describe("Opik prompt operations", () => {
           300,
           undefined,
           undefined,
-          "staging"
+          "staging",
+          serverUrl,
+          workspace
         );
 
         const targetKey = buildCacheKey(
@@ -1468,7 +1479,9 @@ describe("Opik prompt operations", () => {
           "text",
           undefined,
           undefined,
-          "staging"
+          "staging",
+          serverUrl,
+          workspace
         );
         const otherKey = buildCacheKey(
           "other-prompt",
@@ -1477,7 +1490,9 @@ describe("Opik prompt operations", () => {
           "text",
           undefined,
           undefined,
-          "staging"
+          "staging",
+          serverUrl,
+          workspace
         );
         expect(getGlobalCache().get(targetKey)).toBe(targetPrompt);
         expect(getGlobalCache().get(otherKey)).toBe(otherPrompt);

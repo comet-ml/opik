@@ -13,7 +13,12 @@ DEFAULT_TTL_SECONDS = 300
 _MIN_REFRESH_INTERVAL_SECONDS = 1.0
 
 _CacheKey = typing.Tuple[
-    str, typing.Optional[str], typing.Optional[str], typing.Optional[str]
+    typing.Optional[str],
+    typing.Optional[str],
+    str,
+    typing.Optional[str],
+    typing.Optional[str],
+    typing.Optional[str],
 ]
 
 
@@ -128,8 +133,10 @@ class SharedCacheRegistry:
         env: typing.Optional[str],
         mask_id: typing.Optional[str],
         version: typing.Optional[str] = None,
+        server_url: typing.Optional[str] = None,
+        workspace: typing.Optional[str] = None,
     ) -> SharedConfigCache:
-        key: _CacheKey = (project_name, env, mask_id, version)
+        key: _CacheKey = (server_url, workspace, project_name, env, mask_id, version)
         with self._lock:
             if key not in self._caches:
                 self._caches[key] = SharedConfigCache(ttl_seconds=_get_ttl_seconds())
@@ -185,8 +192,10 @@ def get_cached_config(
     env: typing.Optional[str],
     mask_id: typing.Optional[str],
     version: typing.Optional[str] = None,
+    server_url: typing.Optional[str] = None,
+    workspace: typing.Optional[str] = None,
 ) -> SharedConfigCache:
-    return _registry.get(project_name, env, mask_id, version)
+    return _registry.get(project_name, env, mask_id, version, server_url, workspace)
 
 
 def init_cache_entry(
@@ -197,8 +206,12 @@ def init_cache_entry(
     agent_config_manager: typing.Any,
     blueprint: typing.Optional[Blueprint] = None,
     version: typing.Optional[str] = None,
+    server_url: typing.Optional[str] = None,
+    workspace: typing.Optional[str] = None,
 ) -> None:
-    shared_cache = _registry.get(project_name, env, mask_id, version)
+    shared_cache = _registry.get(
+        project_name, env, mask_id, version, server_url, workspace
+    )
     shared_cache.register_fields(field_types)
 
     if blueprint is not None:
