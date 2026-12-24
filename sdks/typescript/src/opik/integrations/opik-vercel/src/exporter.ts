@@ -103,6 +103,7 @@ export class OpikExporter implements SpanExporter {
   private readonly spanIds = new Map<string, string>();
   // Wall-clock of the last export that touched each otelTraceId, for TTL pruning.
   private readonly lastSeenByTrace = new Map<string, number>();
+  private receivedAISDKSpans = false;
 
   private readonly client: Opik;
   private readonly tags: string[];
@@ -211,6 +212,13 @@ export class OpikExporter implements SpanExporter {
   };
 
   shutdown = async (): Promise<void> => {
+    if (!this.receivedAISDKSpans) {
+      logger.warn(
+        "OpikExporter received no AI SDK spans, so no traces were sent to Opik. " +
+          "If you use AI SDK 7, install @ai-sdk/otel and call registerTelemetry(new OpenTelemetry()) at startup."
+      );
+    }
+
     await this.client.flush();
   };
 
@@ -237,6 +245,7 @@ export class OpikExporter implements SpanExporter {
       return;
     }
 
+    this.receivedAISDKSpans = true;
     logger.debug("Exporting spans", aiSDKOtelSpans);
 
     const affectedTraceIds = new Set<string>();

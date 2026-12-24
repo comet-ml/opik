@@ -63,10 +63,12 @@
   },
   "devDependencies": {
     "@ai-sdk/anthropic": "^3.0.85",
+    "@ai-sdk/otel": "^1.0.209",
     "@eslint/js": "^9.38.0",
     "@opentelemetry/auto-instrumentations-node": "^0.66.0",
     "@opentelemetry/sdk-node": "^0.207.0",
-    "ai": "^6.0.13",
+    "ai": "^7.1.18",
+    "ai-v6": "npm:ai@^6.0.13",
     "eslint": "^9.38.0",
     "globals": "^16.4.0",
     "msw": "^2.7.0",
