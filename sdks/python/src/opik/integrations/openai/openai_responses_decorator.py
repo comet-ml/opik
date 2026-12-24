@@ -17,6 +17,7 @@ import opik.dict_utils as dict_utils
 import opik.llm_usage as llm_usage
 from opik.api_objects import span
 from opik.decorator import arguments_helpers, base_track_decorator
+from opik.integrations import _credential_arguments
 from openai.types import responses as openai_responses
 
 from . import raw_response, stream_patchers, web_search_usage
@@ -66,6 +67,7 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
         input, new_metadata = dict_utils.split_dict_by_keys(
             kwargs, keys=KWARGS_KEYS_TO_LOG_AS_INPUTS
         )
+        new_metadata = _credential_arguments.remove_credentials(new_metadata)
         metadata = dict_utils.deepmerge(metadata, new_metadata)
         metadata.update(
             {
@@ -105,6 +107,8 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
         output_data, metadata = dict_utils.split_dict_by_keys(
             result_dict, RESPONSE_KEYS_TO_LOG_AS_OUTPUT
         )
+        # The response repeats the request's tools, MCP server options included.
+        metadata = _credential_arguments.remove_credentials(metadata)
 
         opik_usage = None
         if result_dict.get("usage") is not None:

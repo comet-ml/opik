@@ -11,6 +11,7 @@ from opik.api_objects import span
 from opik.decorator import arguments_helpers, base_track_decorator
 from opik.integrations import _stream_wrappers as stream_wrappers
 from opik.types import LLMProvider
+from opik.integrations import _credential_arguments
 
 from . import chat_stream_aggregator
 
@@ -41,6 +42,7 @@ class CohereChatTrackDecorator(base_track_decorator.BaseTrackDecorator):
 
         name = track_options.name if track_options.name is not None else func.__name__
         input_, metadata = dict_utils.split_dict_by_keys(kwargs_copy, ["messages"])
+        metadata = _credential_arguments.remove_credentials(metadata)
         metadata.update(
             {
                 "created_from": "cohere",
