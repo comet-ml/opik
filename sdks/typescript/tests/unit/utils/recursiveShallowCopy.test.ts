@@ -36,7 +36,7 @@ describe("recursiveShallowCopy", () => {
     expect(copy).toMatchObject({ text: "x", n: 1 });
   });
 
-  it("keeps a cyclic reference instead of recursing forever", () => {
+  it("copies a value that contains itself once", () => {
     const value: Record<string, unknown> = { name: "root" };
     value.self = value;
 
@@ -44,11 +44,47 @@ describe("recursiveShallowCopy", () => {
 
     expect(copy).not.toBe(value);
     expect(copy.name).toBe("root");
-    expect(copy.self).toBe(value);
+    expect(copy.self).toBe(copy);
+  });
+
+  it("copies deeply nested values without exhausting the stack", () => {
+    const depth = 100_000;
+    const value = JSON.parse("[".repeat(depth) + '"leaf"' + "]".repeat(depth));
+
+    let copied = recursiveShallowCopy<unknown>(value);
+    let original: unknown = value;
+    let levels = 0;
+    while (Array.isArray(copied) && Array.isArray(original)) {
+      if (copied === original) {
+        throw new Error(`level ${levels} was not copied`);
+      }
+      copied = copied[0];
+      original = original[0];
+      levels++;
+    }
+
+    expect(levels).toBe(depth);
+    expect(copied).toBe("leaf");
+  });
+
+  it("copies nested shared references once each", () => {
+    // 2^40 paths lead to the leaf, through 41 arrays and objects
+    let value: unknown = { leaf: true };
+    for (let level = 0; level < 40; level++) {
+      value = [value, value];
+    }
+
+    const copy = recursiveShallowCopy(value) as unknown[];
+
+    // compared here, not in toBe(), which walks every path to describe a mismatch
+    expect(copy === value).toBe(false);
+    expect(copy[0] === copy[1]).toBe(true);
   });
 
   it("keeps an own __proto__ key as data", () => {
-    const value = JSON.parse('{"__proto__": {"role": "admin"}, "name": "x"}');
+    const value = JSON.parse(
+      '{"__proto__": {"role": "admin", "scopes": ["all"]}, "name": "x"}',
+    );
 
     const copy = recursiveShallowCopy(value);
 
@@ -85,6 +121,21 @@ describe("copyLoggedFields", () => {
     expect(copy.output).not.toBe(entity.output);
     expect(copy.metadata.step).not.toBe(entity.metadata.step);
     expect(copy.startTime).toBe(startTime);
+  });
+
+  it("keeps a value that cannot be read instead of throwing", () => {
+    const input = {
+      get question(): string {
+        throw new Error("not available");
+      },
+    };
+    const output = { answer: ["hello"] };
+
+    const copy = copyLoggedFields({ id: "span-1", input, output });
+
+    expect(copy.input).toBe(input);
+    expect(copy.output).toEqual(output);
+    expect(copy.output).not.toBe(output);
   });
 
   it("does not add fields the entity does not have", () => {
