@@ -35,11 +35,13 @@ public enum EvaluationStarter {
     RIGHT_TOOLS("right_tools", "Make sure agent uses the right tools and recovers if the tool fails",
             "acts_correctly", DatasetType.DATASET,
             "Traces where the agent called tools, or should have. Include failed tool calls.",
-            "The right tool, valid arguments, and recovery when a tool fails."),
+            "The right tool, valid arguments, an answer that uses the tool's result correctly, and recovery "
+                    + "when a tool fails."),
     GROUNDED("grounded", "Make sure agent doesn't make up facts that aren't in your docs", "tells_the_truth",
             DatasetType.TEST_SUITE,
-            "Traces where documents or search results were passed to the model.",
-            "The answer is supported by that context."),
+            "Traces where documents or search results were passed to the model, or where the agent answered "
+                    + "a factual question without looking it up.",
+            "The answer is supported by that context. A fact given without looking it up is not supported."),
     CORRECT_ANSWER("correct_answer", "Check answers against the correct answer", "tells_the_truth",
             DatasetType.DATASET,
             "Traces whose answer is a label or a fixed structure, and that a person rated. A trace holds only "
