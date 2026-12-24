@@ -265,3 +265,64 @@ def test_aisuite_non_openai_provider__stream_with_tool_call__tool_call_logged(
             "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'},
         }
     ]
+
+
+class _FakeTwoChoiceStreamingProvider:
+    def chat_completions_create_stream(self, model, messages, **kwargs):
+        yield ChatCompletionChunk(
+            choices=[
+                StreamChoice(
+                    index=0, delta=ChoiceDelta(role="assistant", content="Hi")
+                ),
+                StreamChoice(
+                    index=1, delta=ChoiceDelta(role="assistant", content="Hey")
+                ),
+            ]
+        )
+        yield ChatCompletionChunk(
+            choices=[
+                StreamChoice(index=1, delta=ChoiceDelta(content=" there")),
+                StreamChoice(index=0, delta=ChoiceDelta(content="!")),
+            ]
+        )
+        yield ChatCompletionChunk(
+            choices=[
+                StreamChoice(index=0, finish_reason="stop"),
+                StreamChoice(index=1, finish_reason="length"),
+            ]
+        )
+
+
+def test_aisuite_non_openai_provider__stream_with_two_choices__both_choices_logged(
+    fake_backend,
+):
+    client = aisuite.Client()
+    client.providers["anthropic"] = _FakeTwoChoiceStreamingProvider()
+    wrapped_client = track_aisuite(client)
+
+    stream = wrapped_client.chat.completions.create(
+        model=llm_constants.AISUITE_ANTHROPIC_CLAUDE_HAIKU,
+        messages=[{"role": "user", "content": "Greet me"}],
+        stream=True,
+        n=2,
+    )
+    for _ in stream:
+        pass
+
+    opik.flush_tracker()
+
+    span = fake_backend.trace_trees[0].spans[0]
+    assert span.output == {
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "Hi!"},
+                "finish_reason": "stop",
+            },
+            {
+                "index": 1,
+                "message": {"role": "assistant", "content": "Hey there"},
+                "finish_reason": "length",
+            },
+        ]
+    }
