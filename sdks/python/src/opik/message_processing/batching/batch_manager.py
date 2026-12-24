@@ -76,7 +76,7 @@ class BatchManager:
                 try:
                     batcher.flush()
                 except Exception as exception:
-                    LOGGER.exception(
+                    LOGGER.warning(
                         "Batcher flush failed for message type %s (%s); "
                         "remaining batchers will still be flushed.",
                         getattr(message_type, "__name__", message_type),
