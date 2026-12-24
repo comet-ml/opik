@@ -89,10 +89,10 @@ const setupForm = ({
       }),
     {
       wrapper: ({ children }) =>
-        // createElement can't type the required `children` prop of the provider
-        // eslint-disable-next-line react/no-children-prop
         React.createElement(PermissionsTestProvider, {
           permissions,
+          // createElement can't type the required `children` prop of the provider
+          // eslint-disable-next-line react/no-children-prop
           children: React.createElement(
             QueryClientProvider,
             { client: queryClient },

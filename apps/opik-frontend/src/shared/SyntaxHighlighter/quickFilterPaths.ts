@@ -17,9 +17,15 @@ export type QuickFilterTarget = {
 // the block indicator and indentation, which can't be normalized into a clean
 // filter value.
 const JSON_VALUE_SCALARS = new Set(["String", "Number", "True", "False"]);
-const YAML_VALUE_SCALARS = new Set(["Literal", "QuotedLiteral"]);
-// Unquoted YAML scalars that denote null (skipped, like JSON Null).
-const YAML_NULL_TOKENS = new Set(["null", "Null", "NULL", "~"]);
+// lang-yaml parses with the core schema, so plain scalars come typed
+// (IntLiteral, BoolLiteral...) and nulls are NullLiteral.
+const YAML_VALUE_SCALARS = new Set([
+  "Literal",
+  "QuotedLiteral",
+  "IntLiteral",
+  "FloatLiteral",
+  "BoolLiteral",
+]);
 
 const unquote = (raw: string): string => {
   const s = raw.trim();
@@ -126,14 +132,6 @@ export const collectQuickFilterTargets = (
       if (!scalars.has(ref.name)) return;
       const node = ref.node;
       const raw = doc.slice(node.from, node.to);
-      // Skip YAML null scalars (JSON Null is already excluded by the set).
-      if (
-        mode === "yaml" &&
-        ref.name === "Literal" &&
-        YAML_NULL_TOKENS.has(raw.trim())
-      ) {
-        return;
-      }
       const path = mode === "json" ? jsonPath(node, doc) : yamlPath(node, doc);
       if (path === null) return;
       // Empty value → a "contains" filter on "" is a no-op, so offer nothing.

@@ -24,9 +24,8 @@ const cellTexts = (row: HTMLElement) =>
 describe("CSVPreview", () => {
   beforeEach(() => {
     // happy-dom has no layout, and the virtualizer renders nothing in a zero-height container.
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
-      new DOMRect(0, 0, 800, 400),
-    );
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
   });
 
   afterEach(() => {
