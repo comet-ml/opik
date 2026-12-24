@@ -1,6 +1,13 @@
 import aisuite
 import pytest
 from aisuite.framework import ChatCompletionResponse
+from aisuite.framework.chat_completion_chunk import (
+    ChatCompletionChunk,
+    ChoiceDelta,
+    ChoiceDeltaFunction,
+    ChoiceDeltaToolCall,
+    StreamChoice,
+)
 from aisuite.framework.message import (
     ChatCompletionMessageToolCall,
     CompletionUsage,
@@ -131,3 +138,130 @@ def test_aisuite_non_openai_provider__tool_calls_and_usage_logged(fake_backend, 
 
     assert len(fake_backend.trace_trees) == 1
     assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+class _FakeStreamingProvider:
+    """Yields the chunks aisuite's non-OpenAI providers build for `stream=True`."""
+
+    def chat_completions_create_stream(self, model, messages, **kwargs):
+        yield ChatCompletionChunk(
+            choices=[StreamChoice(delta=ChoiceDelta(role="assistant", content=""))]
+        )
+        yield ChatCompletionChunk(
+            choices=[StreamChoice(delta=ChoiceDelta(content="Hel"))]
+        )
+        yield ChatCompletionChunk(
+            choices=[StreamChoice(delta=ChoiceDelta(content="lo"))]
+        )
+        yield ChatCompletionChunk(
+            choices=[StreamChoice(finish_reason="stop")],
+            usage=CompletionUsage(
+                prompt_tokens=12, completion_tokens=5, total_tokens=17
+            ),
+        )
+
+
+def test_aisuite_non_openai_provider__stream__aggregated_output_and_usage_logged(
+    fake_backend,
+):
+    client = aisuite.Client()
+    client.providers["anthropic"] = _FakeStreamingProvider()
+    wrapped_client = track_aisuite(client)
+
+    messages = [{"role": "user", "content": "Say hello"}]
+    stream = wrapped_client.chat.completions.create(
+        model=llm_constants.AISUITE_ANTHROPIC_CLAUDE_HAIKU,
+        messages=messages,
+        stream=True,
+    )
+    text = "".join(chunk.choices[0].delta.content or "" for chunk in stream)
+
+    opik.flush_tracker()
+
+    assert text == "Hello"
+    assert len(fake_backend.trace_trees) == 1
+    span = fake_backend.trace_trees[0].spans[0]
+    assert span.output == {
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "Hello"},
+                "finish_reason": "stop",
+            }
+        ]
+    }
+    assert span.usage == {
+        "prompt_tokens": 12,
+        "completion_tokens": 5,
+        "total_tokens": 17,
+        "original_usage.prompt_tokens": 12,
+        "original_usage.completion_tokens": 5,
+        "original_usage.total_tokens": 17,
+    }
+    assert span.end_time is not None
+
+
+class _FakeToolCallStreamingProvider:
+    def chat_completions_create_stream(self, model, messages, **kwargs):
+        yield ChatCompletionChunk(
+            choices=[
+                StreamChoice(
+                    delta=ChoiceDelta(
+                        role="assistant",
+                        tool_calls=[
+                            ChoiceDeltaToolCall(
+                                index=0,
+                                id="call_1",
+                                type="function",
+                                function=ChoiceDeltaFunction(
+                                    name="get_weather", arguments='{"city": '
+                                ),
+                            )
+                        ],
+                    )
+                )
+            ]
+        )
+        yield ChatCompletionChunk(
+            choices=[
+                StreamChoice(
+                    delta=ChoiceDelta(
+                        tool_calls=[
+                            ChoiceDeltaToolCall(
+                                index=0,
+                                function=ChoiceDeltaFunction(arguments='"Paris"}'),
+                            )
+                        ]
+                    )
+                )
+            ]
+        )
+        yield ChatCompletionChunk(choices=[StreamChoice(finish_reason="tool_calls")])
+
+
+def test_aisuite_non_openai_provider__stream_with_tool_call__tool_call_logged(
+    fake_backend,
+):
+    client = aisuite.Client()
+    client.providers["anthropic"] = _FakeToolCallStreamingProvider()
+    wrapped_client = track_aisuite(client)
+
+    stream = wrapped_client.chat.completions.create(
+        model=llm_constants.AISUITE_ANTHROPIC_CLAUDE_HAIKU,
+        messages=[{"role": "user", "content": "Weather in Paris?"}],
+        stream=True,
+    )
+    for _ in stream:
+        pass
+
+    opik.flush_tracker()
+
+    span = fake_backend.trace_trees[0].spans[0]
+    assert span.output["choices"][0]["finish_reason"] == "tool_calls"
+    assert span.output["choices"][0]["message"]["tool_calls"] == [
+        {
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'},
+        }
+    ]

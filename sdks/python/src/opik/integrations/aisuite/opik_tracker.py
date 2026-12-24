@@ -2,7 +2,7 @@ from typing import Optional
 
 import aisuite
 
-from . import aisuite_decorator
+from . import aisuite_decorator, chat_completion_chunks_aggregator
 from ... import analytics
 
 
@@ -36,6 +36,7 @@ def track_aisuite(
     completions_create_decorator = decorator_factory.track(
         type="llm",
         name="chat_completion_create",
+        generations_aggregator=chat_completion_chunks_aggregator.aggregate,
         project_name=project_name,
     )
 
