@@ -414,7 +414,7 @@ describe("restoreOsc8Links", () => {
         const result = restoreOsc8Links(html, links);
 
         expect(result).toBe(
-          `First ${anchor("https://example.com/a", "A")} then ${anchor(`https://example.com/b?q=${sequence.replace("&", "&amp;")}`, "B")} end`,
+          `First ${anchor("https://example.com/a", "A")} then ${anchor(`https://example.com/b?q=${sequence.replace(/&/g, "&amp;")}`, "B")} end`,
         );
       },
     );
