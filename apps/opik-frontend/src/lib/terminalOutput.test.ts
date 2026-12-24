@@ -378,6 +378,82 @@ describe("restoreOsc8Links", () => {
     });
   });
 
+  describe("several links", () => {
+    const anchor = (url: string, text: string) =>
+      `<a href="${url}" target="_blank" rel="noopener noreferrer" class="text-blue-400 underline hover:text-blue-300">${text}</a>`;
+
+    it("should keep each link intact when a URL contains placeholder-like text", () => {
+      const links = new Map([
+        [
+          "__OPIK_LINK_0__",
+          { url: "https://example.com/docs/__OPIK_LINK_1__", text: "Docs" },
+        ],
+        ["__OPIK_LINK_1__", { url: "https://example.com/run", text: "Run" }],
+      ]);
+      const html = "__OPIK_LINK_0__<br/>__OPIK_LINK_1__";
+
+      const result = restoreOsc8Links(html, links);
+
+      expect(result).toBe(
+        `${anchor("https://example.com/docs/__OPIK_LINK_1__", "Docs")}<br/>${anchor("https://example.com/run", "Run")}`,
+      );
+    });
+
+    it.each(["$`", "$'", "$&", "$$", "$1", "$<name>"])(
+      "should keep %s in a URL as written",
+      (sequence) => {
+        const links = new Map([
+          ["__OPIK_LINK_0__", { url: "https://example.com/a", text: "A" }],
+          [
+            "__OPIK_LINK_1__",
+            { url: `https://example.com/b?q=${sequence}`, text: "B" },
+          ],
+        ]);
+        const html = "First __OPIK_LINK_0__ then __OPIK_LINK_1__ end";
+
+        const result = restoreOsc8Links(html, links);
+
+        expect(result).toBe(
+          `First ${anchor("https://example.com/a", "A")} then ${anchor(`https://example.com/b?q=${sequence.replace("&", "&amp;")}`, "B")} end`,
+        );
+      },
+    );
+
+    it("should restore more than ten links in order", () => {
+      const links = new Map(
+        Array.from({ length: 12 }, (_, i) => [
+          `__OPIK_LINK_${i}__`,
+          { url: `https://example.com/${i}`, text: `L${i}` },
+        ]),
+      );
+      const html = Array.from(
+        { length: 12 },
+        (_, i) => `__OPIK_LINK_${i}__`,
+      ).join(" ");
+
+      const result = restoreOsc8Links(html, links);
+
+      expect(result).toBe(
+        Array.from({ length: 12 }, (_, i) =>
+          anchor(`https://example.com/${i}`, `L${i}`),
+        ).join(" "),
+      );
+    });
+
+    it("should leave placeholder-like text without a matching link unchanged", () => {
+      const links = new Map([
+        ["__OPIK_LINK_0__", { url: "https://example.com", text: "Link" }],
+      ]);
+      const html = "__OPIK_LINK_0__ and __OPIK_LINK_7__";
+
+      const result = restoreOsc8Links(html, links);
+
+      expect(result).toBe(
+        `${anchor("https://example.com", "Link")} and __OPIK_LINK_7__`,
+      );
+    });
+  });
+
   describe("empty cases", () => {
     it("should return original HTML when no links map is empty", () => {
       const links = new Map<string, { url: string; text: string }>();
@@ -554,6 +630,21 @@ describe("convertTerminalOutputToHtml", () => {
       expect(result).not.toContain("?25");
       expect(result).not.toContain("[2J");
       expect(result).not.toContain("[H");
+    });
+
+    it("should render several links on separate lines of one log", () => {
+      const input = [
+        "See \x1b]8;;https://example.com/guide/__OPIK_LINK_1__\x1b\\the guide\x1b]8;;\x1b\\",
+        "\n",
+        "\x1b[32mDone:\x1b[0m \x1b]8;;https://example.com/runs?id=1&page=$'\x1b\\run page\x1b]8;;\x1b\\",
+      ].join("");
+
+      const result = convertTerminalOutputToHtml(input);
+
+      expect(result).toBe(
+        'See <a href="https://example.com/guide/__OPIK_LINK_1__" target="_blank" rel="noopener noreferrer" class="text-blue-400 underline hover:text-blue-300">the guide</a><br/>' +
+          '<span style="color:#16a34a">Done:</span> <a href="https://example.com/runs?id=1&amp;page=$\'" target="_blank" rel="noopener noreferrer" class="text-blue-400 underline hover:text-blue-300">run page</a>',
+      );
     });
 
     it("should sanitize unsafe protocols like javascript: in OSC 8 hyperlinks", () => {
