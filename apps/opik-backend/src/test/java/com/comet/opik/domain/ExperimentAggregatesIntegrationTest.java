@@ -61,6 +61,7 @@ import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
+import com.google.common.base.Suppliers;
 import com.google.inject.Injector;
 import com.redis.testcontainers.RedisContainer;
 import lombok.Builder;
@@ -96,6 +97,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.random.RandomGenerator;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -219,13 +221,13 @@ class ExperimentAggregatesIntegrationTest {
         // Clean up before each test if needed
     }
 
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("countFilterScenarios")
-    @DisplayName("ExperimentDAO.FIND_COUNT matches FIND_COUNT_FROM_AGGREGATES")
-    void experimentCountMatchesAggregates(
-            String scenarioName,
-            Function<CountTestData, ExperimentSearchCriteria> criteriaBuilder) {
+    private record AggregatedData<T>(String workspaceId, T testData) {
+    }
 
+    /** Created once: the count cases only read it. */
+    private final Supplier<AggregatedData<CountTestData>> countData = Suppliers.memoize(this::createCountData);
+
+    private AggregatedData<CountTestData> createCountData() {
         var workspaceName = UUID.randomUUID().toString();
         var apiKey = UUID.randomUUID().toString();
         var workspaceId = UUID.randomUUID().toString();
@@ -279,27 +281,36 @@ class ExperimentAggregatesIntegrationTest {
                                 .put(RequestContext.WORKSPACE_ID, workspaceId))
                         .block());
 
-        // Build criteria using the provided function
         var testData = new CountTestData(
                 datasets.stream().map(Dataset::id).toList(),
                 experiments.stream().map(Experiment::id).toList(),
                 projects.stream().map(Project::id).toList(),
                 feedbackScores,
                 namePrefix);
-        var criteria = criteriaBuilder.apply(testData);
+        return new AggregatedData<>(workspaceId, testData);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("countFilterScenarios")
+    @DisplayName("ExperimentDAO.FIND_COUNT matches FIND_COUNT_FROM_AGGREGATES")
+    void experimentCountMatchesAggregates(
+            String scenarioName,
+            Function<CountTestData, ExperimentSearchCriteria> criteriaBuilder) {
+        var data = countData.get();
+        var criteria = criteriaBuilder.apply(data.testData());
 
         // When: Count using both methods
         var countFromRaw = experimentService.find(1, 10, criteria)
                 .map(Experiment.ExperimentPage::total)
                 .contextWrite(ctx -> ctx
                         .put(RequestContext.USER_NAME, USER)
-                        .put(RequestContext.WORKSPACE_ID, workspaceId))
+                        .put(RequestContext.WORKSPACE_ID, data.workspaceId()))
                 .block();
 
         var countFromAggregates = experimentAggregatesService.countTotal(criteria)
                 .contextWrite(ctx -> ctx
                         .put(RequestContext.USER_NAME, USER)
-                        .put(RequestContext.WORKSPACE_ID, workspaceId))
+                        .put(RequestContext.WORKSPACE_ID, data.workspaceId()))
                 .block();
 
         // Then: Both should return the same count
@@ -1003,13 +1014,11 @@ class ExperimentAggregatesIntegrationTest {
                 .isEqualTo(aggregationsFromRaw);
     }
 
-    @ParameterizedTest(name = "Criteria filter: {0}")
-    @MethodSource("groupingCriteriaFilterTestCases")
-    @DisplayName("ExperimentAggregatesService.findGroups: aggregate result matches raw when criteria filters are applied")
-    void testFindGroupsWithCriteriaFilters(
-            String testName,
-            Function<GroupCriteriaTestData, ExperimentGroupCriteria> criteriaBuilder) {
+    /** Created once: the criteria filter cases only read it. */
+    private final Supplier<AggregatedData<GroupCriteriaTestData>> groupCriteriaData = Suppliers
+            .memoize(this::createGroupCriteriaData);
 
+    private AggregatedData<GroupCriteriaTestData> createGroupCriteriaData() {
         // Given: Isolated workspace with experiments that have known names, types, and project associations
         var workspaceName = UUID.randomUUID().toString();
         var apiKey = UUID.randomUUID().toString();
@@ -1041,7 +1050,6 @@ class ExperimentAggregatesIntegrationTest {
                                 .put(RequestContext.WORKSPACE_ID, workspaceId))
                         .block());
 
-        // When: Build criteria and query both raw and aggregate paths
         var testData = new GroupCriteriaTestData(
                 project1.id(),
                 namePrefix,
@@ -1049,18 +1057,29 @@ class ExperimentAggregatesIntegrationTest {
                         GroupBy.builder().field(GroupingFactory.DATASET_ID).type(FieldType.STRING).build(),
                         GroupBy.builder().field(GroupingFactory.PROJECT_ID).type(FieldType.STRING).build()));
 
-        var criteria = criteriaBuilder.apply(testData);
+        return new AggregatedData<>(workspaceId, testData);
+    }
+
+    @ParameterizedTest(name = "Criteria filter: {0}")
+    @MethodSource("groupingCriteriaFilterTestCases")
+    @DisplayName("ExperimentAggregatesService.findGroups: aggregate result matches raw when criteria filters are applied")
+    void testFindGroupsWithCriteriaFilters(
+            String testName,
+            Function<GroupCriteriaTestData, ExperimentGroupCriteria> criteriaBuilder) {
+
+        var data = groupCriteriaData.get();
+        var criteria = criteriaBuilder.apply(data.testData());
 
         var groupsFromRaw = experimentService.findGroups(criteria)
                 .contextWrite(ctx -> ctx
                         .put(RequestContext.USER_NAME, USER)
-                        .put(RequestContext.WORKSPACE_ID, workspaceId))
+                        .put(RequestContext.WORKSPACE_ID, data.workspaceId()))
                 .block();
 
         var groupsFromAggregates = experimentAggregatesService.findGroups(criteria)
                 .contextWrite(ctx -> ctx
                         .put(RequestContext.USER_NAME, USER)
-                        .put(RequestContext.WORKSPACE_ID, workspaceId))
+                        .put(RequestContext.WORKSPACE_ID, data.workspaceId()))
                 .block();
 
         // Then: Both paths must return identical results
@@ -1074,57 +1093,19 @@ class ExperimentAggregatesIntegrationTest {
             String testName,
             Function<GroupCriteriaTestData, ExperimentGroupCriteria> criteriaBuilder) {
 
-        // Given: Isolated workspace with experiments that have known names, types, and project associations
-        var workspaceName = UUID.randomUUID().toString();
-        var apiKey = UUID.randomUUID().toString();
-        var workspaceId = UUID.randomUUID().toString();
-
-        mockTargetWorkspace(apiKey, workspaceName, workspaceId);
-
-        var namePrefix = "criteria-filter-test-" + UUID.randomUUID() + "-";
-        var project1 = createProject(apiKey, workspaceName);
-        var project2 = createProject(apiKey, workspaceName);
-        var dataset1 = createDataset(apiKey, workspaceName);
-        var dataset2 = createDataset(apiKey, workspaceName);
-
-        // Two REGULAR experiments linked to project1 via dataset1
-        var exp1 = createNamedExperiment(dataset1, namePrefix + "alpha", ExperimentType.REGULAR, apiKey, workspaceName);
-        var exp2 = createNamedExperiment(dataset1, namePrefix + "beta", ExperimentType.REGULAR, apiKey, workspaceName);
-        // One TRIAL experiment linked to project2 via dataset2
-        var exp3 = createNamedExperiment(dataset2, namePrefix + "gamma", ExperimentType.TRIAL, apiKey, workspaceName);
-
-        var feedbackScores = PodamFactoryUtils.manufacturePojoList(factory, String.class);
-        createExperimentItemWithData(exp1.id(), dataset1.id(), project1.name(), feedbackScores, apiKey, workspaceName);
-        createExperimentItemWithData(exp2.id(), dataset1.id(), project1.name(), feedbackScores, apiKey, workspaceName);
-        createExperimentItemWithData(exp3.id(), dataset2.id(), project2.name(), feedbackScores, apiKey, workspaceName);
-
-        List.of(exp1, exp2, exp3)
-                .forEach(experiment -> experimentAggregatesService.populateAggregations(experiment.id())
-                        .contextWrite(ctx -> ctx
-                                .put(RequestContext.USER_NAME, USER)
-                                .put(RequestContext.WORKSPACE_ID, workspaceId))
-                        .block());
-
-        // When: Build criteria and query both raw and aggregate paths
-        var testData = new GroupCriteriaTestData(
-                project1.id(),
-                namePrefix,
-                List.of(
-                        GroupBy.builder().field(GroupingFactory.DATASET_ID).type(FieldType.STRING).build(),
-                        GroupBy.builder().field(GroupingFactory.PROJECT_ID).type(FieldType.STRING).build()));
-
-        var criteria = criteriaBuilder.apply(testData);
+        var data = groupCriteriaData.get();
+        var criteria = criteriaBuilder.apply(data.testData());
 
         var aggregationsFromRaw = experimentService.findGroupsAggregations(criteria)
                 .contextWrite(ctx -> ctx
                         .put(RequestContext.USER_NAME, USER)
-                        .put(RequestContext.WORKSPACE_ID, workspaceId))
+                        .put(RequestContext.WORKSPACE_ID, data.workspaceId()))
                 .block();
 
         var aggregationsFromAggregates = experimentAggregatesService.findGroupsAggregations(criteria)
                 .contextWrite(ctx -> ctx
                         .put(RequestContext.USER_NAME, USER)
-                        .put(RequestContext.WORKSPACE_ID, workspaceId))
+                        .put(RequestContext.WORKSPACE_ID, data.workspaceId()))
                 .block();
 
         // Then: Both paths must return identical results
@@ -1357,6 +1338,10 @@ class ExperimentAggregatesIntegrationTest {
         return experimentItems;
     }
 
+    /** Created once: the cases that use it only read it. */
+    private final Supplier<AggregatesTestContext> aggregatesTestData = Suppliers
+            .memoize(this::setupAggregatesTestData);
+
     private record AggregatesTestContext(
             String workspaceName,
             String apiKey,
@@ -1428,7 +1413,7 @@ class ExperimentAggregatesIntegrationTest {
     void testDatasetItemCountWithAggregates(String scenarioName,
             Function<DatasetItemCountTestData, DatasetItemSearchCriteria> criteriaBuilder) {
 
-        var ctx = setupAggregatesTestData();
+        var ctx = aggregatesTestData.get();
         var criteria = criteriaBuilder.apply(ctx.testData());
 
         // When: Get count from original service method
@@ -1604,7 +1589,7 @@ class ExperimentAggregatesIntegrationTest {
             String scenarioName,
             Function<DatasetItemCountTestData, DatasetItemSearchCriteria> criteriaBuilder) {
 
-        var ctx = setupAggregatesTestData();
+        var ctx = aggregatesTestData.get();
         var criteria = criteriaBuilder.apply(ctx.testData());
 
         // When: Get items from original service method
@@ -1728,7 +1713,7 @@ class ExperimentAggregatesIntegrationTest {
     void getExperimentItemsStatsFromAggregates(String scenarioName,
             Function<DatasetItemCountTestData, DatasetItemSearchCriteria> criteriaBuilder) {
 
-        var ctx = setupAggregatesTestData();
+        var ctx = aggregatesTestData.get();
         var criteria = criteriaBuilder.apply(ctx.testData());
 
         @SuppressWarnings("unchecked")
