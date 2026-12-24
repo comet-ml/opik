@@ -122,6 +122,13 @@ export class OpikQueryLanguage {
         if (!shouldContinue) {
           break;
         }
+        // "a = 1 AND" must not quietly drop the condition that was meant to follow.
+        tokenizer.skipWhitespace();
+        if (tokenizer.isAtEnd()) {
+          throw new Error(
+            "Incomplete filter string: expected a filter after AND"
+          );
+        }
       }
     }
 
