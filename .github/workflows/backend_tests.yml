@@ -175,6 +175,15 @@ jobs:
                 mkdir -p "$SCHEMA_SNAPSHOT_DIR"
                 (cd "$SCHEMA_SNAPSHOT_DIR" && find . -maxdepth 1 -name '*.sql' -exec sha256sum {} + | sort) > "$RUNNER_TEMP/clickhouse-schema-restored.txt"
 
+            # The two JVMs of a group take classes from one queue, and Surefire ignores the order of -Dtest. With
+            # runOrder=balanced it starts them by the times in this file, longest first. The list is already in that
+            # order, so the "times" only count down. Without the file the classes run in any order.
+            - name: Put the longest test classes first
+              if: ${{ startsWith(matrix.name, 'Integration') }}
+              env:
+                TESTS: ${{ matrix.tests }}
+              run: tr ',' '\n' <<< "$TESTS" | awk '{ print "1," (100000 - NR) "," $0 ",planned" }' > .surefire-longest-first
+
             # The unit tests run in 2 JVMs. A class still runs alone in its JVM, so two classes can only clash on what is
             # outside it: a fixed port or a fixed file name. Only the unit job sets forkCount here: on the command line
             # it would override the one that the integration groups get from the pom.
@@ -195,6 +204,8 @@ jobs:
                 -Dsurefire.rerunFailingTestsCount=3
                 -Djunit.jupiter.execution.timeout.testable.method.default="${{ matrix.testTimeout }}"
                 -Dopik.test.databasePerFork="$DATABASE_PER_FORK"
+                -Dsurefire.runOrder=balanced
+                -Dsurefire.runOrder.statisticsFile.checksum=longest-first
                 ${{ matrix.name == 'Unit Tests' && '-DforkCount=2' || '' }}
 
             # Only on pushes to main: pull requests read the caches of main, and a copy for each pull request would
