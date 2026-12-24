@@ -2840,14 +2840,14 @@ export class OpikClient {
         `No config version "${options.version}" found in project "${projectName}".`
       );
     }
-    const projectResponse = await this.api.projects.retrieveProject({ name: projectName }, this.api.requestOptions);
+    const projectResponse = await this.api.projects.retrieveProject({ name: projectName }, manager.requestOptions);
     if (!projectResponse?.id) {
       throw new Error(`Project "${projectName}" not found`);
     }
     await this.api.agentConfigs.createOrUpdateEnvs({
       projectId: projectResponse.id,
       envs: [{ envName: options.env, blueprintId: blueprint.id }],
-    }, this.api.requestOptions);
+    }, manager.requestOptions);
   };
 
   /**

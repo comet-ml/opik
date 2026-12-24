@@ -317,5 +317,22 @@ describe("prompt and config caches across clients", () => {
       expect((await insideTrack(() => other.client.getOrCreateConfig({ fallback }))).model).toBe("model of workspace-a");
       expect(other.getByEnv).not.toHaveBeenCalled();
     });
+
+    it("tags a config version in the workspace the call started in", async () => {
+      const a = switchingClient();
+      a.switchOnProjectLookup();
+      vi.spyOn(a.client.api.agentConfigs, "getBlueprintByName").mockImplementation(() =>
+        createMockHttpResponsePromise({ id: "bp-1", type: "blueprint", values: [] } as OpikApi.AgentBlueprintPublic)
+      );
+      const retrieveProject = vi.spyOn(a.client.api.projects, "retrieveProject");
+      const createOrUpdateEnvs = vi
+        .spyOn(a.client.api.agentConfigs, "createOrUpdateEnvs")
+        .mockImplementation(() => createMockHttpResponsePromise(undefined));
+
+      await a.client.setConfigEnv({ version: "v1", env: "prod" });
+
+      expect(sentWorkspace(retrieveProject.mock.calls.at(-1)?.[1] as Options)).toBe("workspace-a");
+      expect(sentWorkspace(createOrUpdateEnvs.mock.calls[0]?.[1] as Options)).toBe("workspace-a");
+    });
   });
 });
