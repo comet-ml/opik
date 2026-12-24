@@ -457,5 +457,19 @@ async def test_openai_async_stream__trace_only_sync_passthrough__returns_stream_
     assert context_storage.get_trace_data() is None
     opik.flush_tracker()
     assert len(fake_backend.trace_trees) == 1
-    assert fake_backend.trace_trees[0].error_info is None
-    assert fake_backend.trace_trees[0].spans == []
+    assert_equal(
+        TraceModel(
+            id=ANY_BUT_NONE,
+            name="chat_completion_create",
+            input={},
+            output={"output": ANY_BUT_NONE},
+            tags=["openai"],
+            metadata=ANY_DICT,
+            start_time=ANY_BUT_NONE,
+            end_time=ANY_BUT_NONE,
+            last_updated_at=ANY_BUT_NONE,
+            error_info=None,
+            spans=[],
+        ),
+        fake_backend.trace_trees[0],
+    )
