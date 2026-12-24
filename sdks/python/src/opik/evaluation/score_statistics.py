@@ -35,9 +35,10 @@ class ScoreStatistics:
     # under one name to a single trial.
     failed_count: int = 0
     # 95% confidence interval for ``mean``, clustered by dataset item (None if
-    # fewer than 2 items have a score). Trials of one item share that item's
-    # difficulty, so they are not independent observations: the interval treats
-    # each item, not each score, as one draw from the dataset.
+    # fewer than 2 items have a score, or if every item has the same mean).
+    # Trials of one item share that item's difficulty, so they are not
+    # independent observations: the interval treats each item, not each score,
+    # as one draw from the dataset.
     ci_low: Optional[float] = None
     ci_high: Optional[float] = None
 
@@ -103,8 +104,10 @@ def item_clustered_ci(
     scores near the float maximum cannot overflow, small terms are not lost to
     cancellation, and the interval is centered on the same mean that
     ``statistics.mean`` reports. A bound beyond the float range is returned as
-    ``-inf`` or ``inf``. Returns None if fewer than 2 items have values or if
-    any value is not finite.
+    ``-inf`` or ``inf``. Returns None if fewer than 2 items have values, if
+    any value is not finite, or if every item has the same mean: the interval's
+    width comes from how much item means vary, so with no variation it would be
+    a single point that claims more certainty than the items can give.
     """
     item_lists = [list(values) for values in item_values if values]
     if len(item_lists) < 2:
@@ -118,6 +121,8 @@ def item_clustered_ci(
     mean = sum(totals, zero) / count
     # Each item's share of the deviation of the pooled mean.
     deviations = [(total - size * mean) / count for total, size in zip(totals, sizes)]
+    if not any(deviations):
+        return None
     standard_error = math.sqrt(items / (items - 1)) * _root_sum_of_squares(deviations)
     half_width = t_quantile_975(items - 1) * standard_error
     center = float(mean)

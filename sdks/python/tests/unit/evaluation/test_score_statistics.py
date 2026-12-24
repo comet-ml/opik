@@ -426,10 +426,30 @@ def test_item_clustered_ci__scores_near_float_max__no_overflow_and_scales_exactl
 
 
 def test_item_clustered_ci__item_totals_overflow__finite_interval():
-    assert score_statistics.item_clustered_ci([[1e308, 1e308], [1e308, 1e308]]) == (
-        1e308,
-        1e308,
+    # Each item's total, 2e308 and 1.9e308, overflows a float.
+    ci_low, ci_high = score_statistics.item_clustered_ci(
+        [[1e308, 1e308], [1e308, 9e307]]
     )
+
+    assert math.isfinite(ci_low) and math.isfinite(ci_high)
+    assert ci_low / 2 + ci_high / 2 == pytest.approx(9.75e307)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param([[1.0, 1.0, 1.0]] * 5, id="every-trial-equal"),
+        pytest.param(
+            [[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]], id="trials-vary-item-means-equal"
+        ),
+        pytest.param([[0.5], [0.0, 1.0], [1.0, 0.0, 0.5]], id="different-trial-counts"),
+    ],
+)
+def test_item_clustered_ci__every_item_has_the_same_mean__no_interval(values):
+    # Agreement between a few items is not evidence of no uncertainty: with 5
+    # items that each pass with probability 0.9, all 5 pass 59% of the time,
+    # and a zero-width interval would then claim certainty about 1.0.
+    assert score_statistics.item_clustered_ci(values) is None
 
 
 def test_item_clustered_ci__cancellation_leaves_small_mean__small_terms_kept():

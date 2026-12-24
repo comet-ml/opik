@@ -274,6 +274,17 @@ def test_versus_baseline__several_paired_items__ci_is_paired_t_interval_of_mean_
     assert metadata["ci_high"] == pytest.approx(1 + half_width)
 
 
+def test_versus_baseline__every_item_changes_equally__no_confidence_interval():
+    # 5 of 5 items rise from 0 to 1: the p-value is 2 / 2**5, not 0, so an
+    # interval of [1, 1] would claim more certainty than the test supports.
+    scores = _compare(_results([0] * 5), _results([1] * 5))
+
+    assert scores[DIFFERENCE].value == 1.0
+    assert scores[P_VALUE].value == 2 / 2**5
+    assert "ci_low" not in scores[DIFFERENCE].metadata
+    assert "ci_high" not in scores[DIFFERENCE].metadata
+
+
 def test_versus_baseline__one_item__no_confidence_interval():
     scores = _compare(_results([0]), _results([1]))
 
