@@ -69,6 +69,7 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
   const [uncontrolledIsOpen, setUncontrolledIsOpen] = useState(defaultOpen);
   const isOpen = open ?? uncontrolledIsOpen;
   const [localSearch, setLocalSearch] = useState("");
+  const [isSearchExpanded, setIsSearchExpanded] = useState(false);
 
   const api = useQuickAttributeFilter();
   // Per-attribute "filter by this" affordance, scoped to this section. Only
@@ -186,7 +187,8 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
           {canHideNulls && (
             <CodeBlockHideNulls
               hidden={hideNullValues}
-              hiddenCount={isHidingNulls ? nullCount : 0}
+              // The open search box only covers the mode select without the label
+              hiddenCount={isHidingNulls && !isSearchExpanded ? nullCount : 0}
               isSearching={Boolean(effectiveSearch)}
               onChange={setHideNullValues}
             />
@@ -195,6 +197,8 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
             <CodeBlockSearch
               searchValue={localSearch}
               onSearch={setLocalSearch}
+              isExpanded={isSearchExpanded}
+              onExpandedChange={setIsSearchExpanded}
             />
           )}
           {/* Always the full data, nulls included */}

@@ -122,6 +122,20 @@ describe("CodeBlock hide null values", () => {
     expect(screen.queryByText(/hidden/)).toBeNull();
   });
 
+  it("drops the label while the search box is open", () => {
+    renderBlock({ withHideNulls: true, withSearch: true });
+    fireEvent.click(toggle("Hide null values")!);
+    expect(screen.queryByText("2 nulls hidden")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.queryByText(/hidden/)).toBeNull();
+    // Nothing is typed yet, so the nulls stay hidden
+    expect(body()).not.toContain("top_p");
+
+    fireEvent.click(screen.getByRole("button", { name: "Close search" }));
+    expect(screen.queryByText("2 nulls hidden")).not.toBeNull();
+  });
+
   it("says 1 null hidden for a single null", () => {
     renderBlock({ withHideNulls: true, data: { a: 1, b: null } });
     fireEvent.click(toggle("Hide null values")!);
