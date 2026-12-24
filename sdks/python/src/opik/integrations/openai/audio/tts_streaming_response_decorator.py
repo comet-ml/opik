@@ -2,18 +2,16 @@
 Decorator for OpenAI TTS streaming response API calls
 (audio.speech.with_streaming_response.create).
 
-The with_streaming_response variant returns an httpx streaming response
-that users iterate over for audio chunks. This decorator wraps the call
-to track metadata without buffering the audio or adding latency.
-
-The key difference from the sync decorator:
-- with_streaming_response.create() returns a context manager
-- Inside the context manager, the response is an HttpxBinaryResponseContent
-- We track the same input parameters and character usage
-- We do NOT buffer the audio stream
+The with_streaming_response variant returns a context manager yielding an httpx
+streaming response that users iterate over for audio chunks. This decorator
+wraps the returned context manager so the span stays open until the context
+manager exits (or fails on entry), capturing response headers and errors
+without buffering the audio stream.
 """
 
 import logging
+import weakref
+from types import TracebackType
 from typing import (
     Any,
     Callable,
@@ -21,14 +19,21 @@ from typing import (
     List,
     Optional,
     Tuple,
+    Type,
 )
 
 from typing_extensions import override
 
 import opik.dict_utils as dict_utils
-from opik.api_objects import span
-from opik.decorator import arguments_helpers, base_track_decorator
+from opik.api_objects import span, trace
+from opik.decorator import (
+    arguments_helpers,
+    base_track_decorator,
+    error_info_collector,
+    generator_wrappers,
+)
 from opik.integrations import _credential_arguments
+from opik.types import ErrorInfoDict
 
 LOGGER = logging.getLogger(__name__)
 
@@ -42,21 +47,198 @@ TTS_CREATE_KWARGS_KEYS_TO_LOG_AS_INPUTS = [
 ]
 
 
+class _StreamingResponseSpanState:
+    def __init__(
+        self,
+        span_to_end: span.SpanData,
+        trace_to_end: Optional[trace.TraceData],
+        capture_output: bool,
+        finally_callback: generator_wrappers.FinishGeneratorCallback,
+    ) -> None:
+        self.span_to_end = span_to_end
+        self.trace_to_end = trace_to_end
+        self.capture_output = capture_output
+        self.finally_callback = finally_callback
+        self.finished = False
+
+
+def _finish_span(
+    state: _StreamingResponseSpanState,
+    output: Optional[Any],
+    error_info: Optional[ErrorInfoDict],
+) -> None:
+    if state.finished:
+        return
+    state.finished = True
+    state.finally_callback(
+        output=output,
+        error_info=error_info,
+        capture_output=state.capture_output,
+        generators_span_to_end=state.span_to_end,
+        generators_trace_to_end=state.trace_to_end,
+    )
+
+
+def _collect_exit_error_info(
+    exc_type: Optional[Type[BaseException]],
+    exc_val: Optional[BaseException],
+    suppress: Any,
+) -> Optional[ErrorInfoDict]:
+    if suppress:
+        return None
+    if isinstance(exc_val, BaseException):
+        return error_info_collector.collect(exc_val)
+    if exc_type is not None:
+        return error_info_collector.collect(exc_type())
+    return None
+
+
+class _TrackedSyncStreamingResponseManager:
+    """Sync context manager proxy keeping the TTS span open until exit."""
+
+    def __init__(
+        self,
+        manager: Any,
+        state: _StreamingResponseSpanState,
+    ) -> None:
+        self._manager = manager
+        self._state = state
+        self._response: Any = None
+        self._finalizer = weakref.finalize(self, _finish_span, state, None, None)
+
+    def _finish(
+        self,
+        output: Optional[Any],
+        error_info: Optional[ErrorInfoDict],
+    ) -> None:
+        self._finalizer.detach()
+        _finish_span(self._state, output=output, error_info=error_info)
+
+    def __enter__(self) -> Any:
+        try:
+            self._response = self._manager.__enter__()
+        except BaseException as exception:
+            LOGGER.debug(
+                "Exception raised entering TTS streaming response: %s",
+                str(exception),
+                exc_info=True,
+            )
+            self._finish(
+                output=None,
+                error_info=error_info_collector.collect(exception),
+            )
+            raise
+        return self._response
+
+    def __exit__(
+        self,
+        exc_type: Optional[Type[BaseException]],
+        exc_val: Optional[BaseException],
+        exc_tb: Optional[TracebackType],
+    ) -> Any:
+        try:
+            suppress = self._manager.__exit__(exc_type, exc_val, exc_tb)
+        except BaseException as exit_exception:
+            LOGGER.debug(
+                "Exception raised exiting TTS streaming response: %s",
+                str(exit_exception),
+                exc_info=True,
+            )
+            self._finish(
+                output=None,
+                error_info=error_info_collector.collect(exit_exception),
+            )
+            raise
+
+        error_info = _collect_exit_error_info(exc_type, exc_val, suppress)
+        self._finish(
+            output=self._response if error_info is None else None,
+            error_info=error_info,
+        )
+        return suppress
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._manager, name)
+
+
+class _TrackedAsyncStreamingResponseManager:
+    """Async context manager proxy keeping the TTS span open until exit."""
+
+    def __init__(
+        self,
+        manager: Any,
+        state: _StreamingResponseSpanState,
+    ) -> None:
+        self._manager = manager
+        self._state = state
+        self._response: Any = None
+        self._finalizer = weakref.finalize(self, _finish_span, state, None, None)
+
+    def _finish(
+        self,
+        output: Optional[Any],
+        error_info: Optional[ErrorInfoDict],
+    ) -> None:
+        self._finalizer.detach()
+        _finish_span(self._state, output=output, error_info=error_info)
+
+    async def __aenter__(self) -> Any:
+        try:
+            self._response = await self._manager.__aenter__()
+        except BaseException as exception:
+            LOGGER.debug(
+                "Exception raised entering async TTS streaming response: %s",
+                str(exception),
+                exc_info=True,
+            )
+            self._finish(
+                output=None,
+                error_info=error_info_collector.collect(exception),
+            )
+            raise
+        return self._response
+
+    async def __aexit__(
+        self,
+        exc_type: Optional[Type[BaseException]],
+        exc_val: Optional[BaseException],
+        exc_tb: Optional[TracebackType],
+    ) -> Any:
+        try:
+            suppress = await self._manager.__aexit__(exc_type, exc_val, exc_tb)
+        except BaseException as exit_exception:
+            LOGGER.debug(
+                "Exception raised exiting async TTS streaming response: %s",
+                str(exit_exception),
+                exc_info=True,
+            )
+            self._finish(
+                output=None,
+                error_info=error_info_collector.collect(exit_exception),
+            )
+            raise
+
+        error_info = _collect_exit_error_info(exc_type, exc_val, suppress)
+        self._finish(
+            output=self._response if error_info is None else None,
+            error_info=error_info,
+        )
+        return suppress
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._manager, name)
+
+
 class TTSStreamingResponseCreateTrackDecorator(base_track_decorator.BaseTrackDecorator):
     """
     Decorator for tracking OpenAI TTS streaming response API calls.
 
     Handles: audio.speech.with_streaming_response.create
 
-    The streaming response API returns a context manager. We decorate
-    the .create method on the with_streaming_response object.
-    The actual response inside the context manager is an
-    HttpxBinaryResponseContent (same as sync create).
-
-    Since with_streaming_response.create returns a context manager (not a
-    generator/stream), we treat the output the same as the sync case and
-    let the BaseTrackDecorator handle it as a regular function call.
-    The span is created and ended around the .create() call.
+    The streaming response API returns a sync or async context manager. The
+    actual HTTP request is only sent when entering the context manager, so
+    `_streams_handler` wraps the returned manager in a proxy that keeps the
+    span open until exit (or records errors if entry or the body raises).
     """
 
     def __init__(self, provider: str) -> None:
@@ -151,7 +333,7 @@ class TTSStreamingResponseCreateTrackDecorator(base_track_decorator.BaseTrackDec
             }
             metadata["input_characters"] = input_characters
 
-        # The output is a context manager (APIResponse).
+        # The output is the streaming response yielded by the context manager.
         # We extract what we can from HTTP headers without consuming the stream.
         if output is not None:
             try:
@@ -195,7 +377,28 @@ class TTSStreamingResponseCreateTrackDecorator(base_track_decorator.BaseTrackDec
         capture_output: bool,
         generations_aggregator: Optional[Callable[[List[Any]], Any]],
     ) -> Optional[Any]:
-        # The streaming response is a context manager, not a generator/stream.
-        # BaseTrackDecorator handles it as a normal return value.
+        if output is None:
+            return None
+
+        if hasattr(output, "__aenter__") and hasattr(output, "__aexit__"):
+            span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
+            state = _StreamingResponseSpanState(
+                span_to_end=span_to_end,
+                trace_to_end=trace_to_end,
+                capture_output=capture_output,
+                finally_callback=self._after_call,
+            )
+            return _TrackedAsyncStreamingResponseManager(manager=output, state=state)
+
+        if hasattr(output, "__enter__") and hasattr(output, "__exit__"):
+            span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
+            state = _StreamingResponseSpanState(
+                span_to_end=span_to_end,
+                trace_to_end=trace_to_end,
+                capture_output=capture_output,
+                finally_callback=self._after_call,
+            )
+            return _TrackedSyncStreamingResponseManager(manager=output, state=state)
+
         NOT_A_STREAM = None
         return NOT_A_STREAM

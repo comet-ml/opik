@@ -1,7 +1,7 @@
 {
   "name": "opik-langchain",
   "description": "Opik TypeScript and JavaScript SDK integration with LangChain",
-  "version": "2.5.12",
+  "version": "2.5.16",
   "engines": {
     "node": ">=18"
   },
@@ -58,7 +58,7 @@
   ],
   "peerDependencies": {
     "@langchain/core": "^0.3.78 || ^1.0.0",
-    "opik": "^1.8.75"
+    "opik": "^1.8.75 || ^2.0.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.20.0",

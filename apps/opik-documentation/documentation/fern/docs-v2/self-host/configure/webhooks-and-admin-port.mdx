@@ -17,6 +17,7 @@ settings control which URLs are accepted:
 |---|---|---|
 | `WEBHOOK_DESTINATION_GUARD` | `strict` | `strict` refuses webhook URLs that resolve to loopback, link-local, private or unresolvable addresses; `relaxed` allows them |
 | `WEBHOOK_DESTINATION_SCHEME` | `plaintext_or_tls` | `plaintext_or_tls` allows `http` and `https`; `https_only` allows `https` only. Checked in `strict` mode only |
+| `WEBHOOK_DESTINATION_GUARD_ALLOWED_CIDRS` | empty | Comma-separated private CIDR ranges that `strict` still accepts, e.g. `10.20.30.40/32` |
 
 The default is `strict` on every launch path, so a webhook URL can't reach your internal network. Set `relaxed` if a
 webhook goes to an internal service, for example a chat or incident tool on your private network:
@@ -30,6 +31,11 @@ component:
 ```
 
 For Docker Compose, export it before starting: `WEBHOOK_DESTINATION_GUARD=relaxed ./opik.sh`.
+
+To keep `strict` for every other URL, list only that service's private addresses in
+`WEBHOOK_DESTINATION_GUARD_ALLOWED_CIDRS` instead, for example `"10.20.30.40/32"`. The same rules apply as for
+[LLM providers](/administration/workspace-settings/ai_providers#allowing-specific-private-addresses): private ranges
+only, never a loopback, link-local or cloud metadata address, and an invalid entry stops the backend at startup.
 
 Values are case-insensitive, and any other value stops the backend at startup.
 

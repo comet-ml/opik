@@ -51,7 +51,15 @@ def setup_telemetry():
 
 # Define model client
 model_client = OpenAIChatCompletionClient(
-    model="gpt-4o",
+    model="gpt-6-luna",
+    reasoning_effort="none",
+    model_info={
+        "vision": True,
+        "function_calling": True,
+        "json_output": True,
+        "family": "unknown",
+        "structured_output": True,
+    },
     # api_key="YOUR_API_KEY",
 )
 

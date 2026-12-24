@@ -11,6 +11,6 @@ configure(project_name="PROJECT_NAME_PLACEHOLDER")  # HIGHLIGHTED_LINE
 client = google.genai.Client()
 gemini_client = track_genai(client)  # HIGHLIGHTED_LINE
 response = gemini_client.models.generate_content(
-    model="gemini-2.0-flash-001", contents="Write a haiku about AI engineering."
+    model="gemini-3.6-flash", contents="Write a haiku about AI engineering."
 )
 print(response.text)

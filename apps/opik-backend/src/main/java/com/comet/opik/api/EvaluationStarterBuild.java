@@ -30,6 +30,7 @@ public record EvaluationStarterBuild(
         @Schema(description = "The proposed cases and checks, once the build is ready") JsonNode proposal,
         String failureReason,
         @Schema(description = "The dataset or test suite created from the build; null until accepted") UUID datasetId,
+        @JsonIgnore String requestHash,
         Instant createdAt,
         String createdBy,
         Instant lastUpdatedAt) {

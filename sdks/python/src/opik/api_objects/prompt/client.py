@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Literal, Optional, Tuple, Type, TypeVar
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, Type, TypeVar
 import json
 import dataclasses
 import logging
@@ -58,8 +58,16 @@ def _validate_prompt_pin(
 
 
 class PromptClient:
-    def __init__(self, client: rest_client.OpikApi):
+    def __init__(
+        self,
+        client: rest_client.OpikApi,
+        server_url: Optional[str] = None,
+        get_workspace: Optional[Callable[[], str]] = None,
+    ):
         self._rest_client = client
+        self._server_url = server_url
+        # Called only when the cache is used: it may send a request.
+        self._get_workspace = get_workspace
 
     def create_prompt(
         self,
@@ -320,6 +328,8 @@ class PromptClient:
                 mask_id=mask_id,
                 version=version,
                 environment=environment,
+                server_url=self._server_url,
+                workspace=self._get_workspace() if self._get_workspace else None,
             )
 
         unmasked = _cached_fetch()

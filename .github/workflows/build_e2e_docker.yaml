@@ -66,7 +66,8 @@ jobs:
           # address is rate limited there fails the build. Two build caches in GHCR avoid most of
           # these downloads: one for the exact backend sources (no Maven run at all) and one for
           # the same pom.xml (the dependency layer). The tags start with ci-e2e- so that
-          # cleanup_e2e_docker.yaml sweeps them like the test images.
+          # cleanup_e2e_docker.yaml sweeps them like the test images. After a pom.xml change
+          # neither cache matches, and the build downloads every dependency again.
           CACHE_REPO: ${{ env.DOCKER_REGISTRY }}/opik-backend
           # Same exclusions as apps/opik-backend/.dockerignore. A stale list only costs cache
           # hits: BuildKit still compares the real files of every layer.

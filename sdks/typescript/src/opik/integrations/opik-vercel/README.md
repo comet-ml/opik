@@ -28,9 +28,19 @@ npm install opik-vercel ai @ai-sdk/openai @opentelemetry/sdk-node @opentelemetry
 npm install opik-vercel @vercel/otel @opentelemetry/api-logs @opentelemetry/instrumentation @opentelemetry/sdk-logs
 ```
 
+### AI SDK 7
+
+AI SDK 7 sends OpenTelemetry spans only through a separate package. Install it after the packages above:
+
+```bash
+npm install @ai-sdk/otel
+```
+
+On AI SDK 6 and older, skip this package. In the examples below, leave out the `@ai-sdk/otel` import, and the `registerTelemetry` import and call.
+
 ### Requirements
 
-- Node.js ≥ 18
+- Node.js ≥ 18 (AI SDK 7 needs Node.js ≥ 22)
 - Vercel AI SDK (`ai` ≥ 3.0.0)
 - Opik SDK (automatically installed as a peer dependency)
 - OpenTelemetry packages (see installation commands above)
@@ -53,7 +63,8 @@ OPENAI_API_KEY="<your-openai-api-key>"  # If using OpenAI models
 
 ```typescript
 import { openai } from "@ai-sdk/openai";
-import { generateText } from "ai";
+import { OpenTelemetry } from "@ai-sdk/otel";
+import { generateText, registerTelemetry } from "ai";
 import { NodeSDK } from "@opentelemetry/sdk-node";
 import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
 import { OpikExporter } from "opik-vercel";
@@ -64,15 +75,13 @@ const sdk = new NodeSDK({
 });
 
 sdk.start();
+registerTelemetry(new OpenTelemetry());
 
 async function main() {
   const result = await generateText({
     model: openai("gpt-6-luna"),
-    maxTokens: 50,
     prompt: "What is love?",
-    experimental_telemetry: OpikExporter.getSettings({
-      name: "opik-nodejs-example",
-    }),
+    experimental_telemetry: { isEnabled: true },
   });
 
   console.log(result.text);
@@ -89,7 +98,9 @@ For Next.js applications, use the framework's built-in OpenTelemetry support:
 
 ```typescript
 // instrumentation.ts
+import { OpenTelemetry } from "@ai-sdk/otel";
 import { registerOTel } from "@vercel/otel";
+import { registerTelemetry } from "ai";
 import { OpikExporter } from "opik-vercel";
 
 export function register() {
@@ -97,6 +108,7 @@ export function register() {
     serviceName: "opik-vercel-ai-nextjs-example",
     traceExporter: new OpikExporter(),
   });
+  registerTelemetry(new OpenTelemetry());
 }
 ```
 
@@ -138,7 +150,7 @@ Tags are useful for filtering and grouping traces, while metadata adds additiona
 
 ### Telemetry Settings
 
-Use `OpikExporter.getSettings()` to configure telemetry for individual AI SDK calls:
+On AI SDK 6 and older, use `OpikExporter.getSettings()` to configure telemetry for individual AI SDK calls:
 
 ```typescript
 const result = await generateText({
@@ -161,6 +173,37 @@ const result = await generateText({
   model: openai("gpt-6-luna"),
   prompt: "Tell a joke",
   experimental_telemetry: { isEnabled: true },
+});
+```
+
+### Trace Name and Thread ID on AI SDK 7
+
+On AI SDK 7, `getSettings()` can't pass a trace name or thread ID, because AI SDK 7 no longer has telemetry metadata. Send them through `runtimeContext` instead. Map them once, where you register telemetry:
+
+```typescript
+registerTelemetry(
+  new OpenTelemetry({
+    enrichSpan: ({ runtimeContext }) => ({
+      "ai.telemetry.metadata.traceName": runtimeContext?.traceName as string,
+      "ai.telemetry.metadata.threadId": runtimeContext?.threadId as string,
+    }),
+  })
+);
+```
+
+Then set them on each call:
+
+```typescript
+const result = await generateText({
+  model: openai("gpt-6-luna"),
+  prompt: "Tell a joke",
+  runtimeContext: {
+    traceName: "custom-trace-name",
+    threadId: "conversation-456",
+  },
+  telemetry: {
+    includeRuntimeContext: { traceName: true, threadId: true },
+  },
 });
 ```
 

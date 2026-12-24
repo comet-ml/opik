@@ -17,7 +17,7 @@
 #
 # 3. Use with generateText:
 #    const result = await generateText({
-#      model: openai("gpt-4o"),
+#      model: openai("gpt-6-luna"),
 #      prompt: "What is love?",
 #      experimental_telemetry: OpikExporter.getSettings({
 #        name: "opik-nodejs-example",

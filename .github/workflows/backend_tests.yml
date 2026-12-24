@@ -101,7 +101,8 @@ jobs:
               if: ${{ startsWith(matrix.name, 'Integration') }}
               shell: bash
               run: |
-                images=$(grep -hoE 'DockerImageName\.parse\("[^"]+"\)' src/test/java/com/comet/opik/api/resources/utils/*ContainerUtils.java | cut -d'"' -f2 | sort -u) || true
+                # Without spaces and line breaks: the formatter wraps a long call
+                images=$(cat src/test/java/com/comet/opik/api/resources/utils/*ContainerUtils.java | tr -d ' \n' | grep -oE 'DockerImageName\.parse\("[^"]+"\)' | cut -d'"' -f2 | sort -u) || true
                 if [[ -z "$images" ]]; then
                   echo "::warning::No container image was found in the *ContainerUtils classes, so none is pulled ahead of the tests"
                 fi
@@ -153,7 +154,7 @@ jobs:
               id: schema-cache
               shell: bash
               env:
-                INPUTS_HASH: ${{ hashFiles('apps/opik-backend/src/main/resources/liquibase/db-app-analytics/**', 'apps/opik-backend/src/test/resources/*.xml', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/ClickHouseContainerUtils.java', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/ClickHouseSchemaSnapshot.java', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/MigrationUtils.java', 'apps/opik-backend/pom.xml') }}
+                INPUTS_HASH: ${{ hashFiles('apps/opik-backend/src/main/resources/liquibase/db-app-analytics/**', 'apps/opik-backend/src/test/resources/*.xml', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/ClickHouseContainerUtils.java', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/ClickHouseSchemaSnapshot.java', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/ForkDatabases.java', 'apps/opik-backend/src/test/java/com/comet/opik/api/resources/utils/MigrationUtils.java', 'apps/opik-backend/pom.xml') }}
               run: echo "prefix=clickhouse-schema-${RUNNER_OS}-${INPUTS_HASH}" >> "$GITHUB_OUTPUT"
 
             - name: Restore the ClickHouse schema snapshots
@@ -174,9 +175,24 @@ jobs:
                 mkdir -p "$SCHEMA_SNAPSHOT_DIR"
                 (cd "$SCHEMA_SNAPSHOT_DIR" && find . -maxdepth 1 -name '*.sql' -exec sha256sum {} + | sort) > "$RUNNER_TEMP/clickhouse-schema-restored.txt"
 
+            # The two JVMs of a group take classes from one queue, and Surefire ignores the order of -Dtest. With
+            # runOrder=balanced it starts them by the times in this file, longest first. The list is already in that
+            # order, so the "times" only count down. Without the file the classes run in any order.
+            - name: Put the longest test classes first
+              if: ${{ startsWith(matrix.name, 'Integration') }}
+              env:
+                TESTS: ${{ matrix.tests }}
+              run: tr ',' '\n' <<< "$TESTS" | awk '{ print "1," (100000 - NR) "," $0 ",planned" }' > .surefire-longest-first
+
+            # The unit tests run in 2 JVMs. A class still runs alone in its JVM, so two classes can only clash on what is
+            # outside it: a fixed port or a fixed file name. Only the unit job sets forkCount here: on the command line
+            # it would override the one that the integration groups get from the pom.
             - name: Run ${{ matrix.name }}
               env:
                 TESTCONTAINERS_REUSE_ENABLE: true
+                # The integration groups run in 2 JVMs, each with its own database on shared servers: the
+                # "database-per-fork" profile of the pom
+                DATABASE_PER_FORK: ${{ startsWith(matrix.name, 'Integration') }}
                 SCHEMA_SNAPSHOT_DIR: ${{ runner.temp }}/clickhouse-schema
               run: >-
                 mvn clean test
@@ -187,6 +203,10 @@ jobs:
                 -Dmaven.test.failure.ignore=true
                 -Dsurefire.rerunFailingTestsCount=3
                 -Djunit.jupiter.execution.timeout.testable.method.default="${{ matrix.testTimeout }}"
+                -Dopik.test.databasePerFork="$DATABASE_PER_FORK"
+                -Dsurefire.runOrder=balanced
+                -Dsurefire.runOrder.statisticsFile.checksum=longest-first
+                ${{ matrix.name == 'Unit Tests' && '-DforkCount=2' || '' }}
 
             # Only on pushes to main: pull requests read the caches of main, and a copy for each pull request would
             # push the caches of other workflows out of the store. The first job to finish saves it.

@@ -179,9 +179,13 @@ class OpikTracingProcessor(tracing.TracingProcessor):
     def on_span_end(self, span: tracing.Span[Any]) -> None:
         try:
             parsed_span_data = span_data_parsers.parse_spandata(span.span_data)
+            error_info = span_data_parsers.parse_span_error(span.error)
 
             opik_span_data = self._opik_spans_data_map[span.span_id]
-            opik_span_data.init_end_time().update(**parsed_span_data.__dict__)
+            opik_span_data.init_end_time().update(
+                **parsed_span_data.__dict__,
+                error_info=error_info,
+            )
 
             if tracing_runtime_config.is_tracing_active():
                 self._opik_client.__internal_api__span__(**opik_span_data.as_parameters)
