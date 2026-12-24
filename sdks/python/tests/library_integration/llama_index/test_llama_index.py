@@ -1826,3 +1826,72 @@ def test_llama_index__ollama_llm_complete__usage_logged_on_inner_chat_span_only(
     ]
 
     assert_equal(EXPECTED_TRACE_TREES, fake_backend.trace_trees)
+
+
+_OPENAI_CHAT_COMPLETION = {
+    "id": "chatcmpl-1",
+    "object": "chat.completion",
+    "created": 1,
+    "model": llm_constants.OPENAI_GPT_5_LUNA,
+    "choices": [
+        {
+            "index": 0,
+            "finish_reason": "stop",
+            "message": {"role": "assistant", "content": "Hello there!"},
+        }
+    ],
+    "usage": {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12},
+}
+
+_OPENAI_USAGE = {
+    "prompt_tokens": 9,
+    "completion_tokens": 3,
+    "total_tokens": 12,
+    "original_usage.prompt_tokens": 9,
+    "original_usage.completion_tokens": 3,
+    "original_usage.total_tokens": 12,
+}
+
+
+@pytest.mark.parametrize(
+    "settings_llm_is_unset",
+    [
+        pytest.param(False, id="settings-llm-is-another-llm"),
+        pytest.param(True, id="settings-llm-unset-without-openai-api-key-env"),
+    ],
+)
+def test_llama_index__openai_llm_passed_directly__model_provider_and_usage_logged(
+    fake_backend, monkeypatch, settings_llm_is_unset
+):
+    import httpx
+    from llama_index.core.llms import ChatMessage, MockLLM
+    from llama_index.llms.openai import OpenAI
+
+    if settings_llm_is_unset:
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        monkeypatch.setattr(Settings, "_llm", None)
+    else:
+        monkeypatch.setattr(Settings, "_llm", MockLLM())
+
+    opik_callback_handler = LlamaIndexCallbackHandler()
+    llm = OpenAI(
+        model=llm_constants.OPENAI_GPT_5_LUNA,
+        api_key="fake-key",
+        http_client=httpx.Client(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, json=_OPENAI_CHAT_COMPLETION)
+            )
+        ),
+        callback_manager=CallbackManager([opik_callback_handler]),
+    )
+
+    llm.chat([ChatMessage(role="user", content="hi")])
+
+    opik_callback_handler.flush()
+
+    _assert_llm_span(
+        fake_backend,
+        llm_constants.OPENAI_GPT_5_LUNA,
+        LLMProvider.OPENAI,
+        _OPENAI_USAGE,
+    )
