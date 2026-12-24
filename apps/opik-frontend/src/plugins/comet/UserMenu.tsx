@@ -6,7 +6,6 @@ import {
   KeyRound,
   LogOut,
   Settings,
-  Settings2,
   Shield,
   UserPlus,
 } from "lucide-react";
@@ -29,7 +28,7 @@ import { useToast } from "@/ui/use-toast";
 import { useThemeOptions } from "@/hooks/useThemeOptions";
 import { APP_VERSION } from "@/constants/app";
 import { ADMIN_DASHBOARD_LABEL } from "@/constants/labels";
-import { cn, maskAPIKey } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import useAppStore, { useOpikWorkspaceName } from "@/store/AppStore";
 import api from "./api";
 import { ORGANIZATION_ROLE_TYPE } from "./types";
@@ -43,6 +42,7 @@ import InviteUsersPopover from "@/plugins/comet/InviteUsersPopover";
 import useUserPermission from "@/plugins/comet/useUserPermission";
 import UserMenuAppLinks from "@/plugins/comet/UserMenuAppLinks";
 import PendingInvites from "@/plugins/comet/PendingInvites";
+import UserMenuApiKey from "@/plugins/comet/UserMenuApiKey";
 
 const UserMenu = () => {
   const { toast } = useToast();
@@ -182,34 +182,7 @@ const UserMenu = () => {
                 </DropdownMenuSubTrigger>
                 <DropdownMenuPortal>
                   <DropdownMenuSubContent className="w-64">
-                    <div className="flex h-10 items-center justify-between gap-2 px-4">
-                      <span className="comet-body-s truncate text-foreground">
-                        {maskAPIKey(user.apiKeys[0])}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1 text-light-slate">
-                        <button
-                          className="cursor-pointer rounded p-0.5 hover:text-foreground"
-                          onClick={() => {
-                            copy(user.apiKeys[0]);
-                            toast({
-                              description: "Successfully copied API Key",
-                            });
-                          }}
-                        >
-                          <Copy className="size-3.5" />
-                        </button>
-                        <div className="mx-0.5 h-3.5 w-px bg-border" />
-                        <a
-                          className="cursor-pointer rounded p-0.5 hover:text-foreground"
-                          href={buildUrl(
-                            "account-settings/apiKeys",
-                            opikWorkspaceName,
-                          )}
-                        >
-                          <Settings2 className="size-3.5" />
-                        </a>
-                      </div>
-                    </div>
+                    <UserMenuApiKey workspaceName={opikWorkspaceName} />
                   </DropdownMenuSubContent>
                 </DropdownMenuPortal>
               </DropdownMenuSub>

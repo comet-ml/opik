@@ -6,7 +6,10 @@ import AddExperimentDialog from "./AddExperimentDialog";
 vi.mock("@/store/AppStore", () => ({
   default: (selector: (state: { activeWorkspaceName: string }) => string) =>
     selector({ activeWorkspaceName: "test-workspace" }),
-  useUserApiKey: () => "test-api-key",
+}));
+
+vi.mock("@/api/auth/useUserApiKey", () => ({
+  default: () => "test-api-key",
 }));
 
 vi.mock("@/contexts/PermissionsContext", () => ({

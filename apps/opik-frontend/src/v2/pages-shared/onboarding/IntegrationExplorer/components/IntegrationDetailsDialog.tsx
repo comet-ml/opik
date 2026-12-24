@@ -14,7 +14,7 @@ import {
   INSTALL_OPIK_DEFAULT_TITLE,
 } from "@/constants/shared";
 import useAppStore from "@/store/AppStore";
-import { useUserApiKey } from "@/store/AppStore";
+import useUserApiKey from "@/api/auth/useUserApiKey";
 import useActiveProjectName from "@/hooks/useActiveProjectName";
 import { putConfigInCode } from "@/lib/formatCodeSnippets";
 import { Integration } from "@/constants/integrations";

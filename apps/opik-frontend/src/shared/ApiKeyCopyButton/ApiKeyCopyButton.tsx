@@ -3,7 +3,7 @@ import { Button, ButtonProps } from "@/ui/button";
 import { Copy } from "lucide-react";
 import copy from "clipboard-copy";
 import { useToast } from "@/ui/use-toast";
-import { useUserApiKey } from "@/store/AppStore";
+import useUserApiKey from "@/api/auth/useUserApiKey";
 
 export type ApiKeyCopyButtonProps = {
   className?: string;
