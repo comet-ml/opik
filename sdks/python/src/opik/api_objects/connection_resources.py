@@ -17,12 +17,14 @@ Responsibilities are split so each type does one thing:
 """
 
 import atexit
+import collections
+import contextlib
 import hashlib
 import json
 import logging
 import os
 import threading
-from typing import Callable, Dict, Optional, Tuple
+from typing import Callable, Deque, Dict, Iterator, Optional, Tuple
 
 import httpx
 
@@ -293,6 +295,10 @@ class ConnectionResourceManager:
     garbage collection. Whatever survives to process exit is disposed by
     ``close_all``. Disposal mechanics are delegated to the bundle's ``close``;
     this class owns *when* it happens.
+
+    A GC finalizer can run on any thread at any point, including on a thread
+    that already holds ``_lock``, so it never waits for the lock: it queues its
+    release, and whoever holds the lock applies the queue on entry and exit.
     """
 
     def __init__(
@@ -304,6 +310,54 @@ class ConnectionResourceManager:
         self._builder = builder
         self._lock = threading.Lock()
         self._entries: Dict[ConnectionKey, _Entry] = {}
+        self._finalizer_releases: Deque[
+            Tuple[ConnectionKey, Optional[SharedConnectionResourcesBundle]]
+        ] = collections.deque()
+
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[None]:
+        with self._lock:
+            self._apply_finalizer_releases()
+            try:
+                yield
+            finally:
+                self._apply_finalizer_releases()
+
+    def _apply_finalizer_releases(self) -> None:
+        # Caller holds the lock. A finalizer that fires during this loop
+        # appends to the deque, and the loop picks it up.
+        while self._finalizer_releases:
+            key, resources = self._finalizer_releases.popleft()
+            self._decrement(key, resources)
+
+    def _decrement(
+        self,
+        key: ConnectionKey,
+        resources: Optional[SharedConnectionResourcesBundle],
+    ) -> Optional[_Entry]:
+        entry = self._entries.get(key)
+        # A lease inherited through fork() points at the parent's bundle; it
+        # must not decrement a bundle the child built under the same key.
+        if entry is None or (
+            resources is not None and entry.resources is not resources
+        ):
+            return None
+        entry.refcount -= 1
+        return entry
+
+    def _release_from_finalizer(
+        self,
+        key: ConnectionKey,
+        resources: Optional[SharedConnectionResourcesBundle],
+    ) -> None:
+        self._finalizer_releases.append((key, resources))
+        # Fails when this thread or another one holds the lock; the holder
+        # applies the queued release before it lets go.
+        if self._lock.acquire(blocking=False):
+            try:
+                self._apply_finalizer_releases()
+            finally:
+                self._lock.release()
 
     def acquire(
         self,
@@ -314,7 +368,7 @@ class ConnectionResourceManager:
         key = _connection_key(config, use_batching=use_batching)
 
         # Fast path: an existing bundle is reused under the lock.
-        with self._lock:
+        with self._locked():
             entry = self._entries.get(key)
             if entry is not None:
                 entry.refcount += 1
@@ -324,7 +378,7 @@ class ConnectionResourceManager:
         # construction does not serialize unrelated acquisitions.
         bundle = self._builder(config, use_batching=use_batching)
 
-        with self._lock:
+        with self._locked():
             entry = self._entries.get(key)
             if entry is None:
                 self._entries[key] = _Entry(resources=bundle, refcount=1)
@@ -355,6 +409,17 @@ class ConnectionResourceManager:
         close_on_zero: bool,
         resources: Optional[SharedConnectionResourcesBundle] = None,
     ) -> Optional[bool]:
+        if not close_on_zero:
+            # The reference was dropped by a GC finalizer (see
+            # ``Opik._acquire_shared_resources``). Only the refcount decrement
+            # is safe there; closing — streamer thread joins, file-upload pool
+            # shutdown, network flush — must never happen inside garbage
+            # collection. A bundle left at zero stays cached so a later
+            # same-identity ``acquire`` reuses it, or ``close_all`` disposes it
+            # at process exit.
+            self._release_from_finalizer(key, resources)
+            return None
+
         # Durability under sharing: an explicit ``end(flush=True)`` on a handle
         # that still shares its bundle must drain the shared queue *before* this
         # handle gives up its reference. Flushing while our reference is still
@@ -371,8 +436,8 @@ class ConnectionResourceManager:
         # a bundle already released elsewhere), so the caller can tell "not
         # confirmed" apart from "confirmed not flushed".
         flushed: Optional[bool] = None
-        if flush and close_on_zero:
-            with self._lock:
+        if flush:
+            with self._locked():
                 entry = self._entries.get(key)
                 shared_bundle = (
                     entry.resources
@@ -388,25 +453,9 @@ class ConnectionResourceManager:
         # pre-flush above has completed — a close can never run while another
         # handle is mid pre-flush: that handle still holds its reference, so the
         # count cannot reach zero until its flush returns.
-        with self._lock:
-            entry = self._entries.get(key)
-            # A lease inherited through fork() points at the parent's bundle; it
-            # must not decrement a bundle the child built under the same key.
-            if entry is None or (
-                resources is not None and entry.resources is not resources
-            ):
-                return flushed
-            entry.refcount -= 1
-            if entry.refcount > 0:
-                return flushed
-            if not close_on_zero:
-                # The last reference was dropped by a GC finalizer (see
-                # ``Opik._acquire_shared_resources``). Only the refcount
-                # decrement above is safe to run there; closing — streamer
-                # thread joins, file-upload pool shutdown, network flush — must
-                # never happen inside garbage collection. Leave the bundle
-                # cached so a later same-identity ``acquire`` reuses it, or
-                # ``close_all`` disposes it at process exit.
+        with self._locked():
+            entry = self._decrement(key, resources)
+            if entry is None or entry.refcount > 0:
                 return flushed
             # Evict before close, under the lock, so a concurrent acquire never
             # receives a bundle that is being torn down.
@@ -423,7 +472,7 @@ class ConnectionResourceManager:
         ``atexit`` hook (``flush=True``), where each bundle is drained within its
         own connection's configured ``flush_timeout`` rather than unbounded;
         ``flush=False`` resets the registry without network I/O."""
-        with self._lock:
+        with self._locked():
             entries = list(self._entries.values())
             self._entries.clear()
 
@@ -448,10 +497,11 @@ class ConnectionResourceManager:
         """
         self._lock = threading.Lock()
         self._entries = {}
+        self._finalizer_releases = collections.deque()
 
     def active_connection_count(self) -> int:
         """Number of live cached bundles. For tests and debugging."""
-        with self._lock:
+        with self._locked():
             return len(self._entries)
 
     def reference_count(
@@ -459,7 +509,7 @@ class ConnectionResourceManager:
     ) -> int:
         """Number of handles currently sharing ``config``'s bundle (0 if none)."""
         key = _connection_key(config, use_batching=use_batching)
-        with self._lock:
+        with self._locked():
             entry = self._entries.get(key)
             return 0 if entry is None else entry.refcount
 
