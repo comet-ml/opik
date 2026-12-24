@@ -1,6 +1,6 @@
 import logging
 import threading
-from typing import Type, Dict
+from typing import Callable, Dict, Optional, Type
 from .. import messages
 from . import base_batcher
 from . import flushing_thread
@@ -18,10 +18,20 @@ class BatchManager:
         self._message_to_batcher_mapping = message_to_batcher_mapping
         self._lock = threading.RLock()
         self._flushing_thread = flushing_thread.FlushingThread(
-            flush_callable=self.flush_ready,
+            flush_callable=lambda: self._flush_ready_callback(),
         )
+        self._flush_ready_callback: Callable[[], None] = self.flush_ready
 
-    def start(self) -> None:
+    def start(self, flush_ready_callback: Optional[Callable[[], None]] = None) -> None:
+        """Start the background flushing thread.
+
+        Args:
+            flush_ready_callback: What the thread calls on every tick instead of
+                ``flush_ready``. The streamer passes its own wrapper, so that
+                periodic flushes run under the streamer's lock.
+        """
+        if flush_ready_callback is not None:
+            self._flush_ready_callback = flush_ready_callback
         self._flushing_thread.start()
 
     def stop(self, flush: bool = True) -> None:
