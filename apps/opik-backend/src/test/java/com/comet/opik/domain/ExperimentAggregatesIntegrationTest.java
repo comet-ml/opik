@@ -220,13 +220,13 @@ class ExperimentAggregatesIntegrationTest {
         // Clean up before each test if needed
     }
 
-    private record AggregatedData<T>(String workspaceName, String apiKey, String workspaceId, T testData) {
+    private record WorkspaceFixture<T>(String workspaceName, String apiKey, String workspaceId, T testData) {
     }
 
     /** Created once: the count cases only read it. */
-    private final Supplier<AggregatedData<CountTestData>> countData = Suppliers.memoize(this::createCountData);
+    private final Supplier<WorkspaceFixture<CountTestData>> countData = Suppliers.memoize(this::createCountData);
 
-    private AggregatedData<CountTestData> createCountData() {
+    private WorkspaceFixture<CountTestData> createCountData() {
         var workspaceName = UUID.randomUUID().toString();
         var apiKey = UUID.randomUUID().toString();
         var workspaceId = UUID.randomUUID().toString();
@@ -286,7 +286,7 @@ class ExperimentAggregatesIntegrationTest {
                 projects.stream().map(Project::id).toList(),
                 feedbackScores,
                 namePrefix);
-        return new AggregatedData<>(workspaceName, apiKey, workspaceId, testData);
+        return new WorkspaceFixture<>(workspaceName, apiKey, workspaceId, testData);
     }
 
     @ParameterizedTest(name = "{0}")
@@ -1014,10 +1014,10 @@ class ExperimentAggregatesIntegrationTest {
     }
 
     /** Created once: the criteria filter cases only read it. */
-    private final Supplier<AggregatedData<GroupCriteriaTestData>> groupCriteriaData = Suppliers
+    private final Supplier<WorkspaceFixture<GroupCriteriaTestData>> groupCriteriaData = Suppliers
             .memoize(this::createGroupCriteriaData);
 
-    private AggregatedData<GroupCriteriaTestData> createGroupCriteriaData() {
+    private WorkspaceFixture<GroupCriteriaTestData> createGroupCriteriaData() {
         // Given: Isolated workspace with experiments that have known names, types, and project associations
         var workspaceName = UUID.randomUUID().toString();
         var apiKey = UUID.randomUUID().toString();
@@ -1056,7 +1056,7 @@ class ExperimentAggregatesIntegrationTest {
                         GroupBy.builder().field(GroupingFactory.DATASET_ID).type(FieldType.STRING).build(),
                         GroupBy.builder().field(GroupingFactory.PROJECT_ID).type(FieldType.STRING).build()));
 
-        return new AggregatedData<>(workspaceName, apiKey, workspaceId, testData);
+        return new WorkspaceFixture<>(workspaceName, apiKey, workspaceId, testData);
     }
 
     @ParameterizedTest(name = "Criteria filter: {0}")
@@ -1338,10 +1338,10 @@ class ExperimentAggregatesIntegrationTest {
     }
 
     /** Created once: the cases that use it only read it. */
-    private final Supplier<AggregatedData<DatasetItemCountTestData>> aggregatesTestData = Suppliers
+    private final Supplier<WorkspaceFixture<DatasetItemCountTestData>> datasetItemCountData = Suppliers
             .memoize(this::setupAggregatesTestData);
 
-    private AggregatedData<DatasetItemCountTestData> setupAggregatesTestData() {
+    private WorkspaceFixture<DatasetItemCountTestData> setupAggregatesTestData() {
         var workspaceName = UUID.randomUUID().toString();
         var apiKey = UUID.randomUUID().toString();
         var workspaceId = UUID.randomUUID().toString();
@@ -1400,7 +1400,7 @@ class ExperimentAggregatesIntegrationTest {
                 List.copyOf(testData.experimentIds()), null, null, apiKey, workspaceName);
         assertThat(page.total()).isPositive();
 
-        return new AggregatedData<>(workspaceName, apiKey, workspaceId, testData);
+        return new WorkspaceFixture<>(workspaceName, apiKey, workspaceId, testData);
     }
 
     @ParameterizedTest(name = "{0}")
@@ -1409,7 +1409,7 @@ class ExperimentAggregatesIntegrationTest {
     void testDatasetItemCountWithAggregates(String scenarioName,
             Function<DatasetItemCountTestData, DatasetItemSearchCriteria> criteriaBuilder) {
 
-        var ctx = aggregatesTestData.get();
+        var ctx = datasetItemCountData.get();
         var criteria = criteriaBuilder.apply(ctx.testData());
 
         // When: Get count from original service method
@@ -1585,7 +1585,7 @@ class ExperimentAggregatesIntegrationTest {
             String scenarioName,
             Function<DatasetItemCountTestData, DatasetItemSearchCriteria> criteriaBuilder) {
 
-        var ctx = aggregatesTestData.get();
+        var ctx = datasetItemCountData.get();
         var criteria = criteriaBuilder.apply(ctx.testData());
 
         // When: Get items from original service method
@@ -1709,7 +1709,7 @@ class ExperimentAggregatesIntegrationTest {
     void getExperimentItemsStatsFromAggregates(String scenarioName,
             Function<DatasetItemCountTestData, DatasetItemSearchCriteria> criteriaBuilder) {
 
-        var ctx = aggregatesTestData.get();
+        var ctx = datasetItemCountData.get();
         var criteria = criteriaBuilder.apply(ctx.testData());
 
         @SuppressWarnings("unchecked")
