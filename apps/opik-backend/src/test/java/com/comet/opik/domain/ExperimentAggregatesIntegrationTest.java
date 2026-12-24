@@ -89,7 +89,6 @@ import uk.co.jemos.podam.api.PodamFactory;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -221,7 +220,7 @@ class ExperimentAggregatesIntegrationTest {
         // Clean up before each test if needed
     }
 
-    private record AggregatedData<T>(String workspaceId, T testData) {
+    private record AggregatedData<T>(String workspaceName, String apiKey, String workspaceId, T testData) {
     }
 
     /** Created once: the count cases only read it. */
@@ -287,7 +286,7 @@ class ExperimentAggregatesIntegrationTest {
                 projects.stream().map(Project::id).toList(),
                 feedbackScores,
                 namePrefix);
-        return new AggregatedData<>(workspaceId, testData);
+        return new AggregatedData<>(workspaceName, apiKey, workspaceId, testData);
     }
 
     @ParameterizedTest(name = "{0}")
@@ -1057,7 +1056,7 @@ class ExperimentAggregatesIntegrationTest {
                         GroupBy.builder().field(GroupingFactory.DATASET_ID).type(FieldType.STRING).build(),
                         GroupBy.builder().field(GroupingFactory.PROJECT_ID).type(FieldType.STRING).build()));
 
-        return new AggregatedData<>(workspaceId, testData);
+        return new AggregatedData<>(workspaceName, apiKey, workspaceId, testData);
     }
 
     @ParameterizedTest(name = "Criteria filter: {0}")
@@ -1339,29 +1338,21 @@ class ExperimentAggregatesIntegrationTest {
     }
 
     /** Created once: the cases that use it only read it. */
-    private final Supplier<AggregatesTestContext> aggregatesTestData = Suppliers
+    private final Supplier<AggregatedData<DatasetItemCountTestData>> aggregatesTestData = Suppliers
             .memoize(this::setupAggregatesTestData);
 
-    private record AggregatesTestContext(
-            String workspaceName,
-            String apiKey,
-            String workspaceId,
-            DatasetItemCountTestData testData) {
-    }
-
-    private AggregatesTestContext setupAggregatesTestData() {
+    private AggregatedData<DatasetItemCountTestData> setupAggregatesTestData() {
         var workspaceName = UUID.randomUUID().toString();
         var apiKey = UUID.randomUUID().toString();
         var workspaceId = UUID.randomUUID().toString();
 
         mockTargetWorkspace(apiKey, workspaceName, workspaceId);
 
-        List<List<UUID>> experimentIdsList = Collections.synchronizedList(new ArrayList<>());
-        List<List<UUID>> datasetIdsList = Collections.synchronizedList(new ArrayList<>());
-        List<List<String>> feedbackScoresList = Collections.synchronizedList(new ArrayList<>());
+        List<List<UUID>> experimentIdsList = new ArrayList<>();
+        List<List<UUID>> datasetIdsList = new ArrayList<>();
+        List<List<String>> feedbackScoresList = new ArrayList<>();
 
         IntStream.range(0, 2)
-                .parallel()
                 .forEach(i -> {
                     var project = createProject(apiKey, workspaceName);
                     var dataset = createDataset(apiKey, workspaceName);
@@ -1404,7 +1395,12 @@ class ExperimentAggregatesIntegrationTest {
                 Set.copyOf(experimentIdsList.getFirst()),
                 feedbackScoresList.getFirst());
 
-        return new AggregatesTestContext(workspaceName, apiKey, workspaceId, testData);
+        // The cases compare two reads: without rows, both would be empty and equal
+        var page = datasetResourceClient.getDatasetItemsWithExperimentItems(testData.datasetId(),
+                List.copyOf(testData.experimentIds()), null, null, apiKey, workspaceName);
+        assertThat(page.total()).isPositive();
+
+        return new AggregatedData<>(workspaceName, apiKey, workspaceId, testData);
     }
 
     @ParameterizedTest(name = "{0}")
