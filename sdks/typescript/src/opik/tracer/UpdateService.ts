@@ -12,6 +12,14 @@ function isChatPrompt(p: BasePrompt): p is ChatPrompt {
   return p.templateStructure === "chat";
 }
 
+// An update is merged over the values already logged, so a field it leaves
+// undefined would erase the logged value.
+function omitUndefined<T extends object>(fields: T): T {
+  return Object.fromEntries(
+    Object.entries(fields).filter(([, value]) => value !== undefined)
+  ) as T;
+}
+
 /**
  * Service for processing trace and span updates with prompts support.
  * Handles serialization of prompts and merging into metadata.
@@ -129,7 +137,8 @@ export class UpdateService {
     updates: T,
     existingMetadata?: OpikApi.JsonListString
   ): Omit<T, "prompts" | "appendPrompts"> {
-    const { prompts, appendPrompts, ...restUpdates } = updates;
+    const { prompts, appendPrompts, ...rest } = updates;
+    const restUpdates = omitUndefined(rest);
 
     if (!prompts || prompts.length === 0) {
       // Even without prompts, merge existing metadata with new metadata

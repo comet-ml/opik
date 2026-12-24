@@ -140,6 +140,15 @@ describe("UpdateService", () => {
   });
 
   describe("processTraceUpdate", () => {
+    it("should leave out fields that are undefined", () => {
+      const result = UpdateService.processTraceUpdate(
+        { output: "result", metadata: undefined, tags: undefined },
+        { initial: "yes" }
+      );
+
+      expect(Object.keys(result)).toEqual(["output"]);
+    });
+
     it("should return updates unchanged when no metadata and no prompts", () => {
       const result = UpdateService.processTraceUpdate({
         output: "some output",
@@ -292,6 +301,15 @@ describe("UpdateService", () => {
   });
 
   describe("processSpanUpdate", () => {
+    it("should leave out fields that are undefined", () => {
+      const result = UpdateService.processSpanUpdate(
+        { output: "result", metadata: undefined, tags: undefined },
+        { initial: "yes" }
+      );
+
+      expect(Object.keys(result)).toEqual(["output"]);
+    });
+
     it("should return updates unchanged when no metadata and no prompts", () => {
       const result = UpdateService.processSpanUpdate({
         output: "some output",
