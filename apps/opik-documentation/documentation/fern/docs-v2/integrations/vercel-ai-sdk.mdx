@@ -67,8 +67,8 @@ for your framework below:
 npm install @ai-sdk/otel
 ```
 
-On AI SDK 6 and older, skip this package and leave out the `@ai-sdk/otel` import and the `registerTelemetry` call in
-the examples.
+On AI SDK 6 and older, skip this package. In the examples, leave out the `@ai-sdk/otel` import, and the
+`registerTelemetry` import and call.
 
 ### Next.js
 
@@ -124,7 +124,6 @@ registerTelemetry(new OpenTelemetry());
 async function main() {
   const result = await generateText({
     model: openai("gpt-4o"),
-    maxOutputTokens: 50,
     prompt: "What is love?",
     experimental_telemetry: { isEnabled: true },
   });

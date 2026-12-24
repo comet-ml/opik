@@ -225,7 +225,7 @@ Once you have installed and configured the Opik SDK, you can start using it to t
           instrumentations: [getNodeAutoInstrumentations()],
         });
         sdk.start();
-        // AI SDK 7 only: leave out this call and the @ai-sdk/otel import on AI SDK 6 and older
+        // AI SDK 7 only: on AI SDK 6 and older, leave out this call, its import and the @ai-sdk/otel import
         registerTelemetry(new OpenTelemetry());
 
         // Your AI SDK calls with telemetry enabled

@@ -36,7 +36,7 @@ AI SDK 7 sends OpenTelemetry spans only through a separate package. Install it a
 npm install @ai-sdk/otel
 ```
 
-On AI SDK 6 and older, skip this package and leave out the `@ai-sdk/otel` import and the `registerTelemetry` call in the examples below.
+On AI SDK 6 and older, skip this package. In the examples below, leave out the `@ai-sdk/otel` import, and the `registerTelemetry` import and call.
 
 ### Requirements
 

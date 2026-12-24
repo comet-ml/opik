@@ -6,9 +6,9 @@ import { mockAPIFunction } from "./mockUtils";
 
 /**
  * Tests for AI SDK v7 / OpenTelemetry GenAI spans — the convention Vercel eve
- * emits. The installed AI SDK is v6 (`ai.*` scope, covered by ai-sdk.test.ts),
- * so real v7 spans can't be produced here; instead we feed the exporter spans
- * built from attributes captured verbatim from a real eve + Anthropic turn.
+ * emits. We feed the exporter spans built from attributes captured verbatim from
+ * a real eve + Anthropic turn. Spans from the installed AI SDK v7 are covered by
+ * ai-sdk-v7.test.ts, and AI SDK v6 (`ai.*` scope) by ai-sdk.test.ts.
  *
  * Being deterministic, these verify the core business logic exactly: expected
  * input, output, token usage, error info, span types, hierarchy, and the
