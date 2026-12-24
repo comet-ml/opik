@@ -415,6 +415,37 @@ def test_anthropic_stream__invalid_tool_json_while_read_with_next__span_ended_wi
     assert span.output is None
 
 
+def test_anthropic_stream__loop_mutates_delta_text__span_keeps_original_text(
+    fake_backend,
+):
+    stream = _sync_client().messages.create(**_create_kwargs())
+
+    mutated = False
+    for event in stream:
+        if _event_text(event):
+            event.delta.text = "MUTATED"
+            mutated = True
+
+    assert mutated
+    _assert_trace(fake_backend, TEXT)
+
+
+@pytest.mark.asyncio
+async def test_anthropic_async_stream__loop_mutates_delta_text__span_keeps_original_text(
+    fake_backend,
+):
+    stream = await _async_client().messages.create(**_create_kwargs())
+
+    mutated = False
+    async for event in stream:
+        if _event_text(event):
+            event.delta.text = "MUTATED"
+            mutated = True
+
+    assert mutated
+    _assert_trace(fake_backend, TEXT)
+
+
 def test_anthropic_stream__loop_broken_early__span_ended_without_gc(fake_backend):
     gc.disable()
     try:

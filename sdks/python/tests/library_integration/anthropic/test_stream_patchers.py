@@ -490,6 +490,68 @@ async def test_async_stream_accumulates_events_into_the_final_message(
     _assert_accumulated_message_matches(kwargs["output"])
 
 
+def test_sync_stream__loop_mutates_delta_text__output_keeps_original_text(
+    restore_stream_patches,
+):
+    """User code that edits event.delta.text inside a for loop must not change
+    the snapshot recorded on the span: each event is accumulated before yield.
+    """
+    events = _raw_events()
+
+    def _iter_events(self):
+        yield from events
+
+    callback = mock.Mock()
+    config = next(c for c in _sync_wrappers() if c.id == "Stream")
+    _install(config, _iter_events, callback)
+    stream = _make_stream(config, tracked=True, callback=callback)
+
+    mutated = False
+    for event in stream:
+        delta = getattr(event, "delta", None)
+        if getattr(delta, "text", None):
+            event.delta.text = "MUTATED"
+            mutated = True
+
+    assert mutated
+    callback.assert_called_once()
+    _, kwargs = callback.call_args
+    assert kwargs["error_info"] is None
+    _assert_accumulated_message_matches(kwargs["output"])
+
+
+@pytest.mark.asyncio
+async def test_async_stream__loop_mutates_delta_text__output_keeps_original_text(
+    restore_stream_patches,
+):
+    """Async variant: mutating event.delta.text inside `async for` must not
+    change the snapshot recorded on the span.
+    """
+    events = _raw_events()
+
+    async def _aiter_events(self):
+        for event in events:
+            yield event
+
+    callback = mock.Mock()
+    config = next(c for c in _async_wrappers() if c.id == "AsyncStream")
+    _install(config, _aiter_events, callback)
+    stream = _make_stream(config, tracked=True, is_async=True, callback=callback)
+
+    mutated = False
+    async for event in stream:
+        delta = getattr(event, "delta", None)
+        if getattr(delta, "text", None):
+            event.delta.text = "MUTATED"
+            mutated = True
+
+    assert mutated
+    callback.assert_called_once()
+    _, kwargs = callback.call_args
+    assert kwargs["error_info"] is None
+    _assert_accumulated_message_matches(kwargs["output"])
+
+
 @pytest.mark.parametrize(
     "config",
     [config for config in _sync_wrappers() if config.needs_get_final_message],

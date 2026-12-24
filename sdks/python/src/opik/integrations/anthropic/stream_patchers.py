@@ -22,6 +22,7 @@ LOGGER = logging.getLogger(__name__)
 _ACCUMULATE_EVENT_ACCEPTS_JSON_BUFS = (
     "json_bufs" in inspect.signature(_messages.accumulate_event).parameters
 )
+_ACCUMULATION_FAILED = object()
 
 
 def _accumulate_event(
@@ -37,6 +38,24 @@ def _accumulate_event(
         )
 
     return _messages.accumulate_event(event=event, current_snapshot=current_snapshot)
+
+
+def _try_accumulate_event(
+    event: Any, current_snapshot: Any, json_bufs: Dict[int, bytes]
+) -> Any:
+    try:
+        return _accumulate_event(
+            event=event,
+            current_snapshot=current_snapshot,
+            json_bufs=json_bufs,
+        )
+    except Exception as exception:
+        LOGGER.error(
+            "Failed to parse anthropic Stream content. %s",
+            str(exception),
+            exc_info=True,
+        )
+        return _ACCUMULATION_FAILED
 
 
 original_stream_iter_method = anthropic.Stream.__iter__
@@ -85,23 +104,17 @@ except ImportError:
 
 
 def _aggregate_stream_events(events: List[Any]) -> Any:
-    try:
-        accumulated_message = None
-        json_bufs: Dict[int, bytes] = {}
-        for event in events:
-            accumulated_message = _accumulate_event(
-                event=event,
-                current_snapshot=accumulated_message,
-                json_bufs=json_bufs,
-            )
-        return accumulated_message
-    except Exception as exception:
-        LOGGER.error(
-            "Failed to parse anthropic Stream content. %s",
-            str(exception),
-            exc_info=True,
+    accumulated_message = None
+    json_bufs: Dict[int, bytes] = {}
+    for event in events:
+        accumulated_message = _try_accumulate_event(
+            event=event,
+            current_snapshot=accumulated_message,
+            json_bufs=json_bufs,
         )
-        return None
+        if accumulated_message is _ACCUMULATION_FAILED:
+            return None
+    return accumulated_message
 
 
 def _shared_iter(tracked_iter: Callable) -> Callable:
@@ -182,11 +195,20 @@ def patch_sync_stream(
             self: anthropic.Stream,
         ) -> Iterator[Any]:
             try:
-                accumulated_items: List[Any] = []
+                accumulated_message = None
+                json_bufs: Dict[int, bytes] = {}
                 error_info: Optional[ErrorInfoDict] = None
 
                 for item in dunder_iter_func(self):
-                    accumulated_items.append(item)
+                    # Snapshot the event before yielding so later mutations
+                    # (e.g. event.delta.text in a for-loop body) cannot change
+                    # the span output.
+                    if accumulated_message is not _ACCUMULATION_FAILED:
+                        accumulated_message = _try_accumulate_event(
+                            event=item,
+                            current_snapshot=accumulated_message,
+                            json_bufs=json_bufs,
+                        )
                     yield item
             except Exception as exception:
                 LOGGER.debug(
@@ -200,8 +222,9 @@ def patch_sync_stream(
                 if hasattr(self, "opik_tracked_instance"):
                     delattr(self, "opik_tracked_instance")
                     output = (
-                        self.opik_generations_aggregator(accumulated_items)
+                        accumulated_message
                         if error_info is None
+                        and accumulated_message is not _ACCUMULATION_FAILED
                         else None
                     )
                     self.opik_finally_callback(
@@ -250,11 +273,20 @@ def patch_async_stream(
             self: anthropic.AsyncStream,
         ) -> AsyncIterator[Any]:
             try:
-                accumulated_items: List[Any] = []
+                accumulated_message = None
+                json_bufs: Dict[int, bytes] = {}
                 error_info: Optional[ErrorInfoDict] = None
 
                 async for item in dunder_aiter_func(self):
-                    accumulated_items.append(item)
+                    # Snapshot the event before yielding so later mutations
+                    # (e.g. event.delta.text in a for-loop body) cannot change
+                    # the span output.
+                    if accumulated_message is not _ACCUMULATION_FAILED:
+                        accumulated_message = _try_accumulate_event(
+                            event=item,
+                            current_snapshot=accumulated_message,
+                            json_bufs=json_bufs,
+                        )
                     yield item
             except Exception as exception:
                 LOGGER.debug(
@@ -268,8 +300,9 @@ def patch_async_stream(
                 if hasattr(self, "opik_tracked_instance"):
                     delattr(self, "opik_tracked_instance")
                     output = (
-                        self.opik_generations_aggregator(accumulated_items)
+                        accumulated_message
                         if error_info is None
+                        and accumulated_message is not _ACCUMULATION_FAILED
                         else None
                     )
                     self.opik_finally_callback(
