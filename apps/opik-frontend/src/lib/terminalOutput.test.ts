@@ -452,6 +452,19 @@ describe("restoreOsc8Links", () => {
         `${anchor("https://example.com", "Link")} and __OPIK_LINK_7__`,
       );
     });
+
+    it("should restore each link once and keep repeated placeholder text unchanged", () => {
+      const links = new Map([
+        ["__OPIK_LINK_0__", { url: "https://example.com", text: "Link" }],
+      ]);
+      const html = "__OPIK_LINK_0__ then __OPIK_LINK_0__";
+
+      const result = restoreOsc8Links(html, links);
+
+      expect(result).toBe(
+        `${anchor("https://example.com", "Link")} then __OPIK_LINK_0__`,
+      );
+    });
   });
 
   describe("empty cases", () => {

@@ -112,12 +112,16 @@ export const extractOsc8Links = (
 export const restoreOsc8Links = (
   html: string,
   links: Map<string, LinkInfo>,
-): string =>
+): string => {
+  const restored = new Set<string>();
+
   // One pass with a replacer function: restored links are never scanned again,
   // and "$" sequences in a URL are not read as replacement patterns.
-  html.replace(/__OPIK_LINK_\d+__/g, (placeholder) => {
+  return html.replace(/__OPIK_LINK_\d+__/g, (placeholder) => {
     const link = links.get(placeholder);
-    if (!link) return placeholder;
+    // Only the first match is restored; later copies of the same text stay text, as before.
+    if (!link || restored.has(placeholder)) return placeholder;
+    restored.add(placeholder);
 
     const trimmedUrl = link.url.trim();
     // Escape text for HTML
@@ -136,6 +140,7 @@ export const restoreOsc8Links = (
 
     return `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-blue-400 underline hover:text-blue-300">${safeText}</a>`;
   });
+};
 
 /**
  * Convert terminal output to HTML with proper handling of:
