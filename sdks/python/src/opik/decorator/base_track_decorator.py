@@ -371,7 +371,7 @@ class BaseTrackDecorator(abc.ABC):
                 if handed_over is not None:
                     return handed_over
 
-                if inspect.iscoroutine(result):
+                if inspect.iscoroutine(result) or isinstance(result, _TrackedAwaitable):
                     return self._wrap_awaitable_result(
                         awaitable=result,
                         func=func,

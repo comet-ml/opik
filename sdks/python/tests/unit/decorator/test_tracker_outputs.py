@@ -4230,3 +4230,62 @@ async def test_track__sync_function_returning_ensure_future__returns_task_withou
         root_span = tree.spans[0]
         assert root_span.name == "start_background_job"
         assert root_span.error_info is None
+
+
+@pytest.mark.asyncio
+async def test_track__sync_parent_over_tracked_sync_passthrough_async__records_awaited_result(
+    fake_backend,
+):
+    async def impl(x):
+        await asyncio.sleep(0)
+        return f"done:{x}"
+
+    @tracker.track
+    def inner(x):
+        return impl(x)
+
+    @tracker.track
+    def outer(x):
+        return inner(x)
+
+    result = await outer("hi")
+    assert result == "done:hi"
+
+    tracker.flush_tracker()
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        TraceModel(
+            id=ANY_BUT_NONE,
+            name="outer",
+            input={"x": "hi"},
+            output={"output": "done:hi"},
+            start_time=ANY_BUT_NONE,
+            end_time=ANY_BUT_NONE,
+            last_updated_at=ANY_BUT_NONE,
+            spans=[
+                SpanModel(
+                    id=ANY_BUT_NONE,
+                    name="outer",
+                    input={"x": "hi"},
+                    output={"output": "done:hi"},
+                    start_time=ANY_BUT_NONE,
+                    end_time=ANY_BUT_NONE,
+                    spans=[
+                        SpanModel(
+                            id=ANY_BUT_NONE,
+                            name="inner",
+                            input={"x": "hi"},
+                            output={"output": "done:hi"},
+                            start_time=ANY_BUT_NONE,
+                            end_time=ANY_BUT_NONE,
+                            spans=[],
+                            source="sdk",
+                        )
+                    ],
+                    source="sdk",
+                )
+            ],
+            source="sdk",
+        ),
+        fake_backend.trace_trees[0],
+    )
