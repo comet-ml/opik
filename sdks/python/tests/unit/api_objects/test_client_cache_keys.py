@@ -1,6 +1,8 @@
 import concurrent.futures
+import gc
 import threading
 import time
+import weakref
 from unittest import mock
 
 import pytest
@@ -123,6 +125,24 @@ def test_get_or_create_config__clients_of_different_workspaces__each_reads_its_o
         assert config_a.model == "model-a"
         assert config_b.model == "model-b"
         assert config_a.model == "model-a"
+
+
+def test_dropped_client__with_cached_prompt_and_config__is_freed_at_once(
+    monkeypatch,
+):
+    monkeypatch.setenv("OPIK_URL_OVERRIDE", HOST)
+    client = _client("default", _rest_client("t", "model"), api_key="key")
+    client.get_prompt("system")
+    with start_as_current_trace(name="request"):
+        client.get_or_create_config(fallback=AgentConfig())
+    client_ref = weakref.ref(client)
+
+    gc.disable()
+    try:
+        del client
+        assert client_ref() is None
+    finally:
+        gc.enable()
 
 
 def _resolving_rest_client(template: str, model: str, workspace: str) -> mock.Mock:

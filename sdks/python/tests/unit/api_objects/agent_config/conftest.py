@@ -42,7 +42,7 @@ def mock_opik_client(mock_rest_client):
     client._rest_client = mock_rest_client
     client._project_name = "test-project"
     client._cache_server_url = None
-    client._workspace = None
+    client._cache_workspace = opik_client._CacheWorkspace("workspace", api_key=None)
     return client
 
 
