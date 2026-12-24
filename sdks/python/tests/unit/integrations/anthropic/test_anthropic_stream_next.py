@@ -59,6 +59,43 @@ READS = [
     ("next_then_close", ""),
     ("loop", TEXT),
 ]
+INVALID_TOOL_JSON_EVENTS = [
+    {
+        "type": "message_start",
+        "message": {
+            "id": "m1",
+            "type": "message",
+            "role": "assistant",
+            "model": MODEL,
+            "content": [],
+            "stop_reason": None,
+            "stop_sequence": None,
+            "usage": {"input_tokens": 3, "output_tokens": 0},
+        },
+    },
+    {
+        "type": "content_block_start",
+        "index": 0,
+        "content_block": {
+            "type": "tool_use",
+            "id": "toolu_1",
+            "name": "get_weather",
+            "input": {},
+        },
+    },
+    {
+        "type": "content_block_delta",
+        "index": 0,
+        "delta": {"type": "input_json_delta", "partial_json": "{not json"},
+    },
+    {"type": "content_block_stop", "index": 0},
+    {
+        "type": "message_delta",
+        "delta": {"stop_reason": "tool_use", "stop_sequence": None},
+        "usage": {"output_tokens": 2},
+    },
+    {"type": "message_stop"},
+]
 
 
 def _sse(events=EVENTS):
@@ -334,6 +371,48 @@ def test_untracked_anthropic_stream__read_with_next__still_works(fake_backend):
         "message_delta",
         "message_stop",
     ]
+
+
+def test_anthropic_stream__invalid_tool_json_while_read_with_next__span_ended_without_raising(
+    fake_backend,
+):
+    """A tool call that streams invalid JSON must not leak out of next() or
+    leave the span open. Aggregation fails, the span still ends with no output.
+    """
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            content=_sse(INVALID_TOOL_JSON_EVENTS),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    stream = _sync_client(handler).messages.create(**_create_kwargs())
+
+    types = []
+    while True:
+        try:
+            types.append(next(stream).type)
+        except StopIteration:
+            break
+
+    assert types == [
+        "message_start",
+        "content_block_start",
+        "content_block_delta",
+        "content_block_stop",
+        "message_delta",
+        "message_stop",
+    ]
+
+    opik.flush_tracker()
+    assert len(fake_backend.trace_trees) == 1
+    trace = fake_backend.trace_trees[0]
+    span = trace.spans[0]
+    assert trace.end_time is not None
+    assert span.end_time is not None
+    assert span.error_info is None
+    assert span.output is None
 
 
 def test_anthropic_stream__loop_broken_early__span_ended_without_gc(fake_backend):

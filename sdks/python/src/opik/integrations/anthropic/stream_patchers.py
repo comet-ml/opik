@@ -85,15 +85,23 @@ except ImportError:
 
 
 def _aggregate_stream_events(events: List[Any]) -> Any:
-    accumulated_message = None
-    json_bufs: Dict[int, bytes] = {}
-    for event in events:
-        accumulated_message = _accumulate_event(
-            event=event,
-            current_snapshot=accumulated_message,
-            json_bufs=json_bufs,
+    try:
+        accumulated_message = None
+        json_bufs: Dict[int, bytes] = {}
+        for event in events:
+            accumulated_message = _accumulate_event(
+                event=event,
+                current_snapshot=accumulated_message,
+                json_bufs=json_bufs,
+            )
+        return accumulated_message
+    except Exception as exception:
+        LOGGER.error(
+            "Failed to parse anthropic Stream content. %s",
+            str(exception),
+            exc_info=True,
         )
-    return accumulated_message
+        return None
 
 
 def _shared_iter(tracked_iter: Callable) -> Callable:

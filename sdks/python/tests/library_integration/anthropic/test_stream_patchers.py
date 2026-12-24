@@ -1,7 +1,9 @@
 from dataclasses import dataclass
+import contextlib
 import json
+import logging
 import time
-from typing import Callable
+from typing import Callable, Iterator
 from unittest import mock
 
 import pytest
@@ -332,6 +334,112 @@ def _assert_accumulated_message_matches(output):
     assert output is not None
     assert output.content[0].text == "Hello"
     assert output.content[1].input == {"city": "Paris"}
+
+
+def _raw_events_with_invalid_tool_json() -> list:
+    """A tool-call stream whose input_json_delta is not valid JSON.
+
+    anthropic's accumulate_event() raises ValueError on this; the OpenAI
+    aggregator swallows the same class of failure and returns None.
+    """
+    message = anthropic.types.Message.construct(
+        id="msg_1",
+        type="message",
+        role="assistant",
+        model="claude-3-5-sonnet-20241022",
+        content=[],
+        stop_reason=None,
+        stop_sequence=None,
+        usage={"input_tokens": 10, "output_tokens": 0},
+    )
+    types = anthropic.types
+
+    return [
+        types.RawMessageStartEvent.construct(type="message_start", message=message),
+        types.RawContentBlockStartEvent.construct(
+            type="content_block_start",
+            index=0,
+            content_block=types.ToolUseBlock.construct(
+                type="tool_use", id="tool_1", name="get_weather", input={}
+            ),
+        ),
+        types.RawContentBlockDeltaEvent.construct(
+            type="content_block_delta",
+            index=0,
+            delta=types.InputJSONDelta.construct(
+                type="input_json_delta", partial_json="{not json"
+            ),
+        ),
+        types.RawContentBlockStopEvent.construct(type="content_block_stop", index=0),
+        types.RawMessageStopEvent.construct(type="message_stop"),
+    ]
+
+
+@contextlib.contextmanager
+def _capture_logger_records(
+    logger: logging.Logger, level: int = logging.ERROR
+) -> Iterator[list[logging.LogRecord]]:
+    records: list[logging.LogRecord] = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    handler = _Capture(level=level)
+    previous_level = logger.level
+    logger.addHandler(handler)
+    logger.setLevel(level)
+    try:
+        yield records
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
+
+
+def test_aggregate_stream_events__invalid_tool_json__returns_none_and_logs_error():
+    """Invalid tool-call JSON must not escape the aggregator.
+
+    OpenAI's aggregator catches this class of failure, logs it, and returns
+    None so the stream wrapper can still end the span.
+    """
+    with _capture_logger_records(sp.LOGGER) as records:
+        result = sp._aggregate_stream_events(_raw_events_with_invalid_tool_json())
+
+    assert result is None
+    assert len(records) == 1
+    assert records[0].levelno == logging.ERROR
+    assert "Failed to parse anthropic Stream content" in records[0].getMessage()
+
+
+def test_sync_stream__invalid_tool_json__next_does_not_raise_and_callback_runs(
+    restore_stream_patches,
+):
+    """If aggregation raises after a successful read, next() must not fail and
+    the span-closing callback must still run with output=None.
+    """
+    events = _raw_events_with_invalid_tool_json()
+
+    def _iter_events(self):
+        yield from events
+
+    callback = mock.Mock()
+    config = next(c for c in _sync_wrappers() if c.id == "Stream")
+    _install(config, _iter_events, callback)
+    stream = _make_stream(config, tracked=True, callback=callback)
+
+    collected = []
+    while True:
+        try:
+            collected.append(next(stream))
+        except StopIteration:
+            break
+
+    assert collected == events
+    callback.assert_called_once()
+    _, kwargs = callback.call_args
+    assert kwargs["error_info"] is None
+    assert kwargs["output"] is None
+    assert kwargs["capture_output"] is True
 
 
 def test_sync_stream_accumulates_events_into_the_final_message(
