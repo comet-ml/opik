@@ -368,7 +368,7 @@ def _messages_to_chat_prompts(
     allowed_roles = getattr(optimizer, "_optimizable_roles", None)
     for prompt in prompts:
         prompt.set_messages(
-            helpers.restore_fixed_roles(
+            helpers.restore_disallowed_roles(
                 base_prompt.get_messages(), prompt.get_messages(), allowed_roles
             )
         )

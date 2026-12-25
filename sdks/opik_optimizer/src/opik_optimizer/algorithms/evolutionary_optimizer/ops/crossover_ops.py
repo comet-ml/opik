@@ -114,15 +114,15 @@ def _crossover_messages(
     return messages_1_result, messages_2_result
 
 
-def _restore_fixed_roles(
-    parent: Any,
+def _restore_disallowed_roles(
+    parent: dict[str, list[dict[str, Any]]],
     child_data: dict[str, list[dict[str, Any]]],
     optimizer: Any | None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Keep the parent's messages for roles `optimize_prompts` does not allow."""
     allowed_roles = getattr(optimizer, "_optimizable_roles", None)
     return {
-        name: helpers.restore_fixed_roles(parent[name], messages, allowed_roles)
+        name: helpers.restore_disallowed_roles(parent[name], messages, allowed_roles)
         if name in parent
         else messages
         for name, messages in child_data.items()
@@ -175,8 +175,8 @@ def deap_crossover(
             child1_data[prompt_name] = copy.deepcopy(ind2[prompt_name])
             child2_data[prompt_name] = copy.deepcopy(ind2[prompt_name])
 
-    child1_data = _restore_fixed_roles(ind1, child1_data, optimizer)
-    child2_data = _restore_fixed_roles(ind2, child2_data, optimizer)
+    child1_data = _restore_disallowed_roles(ind1, child1_data, optimizer)
+    child2_data = _restore_disallowed_roles(ind2, child2_data, optimizer)
 
     child1 = creator.Individual(child1_data)  # type: ignore[attr-defined]
     child2 = creator.Individual(child2_data)  # type: ignore[attr-defined]
@@ -399,8 +399,8 @@ def llm_deap_crossover(
                 child1_data[prompt_name] = copy.deepcopy(ind2[prompt_name])
                 child2_data[prompt_name] = copy.deepcopy(ind2[prompt_name])
 
-        child1_data = _restore_fixed_roles(ind1, child1_data, optimizer)
-        child2_data = _restore_fixed_roles(ind2, child2_data, optimizer)
+        child1_data = _restore_disallowed_roles(ind1, child1_data, optimizer)
+        child2_data = _restore_disallowed_roles(ind2, child2_data, optimizer)
 
         child1 = creator.Individual(child1_data)  # type: ignore[attr-defined]
         child2 = creator.Individual(child2_data)  # type: ignore[attr-defined]

@@ -4,11 +4,7 @@ import copy
 import logging
 import rapidfuzz
 from ...utils.helpers import json_to_dict
-from ...utils.prompt_roles import (
-    ALLOWED_PROMPT_ROLES,
-    apply_role_constraints,
-    count_disallowed_role_updates,
-)
+from ...utils import prompt_roles
 from ...utils.toolcalling.ops import toolcalling as toolcalling_utils
 from ...utils.text import normalize_llm_text
 
@@ -63,7 +59,7 @@ def calculate_population_diversity(population: list[Any] | None) -> float:
     return total_distance / count if count > 0 else 0.0
 
 
-def restore_fixed_roles(
+def restore_disallowed_roles(
     original_messages: list[dict[str, Any]],
     new_messages: list[dict[str, Any]],
     allowed_roles: set[str] | None,
@@ -73,10 +69,10 @@ def restore_fixed_roles(
     When every role is allowed, the candidate is returned as is, so it may also add
     or remove messages.
     """
-    if allowed_roles is None or allowed_roles >= ALLOWED_PROMPT_ROLES:
+    if allowed_roles is None or allowed_roles >= prompt_roles.ALLOWED_PROMPT_ROLES:
         return new_messages
 
-    dropped = count_disallowed_role_updates(
+    dropped = prompt_roles.count_disallowed_role_updates(
         original_messages, new_messages, allowed_roles
     )
     # With no allowed roles the count covers every message, changed or not.
@@ -85,7 +81,9 @@ def restore_fixed_roles(
             "Evolutionary candidate dropped %s update(s) due to optimize_prompts constraints.",
             dropped,
         )
-    return apply_role_constraints(original_messages, new_messages, allowed_roles)
+    return prompt_roles.apply_role_constraints(
+        original_messages, new_messages, allowed_roles
+    )
 
 
 def is_same_candidate(individual_1: Any, individual_2: Any) -> bool:
