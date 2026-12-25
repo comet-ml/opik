@@ -271,8 +271,19 @@ export const usageFromLLMResult = (
   } as Record<string, number>;
 };
 
-export const outputFromToolOutput = (output: unknown | ToolMessage) =>
-  output instanceof ToolMessage ? getMessageContent(output) : undefined;
+export const outputFromToolOutput = (
+  output: unknown | ToolMessage,
+): Record<string, unknown> | undefined => {
+  if (output instanceof ToolMessage) {
+    return getMessageContent(output);
+  }
+
+  if (output === undefined) {
+    return undefined;
+  }
+
+  return isObject(output) && !Array.isArray(output) ? output : { output };
+};
 
 export const extractCallArgs = (
   llm: Serialized,
