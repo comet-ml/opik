@@ -63,6 +63,40 @@ def _end_abandoned_stream(
     )
 
 
+
+class _SyncIteratorProxy:
+    """Iterator returned to callers.
+
+    Holds the stream strongly so a temporary stream stays alive for a for-loop,
+    while the tracked generator stored on the stream keeps only a weak reference.
+    That avoids a reference cycle that delays collection until the cyclic GC.
+    """
+
+    def __init__(self, stream: Any, events: Iterator[Any]) -> None:
+        self._stream = stream
+        self._events = events
+
+    def __iter__(self) -> "_SyncIteratorProxy":
+        return self
+
+    def __next__(self) -> Any:
+        return next(self._events)
+
+
+class _AsyncIteratorProxy:
+    """Async iterator returned to callers. See ``_SyncIteratorProxy``."""
+
+    def __init__(self, stream: Any, events: AsyncIterator[Any]) -> None:
+        self._stream = stream
+        self._events = events
+
+    def __aiter__(self) -> "_AsyncIteratorProxy":
+        return self
+
+    async def __anext__(self) -> Any:
+        return await self._events.__anext__()
+
+
 def _ensure_sync_class_patched(stream_cls: Any) -> None:
     if stream_cls in _patched_sync_classes:
         return
@@ -80,7 +114,10 @@ def _ensure_sync_class_patched(stream_cls: Any) -> None:
             original_exit,
         )
 
-        def _tracked_iter(self: Any) -> Iterator[Any]:
+        def _tracked_iter(stream_ref: "weakref.ReferenceType[Any]") -> Iterator[Any]:
+            self = stream_ref()
+            if self is None:
+                return
             state: Dict[str, Any] = self.opik_state
             error_info: Optional[ErrorInfoDict] = None
             try:
@@ -90,7 +127,14 @@ def _ensure_sync_class_patched(stream_cls: Any) -> None:
                     except StopIteration:
                         break
                     state["items"].append(item)
-                    yield item
+                    # Drop strong references before suspending so the generator
+                    # frame does not keep the stream alive across next() calls.
+                    del self
+                    del item
+                    yield state["items"][-1]
+                    self = stream_ref()
+                    if self is None:
+                        return
             except GeneratorExit:
                 raise
             except Exception as exception:
@@ -109,41 +153,51 @@ def _ensure_sync_class_patched(stream_cls: Any) -> None:
                 error_info = error_info_collector.collect(exception)
                 raise
             finally:
-                if hasattr(self, "opik_tracked_instance"):
-                    delattr(self, "opik_tracked_instance")
-                finalizer: Optional[weakref.finalize] = self.__dict__.get(
-                    "opik_finalizer"
-                )
-                if finalizer is not None:
-                    finalizer.detach()
-                output = (
-                    self.opik_generations_aggregator(state["items"])
-                    if error_info is None
-                    else None
-                )
-                _finish_stream(
-                    state,
-                    output=output,
-                    error_info=error_info,
-                    span_to_end=self.span_to_end,
-                    trace_to_end=self.trace_to_end,
-                    finally_callback=self.opik_finally_callback,
-                )
+                self = stream_ref()
+                if self is not None:
+                    if hasattr(self, "opik_tracked_instance"):
+                        delattr(self, "opik_tracked_instance")
+                    finalizer: Optional[weakref.finalize] = self.__dict__.get(
+                        "opik_finalizer"
+                    )
+                    if finalizer is not None:
+                        finalizer.detach()
+                    output = (
+                        self.opik_generations_aggregator(state["items"])
+                        if error_info is None
+                        else None
+                    )
+                    _finish_stream(
+                        state,
+                        output=output,
+                        error_info=error_info,
+                        span_to_end=self.span_to_end,
+                        trace_to_end=self.trace_to_end,
+                        finally_callback=self.opik_finally_callback,
+                    )
+
+        def _events_for(self: Any) -> Iterator[Any]:
+            events = self.__dict__.get("opik_events")
+            if events is None:
+                events = _tracked_iter(weakref.ref(self))
+                self.opik_events = events
+            return events
 
         def __iter__(self: Any) -> Iterator[Any]:
-            if "opik_events" in self.__dict__:
-                return self.opik_events
-            if not hasattr(self, "opik_tracked_instance"):
+            if (
+                "opik_events" not in self.__dict__
+                and not hasattr(self, "opik_tracked_instance")
+            ):
                 return original_iter(self) if original_iter is not None else self
-            return _tracked_iter(self)
+            return _SyncIteratorProxy(self, _events_for(self))
 
         def __next__(self: Any) -> Any:
             # next() skips __iter__, so keep one tracked generator on the stream for it.
-            if "opik_events" not in self.__dict__:
-                if not hasattr(self, "opik_tracked_instance"):
-                    return original_next(self)
-                self.opik_events = iter(self)
-            return next(self.opik_events)
+            if "opik_events" not in self.__dict__ and not hasattr(
+                self, "opik_tracked_instance"
+            ):
+                return original_next(self)
+            return next(_events_for(self))
 
         stream_cls.__iter__ = __iter__
         stream_cls.__next__ = __next__
@@ -193,7 +247,10 @@ def _ensure_async_class_patched(stream_cls: Any) -> None:
             original_aexit,
         )
 
-        async def _tracked_aiter(self: Any) -> AsyncIterator[Any]:
+        async def _tracked_aiter(stream_ref: "weakref.ReferenceType[Any]") -> AsyncIterator[Any]:
+            self = stream_ref()
+            if self is None:
+                return
             state: Dict[str, Any] = self.opik_state
             error_info: Optional[ErrorInfoDict] = None
             try:
@@ -203,7 +260,14 @@ def _ensure_async_class_patched(stream_cls: Any) -> None:
                     except StopAsyncIteration:
                         break
                     state["items"].append(item)
-                    yield item
+                    # Drop strong references before suspending so the generator
+                    # frame does not keep the stream alive across __anext__ calls.
+                    del self
+                    del item
+                    yield state["items"][-1]
+                    self = stream_ref()
+                    if self is None:
+                        return
             except GeneratorExit:
                 raise
             except Exception as exception:
@@ -222,40 +286,50 @@ def _ensure_async_class_patched(stream_cls: Any) -> None:
                 error_info = error_info_collector.collect(exception)
                 raise
             finally:
-                if hasattr(self, "opik_tracked_instance"):
-                    delattr(self, "opik_tracked_instance")
-                finalizer: Optional[weakref.finalize] = self.__dict__.get(
-                    "opik_finalizer"
-                )
-                if finalizer is not None:
-                    finalizer.detach()
-                output = (
-                    self.opik_generations_aggregator(state["items"])
-                    if error_info is None
-                    else None
-                )
-                _finish_stream(
-                    state,
-                    output=output,
-                    error_info=error_info,
-                    span_to_end=self.span_to_end,
-                    trace_to_end=self.trace_to_end,
-                    finally_callback=self.opik_finally_callback,
-                )
+                self = stream_ref()
+                if self is not None:
+                    if hasattr(self, "opik_tracked_instance"):
+                        delattr(self, "opik_tracked_instance")
+                    finalizer: Optional[weakref.finalize] = self.__dict__.get(
+                        "opik_finalizer"
+                    )
+                    if finalizer is not None:
+                        finalizer.detach()
+                    output = (
+                        self.opik_generations_aggregator(state["items"])
+                        if error_info is None
+                        else None
+                    )
+                    _finish_stream(
+                        state,
+                        output=output,
+                        error_info=error_info,
+                        span_to_end=self.span_to_end,
+                        trace_to_end=self.trace_to_end,
+                        finally_callback=self.opik_finally_callback,
+                    )
+
+        def _events_for(self: Any) -> AsyncIterator[Any]:
+            events = self.__dict__.get("opik_events")
+            if events is None:
+                events = _tracked_aiter(weakref.ref(self))
+                self.opik_events = events
+            return events
 
         def __aiter__(self: Any) -> AsyncIterator[Any]:
-            if "opik_events" in self.__dict__:
-                return self.opik_events
-            if not hasattr(self, "opik_tracked_instance"):
+            if (
+                "opik_events" not in self.__dict__
+                and not hasattr(self, "opik_tracked_instance")
+            ):
                 return original_aiter(self) if original_aiter is not None else self
-            return _tracked_aiter(self)
+            return _AsyncIteratorProxy(self, _events_for(self))
 
         async def __anext__(self: Any) -> Any:
-            if "opik_events" not in self.__dict__:
-                if not hasattr(self, "opik_tracked_instance"):
-                    return await original_anext(self)
-                self.opik_events = self.__aiter__()
-            return await self.opik_events.__anext__()
+            if "opik_events" not in self.__dict__ and not hasattr(
+                self, "opik_tracked_instance"
+            ):
+                return await original_anext(self)
+            return await _events_for(self).__anext__()
 
         stream_cls.__aiter__ = __aiter__
         stream_cls.__anext__ = __anext__

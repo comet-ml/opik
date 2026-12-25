@@ -1,4 +1,5 @@
 import gc
+import weakref
 from typing import Any, Iterator, List, Optional
 from unittest import mock
 
@@ -252,3 +253,62 @@ async def test_async_event_stream__exception_during_iteration__records_error_inf
     kwargs = callback.call_args.kwargs
     assert kwargs["output"] is None
     assert kwargs["error_info"]["exception_type"] == "RuntimeError"
+
+
+def test_sync_event_stream__dropped_after_next__is_freed_without_cyclic_gc():
+    span_data, trace_data = _make_span_and_trace()
+    callback = mock.Mock()
+    stream = stream_patchers.patch_sync_event_stream(
+        stream=_FakeSyncEventStream(["a", "b"]),
+        span_to_end=span_data,
+        trace_to_end=trace_data,
+        generations_aggregator=lambda items: {"text": "".join(items)},
+        finally_callback=callback,
+    )
+
+    assert next(stream) == "a"
+    stream_ref = weakref.ref(stream)
+    gc.disable()
+    try:
+        del stream
+        assert stream_ref() is None
+    finally:
+        gc.enable()
+
+    callback.assert_called_once_with(
+        output={"text": "a"},
+        error_info=None,
+        capture_output=True,
+        generators_span_to_end=span_data,
+        generators_trace_to_end=trace_data,
+    )
+
+
+@pytest.mark.asyncio
+async def test_async_event_stream__dropped_after_anext__is_freed_without_cyclic_gc():
+    span_data, trace_data = _make_span_and_trace()
+    callback = mock.Mock()
+    stream = stream_patchers.patch_async_event_stream(
+        stream=_FakeAsyncEventStream(["a", "b"]),
+        span_to_end=span_data,
+        trace_to_end=trace_data,
+        generations_aggregator=lambda items: {"text": "".join(items)},
+        finally_callback=callback,
+    )
+
+    assert await stream.__anext__() == "a"
+    stream_ref = weakref.ref(stream)
+    gc.disable()
+    try:
+        del stream
+        assert stream_ref() is None
+    finally:
+        gc.enable()
+
+    callback.assert_called_once_with(
+        output={"text": "a"},
+        error_info=None,
+        capture_output=True,
+        generators_span_to_end=span_data,
+        generators_trace_to_end=trace_data,
+    )
