@@ -129,6 +129,65 @@ class TestSearchFiles:
         files = [m["file"] for m in result["matches"]]
         assert "untracked.py" in files
 
+    def test_search_files__hyphen_in_file_name__match_is_kept(
+        self, tmp_path: Path
+    ) -> None:
+        _git_init(tmp_path)
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "docs" / "api-reference.md").write_text("TODO: api\n")
+        (tmp_path / "getting-started.md").write_text("intro\nTODO: start\n")
+        (tmp_path / "package-lock.json").write_text('{"note": "TODO"}\n')
+        (tmp_path / "plain.md").write_text("TODO: plain\n")
+        _git_add_commit(tmp_path)
+        handler = self._handler(tmp_path)
+
+        result = handler.execute({"pattern": "TODO"}, timeout=_TEST_TIMEOUT)
+
+        assert result["total_matches"] == 4
+        found = {(m["file"], m["line"], m["content"]) for m in result["matches"]}
+        assert found == {
+            ("docs/api-reference.md", 1, "TODO: api"),
+            ("getting-started.md", 2, "TODO: start"),
+            ("package-lock.json", 1, '{"note": "TODO"}'),
+            ("plain.md", 1, "TODO: plain"),
+        }
+        started = next(
+            m for m in result["matches"] if m["file"] == "getting-started.md"
+        )
+        assert started["context_before"] == ["intro"]
+
+    def test_search_files__file_named_double_dash__match_keeps_its_file(
+        self, tmp_path: Path
+    ) -> None:
+        _git_init(tmp_path)
+        (tmp_path / "a.txt").write_text("TODO a\n")
+        (tmp_path / "--").write_text("TODO dashes\n")
+        _git_add_commit(tmp_path)
+        handler = self._handler(tmp_path)
+
+        result = handler.execute({"pattern": "TODO"}, timeout=_TEST_TIMEOUT)
+
+        found = {(m["file"], m["content"]) for m in result["matches"]}
+        assert found == {("--", "TODO dashes"), ("a.txt", "TODO a")}
+
+    def test_search_files__two_hunks_in_one_file__each_keeps_its_context(
+        self, tmp_path: Path
+    ) -> None:
+        _git_init(tmp_path)
+        lines = ["TODO first", "b", "", "d", "e", "f", "g", "h", "TODO second"]
+        (tmp_path / "multi-hunk.txt").write_text("\n".join(lines) + "\n")
+        _git_add_commit(tmp_path)
+        handler = self._handler(tmp_path)
+
+        result = handler.execute({"pattern": "TODO"}, timeout=_TEST_TIMEOUT)
+
+        assert [(m["file"], m["line"]) for m in result["matches"]] == [
+            ("multi-hunk.txt", 1),
+            ("multi-hunk.txt", 9),
+        ]
+        assert result["matches"][0]["context_after"] == ["b", "", "d"]
+        assert result["matches"][1]["context_before"] == ["f", "g", "h"]
+
     @patch("subprocess.run")
     def test_search_files__uses_untracked_flag(
         self, mock_run: MagicMock, tmp_path: Path

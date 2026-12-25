@@ -1,5 +1,6 @@
 """search_files bridge command handler."""
 
+import re
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, List
@@ -21,6 +22,11 @@ _MAX_BYTES = 512 * 1024
 _MAX_LINE_LENGTH = 500
 _CONTEXT_LINES = 3
 _MAX_PATTERN_LENGTH = 500
+
+# With --heading, every output line other than a file name, "--" or the blank
+# line between files starts with "<line number>:" (a match) or
+# "<line number>-" (a context line).
+_NUMBERED_LINE = re.compile(r"(\d+)([:-])(.*)", re.DOTALL)
 
 
 class SearchFilesHandler(BaseHandler):
@@ -54,6 +60,12 @@ class SearchFilesHandler(BaseHandler):
             "grep",
             "--untracked",
             "-n",
+            # Print each file name once on its own line, and a blank line
+            # between files. Without this the name prefixes every line, and a
+            # "-" in the name ("getting-started.md") cannot be told apart from
+            # the "-" that marks a context line.
+            "--heading",
+            "--break",
             f"-C{_CONTEXT_LINES}",
             "--no-color",
             "-P",
@@ -106,37 +118,32 @@ class SearchFilesHandler(BaseHandler):
             else:
                 truncated = True
 
+        current_file = ""
+        expect_file_name = True
+
         for raw_line in result.stdout.splitlines():
-            if raw_line == "--":
+            # Read the heading first: a file can be named "--".
+            if expect_file_name and raw_line != "":
+                current_file = raw_line
+                expect_file_name = False
+                continue
+
+            if raw_line == "--" or raw_line == "":
                 _flush_entry()
                 current_entry = {}
                 context_before = []
                 context_after = []
+                # A blank line separates files; the next line names the file.
+                expect_file_name = raw_line == ""
                 continue
 
-            sep_idx = raw_line.find("-")
-            colon_idx = raw_line.find(":")
-            if colon_idx == -1 and sep_idx == -1:
+            numbered = _NUMBERED_LINE.fullmatch(raw_line)
+            if numbered is None:
                 continue
 
-            is_match = colon_idx != -1 and (sep_idx == -1 or colon_idx < sep_idx)
-            if is_match:
-                idx = colon_idx
-            else:
-                idx = sep_idx
-
-            file_part = raw_line[:idx]
-            rest = raw_line[idx + 1 :]
-
-            line_sep = rest.find(":" if is_match else "-")
-            if line_sep == -1:
-                continue
-
-            try:
-                line_num = int(rest[:line_sep])
-            except ValueError:
-                continue
-            line_content = rest[line_sep + 1 :][:_MAX_LINE_LENGTH]
+            line_num = int(numbered.group(1))
+            is_match = numbered.group(2) == ":"
+            line_content = numbered.group(3)[:_MAX_LINE_LENGTH]
 
             if is_match:
                 if current_entry:
@@ -145,7 +152,7 @@ class SearchFilesHandler(BaseHandler):
                     context_after = []
                 total_matches += 1
                 current_entry = {
-                    "file": file_part,
+                    "file": current_file,
                     "line": line_num,
                     "content": line_content,
                 }
