@@ -22,14 +22,10 @@ __original_streaming_body_read = botocore.response.StreamingBody.read
 
 
 def _end_unread_streaming_body(
-    state: Dict[str, bool],
     span_to_end: span.SpanData,
     trace_to_end: Optional[trace.TraceData],
     finally_callback: generator_wrappers.FinishGeneratorCallback,
 ) -> None:
-    if state["finished"]:
-        return
-    state["finished"] = True
     finally_callback(
         output=None,
         error_info=None,
@@ -68,52 +64,37 @@ def wrap_invoke_model_response(
                 finalizer = getattr(self, "opik_finalizer", None)
                 if finalizer is not None:
                     finalizer.detach()
-                state = getattr(self, "opik_state", None)
-                already_finished = state is not None and state["finished"]
-                if not already_finished:
-                    if state is not None:
-                        state["finished"] = True
-                    response_metadata = self.opik_response_metadata
+                response_metadata = self.opik_response_metadata
 
-                    if error_info is None and result is not None:
-                        try:
-                            parsed_body = json.loads(result)
-                            body_output = {
-                                "body": parsed_body,
-                                "ResponseMetadata": response_metadata,
-                            }
-                            LOGGER.debug(
-                                "Successfully parsed response body with keys: %s",
-                                list(parsed_body.keys()),
-                            )
-                        except (json.JSONDecodeError, TypeError) as e:
-                            LOGGER.debug("Failed to parse response body as JSON: %s", e)
-                            body_output = {
-                                "body": {},
-                                "ResponseMetadata": response_metadata,
-                            }
-                    else:
-                        LOGGER.debug(
-                            "Error occurred or result is None, using empty body"
-                        )
-                        body_output = {
-                            "body": {},
+                if error_info is None and result is not None:
+                    try:
+                        parsed_body = json.loads(result)
+                        output = {
+                            "body": parsed_body,
                             "ResponseMetadata": response_metadata,
                         }
+                        LOGGER.debug(
+                            "Successfully parsed response body with keys: %s",
+                            list(parsed_body.keys()),
+                        )
+                    except (json.JSONDecodeError, TypeError) as e:
+                        LOGGER.debug("Failed to parse response body as JSON: %s", e)
+                        output = {"body": {}, "ResponseMetadata": response_metadata}
+                else:
+                    LOGGER.debug("Error occurred or result is None, using empty body")
+                    output = {"body": {}, "ResponseMetadata": response_metadata}
 
-                    self.opik_finally_callback(
-                        output=body_output,
-                        error_info=error_info,
-                        generators_span_to_end=self.opik_span_to_end,
-                        generators_trace_to_end=self.opik_trace_to_end,
-                        capture_output=True,
-                    )
+                self.opik_finally_callback(
+                    output=output,
+                    error_info=error_info,
+                    generators_span_to_end=self.opik_span_to_end,
+                    generators_trace_to_end=self.opik_trace_to_end,
+                    capture_output=True,
+                )
 
-    state = {"finished": False}
     finalizer = weakref.finalize(
         streaming_body,
         _end_unread_streaming_body,
-        state,
         span_to_end,
         trace_to_end,
         finally_callback,
@@ -128,7 +109,6 @@ def wrap_invoke_model_response(
     streaming_body.opik_span_to_end = span_to_end
     streaming_body.opik_trace_to_end = trace_to_end
     streaming_body.opik_finally_callback = finally_callback
-    streaming_body.opik_state = state
     streaming_body.opik_finalizer = finalizer
 
     return output
