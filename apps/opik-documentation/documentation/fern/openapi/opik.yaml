@@ -40,6 +40,8 @@ tags:
   description: Internal auto-first-run rollout enrollment
 - name: System analytics queries
   description: Internal endpoints to run free-form analytics SQL
+- name: Cost Intelligence skills
+  description: Internal forwarding of skill library and review calls to cost-api
 - name: System dashboard saved queries
   description: Internal endpoints for the queries Ollie chart and view widgets run
 - name: Evaluation starter build reports
@@ -373,6 +375,59 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Response"
+  /v1/internal/analytics-queries/cost-intelligence/projects/{projectId}:
+    post:
+      tags:
+      - System analytics queries
+      summary: Execute Cost Intelligence free-form SQL
+      description: "Runs read-only SQL over the Cost Intelligence tables, bounded\
+        \ to the caller's workspace and the requested project. Returns 501 when skill\
+        \ reviews are off and 403 outside a Cost Intelligence workspace."
+      operationId: executeCostIntelligenceAnalyticsQuery
+      parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnalyticsQueryRequest"
+      responses:
+        "200":
+          description: Query results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnalyticsQueryResponse"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "403":
+          description: Not a Cost Intelligence workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "422":
+          description: Unprocessable Content
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "429":
+          description: "Too many requests, or queries running"
+        "501":
+          description: Skill reviews are not enabled
+        "503":
+          description: "ClickHouse can't be reached, or the result's scope can't be\
+            \ verified"
   /v1/internal/analytics-queries/projects/{projectId}:
     post:
       tags:
@@ -451,6 +506,143 @@ paths:
         "501":
           description: "Agent Insights is disabled, or Custom Charts is not enabled\
             \ for this workspace"
+  /v1/internal/cost-intelligence/skills/reviews:
+    post:
+      tags:
+      - Cost Intelligence skills
+      summary: Record a skill review outcome
+      operationId: createCostIntelligenceSkillReview
+      parameters:
+      - name: Authorization
+        in: header
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+        required: true
+      responses:
+        "201":
+          description: "cost-api's response, unchanged"
+        "403":
+          description: "Not a Cost Intelligence workspace, or not allowed in it"
+        "413":
+          description: Review over 2 MiB
+        "429":
+          description: Too many requests
+        "501":
+          description: Skill reviews are not enabled
+        "502":
+          description: cost-api can't be reached
+  /v1/internal/cost-intelligence/skills/reviews/state:
+    get:
+      tags:
+      - Cost Intelligence skills
+      summary: Get what was reviewed and decided per skill
+      operationId: getCostIntelligenceSkillReviewsState
+      parameters:
+      - name: Authorization
+        in: header
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "cost-api's response, unchanged"
+        "403":
+          description: "Not a Cost Intelligence workspace, or not allowed in it"
+        "429":
+          description: Too many requests
+        "501":
+          description: Skill reviews are not enabled
+        "502":
+          description: cost-api can't be reached
+  /v1/internal/cost-intelligence/skills/library/{name}/versions/{version}:
+    get:
+      tags:
+      - Cost Intelligence skills
+      summary: "Get one version of a skill, with its files"
+      operationId: getCostIntelligenceSkillVersion
+      parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          pattern: "^[A-Za-z0-9_:-][A-Za-z0-9._:-]{0,127}$"
+          type: string
+      - name: version
+        in: path
+        required: true
+        schema:
+          minimum: 1
+          type: integer
+          format: int32
+      - name: Authorization
+        in: header
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "cost-api's response, unchanged"
+        "403":
+          description: "Not a Cost Intelligence workspace, or not allowed in it"
+        "429":
+          description: Too many requests
+        "501":
+          description: Skill reviews are not enabled
+        "502":
+          description: cost-api can't be reached
+  /v1/internal/cost-intelligence/skills/library:
+    get:
+      tags:
+      - Cost Intelligence skills
+      summary: List the skill library
+      operationId: listCostIntelligenceSkills
+      parameters:
+      - name: Authorization
+        in: header
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "cost-api's response, unchanged"
+        "403":
+          description: "Not a Cost Intelligence workspace, or not allowed in it"
+        "429":
+          description: Too many requests
+        "501":
+          description: Skill reviews are not enabled
+        "502":
+          description: cost-api can't be reached
+  /v1/internal/cost-intelligence/skills/library/{name}/versions:
+    get:
+      tags:
+      - Cost Intelligence skills
+      summary: List the versions of a skill
+      operationId: listCostIntelligenceSkillVersions
+      parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          pattern: "^[A-Za-z0-9_:-][A-Za-z0-9._:-]{0,127}$"
+          type: string
+      - name: Authorization
+        in: header
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "cost-api's response, unchanged"
+        "403":
+          description: "Not a Cost Intelligence workspace, or not allowed in it"
+        "429":
+          description: Too many requests
+        "501":
+          description: Skill reviews are not enabled
+        "502":
+          description: cost-api can't be reached
   /v1/internal/dashboard-saved-queries:
     post:
       tags:
@@ -4541,7 +4733,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorMessage"
         "409":
-          description: A dataset with this name already exists
+          description: "A dataset with this name already exists, or the Idempotency-Key\
+            \ was used with a different request"
           content:
             application/json:
               schema:
@@ -4671,6 +4864,53 @@ paths:
                 $ref: "#/components/schemas/ErrorMessage"
         "404":
           description: Build not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+  /v1/private/evaluation-starters/guide:
+    get:
+      tags:
+      - Evaluation Starters
+      summary: Get the guide of an evaluation starter
+      description: "Returns which traces make good cases for a starter, what its checks\
+        \ look for, and recent traces of the project to read first. For a client that\
+        \ picks the traces itself."
+      operationId: getEvaluationStarterGuide
+      parameters:
+      - name: project_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: starter_id
+        in: query
+        required: true
+        schema:
+          minLength: 1
+          type: string
+      responses:
+        "200":
+          description: Guide
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvaluationStarterGuide"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "403":
+          description: The caller lacks project data view or dataset create
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "404":
+          description: Project not found
           content:
             application/json:
               schema:
@@ -7622,8 +7862,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/CustomModelPriceList"
         "503":
-          description: "Custom model prices are disabled, or the organization could\
-            \ not be looked up"
+          description: The organization could not be looked up
           content:
             application/json:
               schema:
@@ -7678,7 +7917,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorMessage"
         "503":
-          description: Custom model prices are disabled
+          description: The organization or its admins could not be looked up
           content:
             application/json:
               schema:
@@ -7701,8 +7940,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/CustomModelPriceCatalog"
         "503":
-          description: "Custom model prices are disabled, or the organization could\
-            \ not be looked up"
+          description: The organization could not be looked up
           content:
             application/json:
               schema:
@@ -7738,8 +7976,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/CustomModelPriceHistoryPage"
         "503":
-          description: "Custom model prices are disabled, or the organization could\
-            \ not be looked up"
+          description: The organization could not be looked up
           content:
             application/json:
               schema:
@@ -7765,8 +8002,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/CustomModelPriceResolution"
         "503":
-          description: "Custom model prices are disabled, or the organization could\
-            \ not be looked up"
+          description: The organization could not be looked up
           content:
             application/json:
               schema:
@@ -7792,8 +8028,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/CustomModelPriceResolutions"
         "503":
-          description: "Custom model prices are disabled, or the organization could\
-            \ not be looked up"
+          description: The organization could not be looked up
           content:
             application/json:
               schema:
@@ -12631,6 +12866,7 @@ components:
           type: string
           enum:
           - code
+          - traces
           - starter
           - goal
         starter_id:
@@ -19614,15 +19850,18 @@ components:
           type: string
         flow:
           type: string
-          description: "How the cases were made. May be left out: it is 'code' without\
-            \ a build, and the build's own with one"
+          description: "How the cases were made. May be left out: with a build it\
+            \ is the build's own; without one it is 'traces' when the cases name traces\
+            \ and 'code' otherwise"
           enum:
           - code
+          - traces
           - starter
           - goal
         build_id:
           type: string
-          description: The build whose proposal this is. Required unless flow is code
+          description: "The build whose proposal this is. Required for flows starter\
+            \ and goal, and only for them"
           format: uuid
         starter_id:
           type: string
@@ -19664,7 +19903,6 @@ components:
           enum:
           - few_traces
           - starters
-          - unavailable
           - dismissed
         trace_count:
           type: integer
@@ -19713,6 +19951,60 @@ components:
           type: string
           description: What in the project's data supports this starter; null when
             nothing does
+    Candidate:
+      type: object
+      properties:
+        trace_id:
+          type: string
+          format: uuid
+        signal:
+          type: string
+          enum:
+          - error
+          - failed_tool_call
+          - tool_call
+          - later_turn
+          - recent
+      description: "Recent traces to read first. A signal is a hint and not a verdict:\
+        \ read a trace before picking it"
+    EvaluationStarterGuide:
+      type: object
+      properties:
+        id:
+          type: string
+          enum:
+          - find_and_fix
+          - prompt_regression
+          - compare_models
+          - follows_prompt
+          - right_tools
+          - grounded
+          - correct_answer
+          - remembers
+          - no_personal_data
+        name:
+          type: string
+        type:
+          type: string
+          enum:
+          - dataset
+          - evaluation_suite
+        pick:
+          type: string
+          description: Which traces make good cases
+        check:
+          type: string
+          description: What the checks look for
+        max_cases:
+          type: integer
+          description: How many cases to propose at most
+          format: int32
+        candidates:
+          type: array
+          description: "Recent traces to read first. A signal is a hint and not a\
+            \ verdict: read a trace before picking it"
+          items:
+            $ref: "#/components/schemas/Candidate"
     EvaluationStarterBuildRequest:
       required:
       - harness
@@ -23630,20 +23922,20 @@ components:
             $ref: "#/components/schemas/CustomModelPriceRow"
         fields:
           type: array
-          description: The organization's priced fields; absent when custom rates
-            are off
+          description: The organization's priced fields; absent when the workspace
+            has no organization
           items:
             $ref: "#/components/schemas/CustomModelPriceField"
         built_in_fields:
           type: array
           description: Fields every organization can rate without defining them; absent
-            when custom rates are off
+            when the workspace has no organization
           items:
             $ref: "#/components/schemas/CustomModelPriceField"
         custom_rates_enabled:
           type: boolean
-          description: Whether this organization can define fields and set custom
-            rates
+          description: "Deprecated: always true, custom rates are always on"
+          deprecated: true
     CustomModelPriceRate:
       type: object
       properties:
@@ -23696,8 +23988,8 @@ components:
           type: string
         custom_rates:
           type: array
-          description: "Rates for priced fields; absent when custom rates are off.\
-            \ Left out of a replace, the saved rates stay"
+          description: "Rates for priced fields; absent for a row without any. Left\
+            \ out of a replace, the saved rates stay"
           items:
             $ref: "#/components/schemas/CustomModelPriceRate"
         created_at:
@@ -23734,19 +24026,19 @@ components:
         fields:
           type: array
           description: "The organization's priced fields, as the list returns them;\
-            \ absent when custom rates are off"
+            \ absent when the workspace has no organization"
           items:
             $ref: "#/components/schemas/CustomModelPriceField"
         built_in_fields:
           type: array
           description: Fields every organization can rate without defining them; absent
-            when custom rates are off
+            when the workspace has no organization
           items:
             $ref: "#/components/schemas/CustomModelPriceField"
         custom_rates_enabled:
           type: boolean
-          description: Whether this organization can define fields and set custom
-            rates
+          description: "Deprecated: always true, custom rates are always on"
+          deprecated: true
     CustomModelPriceCatalogEntry:
       type: object
       properties:
@@ -23957,7 +24249,6 @@ components:
           - price_out_of_range
           - far_from_saved
           - not_a_list
-          - custom_rates_disabled
           - too_many_rates
           - too_many_fields
           - duplicate_field
@@ -26403,7 +26694,6 @@ components:
       - anthropicProviderEnabled
       - bedrockProviderEnabled
       - costIntelligenceEnabled
-      - customRatesEnabled
       - customllmProviderEnabled
       - datasetExportEnabled
       - datasetVersioningEnabled
@@ -26415,7 +26705,6 @@ components:
       - guardrailsEnabled
       - guardrailsFineTuningEnabled
       - guardrailsValidationsEnabled
-      - modelPricesEnabled
       - ollamaProviderEnabled
       - ollieEnabled
       - openaiProviderEnabled
@@ -26425,6 +26714,7 @@ components:
       - optimizationStudioRunsEnabled
       - projectHomepageEnabled
       - pythonEvaluatorEnabled
+      - skillReviewsEnabled
       - spanLlmAsJudgeEnabled
       - spanUserDefinedMetricPythonEnabled
       - traceThreadPythonEvaluatorEnabled
@@ -26458,13 +26748,6 @@ components:
           type: boolean
         costIntelligenceEnabled:
           type: boolean
-        modelPricesEnabled:
-          type: boolean
-        customRatesEnabled:
-          type: boolean
-        customRatesOrganizations:
-          type: string
-          writeOnly: true
         datasetVersioningEnabled:
           type: boolean
         datasetExportEnabled:
@@ -26492,6 +26775,8 @@ components:
         agentInsightsEnabled:
           type: boolean
         agentInsightsGuidanceEnabled:
+          type: boolean
+        skillReviewsEnabled:
           type: boolean
         evaluationStartersEnabled:
           type: boolean

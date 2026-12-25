@@ -3,7 +3,6 @@
 export const EvaluationStarterOfferState = {
     FewTraces: "few_traces",
     Starters: "starters",
-    Unavailable: "unavailable",
     Dismissed: "dismissed",
 } as const;
 export type EvaluationStarterOfferState =

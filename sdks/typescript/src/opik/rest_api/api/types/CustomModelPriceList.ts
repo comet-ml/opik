@@ -6,10 +6,10 @@ export interface CustomModelPriceList {
     /** Raised by every saved change; send it back as expected_version */
     version?: number;
     rows?: OpikApi.CustomModelPriceRow[];
-    /** The organization's priced fields; absent when custom rates are off */
+    /** The organization's priced fields; absent when the workspace has no organization */
     fields?: OpikApi.CustomModelPriceField[];
-    /** Fields every organization can rate without defining them; absent when custom rates are off */
+    /** Fields every organization can rate without defining them; absent when the workspace has no organization */
     builtInFields?: OpikApi.CustomModelPriceField[];
-    /** Whether this organization can define fields and set custom rates */
+    /** Deprecated: always true, custom rates are always on */
     customRatesEnabled?: boolean;
 }

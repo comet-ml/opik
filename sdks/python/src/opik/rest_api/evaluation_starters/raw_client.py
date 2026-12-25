@@ -17,6 +17,7 @@ from ..errors.not_found_error import NotFoundError
 from ..types.evaluation_starter_build import EvaluationStarterBuild
 from ..types.evaluation_starter_case import EvaluationStarterCase
 from ..types.evaluation_starter_check import EvaluationStarterCheck
+from ..types.evaluation_starter_guide import EvaluationStarterGuide
 from ..types.evaluation_starter_offer import EvaluationStarterOffer
 from .types.evaluation_starter_build_request_starter_id import EvaluationStarterBuildRequestStarterId
 from .types.evaluation_starter_proposal_flow import EvaluationStarterProposalFlow
@@ -69,10 +70,10 @@ class RawEvaluationStartersClient:
         description : typing.Optional[str]
 
         flow : typing.Optional[EvaluationStarterProposalFlow]
-            How the cases were made. May be left out: it is 'code' without a build, and the build's own with one
+            How the cases were made. May be left out: with a build it is the build's own; without one it is 'traces' when the cases name traces and 'code' otherwise
 
         build_id : typing.Optional[str]
-            The build whose proposal this is. Required unless flow is code
+            The build whose proposal this is. Required for flows starter and goal, and only for them
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -399,6 +400,83 @@ class RawEvaluationStartersClient:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    def get_evaluation_starter_guide(
+        self, *, project_id: str, starter_id: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[EvaluationStarterGuide]:
+        """
+        Returns which traces make good cases for a starter, what its checks look for, and recent traces of the project to read first. For a client that picks the traces itself.
+
+        Parameters
+        ----------
+        project_id : str
+
+        starter_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[EvaluationStarterGuide]
+            Guide
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "v1/private/evaluation-starters/guide",
+            method="GET",
+            params={
+                "project_id": project_id,
+                "starter_id": starter_id,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    EvaluationStarterGuide,
+                    parse_obj_as(
+                        type_=EvaluationStarterGuide,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     def start_evaluation_starter_build(
         self,
         *,
@@ -539,10 +617,10 @@ class AsyncRawEvaluationStartersClient:
         description : typing.Optional[str]
 
         flow : typing.Optional[EvaluationStarterProposalFlow]
-            How the cases were made. May be left out: it is 'code' without a build, and the build's own with one
+            How the cases were made. May be left out: with a build it is the build's own; without one it is 'traces' when the cases name traces and 'code' otherwise
 
         build_id : typing.Optional[str]
-            The build whose proposal this is. Required unless flow is code
+            The build whose proposal this is. Required for flows starter and goal, and only for them
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -842,6 +920,83 @@ class AsyncRawEvaluationStartersClient:
                     ),
                 )
                 return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def get_evaluation_starter_guide(
+        self, *, project_id: str, starter_id: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[EvaluationStarterGuide]:
+        """
+        Returns which traces make good cases for a starter, what its checks look for, and recent traces of the project to read first. For a client that picks the traces itself.
+
+        Parameters
+        ----------
+        project_id : str
+
+        starter_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[EvaluationStarterGuide]
+            Guide
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "v1/private/evaluation-starters/guide",
+            method="GET",
+            params={
+                "project_id": project_id,
+                "starter_id": starter_id,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    EvaluationStarterGuide,
+                    parse_obj_as(
+                        type_=EvaluationStarterGuide,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 403:
                 raise ForbiddenError(
                     headers=dict(_response.headers),

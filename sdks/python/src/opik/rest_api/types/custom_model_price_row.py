@@ -47,7 +47,7 @@ class CustomModelPriceRow(UniversalBaseModel):
     note: typing.Optional[str] = None
     custom_rates: typing.Optional[typing.List[CustomModelPriceRate]] = pydantic.Field(default=None)
     """
-    Rates for priced fields; absent when custom rates are off. Left out of a replace, the saved rates stay
+    Rates for priced fields; absent for a row without any. Left out of a replace, the saved rates stay
     """
 
     created_at: typing.Optional[dt.datetime] = None
