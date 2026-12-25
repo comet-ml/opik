@@ -66,9 +66,10 @@ def _empty_env_value_means_unset(name: str, field: Optional[FieldInfo]) -> bool:
 
 class EnvSettingsSourceSkippingEmptyValues(pydantic_settings.EnvSettingsSource):
     """
-    Treats an empty OPIK_* variable as unset for settings that cannot hold
-    text (numbers, flags, log levels), so ``OPIK_TRACK_DISABLE=`` falls back to
-    the config file or the default instead of failing validation. Empty text
+    Treats an empty or whitespace-only OPIK_* variable as unset for settings
+    that cannot hold text (numbers, flags, log levels), so
+    ``OPIK_TRACK_DISABLE=`` falls back to the config file or the default
+    instead of failing validation. Empty text
     settings keep their meaning: an empty ``OPIK_ANALYTICS_URL`` or
     ``OPIK_SENTRY_DSN`` still turns reporting off.
     """
@@ -79,7 +80,9 @@ class EnvSettingsSourceSkippingEmptyValues(pydantic_settings.EnvSettingsSource):
             name: value
             for name, value in super().__call__().items()
             if not (
-                value == "" and _empty_env_value_means_unset(name, fields.get(name))
+                isinstance(value, str)
+                and not value.strip()
+                and _empty_env_value_means_unset(name, fields.get(name))
             )
         }
 

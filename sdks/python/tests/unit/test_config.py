@@ -354,12 +354,13 @@ def test_read_config_file__legacy_ansi_encoding__values_are_read(tmp_path, monke
         ("OPIK_PROMPT_CACHE_TTL_SECONDS", "prompt_cache_ttl_seconds", 300),
     ],
 )
+@pytest.mark.parametrize("blank", ["", " "], ids=["empty", "space"])
 def test_opik_config__empty_env_var_for_non_text_setting__default_is_used(
-    monkeypatch, env_var, field, default
+    monkeypatch, env_var, field, default, blank
 ):
     # An empty value (`OPIK_TRACK_DISABLE=` in a .env file, or a compose
     # `${VAR}` that is not set) failed validation on `import opik`.
-    monkeypatch.setenv(env_var, "")
+    monkeypatch.setenv(env_var, blank)
 
     assert getattr(OpikConfig(), field) == default
 
@@ -395,10 +396,11 @@ def test_opik_config__empty_env_var_for_text_setting__empty_value_is_kept(
 
 
 @pytest.mark.parametrize("env_var", ["OPIK_ANALYTICS_ENABLE", "OPIK_SENTRY_ENABLE"])
+@pytest.mark.parametrize("blank", ["", " "], ids=["empty", "space"])
 def test_opik_config__empty_env_var_for_telemetry_switch__still_rejected(
-    monkeypatch, env_var
+    monkeypatch, env_var, blank
 ):
-    monkeypatch.setenv(env_var, "")
+    monkeypatch.setenv(env_var, blank)
 
     with pytest.raises(pydantic.ValidationError):
         OpikConfig()
