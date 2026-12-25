@@ -39,9 +39,31 @@ class BaseBatcher(abc.ABC):
             finally:
                 self._accumulated_messages = []
 
-            for batch_message in batch_messages:
-                self._flush_callback(batch_message)
-        self._last_time_flush_callback_called = time.time()
+            # Attempt every batch even if the callback fails on one of
+            # them: the accumulated messages are already cleared above,
+            # so stopping at the first failure would silently drop the
+            # remaining batches. Record each failed batch as dropped,
+            # then re-raise the first failure so explicit flushes stay
+            # loud.
+            first_exception = None
+            try:
+                for batch_message in batch_messages:
+                    try:
+                        self._flush_callback(batch_message)
+                    except Exception as exception:
+                        self._record_dropped_message(
+                            batch_message,
+                            data_loss.FailureReason.UNKNOWN,
+                            exception,
+                        )
+                        if first_exception is None:
+                            first_exception = exception
+            finally:
+                self._last_time_flush_callback_called = time.time()
+            if first_exception is not None:
+                raise first_exception
+        else:
+            self._last_time_flush_callback_called = time.time()
 
     def _record_dropped_message(
         self,

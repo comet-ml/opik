@@ -60,9 +60,30 @@ class BatchManager:
             )
 
     def flush(self) -> None:
+        """Flush every batcher, even if one of them fails.
+
+        Like ``flush_ready``, a failure on one batcher must not skip
+        the rest: their accumulated messages would otherwise stay
+        queued past an explicit flush (or be lost on stop). Unlike
+        ``flush_ready``, the first failure is re-raised after all
+        batchers have been attempted so callers still see it.
+        """
         with self._lock:
-            for batcher in self._message_to_batcher_mapping.values():
-                batcher.flush()
+            first_exception = None
+            for message_type, batcher in self._message_to_batcher_mapping.items():
+                try:
+                    batcher.flush()
+                except Exception as exception:
+                    LOGGER.warning(
+                        "Batcher flush failed for message type %s (%s); "
+                        "remaining batchers will still be flushed.",
+                        getattr(message_type, "__name__", message_type),
+                        type(exception).__name__,
+                    )
+                    if first_exception is None:
+                        first_exception = exception
+            if first_exception is not None:
+                raise first_exception
 
     def flush_ready(self) -> None:
         """Flush every batcher whose flush interval has elapsed.
