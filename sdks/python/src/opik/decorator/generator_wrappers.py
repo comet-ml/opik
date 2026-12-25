@@ -235,10 +235,12 @@ class BaseTrackedGenerator(Generic[YieldType]):
         if not self._mark_span_finished():
             return
 
-        output = _try_aggregate_items(
-            self._accumulated_values,
-            generations_aggregator=self._track_options.generations_aggregator,
-        )
+        output = None
+        if self._track_options.capture_output:
+            output = _try_aggregate_items(
+                self._accumulated_values,
+                generations_aggregator=self._track_options.generations_aggregator,
+            )
         # `flush=True` promises the same thing here as it does for a plain tracked
         # function: the data just logged is sent before control returns to the
         # caller. Only the end of the generator can honour it -- that is when the
@@ -328,7 +330,8 @@ class SyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
 
             with self._tracking_context():
                 value = step()
-                self._accumulated_values.append(value)
+                if self._track_options.capture_output:
+                    self._accumulated_values.append(value)
                 return value
         except StopIteration:
             self._handle_stop_iteration_before_raising()
@@ -428,7 +431,8 @@ class AsyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
 
             with self._tracking_context():
                 value = await step()
-                self._accumulated_values.append(value)
+                if self._track_options.capture_output:
+                    self._accumulated_values.append(value)
                 return value
         except StopAsyncIteration:
             self._handle_stop_iteration_before_raising()
