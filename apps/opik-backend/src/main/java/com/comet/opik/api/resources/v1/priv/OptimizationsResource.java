@@ -1,6 +1,7 @@
 package com.comet.opik.api.resources.v1.priv;
 
 import com.codahale.metrics.annotation.Timed;
+import com.comet.opik.api.CountResponse;
 import com.comet.opik.api.DeleteIdsHolder;
 import com.comet.opik.api.Optimization;
 import com.comet.opik.api.OptimizationStudioLog;
@@ -118,18 +119,7 @@ public class OptimizationsResource {
             @QueryParam("project_id") UUID projectId,
             @QueryParam("filters") String filters) {
 
-        List<OptimizationFilter> parsedFilters = (List<OptimizationFilter>) filtersFactory.newFilters(filters,
-                OptimizationFilter.LIST_TYPE_REFERENCE);
-
-        var searchCriteria = OptimizationSearchCriteria.builder()
-                .datasetId(datasetId)
-                .name(name)
-                .datasetName(datasetName)
-                .datasetDeleted(datasetDeleted)
-                .filters(parsedFilters)
-                .entityType(EntityType.TRACE)
-                .projectId(projectId)
-                .build();
+        var searchCriteria = searchCriteria(datasetId, name, datasetName, datasetDeleted, projectId, filters);
 
         log.info("Finding optimizations by '{}', page '{}', size '{}'", searchCriteria, page, size);
         var optimizations = optimizationService.find(page, size, searchCriteria)
@@ -140,6 +130,49 @@ public class OptimizationsResource {
         log.info("Found optimizations by '{}', count '{}', page '{}', size '{}'",
                 searchCriteria, optimizations.size(), page, size);
         return Response.ok().entity(optimizations).build();
+    }
+
+    @GET
+    @Path("/count")
+    @Operation(operationId = "countOptimizations", summary = "Count optimizations", description = "Count the optimizations matching the same filters as the list, without loading them", responses = {
+            @ApiResponse(responseCode = "200", description = "Optimizations count", content = @Content(schema = @Schema(implementation = CountResponse.class))),
+            @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
+    })
+    @RequiredPermissions(WorkspaceUserPermission.OPTIMIZATION_RUN_VIEW)
+    public Response count(
+            @QueryParam("dataset_id") UUID datasetId,
+            @QueryParam("name") @Schema(description = "Filter optimizations by name (partial match, case insensitive)") String name,
+            @QueryParam("dataset_name") @Schema(description = "Filter optimizations by dataset name (partial match)") String datasetName,
+            @QueryParam("dataset_deleted") Boolean datasetDeleted,
+            @QueryParam("project_id") UUID projectId,
+            @QueryParam("filters") String filters) {
+
+        var searchCriteria = searchCriteria(datasetId, name, datasetName, datasetDeleted, projectId, filters);
+
+        log.info("Counting optimizations by '{}'", searchCriteria);
+        long total = optimizationService.count(searchCriteria)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> setRequestContext(ctx, requestContext))
+                .block();
+
+        log.info("Counted optimizations by '{}', total '{}'", searchCriteria, total);
+        return Response.ok().entity(CountResponse.builder().total(total).build()).build();
+    }
+
+    private OptimizationSearchCriteria searchCriteria(UUID datasetId, String name, String datasetName,
+            Boolean datasetDeleted, UUID projectId, String filters) {
+        List<OptimizationFilter> parsedFilters = (List<OptimizationFilter>) filtersFactory.newFilters(filters,
+                OptimizationFilter.LIST_TYPE_REFERENCE);
+
+        return OptimizationSearchCriteria.builder()
+                .datasetId(datasetId)
+                .name(name)
+                .datasetName(datasetName)
+                .datasetDeleted(datasetDeleted)
+                .filters(parsedFilters)
+                .entityType(EntityType.TRACE)
+                .projectId(projectId)
+                .build();
     }
 
     @GET
