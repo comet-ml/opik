@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import math
+from decimal import Decimal
 from typing import Any, Literal
 from collections.abc import Mapping, Sequence
 
@@ -157,6 +158,8 @@ class ParameterSpec(BaseModel):
             center_val = float(center)
             new_low = max(float(self.low), center_val - half_window)
             new_high = min(float(self.high), center_val + half_window)
+            if self.step is not None:
+                new_low, new_high = self._widen_to_step(new_low, new_high)
 
             if self.distribution == ParameterType.INT:
                 new_low = math.floor(new_low)
@@ -176,6 +179,23 @@ class ParameterSpec(BaseModel):
 
         # Non-numeric parameters remain unchanged
         return self
+
+    def _widen_to_step(self, low: float, high: float) -> tuple[float, float]:
+        """Widen a window to the `min + k * step` values that Optuna samples."""
+        assert self.low is not None and self.high is not None and self.step is not None
+        # Decimal, as in Optuna: 3 * 0.1 in binary floats is off the 0.1 grid.
+        origin, step = Decimal(str(self.low)), Decimal(str(self.step))
+
+        def steps_from_min(value: float) -> Decimal:
+            # Rounded so that float noise in a window edge doesn't add a step.
+            return round((Decimal(str(value)) - origin) / step, 9)
+
+        last = min(
+            math.ceil(steps_from_min(high)), math.floor(steps_from_min(self.high))
+        )
+        # narrow() treats an empty window as "keep the full range", so keep two values.
+        first = max(0, min(math.floor(steps_from_min(low)), last - 1))
+        return float(origin + first * step), float(origin + last * step)
 
     def _assign_nested(
         self, container: dict[str, Any], path: Sequence[str], value: Any

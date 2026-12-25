@@ -1,3 +1,6 @@
+import optuna
+import pytest
+
 import opik_optimizer
 from opik_optimizer.algorithms.parameter_optimizer.ops.search_ops import (
     ParameterSearchSpace,
@@ -65,6 +68,59 @@ def test_narrow_around_creates_smaller_range() -> None:
     assert top_p_spec.low is not None and top_p_spec.high is not None
     assert top_p_spec.low > 0.1
     assert top_p_spec.high <= 1.0
+
+
+@pytest.mark.parametrize(
+    "distribution, low, high, step, center, expected_values",
+    [
+        ("int", 0, 1024, 256, 512, [256, 512, 768]),
+        ("int", 100, 4000, 100, 4000, [3600, 3700, 3800, 3900, 4000]),
+        ("int", 0, 10, 3, 9, [6, 9]),
+        ("float", 0.0, 1.0, 0.25, 0.5, [0.25, 0.5, 0.75]),
+        ("float", 0.0, 1.0, 0.1, 0.3, [0.2, 0.3, 0.4]),
+    ],
+)
+def test_narrow_around__step_given__samples_stay_on_the_step_grid(
+    distribution: str,
+    low: float,
+    high: float,
+    step: float,
+    center: float,
+    expected_values: list[float],
+) -> None:
+    space = opik_optimizer.ParameterSearchSpace.model_validate(
+        {"value": {"type": distribution, "min": low, "max": high, "step": step}}
+    )
+    local_space = space.narrow_around({"value": center}, scale=0.2)
+    study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=0))
+
+    sampled = {local_space.suggest(study.ask())["value"] for _ in range(100)}
+
+    assert sorted(sampled) == pytest.approx(expected_values)
+
+
+@pytest.mark.parametrize(
+    "distribution, low, high, step, center, expected_bounds",
+    [
+        ("float", 0.0, 1.0, 0.3, 0.95, (0.6, 0.9)),
+        ("int", 0, 10, 3, 10, (6, 9)),
+    ],
+)
+def test_narrow_around__center_above_the_last_step__window_stays_narrow(
+    distribution: str,
+    low: float,
+    high: float,
+    step: float,
+    center: float,
+    expected_bounds: tuple[float, float],
+) -> None:
+    space = opik_optimizer.ParameterSearchSpace.model_validate(
+        {"value": {"type": distribution, "min": low, "max": high, "step": step}}
+    )
+
+    spec = space.narrow_around({"value": center}, scale=0.05).parameters[0]
+
+    assert (spec.low, spec.high) == pytest.approx(expected_bounds)
 
 
 def test_describe_returns_summary() -> None:
