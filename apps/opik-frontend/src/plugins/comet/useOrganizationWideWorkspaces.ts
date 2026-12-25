@@ -19,9 +19,15 @@ const getAllUserWorkspaces = async (
   return (await Promise.all(workspacesPromises || [])).flat();
 };
 
-// the workspaces of all organizations where a user is admin
+const ORGANIZATION_WIDE_ROLES = [
+  ORGANIZATION_ROLE_TYPE.admin,
+  ORGANIZATION_ROLE_TYPE.auditor,
+];
+
+// the workspaces of all organizations where a user's role reaches every workspace
+// (admins, and auditors who read every workspace without being members)
 // we can't take all organizations because it throws 403 error
-export default function useAdminOrganizationWorkspaces(
+export default function useOrganizationWideWorkspaces(
   options?: QueryConfig<Workspace[]> & { enabled?: boolean },
 ) {
   const { data: organizations } = useOrganizations({
@@ -29,13 +35,13 @@ export default function useAdminOrganizationWorkspaces(
   });
 
   const organizationIds = organizations
-    ?.filter((organization) => {
-      return organization.role === ORGANIZATION_ROLE_TYPE.admin;
-    })
+    ?.filter((organization) =>
+      ORGANIZATION_WIDE_ROLES.includes(organization.role),
+    )
     .map((organization) => organization.id);
 
   return useQuery({
-    queryKey: ["user-admin-organization-workspaces", { organizationIds }],
+    queryKey: ["user-organization-wide-workspaces", { organizationIds }],
     queryFn: (context) =>
       getAllUserWorkspaces(context, {
         organizationIds,
