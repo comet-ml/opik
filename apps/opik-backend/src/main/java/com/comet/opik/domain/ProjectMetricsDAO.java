@@ -45,6 +45,9 @@ import java.util.stream.Stream;
 import static com.comet.opik.api.metrics.BreakdownQueryBuilder.getBreakdownGroupExpression;
 import static com.comet.opik.domain.SpanMetricsQueries.SPAN_FILTERED_PREFIX;
 import static com.comet.opik.domain.SpanMetricsQueries.TOKEN_USAGE_NAMES;
+import static com.comet.opik.domain.SpanMetricsQueries.bucket;
+import static com.comet.opik.domain.SpanMetricsQueries.fillFrameEnd;
+import static com.comet.opik.domain.SpanMetricsQueries.fillFrom;
 import static com.comet.opik.infrastructure.FilterUtils.getSTWithLogComment;
 import static com.comet.opik.infrastructure.instrumentation.InstrumentAsyncUtils.endSegment;
 import static com.comet.opik.infrastructure.instrumentation.InstrumentAsyncUtils.startSegment;
@@ -1735,15 +1738,12 @@ class ProjectMetricsDAOImpl implements ProjectMetricsDAO {
             if (isTotal) {
                 template.add("bucket", "toDateTime64(UUIDv7ToDateTime(toUUID(:uuid_from_time)), 0, 'UTC')");
             } else {
-                var fillTo = fillTo(request.uuidToTime() != null);
                 template.add("step", intervalToSql(request.interval()))
-                        .add("fill_to", fillTo)
-                        .add("bucket", pinBucket(
-                                "toStartOfInterval(least(%s, %s), %s)".formatted(getTimeField(request.metricType()),
-                                        fillTo, intervalToSql(request.interval()))))
-                        .add("fill_from", pinBucket(
-                                "toStartOfInterval(UUIDv7ToDateTime(toUUID(:uuid_from_time)), %s)"
-                                        .formatted(intervalToSql(request.interval()))));
+                        .add("fill_to", fillFrameEnd(request.uuidToTime() != null))
+                        .add("bucket",
+                                bucket(getTimeField(request.metricType()), request.uuidToTime() != null,
+                                        intervalToSql(request.interval())))
+                        .add("fill_from", fillFrom(intervalToSql(request.interval())));
             }
 
             // Add breakdown group expression if breakdown is enabled
@@ -1974,38 +1974,6 @@ class ProjectMetricsDAOImpl implements ProjectMetricsDAO {
                 .time(row.get("bucket", Instant.class))
                 .groupName(RowUtils.getOptionalValue(row, "group_name", String.class))
                 .build()));
-    }
-
-    /**
-     * Pins a {@code WITH FILL} time expression to {@code DateTime64(0, 'UTC')}, so {@code bucket},
-     * {@code fill_from} and the {@code TO} clause share one width — ClickHouse rejects a {@code WITH FILL} whose
-     * three disagree (code 475), so they are pinned together or not at all.
-     * <p>
-     * Every interval needs it, unlike the {@code wrapWeekly} this replaces: that cast only the weekly bucket,
-     * because {@code toStartOfInterval} returns a {@code Date} for a week and a {@code DateTime} for a day or hour,
-     * and {@code DateTime} was what the old {@code TO} produced. {@code TO} is now
-     * {@code toDateTime64(UUIDv7ToDateTime(...), 0, 'UTC')} so a far-future bound cannot wrap, and <b>both</b>
-     * unpinned forms are rejected against it — a conditional pin fails every daily and hourly query.
-     * <p>
-     * This makes the fill frame width-consistent, not the bucket <em>value</em> honest: {@code toStartOfInterval}
-     * narrows internally, so a far-future id still buckets into a wrapped week and no outer cast recovers it.
-     * Closing that needs {@code enable_extended_results_for_datetime_functions} (OPIK-7770), which widens those
-     * returns. It is unreachable while the window has an upper bound, since the id-range then excludes far-future
-     * rows before bucketing — and {@code WITH FILL} is only emitted when it does.
-     */
-    /**
-     * The end of the fill frame and the clamp on each bucketed time: the requested end, else now. Without a requested
-     * end the id-range has no upper bound, so far-future ids are read; clamping them to now counts them in the latest
-     * bucket, and keeps {@code toStartOfInterval} inside the narrow types it would otherwise wrap (OPIK-7770).
-     */
-    private String fillTo(boolean hasEnd) {
-        return hasEnd
-                ? "toDateTime64(UUIDv7ToDateTime(toUUID(:uuid_to_time)), 0, 'UTC')"
-                : "toDateTime64(now64(0, 'UTC'), 0, 'UTC')";
-    }
-
-    private String pinBucket(String stmt) {
-        return "toDateTime64(%s, 0, 'UTC')".formatted(stmt);
     }
 
     private String intervalToSql(TimeInterval interval) {
