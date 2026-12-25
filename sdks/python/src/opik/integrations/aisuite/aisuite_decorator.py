@@ -13,6 +13,7 @@ from typing import (
 from typing_extensions import override
 
 import aisuite.framework as aisuite_chat_completion
+import openai
 from openai.types.chat import chat_completion as openai_chat_completion
 import pydantic
 
@@ -21,6 +22,7 @@ import opik.llm_usage as llm_usage
 from opik.api_objects import span
 from opik.decorator import arguments_helpers, base_track_decorator
 from opik.integrations import _stream_wrappers as stream_wrappers
+from opik.integrations.openai import stream_patchers as openai_stream_patchers
 from opik.types import LLMProvider
 from opik.integrations import _credential_arguments
 
@@ -203,8 +205,18 @@ class AISuiteTrackDecorator(base_track_decorator.BaseTrackDecorator):
             "AISuite decorator will always get aggregator function as input"
         )
 
-        # create(stream=True) returns a generator, not a stream object. A
-        # non-streamed response has neither __next__ nor __anext__.
+        # aisuite 0.1.x returns openai's Stream: patch it in place to keep its type.
+        if isinstance(output, openai.Stream):
+            span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
+            return openai_stream_patchers.patch_sync_stream(
+                stream=output,
+                span_to_end=span_to_end,
+                trace_to_end=trace_to_end,
+                generations_aggregator=generations_aggregator,
+                finally_callback=self._after_call,
+            )
+
+        # aisuite 0.2.0+ returns a generator; a plain response has no __next__.
         if hasattr(output, "__anext__"):
             span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
             return stream_wrappers.wrap_async_stream(
