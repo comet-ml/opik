@@ -137,8 +137,10 @@ const extractFromString = (
   return parts.join("");
 };
 
-// `seen` guards against circular references: a payload with a cycle would otherwise recurse
-// forever. An already-visited object/array is returned unchanged (nothing to extract there).
+// `seen` holds the objects/arrays on the current path, so a cycle returns the value unchanged
+// instead of recursing forever. Each one leaves the set once walked: a value shared by two keys is
+// not a cycle, and its blobs are extracted at both places (parity with the Python SDK, which
+// encodes the payload into a tree before extracting).
 const walk = (
   value: unknown,
   context: Field,
@@ -158,6 +160,7 @@ const walk = (
       if (walked !== element) changed = true;
       return walked;
     });
+    seen.delete(value);
     return changed ? out : value;
   }
   if (value !== null && typeof value === "object") {
@@ -170,6 +173,7 @@ const walk = (
       if (walked !== item) changed = true;
       out[key] = walked;
     }
+    seen.delete(value);
     return changed ? out : value;
   }
   return value;
