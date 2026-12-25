@@ -5,12 +5,14 @@ description: React frontend patterns for Opik. Use when working in apps/opik-fro
 
 # Opik Frontend
 
+Anything that renders goes through Oort, Opik's design system. Before writing or changing UI (components, styles, words, empty and loading states), load the `oort` skill: `.agents/skills/oort/SKILL.md`. Where this skill and Oort disagree on how the UI looks or reads, Oort wins.
+
 ## Architecture Decisions
 
 - **Routing**: TanStack Router (file-based)
 - **Data fetching**: TanStack Query (never raw fetch/useEffect)
 - **State**: Zustand for global, React state for local
-- **Components**: shadcn/ui + Radix UI base
+- **Components**: shadcn/ui + Radix UI base; which one to use for a job comes from Oort's `components.md`
 - **Forms**: React Hook Form + Zod validation
 
 ## Critical Gotchas
@@ -121,7 +123,7 @@ const Component: React.FC<Props> = ({ prop }) => {
   // 3. Memoization (only when needed)
   // 4. Event handlers
 
-  if (isLoading) return <Loader />;
+  if (isLoading) return <Skeleton />;
   if (error) return <ErrorComponent />;
 
   return <div>...</div>;
@@ -149,7 +151,7 @@ const mutation = useMutation({
 ## Reference Files
 
 - [forms.md](forms.md) - React Hook Form + Zod patterns
-- [ui-components.md](ui-components.md) - Button variants, typography, dark theme
+- [ui-components.md](ui-components.md) - DataTable column types, layout classes, where components live (looks and words: the `oort` skill)
 - [responsive-design.md](responsive-design.md) - Tailwind breakpoints vs useIsPhone
 - [testing.md](testing.md) - When to test, Vitest patterns
 - [code-quality.md](code-quality.md) - Lodash imports, naming, deps:validate
