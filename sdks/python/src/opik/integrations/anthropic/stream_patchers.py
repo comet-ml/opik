@@ -4,7 +4,6 @@ import logging
 import functools
 from typing import (
     Dict,
-    List,
     Optional,
     Callable,
     Iterator,
@@ -101,20 +100,6 @@ except ImportError:
     original_beta_async_message_stream_aiter_method = None
     original_beta_message_stream_manager_enter_method = None
     original_beta_async_message_stream_manager_aenter_method = None
-
-
-def _aggregate_stream_events(events: List[Any]) -> Any:
-    accumulated_message = None
-    json_bufs: Dict[int, bytes] = {}
-    for event in events:
-        accumulated_message = _try_accumulate_event(
-            event=event,
-            current_snapshot=accumulated_message,
-            json_bufs=json_bufs,
-        )
-        if accumulated_message is _ACCUMULATION_FAILED:
-            return None
-    return accumulated_message
 
 
 def _shared_iter(tracked_iter: Callable) -> Callable:
@@ -246,7 +231,6 @@ def patch_sync_stream(
     stream.opik_tracked_instance = True
     stream.span_to_end = span_to_end
     stream.trace_to_end = trace_to_end
-    stream.opik_generations_aggregator = _aggregate_stream_events
     stream.opik_finally_callback = finally_callback
 
     return stream
@@ -324,7 +308,6 @@ def patch_async_stream(
     stream.opik_tracked_instance = True
     stream.span_to_end = span_to_end
     stream.trace_to_end = trace_to_end
-    stream.opik_generations_aggregator = _aggregate_stream_events
     stream.opik_finally_callback = finally_callback
 
     return stream

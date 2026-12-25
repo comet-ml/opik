@@ -1,9 +1,7 @@
 from dataclasses import dataclass
-import contextlib
 import json
-import logging
 import time
-from typing import Callable, Iterator
+from typing import Callable
 from unittest import mock
 
 import pytest
@@ -183,7 +181,6 @@ def _make_stream(
         stream.trace_to_end = None
         if callback is not None:
             stream.opik_finally_callback = callback
-            stream.opik_generations_aggregator = sp._aggregate_stream_events
         if config.needs_get_final_message:
             if is_async:
 
@@ -373,42 +370,6 @@ def _raw_events_with_invalid_tool_json() -> list:
         types.RawContentBlockStopEvent.construct(type="content_block_stop", index=0),
         types.RawMessageStopEvent.construct(type="message_stop"),
     ]
-
-
-@contextlib.contextmanager
-def _capture_logger_records(
-    logger: logging.Logger, level: int = logging.ERROR
-) -> Iterator[list[logging.LogRecord]]:
-    records: list[logging.LogRecord] = []
-
-    class _Capture(logging.Handler):
-        def emit(self, record: logging.LogRecord) -> None:
-            records.append(record)
-
-    handler = _Capture(level=level)
-    previous_level = logger.level
-    logger.addHandler(handler)
-    logger.setLevel(level)
-    try:
-        yield records
-    finally:
-        logger.removeHandler(handler)
-        logger.setLevel(previous_level)
-
-
-def test_aggregate_stream_events__invalid_tool_json__returns_none_and_logs_error():
-    """Invalid tool-call JSON must not escape the aggregator.
-
-    OpenAI's aggregator catches this class of failure, logs it, and returns
-    None so the stream wrapper can still end the span.
-    """
-    with _capture_logger_records(sp.LOGGER) as records:
-        result = sp._aggregate_stream_events(_raw_events_with_invalid_tool_json())
-
-    assert result is None
-    assert len(records) == 1
-    assert records[0].levelno == logging.ERROR
-    assert "Failed to parse anthropic Stream content" in records[0].getMessage()
 
 
 def test_sync_stream__invalid_tool_json__next_does_not_raise_and_callback_runs(
