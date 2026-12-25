@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Callable, Optional
 
 from . import preprocessor
 from .. import messages
@@ -34,9 +34,9 @@ class BatchingPreprocessor(preprocessor.MessagePreprocessor):
 
         return message
 
-    def start(self) -> None:
+    def start(self, flush_ready_callback: Callable[[], None]) -> None:
         if self._batch_manager is not None:
-            self._batch_manager.start()
+            self._batch_manager.start(flush_ready_callback)
 
     def stop(self, flush: bool = True) -> None:
         if self._batch_manager is not None:
@@ -45,6 +45,10 @@ class BatchingPreprocessor(preprocessor.MessagePreprocessor):
     def flush(self) -> None:
         if self._batch_manager is not None:
             self._batch_manager.flush()
+
+    def flush_ready(self) -> None:
+        if self._batch_manager is not None:
+            self._batch_manager.flush_ready()
 
     def is_empty(self) -> bool:
         if self._batch_manager is not None:
