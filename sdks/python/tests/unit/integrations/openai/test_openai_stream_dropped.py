@@ -5,8 +5,10 @@ without being read, or after being read only with ``next()``. These tests run
 offline against ``httpx.MockTransport`` and capture spans with ``fake_backend``.
 """
 
+import asyncio
 import gc
 import json
+import threading
 import weakref
 from typing import Any, Optional
 
@@ -17,14 +19,7 @@ import pytest
 import opik
 from opik.integrations.openai import track_openai
 
-from ....testlib import (
-    ANY,
-    ANY_BUT_NONE,
-    ANY_DICT,
-    SpanModel,
-    TraceModel,
-    assert_equal,
-)
+from .... import testlib
 
 MODEL = "gpt-4o-mini"
 WORDS = ["one ", "two ", "three"]
@@ -94,32 +89,32 @@ def _assert_trace(fake_backend: Any, content: Optional[str]) -> None:
             ]
         }
     )
-    expected_input = ANY_DICT.containing(
+    expected_input = testlib.ANY_DICT.containing(
         {"messages": [{"role": "user", "content": "hi"}]}
     )
-    assert_equal(
-        TraceModel(
-            id=ANY_BUT_NONE,
+    testlib.assert_equal(
+        testlib.TraceModel(
+            id=testlib.ANY_BUT_NONE,
             name="chat_completion_stream",
             input=expected_input,
             output=expected_output,
             tags=["openai"],
-            metadata=ANY_DICT,
-            start_time=ANY_BUT_NONE,
-            end_time=ANY_BUT_NONE,
-            last_updated_at=ANY_BUT_NONE,
+            metadata=testlib.ANY_DICT,
+            start_time=testlib.ANY_BUT_NONE,
+            end_time=testlib.ANY_BUT_NONE,
+            last_updated_at=testlib.ANY_BUT_NONE,
             spans=[
-                SpanModel(
-                    id=ANY_BUT_NONE,
+                testlib.SpanModel(
+                    id=testlib.ANY_BUT_NONE,
                     type="llm",
                     name="chat_completion_stream",
                     input=expected_input,
                     output=expected_output,
                     tags=["openai"],
-                    metadata=ANY_DICT,
-                    usage=ANY,
-                    start_time=ANY_BUT_NONE,
-                    end_time=ANY_BUT_NONE,
+                    metadata=testlib.ANY_DICT,
+                    usage=testlib.ANY,
+                    start_time=testlib.ANY_BUT_NONE,
+                    end_time=testlib.ANY_BUT_NONE,
                     spans=[],
                     model=MODEL,
                     provider="openai",
@@ -232,3 +227,119 @@ async def test_openai_async_stream__created_and_closed_unread__ends_span(
     await stream.close()
 
     _assert_trace(fake_backend, None)
+
+
+class _BlockingStream(httpx.SyncByteStream):
+    # After the first event, waits until the response is closed, then fails.
+    def __init__(self):
+        self.waiting = threading.Event()
+        self.closed = threading.Event()
+
+    def __iter__(self):
+        yield f"data: {json.dumps(_chunk(WORDS[0]))}\n\n".encode()
+        self.waiting.set()
+        self.closed.wait(5)
+        raise httpx.ReadError("response closed")
+
+    def close(self):
+        self.closed.set()
+
+
+class _AsyncBlockingStream(httpx.AsyncByteStream):
+    def __init__(self):
+        self.waiting = asyncio.Event()
+        self.closed = asyncio.Event()
+
+    async def __aiter__(self):
+        yield f"data: {json.dumps(_chunk(WORDS[0]))}\n\n".encode()
+        self.waiting.set()
+        await asyncio.wait_for(self.closed.wait(), 5)
+        raise httpx.ReadError("response closed")
+
+    async def aclose(self):
+        self.closed.set()
+
+
+def _blocking_handler(byte_stream: Any):
+    return lambda request: httpx.Response(
+        200, stream=byte_stream, headers={"content-type": "text/event-stream"}
+    )
+
+
+def _assert_ended_with_error(fake_backend: Any) -> None:
+    opik.flush_tracker()
+    assert len(fake_backend.trace_trees) == 1
+    tree = fake_backend.trace_trees[0]
+    assert tree.end_time is not None
+    assert tree.spans[0].end_time is not None
+    assert tree.error_info is not None
+    assert tree.spans[0].error_info is not None
+
+
+def test_openai_stream__closed_while_for_loop_read_blocked__span_ended_with_error(
+    fake_backend,
+):
+    # A plain for loop reads through its own generator, which is not stored on
+    # the stream. close() from another thread must leave the span to that
+    # generator, so the error raised by the blocked read is recorded.
+    byte_stream = _BlockingStream()
+    client = track_openai(
+        openai.OpenAI(
+            api_key="fake-api-key",
+            http_client=httpx.Client(
+                transport=httpx.MockTransport(_blocking_handler(byte_stream))
+            ),
+        )
+    )
+    stream = client.chat.completions.create(**_create_kwargs())
+    errors = []
+
+    def read_loop():
+        try:
+            for _ in stream:
+                pass
+        except Exception as exception:
+            errors.append(exception)
+
+    reader = threading.Thread(target=read_loop)
+    reader.start()
+    assert byte_stream.waiting.wait(5)
+
+    stream.close()
+    reader.join(5)
+
+    assert len(errors) == 1
+    _assert_ended_with_error(fake_backend)
+
+
+@pytest.mark.asyncio
+async def test_openai_async_stream__closed_while_async_for_read_blocked__span_ended_with_error(
+    fake_backend,
+):
+    byte_stream = _AsyncBlockingStream()
+    client = track_openai(
+        openai.AsyncOpenAI(
+            api_key="fake-api-key",
+            http_client=httpx.AsyncClient(
+                transport=httpx.MockTransport(_blocking_handler(byte_stream))
+            ),
+        )
+    )
+    stream = await client.chat.completions.create(**_create_kwargs())
+    errors = []
+
+    async def read_loop():
+        try:
+            async for _ in stream:
+                pass
+        except Exception as exception:
+            errors.append(exception)
+
+    reader = asyncio.create_task(read_loop())
+    await asyncio.wait_for(byte_stream.waiting.wait(), 5)
+
+    await stream.close()
+    await reader
+
+    assert len(errors) == 1
+    _assert_ended_with_error(fake_backend)

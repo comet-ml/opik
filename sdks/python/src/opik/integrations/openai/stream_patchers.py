@@ -1,7 +1,19 @@
 import functools
 import logging
 import weakref
-from typing import Any, Iterator, AsyncIterator, List, Optional, Callable, Dict, TypeVar
+from typing import (
+    Any,
+    Iterator,
+    AsyncIterator,
+    List,
+    Optional,
+    Callable,
+    Dict,
+    Protocol,
+    TypedDict,
+    TypeVar,
+    Union,
+)
 
 from opik.types import ErrorInfoDict
 from opik.api_objects import trace, span
@@ -32,12 +44,36 @@ StreamItem = TypeVar("StreamItem")
 AggregatedResult = TypeVar("AggregatedResult")
 
 
-def _new_state() -> Dict[str, Any]:
+class _StreamState(TypedDict):
+    items: List[Any]
+    finished: bool
+    started: bool
+
+
+class _TrackedStream(Protocol):
+    # Attributes that the patchers attach to an ``openai.Stream``/``AsyncStream``.
+    # Declared here so a misspelled attribute or state key is a type error.
+    __dict__: Dict[str, Any]
+    opik_state: _StreamState
+    opik_tracked_instance: bool
+    opik_events: Any
+    opik_loop_events: List["weakref.ReferenceType[Any]"]
+    opik_finalizer: "weakref.finalize"
+    span_to_end: span.SpanData
+    trace_to_end: Optional[trace.TraceData]
+    opik_generations_aggregator: Callable[[List[Any]], Optional[Any]]
+    opik_finally_callback: generator_wrappers.FinishGeneratorCallback
+
+
+_Stream = Union[openai.Stream, openai.AsyncStream, _TrackedStream]
+
+
+def _new_state() -> _StreamState:
     return {"items": [], "finished": False, "started": False}
 
 
 def _finish(
-    state: Dict[str, Any],
+    state: _StreamState,
     output: Optional[Any],
     error_info: Optional[ErrorInfoDict],
     span_to_end: span.SpanData,
@@ -59,7 +95,7 @@ def _finish(
 
 
 def _end_abandoned_stream(
-    state: Dict[str, Any],
+    state: _StreamState,
     span_to_end: span.SpanData,
     trace_to_end: Optional[trace.TraceData],
     generations_aggregator: Callable[[List[Any]], Optional[Any]],
@@ -87,13 +123,13 @@ def _end_abandoned_stream(
     )
 
 
-def _is_tracked(stream: Any) -> bool:
+def _is_tracked(stream: _Stream) -> bool:
     # ``opik_events`` stays set after the span ended, so a later ``next()``
     # still sees the exhausted generator instead of the raw stream.
     return hasattr(stream, "opik_tracked_instance") or "opik_events" in stream.__dict__
 
 
-def _detach_finalizer(stream: Any) -> None:
+def _detach_finalizer(stream: _Stream) -> None:
     if hasattr(stream, "opik_tracked_instance"):
         delattr(stream, "opik_tracked_instance")
     finalizer: Optional[weakref.finalize] = stream.__dict__.get("opik_finalizer")
@@ -101,9 +137,26 @@ def _detach_finalizer(stream: Any) -> None:
         finalizer.detach()
 
 
-def _finish_unstarted_stream(stream: Any) -> None:
+def _remember_loop_events(stream: _Stream, events: Any) -> None:
+    # A plain for/async for loop gets its own generator, which is not stored on
+    # the stream so that an early break releases it. Keep only a weak reference,
+    # so close() can still tell whether that generator is blocked in a read.
+    refs = stream.__dict__.setdefault("opik_loop_events", [])
+    refs[:] = [ref for ref in refs if ref() is not None]
+    refs.append(weakref.ref(events))
+
+
+def _loop_read_in_progress(stream: _Stream, running_attr: str) -> bool:
+    for ref in stream.__dict__.get("opik_loop_events", []):
+        events = ref()
+        if events is not None and getattr(events, running_attr):
+            return True
+    return False
+
+
+def _finish_unstarted_stream(stream: _Stream) -> None:
     # Closing a generator that never started does not run its ``finally``.
-    state: Optional[Dict[str, Any]] = stream.__dict__.get("opik_state")
+    state: Optional[_StreamState] = stream.__dict__.get("opik_state")
     if state is None or state["finished"]:
         return
     _detach_finalizer(stream)
@@ -117,13 +170,13 @@ def _finish_unstarted_stream(stream: Any) -> None:
 
 
 def _make_sync_events(
-    stream: Any, original_next: Callable[[Any], Any]
+    stream: _Stream, original_next: Callable[[Any], Any]
 ) -> Iterator[Any]:
     # The generator keeps only a weak reference to the stream. ``next()`` stores
     # it on the stream, and a strong reference back would make a cycle, so a
     # stream read with next() and dropped would survive until cyclic GC runs.
     stream_ref = weakref.ref(stream)
-    state: Dict[str, Any] = stream.opik_state
+    state: _StreamState = stream.opik_state
     span_to_end = stream.span_to_end
     trace_to_end = stream.trace_to_end
     generations_aggregator = stream.opik_generations_aggregator
@@ -180,10 +233,10 @@ def _make_sync_events(
 
 
 def _make_async_events(
-    stream: Any, original_anext: Callable[[Any], Any]
+    stream: _Stream, original_anext: Callable[[Any], Any]
 ) -> AsyncIterator[Any]:
     stream_ref = weakref.ref(stream)
-    state: Dict[str, Any] = stream.opik_state
+    state: _StreamState = stream.opik_state
     span_to_end = stream.span_to_end
     trace_to_end = stream.trace_to_end
     generations_aggregator = stream.opik_generations_aggregator
@@ -243,7 +296,7 @@ def _make_async_events(
 # temporary stream stays alive while a for loop reads it, while the tracked
 # generator itself keeps only a weak reference.
 class _SyncIteratorProxy:
-    def __init__(self, stream: Any, events: Iterator[Any]) -> None:
+    def __init__(self, stream: _Stream, events: Iterator[Any]) -> None:
         self._stream = stream
         self._events = events
 
@@ -261,7 +314,7 @@ class _SyncIteratorProxy:
 
 
 class _AsyncIteratorProxy:
-    def __init__(self, stream: Any, events: AsyncIterator[Any]) -> None:
+    def __init__(self, stream: _Stream, events: AsyncIterator[Any]) -> None:
         self._stream = stream
         self._events = events
 
@@ -278,7 +331,7 @@ class _AsyncIteratorProxy:
             _finish_unstarted_stream(self._stream)
 
 
-def _sync_events_for_next(stream: Any) -> Iterator[Any]:
+def _sync_events_for_next(stream: _Stream) -> Iterator[Any]:
     events = stream.__dict__.get("opik_events")
     if events is None:
         events = _make_sync_events(stream, original_stream_next_method)
@@ -286,7 +339,7 @@ def _sync_events_for_next(stream: Any) -> Iterator[Any]:
     return events
 
 
-def _async_events_for_next(stream: Any) -> AsyncIterator[Any]:
+def _async_events_for_next(stream: _Stream) -> AsyncIterator[Any]:
     events = stream.__dict__.get("opik_events")
     if events is None:
         events = _make_async_events(stream, original_async_stream_anext_method)
@@ -302,6 +355,7 @@ def _Stream__iter__(self: openai.Stream) -> Iterator[Any]:
     events = self.__dict__.get("opik_events")
     if events is None:
         events = _make_sync_events(self, original_stream_next_method)
+        _remember_loop_events(self, events)
     return _SyncIteratorProxy(self, events)
 
 
@@ -311,6 +365,7 @@ def _AsyncStream__aiter__(self: openai.AsyncStream) -> AsyncIterator[Any]:
     events = self.__dict__.get("opik_events")
     if events is None:
         events = _make_async_events(self, original_async_stream_anext_method)
+        _remember_loop_events(self, events)
     return _AsyncIteratorProxy(self, events)
 
 
@@ -331,7 +386,10 @@ def _Stream_close(self: openai.Stream) -> None:
     # Closing the tracked generator ends the span with what was read so far. If a
     # read is in progress elsewhere, it fails on the closed response and ends it.
     try:
-        if _is_tracked(self):
+        if _is_tracked(self) and not _loop_read_in_progress(self, "gi_running"):
+            # A for loop blocked in a read owns a generator that is not stored
+            # here. Leave the span to it: the read fails on the closed response
+            # and its ``finally`` ends the span with that error.
             events = self.__dict__.get("opik_events")
             if events is None:
                 _finish_unstarted_stream(self)
@@ -346,7 +404,9 @@ def _Stream_close(self: openai.Stream) -> None:
 
 async def _AsyncStream_close(self: openai.AsyncStream) -> None:
     try:
-        if _is_tracked(self):
+        if _is_tracked(self) and not _loop_read_in_progress(self, "ag_running"):
+            # Same as the sync close above: an async for loop blocked in a read
+            # ends the span itself once the read fails on the closed response.
             events = self.__dict__.get("opik_events")
             if events is None:
                 _finish_unstarted_stream(self)
@@ -360,7 +420,7 @@ async def _AsyncStream_close(self: openai.AsyncStream) -> None:
 
 
 def _attach_finalizer(
-    stream: Any,
+    stream: _Stream,
     span_to_end: span.SpanData,
     trace_to_end: Optional[trace.TraceData],
     generations_aggregator: Callable[[List[StreamItem]], Optional[AggregatedResult]],
