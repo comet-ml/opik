@@ -1,7 +1,8 @@
 import React from "react";
 import CodeHighlighter from "@/shared/CodeHighlighter/CodeHighlighter";
 import { IntegrationStep } from "@/v2/pages-shared/onboarding/IntegrationExplorer/components/IntegrationStep";
-import { useActiveWorkspaceName, useUserApiKey } from "@/store/AppStore";
+import { useActiveWorkspaceName } from "@/store/AppStore";
+import useUserApiKey from "@/api/auth/useUserApiKey";
 import { putConfigInCode } from "@/lib/formatCodeSnippets";
 import { Integration } from "@/constants/integrations";
 import {

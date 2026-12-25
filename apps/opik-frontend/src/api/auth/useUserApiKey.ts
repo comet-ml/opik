@@ -1,0 +1,46 @@
+import { useCallback } from "react";
+import {
+  queryOptions,
+  skipToken,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { USER_API_KEY_KEY } from "@/api/api";
+import usePluginsStore from "@/store/PluginsStore";
+
+type GetUserApiKey = (signal?: AbortSignal) => Promise<string>;
+
+// Re-read whenever it is used (mount, window focus, each action) and dropped
+// from memory as soon as nothing shows it.
+const userApiKeyQueryOptions = (getUserApiKey: GetUserApiKey | null) =>
+  queryOptions({
+    queryKey: [USER_API_KEY_KEY],
+    queryFn: getUserApiKey ? ({ signal }) => getUserApiKey(signal) : skipToken,
+    staleTime: 0,
+    gcTime: 0,
+  });
+
+// Only the Comet plugin can answer; without it (OSS) there is no key and this stays "".
+export default function useUserApiKey(): string {
+  const getUserApiKey = usePluginsStore((state) => state.getUserApiKey);
+  const { data, isRefetchError } = useQuery(
+    userApiKeyQueryOptions(getUserApiKey),
+  );
+
+  // The previous key stays shown while it reloads, but not once reloading fails.
+  return isRefetchError ? "" : (data ?? "");
+}
+
+// For code that needs the key at the moment of an action rather than on render.
+export function useFetchUserApiKey(): () => Promise<string> {
+  const queryClient = useQueryClient();
+  const getUserApiKey = usePluginsStore((state) => state.getUserApiKey);
+
+  return useCallback(async () => {
+    if (!getUserApiKey) {
+      return "";
+    }
+
+    return queryClient.fetchQuery(userApiKeyQueryOptions(getUserApiKey));
+  }, [queryClient, getUserApiKey]);
+}

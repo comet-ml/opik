@@ -1,5 +1,5 @@
 import ApiKeyInput from "@/shared/ApiKeyInput/ApiKeyInput";
-import { useUserApiKey } from "@/store/AppStore";
+import useUserApiKey from "@/api/auth/useUserApiKey";
 
 const ApiKeyCard = () => {
   const apiKey = useUserApiKey();

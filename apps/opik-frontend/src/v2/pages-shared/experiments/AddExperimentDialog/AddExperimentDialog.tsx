@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { keepPreviousData } from "@tanstack/react-query";
-import useAppStore, { useUserApiKey } from "@/store/AppStore";
+import useAppStore from "@/store/AppStore";
+import useUserApiKey from "@/api/auth/useUserApiKey";
 import { DropdownOption } from "@/types/shared";
 import { Checkbox } from "@/ui/checkbox";
 import CodeHighlighter from "@/shared/CodeHighlighter/CodeHighlighter";

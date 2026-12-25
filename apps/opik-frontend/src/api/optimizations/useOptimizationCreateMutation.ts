@@ -5,7 +5,7 @@ import { Optimization } from "@/types/optimizations";
 import { AxiosError } from "axios";
 import { useToast } from "@/ui/use-toast";
 import { extractIdFromLocation } from "@/lib/utils";
-import useAppStore from "@/store/AppStore";
+import { useFetchUserApiKey } from "@/api/auth/useUserApiKey";
 
 type UseProjectCreateMutationParams = {
   optimization: Partial<Optimization>;
@@ -14,10 +14,11 @@ type UseProjectCreateMutationParams = {
 const useOptimizationCreateMutation = () => {
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const opikApiKey = useAppStore((state) => state.user.apiKey);
+  const fetchUserApiKey = useFetchUserApiKey();
 
   return useMutation({
     mutationFn: async ({ optimization }: UseProjectCreateMutationParams) => {
+      const opikApiKey = await fetchUserApiKey();
       const { headers } = await api.post(
         OPTIMIZATIONS_REST_ENDPOINT,
         optimization,

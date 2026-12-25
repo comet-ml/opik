@@ -100,7 +100,6 @@ const WorkspacePreloader: React.FunctionComponent<WorkspacePreloaderProps> = ({
     }
 
     setAppUser({
-      apiKey: user.apiKeys[0],
       userName: user.userName,
       email: user.email,
     });
@@ -142,7 +141,6 @@ const WorkspacePreloader: React.FunctionComponent<WorkspacePreloaderProps> = ({
     user?.loggedIn,
     user?.userName,
     user?.email,
-    user?.apiKeys,
     user?.gitHub,
     allWorkspaces,
     organizations,

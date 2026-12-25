@@ -8,7 +8,6 @@ import {
 } from "@/constants/assistantSidebar";
 
 type AppUser = {
-  apiKey: string;
   userName: string;
   email: string;
 };
@@ -31,7 +30,6 @@ type AppStore = {
 
 const useAppStore = create<AppStore>((set) => ({
   user: {
-    apiKey: "",
     userName: DEFAULT_USERNAME,
     email: "",
   },
@@ -119,8 +117,6 @@ export const useLoggedInUserNameOrOpenSourceDefaultUser = () =>
   useAppStore(
     (state) => getResolvedUserName(state.user.userName, "admin") as string,
   );
-
-export const useUserApiKey = () => useAppStore((state) => state.user.apiKey);
 
 export const useUserEmail = () => useAppStore((state) => state.user.email);
 
