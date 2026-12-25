@@ -319,10 +319,10 @@ async def test_track__disable_root_span__async_function__no_root_span_created__h
 
 
 @pytest.mark.asyncio
-async def test_track__disable_root_span__async_generator__no_root_span_created(
+async def test_track__disable_root_span__async_generator_consumer__no_root_span_created(
     fake_backend, capture_log_check_errors
 ):
-    """Test that the root span is not created when create_duplicate_root_span=False in an async generator."""
+    """Test that the root span is not created when an async def consumer of an async generator is tracked with create_duplicate_root_span=False."""
 
     @tracker.track
     async def some_async_work():
@@ -939,4 +939,359 @@ def test_track__trace_only_returned_generator_consumed_in_tracked_generator__out
             input={"g": ANY_BUT_NONE},
         ),
         trees["aouter" if is_async else "outer"],
+    )
+
+
+def _direct_generator_pair(is_async: bool, **track_kwargs: Any) -> Callable[..., Any]:
+    @tracker.track(**track_kwargs)
+    def gen(x: str) -> Generator[str, None, None]:
+        yield "yielded-1"
+        yield " yielded-2"
+
+    @tracker.track(**track_kwargs)
+    async def agen(x: str) -> AsyncGenerator[str, None]:
+        await asyncio.sleep(0)
+        yield "yielded-1"
+        yield " yielded-2"
+
+    return agen if is_async else gen
+
+
+def _consume_direct(generator: Any, is_async: bool) -> List[str]:
+    if is_async:
+        return asyncio.run(_collect_async(generator))
+    return list(generator)
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_track__generator_without_duplicate_root_span__generator_exhausted__trace_has_no_spans(
+    fake_backend: Any,
+    is_async: bool,
+) -> None:
+    generator = _direct_generator_pair(is_async, create_duplicate_root_span=False)(
+        "generator-input"
+    )
+    assert _consume_direct(generator, is_async) == ["yielded-1", " yielded-2"]
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_generator_trace(
+            "yielded-1 yielded-2",
+            name="agen" if is_async else "gen",
+            root_span=False,
+        ),
+        fake_backend.trace_trees[0],
+    )
+    assert fake_backend.trace_trees[0].end_time is not None
+    assert context_storage.top_span_data() is None
+    assert context_storage.get_trace_data() is None
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_track__generator_without_duplicate_root_span__tracked_function_inside__attached_to_trace(
+    fake_backend: Any,
+    is_async: bool,
+) -> None:
+    @tracker.track
+    def f_inner() -> str:
+        return "inner-output"
+
+    @tracker.track(create_duplicate_root_span=False)
+    def gen(x: str) -> Generator[str, None, None]:
+        f_inner()
+        yield "yielded-1"
+        f_inner()
+        yield " yielded-2"
+
+    @tracker.track(create_duplicate_root_span=False)
+    async def agen(x: str) -> AsyncGenerator[str, None]:
+        f_inner()
+        yield "yielded-1"
+        f_inner()
+        yield " yielded-2"
+
+    generator = (agen if is_async else gen)("generator-input")
+    assert _consume_direct(generator, is_async) == ["yielded-1", " yielded-2"]
+    tracker.flush_tracker()
+
+    inner_span = SpanModel(
+        id=ANY_BUT_NONE,
+        name="f_inner",
+        input={},
+        output={"output": "inner-output"},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        spans=[],
+        source="sdk",
+    )
+    expected = _expected_generator_trace(
+        "yielded-1 yielded-2",
+        name="agen" if is_async else "gen",
+        root_span=False,
+    )
+    # Nested calls attach directly to the trace, so they are top-level spans
+    # (parent_span_id=None) and the suppressed generator span is absent.
+    expected.spans = [inner_span, inner_span]
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(expected, fake_backend.trace_trees[0])
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_track__generator_without_duplicate_root_span__error_raised_while_iterating__trace_ended_once(
+    fake_backend: Any,
+    is_async: bool,
+) -> None:
+    @tracker.track(create_duplicate_root_span=False)
+    def gen(x: str) -> Generator[str, None, None]:
+        yield "yielded-1"
+        raise ValueError("boom")
+
+    @tracker.track(create_duplicate_root_span=False)
+    async def agen(x: str) -> AsyncGenerator[str, None]:
+        yield "yielded-1"
+        raise ValueError("boom")
+
+    with pytest.raises(ValueError, match="boom"):
+        _consume_direct((agen if is_async else gen)("generator-input"), is_async)
+
+    tracker.flush_tracker()
+
+    expected = _expected_generator_trace(
+        None, name="agen" if is_async else "gen", root_span=False
+    )
+    expected.error_info = {
+        "exception_type": "ValueError",
+        "message": "boom",
+        "traceback": ANY_STRING,
+    }
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(expected, fake_backend.trace_trees[0])
+    assert context_storage.top_span_data() is None
+    assert context_storage.get_trace_data() is None
+
+
+@pytest.mark.parametrize("close", [False, True], ids=["dropped", "closed"])
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_track__generator_without_duplicate_root_span__closed_before_exhausted__trace_ended_once(
+    fake_backend: Any,
+    is_async: bool,
+    close: bool,
+) -> None:
+    if is_async:
+
+        async def stop_early() -> None:
+            generator = _direct_generator_pair(True, create_duplicate_root_span=False)(
+                "generator-input"
+            )
+            assert await generator.__anext__() == "yielded-1"
+            if close:
+                await generator.aclose()
+                return
+            del generator
+            gc.collect()
+            for _ in range(10):
+                await asyncio.sleep(0)
+
+        asyncio.run(stop_early())
+    else:
+        generator = _direct_generator_pair(False, create_duplicate_root_span=False)(
+            "generator-input"
+        )
+        assert next(generator) == "yielded-1"
+        if close:
+            generator.close()
+        del generator
+        gc.collect()
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_generator_trace(
+            "yielded-1", name="agen" if is_async else "gen", root_span=False
+        ),
+        fake_backend.trace_trees[0],
+    )
+    assert context_storage.top_span_data() is None
+    assert context_storage.get_trace_data() is None
+
+
+@pytest.mark.asyncio
+async def test_track__async_generator_without_duplicate_root_span__cancelled__trace_ended_once(
+    fake_backend: Any,
+) -> None:
+    ready_to_cancel = asyncio.Event()
+    release = asyncio.Event()
+
+    @tracker.track(create_duplicate_root_span=False)
+    async def agen(x: str) -> AsyncGenerator[str, None]:
+        yield "yielded-1"
+        ready_to_cancel.set()
+        await release.wait()
+        yield " yielded-2"
+
+    generator = agen("generator-input")
+
+    async def consume() -> None:
+        assert await generator.__anext__() == "yielded-1"
+        await generator.__anext__()
+
+    task = asyncio.create_task(consume())
+    await ready_to_cancel.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    tracker.flush_tracker()
+    expected = _expected_generator_trace("", name="agen", root_span=False)
+    expected.output = None
+    expected.error_info = {
+        "exception_type": "CancelledError",
+        "message": None,
+        "traceback": ANY_STRING,
+    }
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(expected, fake_backend.trace_trees[0])
+
+    await generator.aclose()
+    tracker.flush_tracker()
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(expected, fake_backend.trace_trees[0])
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_track__generator_with_source__trace_root_span_and_nested_child_carry_source(
+    fake_backend: Any,
+    is_async: bool,
+) -> None:
+    @tracker.track
+    def f_inner() -> str:
+        return "inner-output"
+
+    @tracker.track(source="experiment")
+    def gen(x: str) -> Generator[str, None, None]:
+        f_inner()
+        yield "yielded-1"
+
+    @tracker.track(source="experiment")
+    async def agen(x: str) -> AsyncGenerator[str, None]:
+        f_inner()
+        yield "yielded-1"
+
+    generator = (agen if is_async else gen)("generator-input")
+    assert _consume_direct(generator, is_async) == ["yielded-1"]
+    tracker.flush_tracker()
+
+    name = "agen" if is_async else "gen"
+    expected = TraceModel(
+        id=ANY_BUT_NONE,
+        name=name,
+        input={"x": "generator-input"},
+        output={"output": "yielded-1"},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name=name,
+                input={"x": "generator-input"},
+                output={"output": "yielded-1"},
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                spans=[
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        name="f_inner",
+                        input={},
+                        output={"output": "inner-output"},
+                        start_time=ANY_BUT_NONE,
+                        end_time=ANY_BUT_NONE,
+                        spans=[],
+                        source="experiment",
+                    )
+                ],
+                source="experiment",
+            )
+        ],
+        source="experiment",
+    )
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(expected, fake_backend.trace_trees[0])
+
+
+@pytest.mark.parametrize("span_type", ["llm", "tool"])
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_track__generator_without_duplicate_root_span__show_warning_for_type(
+    span_type: str,
+    is_async: bool,
+    fake_backend: Any,
+    capture_log_check_errors: Any,
+) -> None:
+    generator = _direct_generator_pair(
+        is_async, create_duplicate_root_span=False, type=span_type
+    )("generator-input")
+    assert _consume_direct(generator, is_async) == ["yielded-1", " yielded-2"]
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert fake_backend.trace_trees[0].spans == []
+    name = "agen" if is_async else "gen"
+    message = (
+        "The root span '%s' of type '%s' will not be created because "
+        "its creation was explicitly disabled along with the root trace."
+    )
+    assert message % (name, span_type) in capture_log_check_errors.text
+
+
+def test_track__generator_without_duplicate_root_span__distributed_tracing_with_headers__root_span_created(
+    fake_backend: Any,
+) -> None:
+    @tracker.track(create_duplicate_root_span=False)
+    def gen(y: str) -> Generator[str, None, None]:
+        yield "yielded-1"
+
+    def distributed_node_runner(opik_headers: Any) -> None:
+        list(gen("remote-input", opik_distributed_trace_headers=opik_headers))
+
+    @tracker.track
+    def f_outer(x: str) -> str:
+        distributed_trace_headers = opik_context.get_distributed_trace_headers()
+        thread = threading.Thread(
+            target=distributed_node_runner,
+            args=(distributed_trace_headers,),
+        )
+        thread.start()
+        thread.join()
+        return "outer-output"
+
+    f_outer("outer-input")
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    tree = fake_backend.trace_trees[0]
+    remote = [span for span in tree.spans[0].spans if span.name == "gen"]
+    assert len(remote) == 1
+    assert remote[0].output == {"output": "yielded-1"}
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_track__generator_without_duplicate_root_span__capture_output_disabled__output_not_logged(
+    fake_backend: Any,
+    is_async: bool,
+) -> None:
+    generator = _direct_generator_pair(
+        is_async, create_duplicate_root_span=False, capture_output=False
+    )("generator-input")
+    assert _consume_direct(generator, is_async) == ["yielded-1", " yielded-2"]
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_generator_trace(
+            None, name="agen" if is_async else "gen", root_span=False
+        ),
+        fake_backend.trace_trees[0],
     )

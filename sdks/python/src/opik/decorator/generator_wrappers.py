@@ -18,6 +18,7 @@ from typing import (
 )
 
 import opik.context_storage as context_storage
+import opik.tracing_runtime_config as tracing_runtime_config
 import opik.logging_messages as logging_messages
 from opik.api_objects import span, trace
 from opik.types import DistributedTraceHeadersDict, ErrorInfoDict
@@ -176,7 +177,9 @@ class BaseTrackedGenerator(Generic[YieldType]):
         result = span_creation_handler.create_span_respecting_context(
             self._start_span_arguments,
             self._opik_distributed_trace_headers,
+            should_create_duplicate_root_span=self._track_options.create_duplicate_root_span,
             preset_trace_id=trace_args.id if trace_args else None,
+            source=self._track_options.source,
         )
         # Same as a tracked function: opik_args only shape a trace created here.
         opik_args.apply_opik_args_to_trace(
@@ -184,7 +187,21 @@ class BaseTrackedGenerator(Generic[YieldType]):
         )
 
         self._created_trace_data = result.trace_data
-        self._created_span_data = result.span_data
+        if result.should_process_span_data:
+            self._created_span_data = result.span_data
+        else:
+            # Top-level generator with create_duplicate_root_span=False: own only the
+            # trace. `_trace_only` is the "creation happened" signal, so later chunks
+            # do not start a new trace, and the body runs in the trace-only context.
+            self._trace_only = True
+            # Imported lazily: base_track_decorator imports this module.
+            from . import base_track_decorator
+
+            base_track_decorator._show_root_span_not_created_warning_if_needed(
+                start_span_parameters=self._start_span_arguments,
+                tracing_active=tracing_runtime_config.is_tracing_active(),
+                should_process_span_data=False,
+            )
 
         _register_exit_hook()
         _UNFINISHED_GENERATORS.add(self)
