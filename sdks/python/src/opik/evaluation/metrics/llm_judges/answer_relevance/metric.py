@@ -103,13 +103,13 @@ class AnswerRelevance(base_metric.BaseMetric):
     ) -> None:
         self._few_shot_examples_no_context = (
             few_shot_examples_no_context
-            if few_shot_examples_no_context
+            if few_shot_examples_no_context is not None
             else templates.FEW_SHOT_EXAMPLES_NO_CONTEXT
         )
 
         self._few_shot_examples_with_context = (
             few_shot_examples_with_context
-            if few_shot_examples_with_context
+            if few_shot_examples_with_context is not None
             else templates.FEW_SHOT_EXAMPLES_WITH_CONTEXT
         )
 
