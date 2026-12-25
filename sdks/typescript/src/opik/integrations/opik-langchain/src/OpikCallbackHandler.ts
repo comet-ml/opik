@@ -26,7 +26,6 @@ import {
 import { RunnableConfig } from "@langchain/core/runnables";
 import { ChatResult, LLMResult } from "@langchain/core/outputs";
 import { BaseMessage } from "@langchain/core/messages";
-import { AgentAction, AgentFinish } from "@langchain/core/agents";
 
 type JsonNode = Record<string, unknown>;
 export interface OpikCallbackHandlerOptions {
@@ -495,37 +494,9 @@ export class OpikCallbackHandler
     });
   }
 
-  async handleAgentAction(
-    action: AgentAction,
-    runId: string,
-    parentRunId?: string,
-    tags?: string[]
-  ): Promise<void> {
-    logger.debug(
-      `handleAgentAction runId - ${runId}, parentRunId ${parentRunId}`
-    );
-    this.startTracing({
-      runId,
-      parentRunId,
-      name: action.tool,
-      input: action,
-      tags,
-    });
-  }
-
-  async handleAgentEnd(
-    action: AgentFinish,
-    runId: string,
-    parentRunId?: string,
-    tags?: string[]
-  ): Promise<void> {
-    logger.debug(`handleAgentEnd runId - ${runId}, parentRunId ${parentRunId}`);
-    this.endTracing({
-      runId,
-      output: action,
-      tags,
-    });
-  }
+  // handleAgentAction and handleAgentEnd are left out on purpose: LangChain
+  // calls both with the run id of the agent chain itself, whose input and output
+  // the chain callbacks record, and each tool call has a run of its own.
 
   async handleRetrieverStart(
     retriever: Serialized,
