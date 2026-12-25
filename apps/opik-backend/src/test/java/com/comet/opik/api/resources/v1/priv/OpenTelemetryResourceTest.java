@@ -53,6 +53,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.google.common.collect.Lists;
 import com.google.inject.AbstractModule;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.CodedOutputStream;
@@ -5868,6 +5869,97 @@ class OpenTelemetryResourceTest {
                     .setStartTimeUnixNano(startTimeMs * 1_000_000L)
                     .setEndTimeUnixNano((startTimeMs + 50) * 1_000_000L)
                     .build();
+        }
+
+        Stream<Arguments> agentRunUsageAboveANestedModelCallIsCountedOnce() {
+            return Stream.of(
+                    arguments("one request", 3),
+                    arguments("a request per span", 1));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource
+        void agentRunUsageAboveANestedModelCallIsCountedOnce(String description, int spansPerRequest) {
+            var workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
+            var otelTraceId = ByteString.copyFrom(UUID.randomUUID().toString().getBytes());
+            // The Strands Agents shape: a step without usage sits between the agent run and its model call, and a
+            // reused agent adds the tokens of its earlier runs to its own total
+            var agentRun = operationSpan("invoke_agent", otelTraceId, null, 600, 300);
+            var step = operationSpan("execute_event_loop_cycle", otelTraceId, agentRun, null, null);
+            var modelCall = operationSpan("chat", otelTraceId, step, 200, 100);
+
+            // Exporters send the spans in the order they end
+            Lists.partition(List.of(modelCall, step, agentRun), spansPerRequest)
+                    .forEach(otelSpans -> sendProtobufTraces(otelSpans, projectName, workspaceName, okApikey,
+                            HttpStatus.SC_OK, null));
+
+            assertUsageAndCost(projectName, workspaceName, 3, 200, 100);
+        }
+
+        Stream<Arguments> usageThatIsNoTotalIsKept() {
+            return Stream.of(
+                    arguments("a model call above a tool that calls a model", "chat", 100, 3, 300, 150),
+                    arguments("an agent run whose model call reports zero tokens", "invoke_agent", 0, 3, 200, 100),
+                    arguments("the same, in a request per span", "invoke_agent", 0, 1, 200, 100));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource
+        void usageThatIsNoTotalIsKept(String description, String operation, int nestedInputTokens,
+                int spansPerRequest, long expectedInputTokens, long expectedOutputTokens) {
+            var workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
+            var otelTraceId = ByteString.copyFrom(UUID.randomUUID().toString().getBytes());
+            var root = operationSpan(operation, otelTraceId, null, 200, 100);
+            var tool = operationSpan("execute_tool", otelTraceId, root, null, null);
+            var modelCall = operationSpan("chat", otelTraceId, tool, nestedInputTokens, nestedInputTokens / 2);
+
+            Lists.partition(List.of(modelCall, tool, root), spansPerRequest)
+                    .forEach(otelSpans -> sendProtobufTraces(otelSpans, projectName, workspaceName, okApikey,
+                            HttpStatus.SC_OK, null));
+
+            assertUsageAndCost(projectName, workspaceName, 3, expectedInputTokens, expectedOutputTokens);
+        }
+
+        private void assertUsageAndCost(String projectName, String workspaceName, int expectedSpans,
+                long expectedInputTokens, long expectedOutputTokens) {
+            var traces = traceResourceClient.getByProjectName(projectName, okApikey, workspaceName);
+            assertThat(traces).hasSize(1);
+            var trace = traces.getFirst();
+            assertThat(trace.spanCount()).isEqualTo(expectedSpans);
+            assertThat(trace.usage()).isEqualTo(Map.of(
+                    "prompt_tokens", expectedInputTokens,
+                    "completion_tokens", expectedOutputTokens,
+                    "total_tokens", expectedInputTokens + expectedOutputTokens));
+            // gpt-4o: 2.5 USD per million input tokens, 10 USD per million output tokens
+            assertThat(trace.totalEstimatedCost()).isEqualByComparingTo(
+                    new BigDecimal("0.0000025").multiply(BigDecimal.valueOf(expectedInputTokens))
+                            .add(new BigDecimal("0.00001").multiply(BigDecimal.valueOf(expectedOutputTokens))));
+        }
+
+        private Span operationSpan(String operation, ByteString otelTraceId, Span parent, Integer inputTokens,
+                Integer outputTokens) {
+            var now = System.currentTimeMillis();
+            var builder = Span.newBuilder()
+                    .setName(operation)
+                    .setTraceId(otelTraceId)
+                    .setSpanId(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()))
+                    .setStartTimeUnixNano((now - 1_000) * 1_000_000L)
+                    .setEndTimeUnixNano(now * 1_000_000L)
+                    .addAttributes(stringAttribute("gen_ai.operation.name", operation))
+                    .addAttributes(stringAttribute("gen_ai.provider.name", "openai"));
+            if (parent != null) {
+                builder.setParentSpanId(parent.getSpanId());
+            }
+            if (inputTokens != null) {
+                builder.addAttributes(stringAttribute("gen_ai.request.model", "gpt-4o"))
+                        .addAttributes(intAttribute("gen_ai.usage.input_tokens", inputTokens))
+                        .addAttributes(intAttribute("gen_ai.usage.output_tokens", outputTokens));
+            }
+            return builder.build();
         }
 
         Stream<Arguments> sendProtobufTracesOutOfWindowTimestampThrowsException() {

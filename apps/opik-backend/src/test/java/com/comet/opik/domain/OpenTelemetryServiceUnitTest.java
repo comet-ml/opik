@@ -21,6 +21,7 @@ import io.opentelemetry.proto.trace.v1.ScopeSpans;
 import io.opentelemetry.proto.trace.v1.Span;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.RandomUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -44,6 +45,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -180,6 +182,40 @@ class OpenTelemetryServiceUnitTest {
 
         assertThat(traceAttempts).hasValue(2);
         assertThat(spanAttempts).hasValue(2);
+    }
+
+    @Test
+    void storesTheUsageAsSentWhenTheStoredSpansLookupFails() {
+        doReturn(new CompletableFutureWrapper<>((BatchResult<?>) lookupMissed())).when(lookupBatch).executeAsync();
+        doReturn(new CompletableFutureWrapper<>((BatchResult<?>) new BatchResult<>(List.of(), 0))).when(storeBatch)
+                .executeAsync();
+        var startMillis = System.currentTimeMillis() - 1_000;
+        when(spanService.getUsageNodesByTraceIds(Set.of(expectedOpikTraceIdAsUuid(startMillis)), projectId))
+                .thenReturn(Mono.error(new IllegalStateException(RandomStringUtils.secure().nextAlphanumeric(32))));
+        var inputTokens = RandomUtils.secure().randomInt(1, 1_000);
+        var agentRun = Span.newBuilder()
+                .setName(RandomStringUtils.secure().nextAlphanumeric(32))
+                .setTraceId(ByteString.copyFrom(otelTraceId))
+                .setSpanId(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()))
+                .setStartTimeUnixNano(startMillis * 1_000_000L)
+                .setEndTimeUnixNano((startMillis + 1) * 1_000_000L)
+                .addAttributes(KeyValue.newBuilder().setKey("gen_ai.operation.name")
+                        .setValue(AnyValue.newBuilder().setStringValue("invoke_agent")))
+                .addAttributes(KeyValue.newBuilder().setKey("gen_ai.usage.input_tokens")
+                        .setValue(AnyValue.newBuilder().setIntValue(inputTokens)))
+                .build();
+        var request = ExportTraceServiceRequest.newBuilder()
+                .addResourceSpans(ResourceSpans.newBuilder().addScopeSpans(ScopeSpans.newBuilder().addSpans(agentRun)))
+                .build();
+
+        StepVerifier.create(service.parseAndStoreSpans(request, projectName, true)
+                .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId)))
+                .expectNext(1L)
+                .verifyComplete();
+
+        var stored = ArgumentCaptor.forClass(SpanBatch.class);
+        verify(spanService).create(stored.capture(), any(ProjectIdName.class));
+        assertThat(stored.getValue().spans().getFirst().usage()).containsEntry("prompt_tokens", inputTokens);
     }
 
     @Test

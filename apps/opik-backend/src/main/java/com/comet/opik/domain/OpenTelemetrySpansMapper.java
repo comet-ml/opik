@@ -215,28 +215,67 @@ class OpenTelemetrySpansMapper {
     }
 
     /**
-     * Some integrations (e.g. PydanticAI/Logfire) put cumulative usage tokens on parent/agent spans that already
-     * represent the sum of all child LLM call spans. Including both the parent and children in sumMap() aggregation
-     * would double-count tokens. Clear usage from parent spans whose children also carry usage, so only the leaf LLM
-     * spans contribute to the aggregated token counts.
+     * Some integrations (e.g. PydanticAI/Logfire, Strands Agents) put cumulative usage tokens on parent/agent spans
+     * that already represent the sum of the LLM call spans under them. Including both in sumMap() aggregation would
+     * double-count tokens, so such a span's usage is cleared: any span with a direct child that carries usage, and
+     * any span that isn't a model call with a deeper descendant that does. A model call keeps its own usage when a
+     * tool below it calls a model again.
+     *
+     * @param storedSpans the spans of the same traces that earlier requests stored
      */
-    static List<com.comet.opik.api.Span> withoutDoubleCountedUsage(List<com.comet.opik.api.Span> spans) {
-        var parentIdsWithChildrenHavingUsage = spans.stream()
-                .filter(span -> span.parentSpanId() != null
-                        && span.usage() != null
-                        && !span.usage().isEmpty())
-                .map(com.comet.opik.api.Span::parentSpanId)
-                .collect(Collectors.toSet());
+    static List<com.comet.opik.api.Span> withoutDoubleCountedUsage(List<com.comet.opik.api.Span> spans,
+            List<SpanUsageNode> storedSpans) {
+        // The request's spans come last, so they replace their stored version
+        var nodes = Stream.concat(storedSpans.stream(), spans.stream().map(OpenTelemetrySpansMapper::toUsageNode))
+                .toList();
+        Map<UUID, UUID> parentIds = HashMap.newHashMap(nodes.size());
+        Set<UUID> parentIdsOfUsage = new HashSet<>();
+        for (var node : nodes) {
+            parentIds.put(node.id(), node.parentSpanId());
+            if (node.hasUsage() && node.parentSpanId() != null) {
+                parentIdsOfUsage.add(node.parentSpanId());
+            }
+        }
+        if (parentIdsOfUsage.isEmpty()) {
+            return spans;
+        }
+        // Each span is walked once, which also ends the walk of a parent cycle
+        Set<UUID> ancestorIdsOfUsage = new HashSet<>();
+        for (var parentId : parentIdsOfUsage) {
+            for (var id = parentId; id != null && ancestorIdsOfUsage.add(id);) {
+                id = parentIds.get(id);
+            }
+        }
+        return spans.stream()
+                .map(span -> hasUsage(span) && (parentIdsOfUsage.contains(span.id())
+                        || (span.type() != SpanType.llm && ancestorIdsOfUsage.contains(span.id())))
+                                ? span.toBuilder().usage(null).build()
+                                : span)
+                .toList();
+    }
 
-        return parentIdsWithChildrenHavingUsage.isEmpty()
-                ? spans
-                : spans.stream()
-                        .map(span -> parentIdsWithChildrenHavingUsage.contains(span.id())
-                                && span.usage() != null
-                                && !span.usage().isEmpty()
-                                        ? span.toBuilder().usage(null).build()
-                                        : span)
-                        .toList();
+    /**
+     * The traces where a span that isn't a model call carries usage. Exporters send a span once it ends, so the model
+     * calls such a span may sum up can be stored already, by an earlier request.
+     */
+    static Set<UUID> traceIdsWithPossibleUsageTotals(List<com.comet.opik.api.Span> spans) {
+        return spans.stream()
+                .filter(span -> hasUsage(span) && span.type() != SpanType.llm)
+                .map(com.comet.opik.api.Span::traceId)
+                .collect(Collectors.toSet());
+    }
+
+    private static SpanUsageNode toUsageNode(com.comet.opik.api.Span span) {
+        return SpanUsageNode.builder()
+                .id(span.id())
+                .parentSpanId(span.parentSpanId())
+                .hasUsage(hasUsage(span))
+                .build();
+    }
+
+    /** Zero counts are no usage: some instrumentations report them when the provider returns none. */
+    private static boolean hasUsage(com.comet.opik.api.Span span) {
+        return span.usage() != null && span.usage().values().stream().anyMatch(tokens -> tokens > 0);
     }
 
     /**
