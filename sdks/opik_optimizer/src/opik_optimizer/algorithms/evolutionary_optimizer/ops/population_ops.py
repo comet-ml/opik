@@ -365,6 +365,13 @@ def _messages_to_chat_prompts(
         )
         for messages in messages_list
     ]
+    allowed_roles = getattr(optimizer, "_optimizable_roles", None)
+    for prompt in prompts:
+        prompt.set_messages(
+            helpers.restore_fixed_roles(
+                base_prompt.get_messages(), prompt.get_messages(), allowed_roles
+            )
+        )
     # If optimizing tools apply tools to chat prompt
     if optimize_tools:
         updated: list[chat_prompt.ChatPrompt] = []
@@ -391,7 +398,8 @@ def _dedupe_population(
     final_population_set: set[str] = set()
     final_population_list: list[chat_prompt.ChatPrompt] = []
     for prompt in population:
-        serialized = json.dumps(prompt.get_messages())
+        # Candidates can differ only in their tools when optimizing tools.
+        serialized = json.dumps([prompt.get_messages(), prompt.tools], default=str)
         if serialized not in final_population_set:
             final_population_set.add(serialized)
             final_population_list.append(prompt)

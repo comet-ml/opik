@@ -125,8 +125,18 @@ def initialize_population(
     optimizable_prompts: dict[str, Any],
     output_style_guidance: str,
 ) -> list[Any]:
+    allowed_roles = getattr(optimizer, "_optimizable_roles", None)
     prompt_variations: dict[str, list[Any]] = {}
     for prompt_name, prompt_obj in optimizable_prompts.items():
+        if allowed_roles and not any(
+            message["role"] in allowed_roles for message in prompt_obj.get_messages()
+        ):
+            logger.warning(
+                "Prompt '%s' has no message with a role in optimize_prompts (%s), "
+                "so its text will not change.",
+                prompt_name,
+                ", ".join(sorted(allowed_roles)),
+            )
         variations = population_ops.initialize_population(
             prompt=prompt_obj,
             output_style_guidance=output_style_guidance,
