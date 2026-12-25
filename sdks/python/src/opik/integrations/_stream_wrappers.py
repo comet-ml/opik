@@ -8,7 +8,16 @@ where they belong, on the closure, and leaves untracked streams untouched.
 
 import logging
 import weakref
-from typing import Any, AsyncIterator, Callable, Dict, Iterator, List, Optional
+from typing import (
+    Any,
+    AsyncIterator,
+    Callable,
+    Dict,
+    Iterable,
+    Iterator,
+    List,
+    Optional,
+)
 
 from opik.api_objects import span, trace
 from opik.decorator import error_info_collector, generator_wrappers
@@ -28,6 +37,7 @@ def _finish(
     span_to_end: span.SpanData,
     trace_to_end: Optional[trace.TraceData],
     finally_callback: generator_wrappers.FinishGeneratorCallback,
+    capture_output: bool = True,
 ) -> None:
     # One-shot: the finalizer and the body's `finally` can both get here for
     # the same stream, and only the first one may end the span.
@@ -37,7 +47,7 @@ def _finish(
     finally_callback(
         output=output,
         error_info=error_info,
-        capture_output=True,
+        capture_output=capture_output,
         generators_span_to_end=span_to_end,
         generators_trace_to_end=trace_to_end,
     )
@@ -49,6 +59,7 @@ def _end_abandoned_stream(
     trace_to_end: Optional[trace.TraceData],
     generations_aggregator: Callable[[List[Any]], Optional[Any]],
     finally_callback: generator_wrappers.FinishGeneratorCallback,
+    capture_output: bool = True,
 ) -> None:
     """End the span of a stream that is collected before it finishes.
 
@@ -75,15 +86,17 @@ def _end_abandoned_stream(
         span_to_end=span_to_end,
         trace_to_end=trace_to_end,
         finally_callback=finally_callback,
+        capture_output=capture_output,
     )
 
 
 def wrap_sync_stream(
-    stream: Iterator[Any],
+    stream: Iterable[Any],
     span_to_end: span.SpanData,
     trace_to_end: Optional[trace.TraceData],
     generations_aggregator: Callable[[List[Any]], Optional[Any]],
     finally_callback: generator_wrappers.FinishGeneratorCallback,
+    capture_output: bool = True,
 ) -> Iterator[Any]:
     """Wrap a provider's streaming generator so its span ends exactly once."""
 
@@ -132,6 +145,7 @@ def wrap_sync_stream(
                 span_to_end=span_to_end,
                 trace_to_end=trace_to_end,
                 finally_callback=finally_callback,
+                capture_output=capture_output,
             )
 
     generator = wrapper()
@@ -143,6 +157,7 @@ def wrap_sync_stream(
         trace_to_end,
         generations_aggregator,
         finally_callback,
+        capture_output,
     )
     return generator
 
@@ -153,6 +168,7 @@ def wrap_async_stream(
     trace_to_end: Optional[trace.TraceData],
     generations_aggregator: Callable[[List[Any]], Optional[Any]],
     finally_callback: generator_wrappers.FinishGeneratorCallback,
+    capture_output: bool = True,
 ) -> AsyncIterator[Any]:
     """Async counterpart of :func:`wrap_sync_stream`."""
 
@@ -202,6 +218,7 @@ def wrap_async_stream(
                 span_to_end=span_to_end,
                 trace_to_end=trace_to_end,
                 finally_callback=finally_callback,
+                capture_output=capture_output,
             )
 
     generator = wrapper()
@@ -213,5 +230,6 @@ def wrap_async_stream(
         trace_to_end,
         generations_aggregator,
         finally_callback,
+        capture_output,
     )
     return generator
