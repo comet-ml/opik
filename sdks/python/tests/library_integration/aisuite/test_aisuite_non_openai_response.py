@@ -1,4 +1,8 @@
+import json
+
 import aisuite
+import httpx
+import openai
 import pytest
 from aisuite.framework import ChatCompletionResponse
 from aisuite.framework.chat_completion_chunk import (
@@ -326,3 +330,69 @@ def test_aisuite_non_openai_provider__stream_with_two_choices__both_choices_logg
             },
         ]
     }
+
+
+def _openai_sse_stream(chunks):
+    body = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
+    response = httpx.Response(
+        200,
+        content=(body + "data: [DONE]\n\n").encode(),
+        headers={"content-type": "text/event-stream"},
+        request=httpx.Request("POST", "http://127.0.0.1:9/v1/chat/completions"),
+    )
+    return openai.Stream(
+        cast_to=openai.types.chat.ChatCompletionChunk,
+        response=response,
+        client=openai.OpenAI(api_key="not-used", base_url="http://127.0.0.1:9/v1"),
+    )
+
+
+def test_aisuite_openai_stream_object__stream__type_kept_and_logged(fake_backend):
+    # aisuite 0.1.x passes stream=True to the openai SDK and returns its Stream.
+    base = {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": "m"}
+    chunks = [
+        {
+            **base,
+            "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Hel"}}],
+        },
+        {
+            **base,
+            "choices": [
+                {"index": 0, "delta": {"content": "lo"}, "finish_reason": "stop"}
+            ],
+        },
+        {
+            **base,
+            "choices": [],
+            "usage": {"prompt_tokens": 12, "completion_tokens": 5, "total_tokens": 17},
+        },
+    ]
+    client = aisuite.Client()
+    client.chat.completions.create = lambda model, messages, **kwargs: (
+        _openai_sse_stream(chunks)
+    )
+    wrapped_client = track_aisuite(client)
+
+    stream = wrapped_client.chat.completions.create(
+        model=llm_constants.AISUITE_OPENAI_GPT_LUNA,
+        messages=[{"role": "user", "content": "Say hello"}],
+        stream=True,
+    )
+    with stream:
+        text = "".join(c.choices[0].delta.content or "" for c in stream if c.choices)
+
+    opik.flush_tracker()
+
+    assert type(stream) is openai.Stream
+    assert text == "Hello"
+    span = fake_backend.trace_trees[0].spans[0]
+    assert span.output == {
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "Hello"},
+                "finish_reason": "stop",
+            }
+        ]
+    }
+    assert span.usage["total_tokens"] == 17
