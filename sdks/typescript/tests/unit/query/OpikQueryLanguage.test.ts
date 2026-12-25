@@ -345,6 +345,15 @@ describe("OpikQueryLanguage", () => {
       }).toThrow(/OR is not currently supported/);
     });
 
+    it.each(["duration > 5 and", "duration > 5 AND", 'name = "a" and   '])(
+      "should throw error for a connector with no filter after it: %s",
+      (query) => {
+        expect(() => new OpikQueryLanguage(query)).toThrow(
+          /Incomplete filter string/
+        );
+      }
+    );
+
     it("should throw error for trailing characters", () => {
       expect(() => {
         new OpikQueryLanguage('name = "test" invalid');
