@@ -71,8 +71,13 @@ def from_jsonl_file(
 def _is_missing(value: Any) -> bool:
     import pandas as pd
 
-    # float NaN for numpy columns, pd.NA for nullable (e.g. Int64) columns
-    return value is pd.NA or (isinstance(value, float) and value != value)
+    # float NaN for numpy columns, pd.NA for nullable (e.g. Int64) columns,
+    # pd.NaT for datetime and timedelta columns
+    return (
+        value is pd.NA
+        or value is pd.NaT
+        or (isinstance(value, float) and value != value)
+    )
 
 
 def iter_pandas_rows(
@@ -83,7 +88,8 @@ def iter_pandas_rows(
     """Yield one dict per dataframe row, shared by the dataset and test suite
     converters.
 
-    Missing cells (NaN / pd.NA) are skipped, since NaN is not valid JSON.
+    Missing cells (NaN / pd.NA / pd.NaT) are skipped: NaN is not valid JSON and
+    NaT would be stored as the string "NaT".
     itertuples keeps each column's type (iterrows() upcasts ints to float when
     another column is float). An int column with a missing value is already
     float64 in pandas, so its values arrive as floats; use a nullable dtype such
