@@ -9,6 +9,9 @@ import com.comet.opik.api.DatasetItemBatchUpdate;
 import com.comet.opik.api.DatasetItemEdit;
 import com.comet.opik.api.ExecutionPolicy;
 import com.comet.opik.api.ExperimentItem;
+import com.comet.opik.api.PairCounts;
+import com.comet.opik.api.PairItemsPage;
+import com.comet.opik.api.PairItemsView;
 import com.comet.opik.api.ProjectStats;
 import com.comet.opik.api.filter.DatasetItemFilter;
 import com.comet.opik.api.filter.ExperimentsComparisonFilter;
@@ -40,6 +43,7 @@ import io.r2dbc.spi.Result;
 import io.r2dbc.spi.Statement;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+import jakarta.ws.rs.InternalServerErrorException;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -53,6 +57,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collection;
@@ -94,6 +99,8 @@ public interface DatasetItemVersionDAO {
      */
     Mono<DatasetItemPage> getItemsWithExperimentItems(DatasetItemSearchCriteria searchCriteria, int page, int size,
             String versionId);
+
+    Mono<PairItemsPage> getTestSuitePairItems(VerifiedTestSuitePair pair, PairItemsCriteria criteria);
 
     Flux<ExperimentItem> streamExperimentItems(DatasetExperimentItemStreamCriteria criteria);
 
@@ -1291,7 +1298,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                     ORDER BY (workspace_id, dataset_id, dataset_version_id, id) DESC, last_updated_at DESC
                     LIMIT 1 BY dataset_item_id
                 ) AS div_dedup
-            )<if(dataset_item_filters)>
+            )<if(dataset_item_filters && !pair)>
             , filtered_dataset_item_ids AS (
                 SELECT arrayJoin([dataset_item_id, id]) AS id
                 FROM dataset_item_versions
@@ -1361,22 +1368,22 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
             	    ei.execution_policy AS execution_policy,
             	    e.resolved_dataset_version_id AS resolved_dataset_version_id,
             	    if(notEmpty(lookup_div.dataset_item_id), lookup_div.dataset_item_id, ei.dataset_item_id) AS stable_dataset_item_id
-            	FROM experiment_items ei
+                FROM experiment_items ei <if(pair)>FINAL<endif>
             	INNER JOIN experiments_resolved e ON e.id = ei.experiment_id
             	LEFT JOIN legacy_dataset_item_aliases AS lookup_div ON lookup_div.id = ei.dataset_item_id
             	WHERE ei.workspace_id = :workspace_id
             	<if(experiment_ids)>AND ei.experiment_id IN :experiment_ids<endif>
-            	<if(dataset_item_filters)>AND ei.dataset_item_id IN (SELECT id FROM filtered_dataset_item_ids)<endif>
+                <if(dataset_item_filters && !pair)>AND ei.dataset_item_id IN (SELECT id FROM filtered_dataset_item_ids)<endif>
             	<if(push_top_limit_raw)>AND ei.dataset_item_id IN (SELECT arrayJoin((SELECT groupArray(dataset_item_id) FROM top_dataset_items_raw)))<endif>
             	ORDER BY (ei.workspace_id, ei.experiment_id, ei.dataset_item_id, ei.trace_id, ei.id) DESC, ei.last_updated_at DESC
-            	LIMIT 1 BY ei.id
+                <if(!pair)>LIMIT 1 BY ei.id<endif>
             ), experiment_items_trace_scope AS (
                 SELECT DISTINCT ei.trace_id
                 FROM experiment_items ei
                 INNER JOIN experiments_resolved e ON e.id = ei.experiment_id
                 WHERE ei.workspace_id = :workspace_id
                 <if(experiment_ids)>AND ei.experiment_id IN :experiment_ids<endif>
-                <if(dataset_item_filters)>AND ei.dataset_item_id IN (SELECT id FROM filtered_dataset_item_ids)<endif>
+                <if(dataset_item_filters && !pair)>AND ei.dataset_item_id IN (SELECT id FROM filtered_dataset_item_ids)<endif>
                 <if(push_top_limit_raw)>AND ei.dataset_item_id IN (SELECT arrayJoin((SELECT groupArray(dataset_item_id) FROM top_dataset_items_raw)))<endif>
             ), experiment_item_aggr_trace_scope AS (
                 SELECT DISTINCT trace_id
@@ -1391,12 +1398,17 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                     <if(truncate)> replaceRegexpAll(if(notEmpty(input_slim), input_slim, truncated_input), '<truncate>', '"[image]"') as input <else> input <endif>,
                     <if(truncate)> replaceRegexpAll(if(notEmpty(output_slim), output_slim, truncated_output), '<truncate>', '"[image]"') as output <else> output <endif>,
                     <if(search)>
-                    output as full_output,
-                    input as full_input,
+                    <if(pair)>
+                    trace_row.output AS full_output,
+                    trace_row.input AS full_input,
+                    <else>
+                    output AS full_output,
+                    input AS full_input,
+                    <endif>
                     <endif>
                     metadata,
                     visibility_mode
-                FROM traces
+                FROM traces <if(pair)>AS trace_row<endif>
                 WHERE workspace_id = :workspace_id
                 <if(has_target_projects)>AND project_id IN :target_project_ids<endif>
                 AND id IN (SELECT DISTINCT trace_id FROM experiment_items_trace_scope)
@@ -1529,7 +1541,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
             	    ei.resolved_dataset_version_id AS resolved_dataset_version_id
             	FROM experiment_items_scope ei
             	WHERE ei.workspace_id = :workspace_id
-            	<if(experiment_item_filters || feedback_scores_filters || feedback_scores_empty_filters || dataset_item_filters)>
+                <if(experiment_item_filters || feedback_scores_filters || feedback_scores_empty_filters || (dataset_item_filters && !pair))>
                 AND ei.trace_id IN (
                   SELECT
                     id
@@ -1577,10 +1589,19 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                   <endif>
                 )
                 <endif>
-                <if(dataset_item_filters)>
+                <if(dataset_item_filters && !pair)>
                 AND ei.stable_dataset_item_id IN (SELECT id FROM dataset_items_resolved WHERE <dataset_item_filters>)
                 <endif>
             )
+            <if(pair)>
+            , experiment_items_for_display AS (
+                SELECT * FROM experiment_items_scope
+            )
+            <else>
+            , experiment_items_for_display AS (
+                SELECT * FROM experiment_items_final
+            )
+            <endif>
             , comments_final AS (
                 SELECT
                     id AS comment_id,
@@ -1612,7 +1633,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                 WHERE entity_type = 'trace'
                   AND workspace_id = :workspace_id
                   <if(has_target_projects)>AND project_id IN :target_project_ids<endif>
-                  AND entity_id IN (SELECT trace_id FROM experiment_items_final)
+                  AND entity_id IN (SELECT trace_id FROM experiment_items_for_display)
                 GROUP BY entity_id
             )
             <if(push_top_limit && !push_top_needs_div && dataset_item_filters)>
@@ -1693,7 +1714,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                     LIMIT 1 BY dataset_item_id
                 ) AS div_dedup
             )
-            <if(!push_top_limit && dataset_item_filters)>
+            <if(!pair && !push_top_limit && dataset_item_filters)>
             , lookup_for_count AS (
                 SELECT
                     arrayJoin([div.id, latest_passing.id]) AS lookup_id
@@ -1719,6 +1740,108 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                 ORDER BY <top_sorting>
                 LIMIT :top_limit OFFSET :top_offset
             )
+            <endif>
+            <if(pair)>
+            , pair_runs AS (
+                SELECT id, experiment_id, dataset_item_id, stable_dataset_item_id, trace_id, execution_policy
+                FROM experiment_items_scope
+                UNION ALL
+                SELECT eia.id, eia.experiment_id, eia.dataset_item_id,
+                    if(notEmpty(aliases.dataset_item_id), aliases.dataset_item_id, eia.dataset_item_id),
+                    eia.trace_id, eia.execution_policy
+                FROM experiment_item_aggregates AS eia FINAL
+                LEFT JOIN legacy_dataset_item_aliases AS aliases ON aliases.id = eia.dataset_item_id
+                WHERE eia.workspace_id = :workspace_id
+                AND eia.experiment_id IN (SELECT id FROM experiment_aggregated_scope_ids)
+            ), pair_trace_projects AS (
+                SELECT id AS trace_id, any(project_id) AS trace_project_id
+                FROM traces
+                WHERE workspace_id = :workspace_id
+                AND id IN (SELECT trace_id FROM pair_runs)
+                <if(traces_partitioned)>
+                AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN (
+                    SELECT toYYYYMMDD(toDate32(trace_id_at) - toIntervalDay(toDayOfWeek(trace_id_at, 1)))
+                    FROM (
+                        SELECT toDateTime64(UUIDv7ToDateTime(toUUIDOrZero(trace_id), 'UTC'), 0, 'UTC') AS trace_id_at
+                        FROM pair_runs
+                    )
+                )
+                <endif>
+                GROUP BY id
+                HAVING uniqExact(project_id) = 1
+            ), pair_assertions AS (
+                SELECT entity_id,
+                    toJSONString(groupArray(CAST((name, toString(passed), reason),
+                        'Tuple(value String, passed String, reason String)'))) AS assertions_array,
+                    arraySort(a -> a.1, groupArray(tuple(name, toString(passed), toString(verdict_origin),
+                        evaluation_version_id, evaluation_fingerprint, expected_assertions, trial_experiment_id,
+                        trial_dataset_item_id, trial_ordinal, trial_runs, trial_pass_threshold))) AS assertions,
+                    if(notEmpty(assertions) AND notEmpty(assertions[1].8)
+                        AND assertions[1].9 BETWEEN 0 AND toInt64(assertions[1].10) - 1
+                        AND arrayAll(a -> a.4 = :versionId AND a.7 = assertions[1].7
+                            AND a.8 = assertions[1].8 AND a.9 = assertions[1].9
+                            AND a.10 = assertions[1].10, assertions),
+                        tuple(assertions[1].7, assertions[1].8, assertions[1].9),
+                        tuple('', '', toInt32(-1))) AS trial_identity
+                FROM assertion_results FINAL
+                WHERE workspace_id = :workspace_id
+                AND entity_type = 'trace'
+                AND (project_id, entity_id) IN (SELECT trace_project_id, trace_id FROM pair_trace_projects)
+                GROUP BY entity_id
+            ), pair_run_facts AS (
+                SELECT r.id AS run_id, r.experiment_id AS experiment_id, r.stable_dataset_item_id AS case_id,
+                    count() OVER (PARTITION BY r.trace_id) AS trace_uses,
+                    arrayMap(verdict -> verdict.1, a.assertions) AS names,
+                    arrayMap(verdict -> tuple(verdict.1, verdict.5), a.assertions) AS fingerprints,
+                    a.assertions[1].9 AS ordinal,
+                    a.assertions[1].10 AS expected_runs,
+                    a.assertions[1].11 AS threshold,
+                    notEmpty(a.assertions)
+                        AND case_id IN (SELECT dataset_item_id FROM dataset_item_versions
+                            WHERE workspace_id = :workspace_id AND dataset_id = :datasetId
+                            AND dataset_version_id = :versionId)
+                        AND names = JSONExtract(a.assertions[1].6, 'Array(String)')
+                        AND arrayUniq(names) = length(names)
+                        AND expected_runs BETWEEN 1 AND 100 AND threshold BETWEEN 1 AND expected_runs
+                        AND ordinal BETWEEN 0 AND expected_runs - 1
+                        AND (JSONExtractUInt(r.execution_policy, 'runs_per_item') = 0
+                            OR JSONExtractUInt(r.execution_policy, 'runs_per_item') = expected_runs)
+                        AND (JSONExtractUInt(r.execution_policy, 'pass_threshold') = 0
+                            OR JSONExtractUInt(r.execution_policy, 'pass_threshold') = threshold)
+                        AND arrayAll(verdict -> verdict.3 = 'evaluated' AND verdict.4 = :versionId AND notEmpty(verdict.5)
+                            AND verdict.6 = a.assertions[1].6 AND verdict.7 = r.experiment_id
+                            AND notEmpty(verdict.8)
+                            AND (verdict.8 = r.dataset_item_id OR verdict.8 = r.stable_dataset_item_id
+                                OR verdict.8 = toString(trial_item_alias.id))
+                            AND verdict.9 = ordinal AND verdict.10 = expected_runs
+                            AND verdict.11 = threshold, a.assertions)
+                        AS complete,
+                    arrayAll(verdict -> verdict.2 = 'passed', a.assertions) AS run_passed
+                FROM pair_runs AS r
+                LEFT JOIN pair_assertions AS a ON a.entity_id = r.trace_id
+                LEFT JOIN legacy_dataset_item_aliases AS trial_item_alias
+                    ON trial_item_alias.id = CAST(a.assertions[1].8 AS FixedString(36))
+                    AND trial_item_alias.dataset_item_id = r.stable_dataset_item_id
+            ), pair_sides AS (
+                SELECT case_id, experiment_id,
+                    countIf(complete AND trace_uses = 1) = count()
+                        AND uniqExact(run_id) = count()
+                        AND uniqExact(ordinal) = count()
+                        AND count() = any(expected_runs)
+                        AND uniqExact(tuple(expected_runs, threshold, fingerprints)) = 1 AS eligible,
+                    countIf(run_passed) >= any(threshold) AS case_passed,
+                    any(tuple(expected_runs, threshold, fingerprints)) AS execution_context
+                FROM pair_run_facts
+                GROUP BY case_id, experiment_id
+            ), pair_outcomes AS (
+                SELECT case_id,
+                    count() = 2 AND countIf(eligible) = 2 AND uniqExact(execution_context) = 1 AS comparable,
+                    comparable
+                        AND countIf(experiment_id = :baseline_id AND case_passed) = 1
+                        AND countIf(experiment_id = :candidate_id AND NOT case_passed) = 1 AS new_failure
+                FROM pair_sides
+                GROUP BY case_id
+            ), pair_display_rows AS (
             <endif>
             <if(late_materialize)>
             , ei_light AS (
@@ -1884,7 +2007,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                     tfs.usage AS usage,
                     tfs.visibility_mode AS visibility_mode,
                     arp.assertions_array AS assertions_array
-                FROM experiment_items_final AS ei
+                FROM experiment_items_for_display AS ei
                 LEFT JOIN (
                     SELECT
                         ei2.id AS item_id,
@@ -1895,7 +2018,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                         any(fsa.feedback_scores_array) AS feedback_scores_array,
                         any(fsa.feedback_scores) AS feedback_scores,
                         any(co.comments_array_agg) AS comments_array_agg
-                    FROM experiment_items_final ei2
+                    FROM experiment_items_for_display ei2
                     INNER JOIN trace_data AS t ON ei2.trace_id = t.id
                     LEFT JOIN (
                         SELECT
@@ -2114,6 +2237,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                 argMax(u.visibility_mode, u.dataset_version_id) AS visibility_mode,
                 argMax(u.comments, u.dataset_version_id) AS comments,
                 groupArrayArray(u.experiment_items_array) AS experiment_items_array
+                <if(pair)>, max(u.run_matches) AS case_matches<endif>
             FROM (
                 <if(has_aggregated)>
                 SELECT
@@ -2142,6 +2266,14 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                     argMax(ei.metadata, ei.id) AS metadata,
                     argMax(ei.visibility_mode, ei.id) AS visibility_mode,
                     argMax(ei.comments_array_agg, ei.id) AS comments,
+                    <if(pair)>
+                    max(ei.run_filters_match
+                        <if(search)>
+                        AND (multiSearchAnyCaseInsensitive(toString(di.data), :searchTerms)
+                            OR multiSearchAnyCaseInsensitive(toString(ei.input), :searchTerms)
+                            OR multiSearchAnyCaseInsensitive(toString(ei.output), :searchTerms))
+                        <endif>) AS run_matches,
+                    <endif>
                     groupArray(tuple(
                         ei.id,
                         ei.experiment_id,
@@ -2162,7 +2294,13 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                         ei.metadata,
                         di.description,
                         ei.execution_policy,
-                        ei.assertions_array
+                        <if(pair)>
+                        arp.assertions_array,
+                        if(arp.trial_identity.1 = toString(ei.experiment_id)
+                            AND arp.trial_identity.2 IN (toString(ei.dataset_item_id),
+                                toString(ei.stable_dataset_item_id), toString(di.row_id)),
+                            arp.trial_identity.3, toInt32(-1))
+                        <else> ei.assertions_array <endif>
                     )) AS experiment_items_array
                 FROM (
                     SELECT
@@ -2189,11 +2327,20 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                         eia.comments_array_agg AS comments_array_agg,
                         eia.execution_policy AS execution_policy,
                         eia.assertions_array AS assertions_array
+                        <if(pair)>
+                        , eia.dataset_item_id AS dataset_item_id
+                        , (1
+                            <if(experiment_item_filters)> AND <experiment_item_filters> <endif>
+                            <if(feedback_scores_filters_agg)> AND <feedback_scores_filters_agg> <endif>
+                            <if(feedback_scores_empty_filters_agg)> AND <feedback_scores_empty_filters_agg> <endif>
+                            ) AS run_filters_match
+                        <endif>
                     FROM experiment_item_aggregates AS eia FINAL
                     LEFT JOIN legacy_dataset_item_aliases AS lookup_div ON lookup_div.id = eia.dataset_item_id
                     WHERE eia.workspace_id = :workspace_id
                     AND eia.experiment_id IN (SELECT id FROM experiment_aggregated_scope_ids)
                     <if(push_top_limit)>AND eia.dataset_item_id IN (SELECT dataset_item_id FROM top_dataset_items)<endif>
+                    <if(!pair)>
                     <if(experiment_item_filters)> AND <experiment_item_filters> <endif>
                     <if(feedback_scores_filters_agg)> AND <feedback_scores_filters_agg> <endif>
                     <if(feedback_scores_empty_filters_agg)> AND <feedback_scores_empty_filters_agg> <endif>
@@ -2207,8 +2354,12 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                     <endif>
                     -- all duplicated rows share the same stable_dataset_item_id, so arbitrary pick is safe
                     LIMIT 1 BY eia.id
+                    <endif>
                 ) ei
                 LEFT JOIN dataset_items_aggr_resolved AS di ON di.id = ei.stable_dataset_item_id
+                <if(pair)>
+                LEFT JOIN pair_assertions AS arp ON ei.trace_id = arp.entity_id
+                <endif>
                 GROUP BY
                     ei.stable_dataset_item_id,
                     :datasetId,
@@ -2225,7 +2376,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                     di.item_last_updated_at,
                     di.item_created_by,
                     di.item_last_updated_by
-                <if(search || filters)>
+                <if(!pair && (search || filters))>
                   HAVING 1=1
 
                   <if(search)>
@@ -2268,6 +2419,17 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                     argMax(tfs.metadata, ei.id) AS metadata,
                     argMax(tfs.visibility_mode, ei.id) AS visibility_mode,
                     argMax(tfs.comments_array_agg, ei.id) AS comments,
+                    <if(pair)>
+                    max(1
+                        <if(experiment_item_filters || feedback_scores_filters || feedback_scores_empty_filters)>
+                        AND (ei.experiment_id, ei.id) IN (SELECT experiment_id, id FROM experiment_items_final)
+                        <endif>
+                        <if(search)>
+                        AND (multiSearchAnyCaseInsensitive(toString(di.data), :searchTerms)
+                            OR multiSearchAnyCaseInsensitive(toString(tfs.full_input), :searchTerms)
+                            OR multiSearchAnyCaseInsensitive(toString(tfs.full_output), :searchTerms))
+                        <endif>) AS run_matches,
+                    <endif>
                     groupArray(tuple(
                         ei.id,
                         ei.experiment_id,
@@ -2289,8 +2451,14 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                         di.description,
                         ei.execution_policy,
                         arp.assertions_array
+                        <if(pair)>
+                        , if(arp.trial_identity.1 = toString(ei.experiment_id)
+                            AND arp.trial_identity.2 IN (toString(ei.dataset_item_id),
+                                toString(ei.stable_dataset_item_id), toString(di.row_id)),
+                            arp.trial_identity.3, toInt32(-1))
+                        <endif>
                     )) AS experiment_items_array
-                FROM experiment_items_final AS ei
+                FROM experiment_items_for_display AS ei
                 LEFT JOIN dataset_items_resolved AS di ON di.id = ei.stable_dataset_item_id
                 LEFT JOIN (
                     SELECT
@@ -2309,7 +2477,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                         any(fsa.feedback_scores_array) AS feedback_scores_array,
                         any(fsa.feedback_scores) AS feedback_scores,
                         any(co.comments_array_agg) AS comments_array_agg
-                    FROM experiment_items_final ei2
+                    FROM experiment_items_for_display ei2
                     INNER JOIN trace_data AS t ON ei2.trace_id = t.id
                     LEFT JOIN (
                         SELECT
@@ -2442,7 +2610,11 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                         s.total_estimated_cost,
                         s.usage
                 ) AS tfs ON ei.id = tfs.item_id
+                <if(pair)>
+                LEFT JOIN pair_assertions AS arp ON ei.trace_id = arp.entity_id
+                <else>
                 LEFT JOIN assertion_results_per_trace AS arp ON ei.trace_id = arp.entity_id
+                <endif>
                 GROUP BY
                     ei.stable_dataset_item_id,
                     :datasetId,
@@ -2459,7 +2631,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                     di.item_last_updated_at,
                     di.item_created_by,
                     di.item_last_updated_by
-                <if(search || filters)>
+                <if(!pair && (search || filters))>
                   HAVING 1=1
 
                   <if(search)>
@@ -2474,6 +2646,38 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                 <endif>
             ) AS u
             GROUP BY u.id
+            <if(pair)>
+            HAVING case_matches
+            <if(dataset_item_filters)>
+                AND id IN (
+                    SELECT id FROM dataset_items_resolved WHERE <dataset_item_filters>
+                    UNION DISTINCT
+                    SELECT id FROM dataset_items_aggr_resolved WHERE <dataset_item_filters>
+                )
+            <endif>
+            ), pair_matched AS (
+                SELECT d.*, o.comparable AS comparable, o.new_failure AS new_failure
+                FROM pair_display_rows AS d
+                LEFT JOIN pair_outcomes AS o ON o.case_id = d.id
+            ), pair_totals AS (
+                SELECT 1 AS pair_key, countIf(new_failure) AS new_failures,
+                    countIf(comparable) AS comparable_count,
+                    countIf(NOT comparable) AS excluded_count,
+                    <if(new_failures_only)>countIf(new_failure)<else>count()<endif> AS page_total
+                FROM pair_matched
+            ), pair_page AS (
+                SELECT *, 1 AS pair_key,
+                    row_number() OVER (ORDER BY <if(sorting)><sorting>, <endif>id DESC) AS page_position
+                FROM pair_matched
+                <if(new_failures_only)>WHERE new_failure<endif>
+                ORDER BY page_position
+                LIMIT :limit OFFSET :offset
+            )
+            SELECT p.*, t.new_failures, t.comparable_count, t.excluded_count, t.page_total
+            FROM pair_totals AS t
+            LEFT JOIN pair_page AS p ON p.pair_key = t.pair_key
+            ORDER BY p.page_position
+            <else>
             <if(sorting)>
             ORDER BY <sorting>, u.id DESC
             <else>
@@ -2481,6 +2685,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
             <endif>
             LIMIT :limit
             <if(!push_top_limit && !push_top_limit_raw)>OFFSET :offset<endif>
+            <endif>
             <endif>
             SETTINGS log_comment = '<log_comment>', output_format_json_named_tuples_as_objects = 1
             ;
@@ -4160,6 +4365,106 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                                         sortingFactory.getSortableFields()));
                     });
                 });
+    }
+
+    @Override
+    public Mono<PairItemsPage> getTestSuitePairItems(VerifiedTestSuitePair verified, PairItemsCriteria criteria) {
+        var table = criteria.table();
+        String versionId = verified.versionId().toString();
+        return Mono.deferContextual(ctx -> {
+            String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
+            var targetProjects = getTargetProjectIdsCached(workspaceId,
+                    targetProjectsScopeKey(table.datasetId(), table.experimentIds()),
+                    table.datasetId(), table.experimentIds()).defaultIfEmpty(List.of());
+            return targetProjects.flatMap(projectIds -> asyncTemplate.nonTransaction(connection -> {
+                var template = getSTWithLogComment(SELECT_DATASET_ITEM_VERSIONS_WITH_EXPERIMENT_ITEMS,
+                        "get_test_suite_pair_items", workspaceId, "", "dataset_id=%s".formatted(table.datasetId()));
+                template.add("pair", true);
+                template.add("new_failures_only", criteria.view() == PairItemsView.NEW_FAILURES);
+                template.add("has_raw", true);
+                template.add("has_aggregated", true);
+                template.add("experiment_ids", true);
+                addTracesPartitionedFlag(template);
+                addSpanWeeksBound(template);
+                addFiltersToTemplate(template, table);
+                ImageUtils.addTruncateToTemplate(template, table.truncate());
+                template.add("truncationSize", config.getResponseFormatting().getTruncationSize());
+
+                var sortingFields = table.sortingFields();
+                if (CollectionUtils.isNotEmpty(sortingFields)) {
+                    var fieldMapping = filterQueryBuilder.buildDatasetItemFieldMapping(sortingFields);
+                    var sorting = sortingQueryBuilder.toOrderBySql(sortingFields, fieldMapping);
+                    if (sorting != null) {
+                        template.add("sorting", sorting);
+                    }
+                }
+                if (!projectIds.isEmpty()) {
+                    template.add("has_target_projects", true);
+                }
+
+                var statement = connection.createStatement(template.render())
+                        .bind("workspace_id", workspaceId)
+                        .bind("datasetId", table.datasetId())
+                        .bind("versionId", versionId)
+                        .bind("experiment_ids", table.experimentIds().toArray(UUID[]::new))
+                        .bind("baseline_id", verified.pair().baselineId())
+                        .bind("candidate_id", verified.pair().candidateId())
+                        .bind("limit", criteria.size())
+                        .bind("offset", (criteria.page() - 1L) * criteria.size());
+                if (!projectIds.isEmpty()) {
+                    statement.bind("target_project_ids", projectIds.toArray(UUID[]::new));
+                }
+                if (sortingFields != null && sortingQueryBuilder.hasDynamicKeys(sortingFields)) {
+                    statement = sortingQueryBuilder.bindDynamicKeys(statement, sortingFields);
+                }
+                statement = bindSearchAndFilters(statement, table);
+
+                return makeFluxContextAware(bindWorkspaceIdToFlux(statement))
+                        .concatMap(result -> result.map((row, metadata) -> {
+                            var counts = PairCounts.builder()
+                                    .newFailures(row.get("new_failures", Long.class))
+                                    .comparable(row.get("comparable_count", Long.class))
+                                    .excluded(row.get("excluded_count", Long.class))
+                                    .build();
+                            Long position = row.get("page_position", Long.class);
+                            var item = position == null || position == 0
+                                    ? null
+                                    : DatasetItemResultMapper.buildItemFromRow(row, metadata, true);
+                            return new PairItemRow(item, counts, row.get("page_total", Long.class));
+                        }))
+                        .collectList();
+            })).zipWith(getColumns(table.datasetId(), versionId)).map(result -> {
+                var rows = result.getT1();
+                var content = new ArrayList<DatasetItem>(rows.size());
+                for (var row : rows) {
+                    if (row.item() != null) {
+                        content.add(row.item());
+                    }
+                }
+                if (rows.isEmpty()) {
+                    throw new InternalServerErrorException("Missing test suite comparison totals");
+                }
+                var countsRow = rows.getFirst();
+                long offset = (criteria.page() - 1L) * criteria.size();
+                long expectedSize = Math.clamp(countsRow.total() - offset, 0, (long) criteria.size());
+                if (content.size() != expectedSize) {
+                    throw new InternalServerErrorException(
+                            "Could not load all items for the test suite comparison page");
+                }
+                var items = DatasetItemPage.builder()
+                        .content(content)
+                        .page(criteria.page())
+                        .size(content.size())
+                        .total(countsRow.total())
+                        .columns(result.getT2())
+                        .sortableBy(sortingFactory.getSortableFields())
+                        .build();
+                return PairItemsPage.builder().items(items).counts(countsRow.counts()).build();
+            });
+        });
+    }
+
+    private record PairItemRow(DatasetItem item, PairCounts counts, long total) {
     }
 
     @Override

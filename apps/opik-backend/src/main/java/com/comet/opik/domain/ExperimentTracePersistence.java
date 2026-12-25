@@ -8,6 +8,7 @@ import com.comet.opik.api.Source;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.TestSuiteMetadataKeys;
 import com.comet.opik.api.Trace;
+import com.comet.opik.api.events.TestSuiteTrial;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.token_usage.model.OriginalUsage;
 import com.comet.opik.utils.JsonUtils;
@@ -65,6 +66,7 @@ class ExperimentTracePersistence {
             Map<String, JsonNode> datasetItemData,
             List<OpikPromptEntry> opikPrompts,
             boolean testSuite,
+            TestSuiteTrial trial,
             List<UUID> selectedRuleIds) {
     }
 
@@ -74,8 +76,7 @@ class ExperimentTracePersistence {
         ObjectNode output = buildLlmOutput(ctx.llmResponse(), ctx.errorType(), ctx.errorMessage());
 
         return Mono.when(createTrace(ctx, input, output), createSpan(ctx, input, output))
-                .then(createExperimentItem(ctx.experimentId(), ctx.datasetItemId(), ctx.traceId(),
-                        ctx.projectName()));
+                .then(Mono.defer(() -> createExperimentItem(ctx)));
     }
 
     private Mono<Void> createTrace(PersistenceContext ctx, ObjectNode input, ObjectNode output) {
@@ -124,8 +125,10 @@ class ExperimentTracePersistence {
                     .build());
         }
 
-        return traceService.create(traceBuilder.build())
-                .then();
+        var trace = traceBuilder.build();
+        return (ctx.trial() == null || ctx.errorType() != null
+                ? traceService.create(trace)
+                : traceService.createForTrial(trace, ctx.trial())).then();
     }
 
     private Mono<Void> createSpan(PersistenceContext ctx, ObjectNode input, ObjectNode output) {
@@ -165,15 +168,15 @@ class ExperimentTracePersistence {
                 .then();
     }
 
-    private Mono<Void> createExperimentItem(UUID experimentId, UUID datasetItemId, UUID traceId,
-            String projectName) {
+    private Mono<Void> createExperimentItem(PersistenceContext ctx) {
 
         var item = ExperimentItem.builder()
                 .id(idGenerator.generateId())
-                .experimentId(experimentId)
-                .datasetItemId(datasetItemId)
-                .traceId(traceId)
-                .projectName(projectName)
+                .experimentId(ctx.experimentId())
+                .datasetItemId(ctx.datasetItemId())
+                .traceId(ctx.traceId())
+                .projectName(ctx.projectName())
+                .executionPolicy(ctx.trial() == null ? null : ctx.trial().policy())
                 .build();
 
         return experimentItemService.create(Set.of(item))

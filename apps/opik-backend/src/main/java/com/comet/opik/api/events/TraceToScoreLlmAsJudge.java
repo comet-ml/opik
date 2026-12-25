@@ -28,7 +28,17 @@ public record TraceToScoreLlmAsJudge(
         @Nullable UUID experimentId,
         @Nullable String workspaceName,
         @Nullable List<String> judgeFallbackModels,
-        @Nullable String organizationId) implements OrganizationScopedMessage {
+        @Nullable String organizationId,
+        @Nullable TestSuiteEvaluation evaluation) implements OrganizationScopedMessage {
+
+    public TraceToScoreLlmAsJudge(@NotNull Trace trace, @NotNull UUID ruleId, @NotNull String ruleName,
+            @NotNull LlmAsJudgeCode llmAsJudgeCode, @NotNull String workspaceId, @NotNull String userName,
+            String categoryName, @NotNull Map<String, String> scoreNameMapping, @NotNull PromptType promptType,
+            @Nullable UUID experimentId, @Nullable String workspaceName, @Nullable List<String> judgeFallbackModels,
+            @Nullable String organizationId) {
+        this(trace, ruleId, ruleName, llmAsJudgeCode, workspaceId, userName, categoryName, scoreNameMapping,
+                promptType, experimentId, workspaceName, judgeFallbackModels, organizationId, null);
+    }
 
     public TraceToScoreLlmAsJudge {
         judgeFallbackModels = judgeFallbackModels == null ? null : List.copyOf(judgeFallbackModels);

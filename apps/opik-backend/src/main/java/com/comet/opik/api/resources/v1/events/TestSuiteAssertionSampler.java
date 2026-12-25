@@ -9,6 +9,9 @@ import com.comet.opik.api.TestSuiteMetadataKeys;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.Visibility;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorType;
+import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchemaType;
+import com.comet.opik.api.events.TestSuiteEvaluation;
+import com.comet.opik.api.events.TestSuiteTrial;
 import com.comet.opik.api.events.TraceToScoreLlmAsJudge;
 import com.comet.opik.api.events.TracesCreated;
 import com.comet.opik.api.resources.v1.events.TestSuiteEvaluatorMapper.PreparedEvaluator;
@@ -223,54 +226,81 @@ public class TestSuiteAssertionSampler {
         var itemId = itemIdOpt.get();
 
         return datasetEvaluatorsMono
-                .flatMap(result -> {
-                    var datasetEvals = evaluatorMapper.prepareEvaluators(result.evaluators(), modelName,
-                            useTools);
-                    return fetchItemEvaluators(itemId, result.versionId(), modelName, useTools)
-                            .map(itemEvals -> {
-                                var allEvaluators = new ArrayList<>(datasetEvals);
-                                allEvaluators.addAll(itemEvals);
-                                return allEvaluators;
-                            });
-                })
-                .flatMap(allEvaluators -> {
-                    if (allEvaluators.isEmpty()) {
-                        log.debug("No evaluators found for trace '{}', dataset item '{}'",
-                                trace.id(), datasetItemId.get());
-                        return decrementAssertionCounter(experimentId,
-                                tracesBatch.workspaceId())
-                                .then(Mono.empty());
-                    }
-
-                    Mono<Void> adjustCounter = allEvaluators.size() > 1
-                            ? adjustAssertionCounter(experimentId,
-                                    tracesBatch.workspaceId(), allEvaluators.size() - 1)
-                            : Mono.empty();
-
-                    return adjustCounter.thenReturn(
-                            allEvaluators.stream()
-                                    .map(prepared -> TraceToScoreLlmAsJudge.builder()
-                                            .trace(trace)
-                                            .ruleId(idGenerator.generateId())
-                                            .ruleName(prepared.name())
-                                            .llmAsJudgeCode(prepared.code())
-                                            .workspaceId(tracesBatch.workspaceId())
-                                            .userName(tracesBatch.userName())
-                                            .categoryName(SUITE_ASSERTION_CATEGORY)
-                                            .scoreNameMapping(prepared.scoreNameMapping())
-                                            .promptType(PromptType.PYTHON)
-                                            .experimentId(experimentId)
-                                            .judgeFallbackModels(judgeFallbackModels)
-                                            .build())
-                                    .toList());
-                })
+                .flatMap(result -> datasetItemService.get(itemId, result.versionId())
+                        .timeout(Duration.ofSeconds(testSuiteConfig.getFetchTimeoutSeconds()))
+                        .flatMap(item -> {
+                            var itemEvaluators = Optional.ofNullable(item.evaluators()).orElse(List.of());
+                            var allEvaluators = new ArrayList<>(
+                                    evaluatorMapper.prepareEvaluators(result.evaluators(), modelName, useTools));
+                            allEvaluators
+                                    .addAll(evaluatorMapper.prepareEvaluators(itemEvaluators, modelName, useTools));
+                            var trial = tracesBatch.testSuiteTrial();
+                            var expected = expectedAssertions(trial, experimentId, itemId, result.versionId(),
+                                    result.evaluators().size() + itemEvaluators.size(), allEvaluators);
+                            return enqueueAssertions(trace, tracesBatch, experimentId, judgeFallbackModels,
+                                    allEvaluators, expected);
+                        }))
                 .onErrorResume(e -> {
-                    log.error("Failed to fetch evaluators for trace '{}', "
-                            + "decrementing counter and skipping scoring", trace.id(), e);
-                    return decrementAssertionCounter(experimentId,
-                            tracesBatch.workspaceId())
+                    log.error("Failed to fetch evaluators for trace '{}', decrementing counter and skipping scoring",
+                            trace.id(), e);
+                    return decrementAssertionCounter(experimentId, tracesBatch.workspaceId())
                             .then(Mono.empty());
                 });
+    }
+
+    private Mono<List<TraceToScoreLlmAsJudge>> enqueueAssertions(Trace trace, TracesCreated tracesBatch,
+            UUID experimentId, List<String> judgeFallbackModels, List<PreparedEvaluator> allEvaluators,
+            TestSuiteEvaluation expected) {
+        if (allEvaluators.isEmpty()) {
+            log.debug("No evaluators found for trace '{}', dataset item '{}'",
+                    trace.id(), getMetadataString(trace, TestSuiteMetadataKeys.DATASET_ITEM_ID).orElse(null));
+            return decrementAssertionCounter(experimentId,
+                    tracesBatch.workspaceId())
+                    .then(Mono.empty());
+        }
+
+        Mono<Void> adjustCounter = allEvaluators.size() > 1
+                ? adjustAssertionCounter(experimentId,
+                        tracesBatch.workspaceId(), allEvaluators.size() - 1)
+                : Mono.empty();
+
+        return adjustCounter.thenReturn(
+                allEvaluators.stream()
+                        .map(prepared -> TraceToScoreLlmAsJudge.builder()
+                                .trace(trace)
+                                .ruleId(idGenerator.generateId())
+                                .ruleName(prepared.name())
+                                .llmAsJudgeCode(prepared.code())
+                                .workspaceId(tracesBatch.workspaceId())
+                                .userName(tracesBatch.userName())
+                                .categoryName(SUITE_ASSERTION_CATEGORY)
+                                .scoreNameMapping(prepared.scoreNameMapping())
+                                .promptType(PromptType.PYTHON)
+                                .experimentId(experimentId)
+                                .judgeFallbackModels(judgeFallbackModels)
+                                .evaluation(expected)
+                                .build())
+                        .toList());
+    }
+
+    private TestSuiteEvaluation expectedAssertions(TestSuiteTrial trial, UUID experimentId, UUID itemId,
+            UUID versionId, int configuredCount, List<PreparedEvaluator> evaluators) {
+        if (trial == null || !trial.versionId().equals(versionId) || !trial.experimentId().equals(experimentId)
+                || !trial.datasetItemId().equals(itemId) || evaluators.size() != configuredCount
+                || evaluators.stream().anyMatch(e -> e.code().schema() == null || e.code().schema().isEmpty()
+                        || e.code().schema().stream().anyMatch(s -> s.type() != LlmAsJudgeOutputSchemaType.BOOLEAN))) {
+            return null;
+        }
+        var names = evaluators.stream().flatMap(e -> e.scoreNameMapping().values().stream()).sorted().toList();
+        if (names.isEmpty() || names.stream().anyMatch(String::isBlank)
+                || names.stream().distinct().count() != names.size()) {
+            return null;
+        }
+        return TestSuiteEvaluation.builder()
+                .trial(trial)
+                .versionId(versionId)
+                .expectedAssertions(names)
+                .build();
     }
 
     private Mono<DatasetEvaluatorsResult> fetchDatasetEvaluators(UUID datasetId, String versionHash) {
@@ -293,17 +323,6 @@ public class TestSuiteAssertionSampler {
                         .orElse(DatasetEvaluatorsResult.builder().evaluators(List.of()).build());
             }).subscribeOn(Schedulers.boundedElastic());
         });
-    }
-
-    private Mono<List<PreparedEvaluator>> fetchItemEvaluators(UUID itemId, UUID versionId, String modelName,
-            boolean useTools) {
-        return datasetItemService.get(itemId, versionId)
-                .timeout(Duration.ofSeconds(testSuiteConfig.getFetchTimeoutSeconds()))
-                .map(item -> Optional.ofNullable(item.evaluators())
-                        .filter(evaluators -> !evaluators.isEmpty())
-                        .map(evaluators -> evaluatorMapper.prepareEvaluators(evaluators, modelName, useTools))
-                        .orElse(List.of()))
-                .defaultIfEmpty(List.of());
     }
 
     @lombok.Builder(toBuilder = true)

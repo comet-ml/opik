@@ -13,6 +13,8 @@ import com.comet.opik.api.resources.v1.events.tools.EntityRef;
 import com.comet.opik.api.resources.v1.events.tools.EntityType;
 import com.comet.opik.api.resources.v1.events.tools.TraceCompressor;
 import com.comet.opik.api.resources.v1.events.tools.TraceToolContext;
+import com.comet.opik.domain.AssertionEvaluation;
+import com.comet.opik.domain.AssertionVerdictOrigin;
 import com.comet.opik.domain.FeedbackScoreService;
 import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.TestSuiteAssertionCounterService;
@@ -38,10 +40,13 @@ import com.comet.opik.infrastructure.llm.decisions.DecisionModels;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.comet.opik.utils.HttpStatusRetryability;
 import com.comet.opik.utils.JsonUtils;
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.hash.Hashing;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.output.FinishReason;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
@@ -60,12 +65,17 @@ import reactor.core.scheduler.Schedulers;
 import ru.vyarus.dropwizard.guice.module.installer.feature.eager.EagerSingleton;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -257,6 +267,10 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                         .reason(reason)
                         .categoryName(message.categoryName())
                         .source(ScoreSource.ONLINE_SCORING)
+                        .assertionEvaluation(AssertionEvaluation.builder()
+                                .origin(AssertionVerdictOrigin.JUDGE_ERROR)
+                                .context(message.evaluation())
+                                .build())
                         .build())
                 .toList();
         Mono<Void> storeUnevaluated = unevaluated.isEmpty()
@@ -510,9 +524,11 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                                     ? handleToolCalls(initialResponse, prepared.scoreRequest(),
                                             prepared.structuredRequest(), message, spans, prepared.fullJson(), mdc,
                                             recorder, costGuard)
-                                    : Mono.just(initialResponse));
+                                    : Mono.just(initialResponse))
+                            .map(response -> Map.entry(response, prepared.useTools()));
                 })
-                .map(chatResponse -> {
+                .map(result -> {
+                    var chatResponse = result.getKey();
                     try (var logContext = wrapWithMdc(mdc)) {
                         if (costGuard.wasBudgetEnforced()) {
                             // Keyed on wasBudgetEnforced() (the loop's budget gate actually cut the run
@@ -532,7 +548,13 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                                 .withUserFacingNames(message.scoreNameMapping());
                         OnlineScoringEngine.logSkippedNullScores(userFacingLogger, parsed, "traceId", trace.id());
                         OnlineScoringEngine.logResponseIssues(userFacingLogger, parsed, "traceId", trace.id());
-                        return toTraceScores(parsed, message);
+                        var scores = toTraceScores(parsed, message);
+                        if (message.evaluation() == null || costGuard.wasBudgetEnforced()
+                                || !strictVerdicts(chatResponse, message)) {
+                            return scores;
+                        }
+                        return withEvaluatedProvenance(scores, message,
+                                evaluationFingerprint(message, chatResponse, result.getValue()));
                     }
                 });
     }
@@ -593,10 +615,96 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                                         .withUserFacingNames(message.scoreNameMapping());
                                 OnlineScoringEngine.logResponseIssues(userFacingLogger, parsed, "traceId",
                                         trace.id());
-                                return toTraceScores(parsed, message);
+                                var scores = toTraceScores(parsed, message);
+                                if (message.evaluation() == null || scores.size() != code.schema().size()
+                                        || response.answers() == null
+                                        || !response.answers().keySet().equals(request.questions().keySet())
+                                        || StringUtils.isBlank(response.model())) {
+                                    return scores;
+                                }
+                                var provider = DecisionModels.find(request.model()).orElseThrow().provider();
+                                return withEvaluatedProvenance(scores, message, fingerprint(List.of(
+                                        "test-suite-decisions-v1",
+                                        code,
+                                        message.promptType(),
+                                        provider,
+                                        response.model(),
+                                        Objects.toString(response.provider(), ""),
+                                        DecisionScoringService.TRUE_THRESHOLD)));
                             }
                         }))
                 .defaultIfEmpty(List.of());
+    }
+
+    private static List<FeedbackScoreBatchItem> withEvaluatedProvenance(List<FeedbackScoreBatchItem> scores,
+            TraceToScoreLlmAsJudge message, String fingerprint) {
+        var provenance = AssertionEvaluation.builder()
+                .origin(AssertionVerdictOrigin.EVALUATED)
+                .context(message.evaluation())
+                .fingerprint(fingerprint)
+                .build();
+        return scores.stream()
+                .map(score -> (FeedbackScoreBatchItem) score.toBuilder().assertionEvaluation(provenance).build())
+                .toList();
+    }
+
+    private static boolean strictVerdicts(ChatResponse response, TraceToScoreLlmAsJudge message) {
+        String text = response.aiMessage().text();
+        if (text == null || response.finishReason() != FinishReason.STOP) {
+            return false;
+        }
+        String json = OnlineScoringEngine.extractJson(text, true);
+        if (json == null) {
+            return false;
+        }
+        try (var parser = JsonUtils.createParser(json)) {
+            parser.enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+            JsonNode result = parser.readValueAsTree();
+            return result != null && result.isObject() && parser.nextToken() == null
+                    && result.size() == message.llmAsJudgeCode().schema().size()
+                    && message.llmAsJudgeCode().schema().stream()
+                            .allMatch(assertion -> result.path(assertion.name()).path("score").isBoolean());
+        } catch (IOException | UncheckedIOException e) {
+            return false;
+        }
+    }
+
+    private String evaluationFingerprint(TraceToScoreLlmAsJudge message, ChatResponse response, boolean tools) {
+        var model = llmProviderFactory.getResolvedModelInfo(message.llmAsJudgeCode().model().name());
+        var configuration = List.of(
+                "test-suite-chat-v1",
+                message.llmAsJudgeCode(),
+                message.promptType(),
+                model.actualModel(),
+                model.provider(),
+                Objects.toString(response.modelName(), ""),
+                llmProviderFactory.getStructuredOutputStrategy(message.llmAsJudgeCode().model().name())
+                        .getClass().getName(),
+                tools,
+                onlineScoringConfig.getMaxPromptFieldChars(),
+                onlineScoringConfig.getAgenticToolsMaxInjectedBytes());
+        return fingerprint(configuration);
+    }
+
+    private static String fingerprint(List<?> configuration) {
+        return Hashing.sha256()
+                .hashString(JsonUtils.writeValueAsString(canonical(JsonUtils.valueToTree(configuration))),
+                        StandardCharsets.UTF_8)
+                .toString();
+    }
+
+    private static Object canonical(JsonNode value) {
+        if (value.isObject()) {
+            var sorted = new TreeMap<String, Object>();
+            value.properties().forEach(entry -> sorted.put(entry.getKey(), canonical(entry.getValue())));
+            return sorted;
+        }
+        if (value.isArray()) {
+            var elements = new ArrayList<>();
+            value.forEach(element -> elements.add(canonical(element)));
+            return elements;
+        }
+        return value;
     }
 
     private static List<FeedbackScoreBatchItem> toTraceScores(OnlineScoringEngine.ParsedFeedbackScores parsed,
