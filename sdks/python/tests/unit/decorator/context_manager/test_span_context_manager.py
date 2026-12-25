@@ -307,6 +307,76 @@ def test_start_as_current_span__metadata_and_tags_updated_inside__merged_with_pa
     assert_equal(expected=EXPECTED_TRACE_TREE, actual=fake_backend.trace_trees[0])
 
 
+def test_start_as_current_span__empty_values_set_inside__do_not_restore_arguments(
+    fake_backend,
+):
+    """An empty value written on the span replaces the argument it was opened with.
+
+    None means the field was never set, so the argument still applies. An empty
+    dict, list, or string is a real write and must not be replaced by that
+    argument when the span is logged. The start message is flushed before the
+    block clears input, because that message already stored the original input.
+    The close has to send an empty dict: a missing input is left out of the
+    write, and the stored value is kept.
+    """
+    with opik.start_as_current_span(
+        "test-span",
+        type="llm",
+        input={"input": "test-input"},
+        output={"output": "test-output"},
+        tags=["keep"],
+        metadata={"keep": "yes"},
+        project_name="test-project",
+        model="gpt-3.5-turbo",
+        provider="openai",
+        flush=True,
+    ) as span:
+        opik.flush_tracker()
+        span.input = {}
+        span.output = {}
+        span.tags = []
+        span.metadata = {}
+        span.model = ""
+        span.provider = ""
+
+    assert len(fake_backend.trace_trees) == 1
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        start_time=ANY_BUT_NONE,
+        name="test-span",
+        project_name="test-project",
+        input={},
+        output=None,
+        tags=None,
+        metadata=None,
+        end_time=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                start_time=ANY_BUT_NONE,
+                name="test-span",
+                input={},
+                output=None,
+                tags=None,
+                metadata=None,
+                type="llm",
+                end_time=ANY_BUT_NONE,
+                project_name="test-project",
+                model="",
+                provider="",
+                spans=[],
+                last_updated_at=ANY_BUT_NONE,
+                source="sdk",
+            )
+        ],
+        last_updated_at=ANY_BUT_NONE,
+        source="sdk",
+    )
+
+    assert_equal(expected=EXPECTED_TRACE_TREE, actual=fake_backend.trace_trees[0])
+
+
 def test_start_as_current_span__user_error__logged_and_raised(fake_backend):
     """Test that the user error is added to the span."""
     with pytest.raises(Exception) as exc_info:
