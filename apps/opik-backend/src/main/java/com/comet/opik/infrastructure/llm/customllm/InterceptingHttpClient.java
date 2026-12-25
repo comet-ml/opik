@@ -70,10 +70,10 @@ import java.util.regex.Pattern;
  * {@code OpenAiClient} already produced.
  */
 @Slf4j
-class InterceptingHttpClient extends DelegatingHttpClient {
+public class InterceptingHttpClient extends DelegatingHttpClient {
 
     static final String URL_QUERY_PARAMS_CONFIG_KEY = "url_query_params";
-    static final String AUTH_HEADER_NAME_CONFIG_KEY = "auth_header_name";
+    public static final String AUTH_HEADER_NAME_CONFIG_KEY = "auth_header_name";
     static final String SUPPRESS_DEFAULT_AUTH_CONFIG_KEY = "suppress_default_auth";
     static final String MODEL_PLACEHOLDER = "{model}";
 
