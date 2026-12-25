@@ -72,7 +72,12 @@ class SearchFilesHandler(BaseHandler):
                 cmd,
                 cwd=str(self._repo_root),
                 capture_output=True,
-                text=True,
+                # git grep prints file contents as stored, which need not match
+                # the locale's code page (cp1252 on most Windows setups). Decode
+                # as UTF-8 and replace bad bytes so one odd file cannot fail the
+                # whole search.
+                encoding="utf-8",
+                errors="replace",
                 timeout=min(timeout, 30.0),
             )
         except subprocess.TimeoutExpired:
