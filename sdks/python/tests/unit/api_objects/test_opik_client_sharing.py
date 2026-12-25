@@ -8,13 +8,17 @@ themselves are covered at the manager level in
 ``test_connection_resource_manager.py``.
 """
 
+import asyncio
 import gc
 import threading
 import time
 import weakref
 from unittest import mock
 
+import pytest
+
 from opik.api_objects import opik_client
+from opik.decorator import tracker
 
 
 def _make_client(**kwargs) -> opik_client.Opik:
@@ -117,3 +121,109 @@ def test_opik_client__dropped_without_end__is_garbage_collected(fake_backend):
     gc.collect()
 
     assert client_ref() is None
+
+
+class _NoReentryWaitLock:
+    """Wraps the global client lock so a wait that can never end fails fast.
+
+    The worker thread already holds the lock while a garbage collection runs, so
+    a wait that outlasts the timeout means the thread is waiting for itself.
+    """
+
+    def __init__(self, lock) -> None:
+        self._lock = lock
+        self.timed_out = False
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        if blocking and timeout == -1:
+            timeout = 5
+        acquired = self._lock.acquire(blocking, timeout)
+        if blocking and not acquired:
+            self.timed_out = True
+            raise RuntimeError("waited for the global client lock held by itself")
+        return acquired
+
+    def release(self) -> None:
+        self._lock.release()
+
+    def __enter__(self) -> "_NoReentryWaitLock":
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.release()
+
+
+def _start_sync_generator():
+    @tracker.track
+    def stream():
+        yield "chunk-1"
+        yield "chunk-2"
+
+    generator = stream()
+    assert next(generator) == "chunk-1"
+    return generator
+
+
+def _start_async_generator():
+    @tracker.track
+    async def stream():
+        yield "chunk-1"
+        yield "chunk-2"
+
+    generator = stream()
+    assert asyncio.run(generator.__anext__()) == "chunk-1"
+    return generator
+
+
+@pytest.mark.parametrize(
+    "start_generator",
+    [_start_sync_generator, _start_async_generator],
+    ids=["sync", "async"],
+)
+def test_get_global_client__dropped_generator_collected_during_creation__one_client_and_span_kept(
+    fake_backend, start_generator
+):
+    # A half-read tracked generator started under an earlier global client ends
+    # its span when it is collected, and ending a span asks for the global client.
+    # If that collection runs while get_global_client() is building the client,
+    # the nested call happens on the thread that already holds the lock.
+    generator = start_generator()
+    opik_client.reset_global_client(end_client=False)
+    cycle = [generator]
+    cycle.append(cycle)  # only the cyclic collector can free it
+    del generator, cycle
+
+    real_opik = opik_client.Opik
+
+    def opik_collecting_garbage_first(*args, **kwargs):
+        gc.collect()
+        return real_opik(*args, **kwargs)
+
+    lock = _NoReentryWaitLock(opik_client._global_singleton_lock)
+    results = []
+    gc_was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        with mock.patch.object(opik_client, "_global_singleton_lock", lock):
+            with mock.patch.object(
+                opik_client, "Opik", side_effect=opik_collecting_garbage_first
+            ):
+                worker = threading.Thread(
+                    target=lambda: results.append(opik_client.get_global_client()),
+                    daemon=True,
+                )
+                worker.start()
+                worker.join(timeout=30)
+    finally:
+        if gc_was_enabled:
+            gc.enable()
+
+    assert not worker.is_alive()
+    assert not lock.timed_out, "the nested call waited for its own lock"
+    assert results == [opik_client.get_current_client_raw()]
+
+    tracker.flush_tracker()
+    assert [trace.output for trace in fake_backend.trace_trees] == [
+        {"output": "chunk-1"}
+    ]
