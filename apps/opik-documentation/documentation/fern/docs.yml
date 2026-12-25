@@ -128,10 +128,20 @@ navigation:
               - page: FAQ & troubleshooting
                 path: ./docs-v2/prompt_engineering/mcp-server/faq.mdx
                 slug: mcp-server/faq
-          - page: Ollie Agent
-            path: ./docs-v2/ollie.mdx
-            slug: ollie
+          - section: Ollie
+            skip-slug: true
+            collapsed: true
             icon: fa-regular fa-sparkles
+            contents:
+              - page: What is Ollie
+                path: ./docs-v2/ollie.mdx
+                slug: ollie
+              - page: Get started
+                path: ./docs-v2/ollie/getting-started.mdx
+                slug: ollie/getting-started
+              - page: Data processing FAQ
+                path: ./docs-v2/ollie/data-processing.mdx
+                slug: ollie/data-processing
           - page: FAQ
             path: ./docs-v2/faq.mdx
             slug: faq
