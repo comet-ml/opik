@@ -107,6 +107,49 @@ class TestHeuristicSelector:
             is strategy_selector.ScoringToolStrategy.ONE_SHOT
         )
 
+    @pytest.mark.parametrize(
+        "model_name, expected",
+        [
+            (
+                "anthropic/claude-sonnet-4-6",
+                strategy_selector.ScoringToolStrategy.AGENTIC,
+            ),
+            (
+                "bedrock/us.anthropic.claude-sonnet-4-6",
+                strategy_selector.ScoringToolStrategy.AGENTIC,
+            ),
+            (
+                "us.anthropic.claude-sonnet-4-6",
+                strategy_selector.ScoringToolStrategy.AGENTIC,
+            ),
+            (
+                "bedrock/converse/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+                strategy_selector.ScoringToolStrategy.AGENTIC,
+            ),
+            (
+                "bedrock/global.anthropic.claude-opus-5",
+                strategy_selector.ScoringToolStrategy.AGENTIC,
+            ),
+            (
+                "openrouter/openai/gpt-5-nano",
+                strategy_selector.ScoringToolStrategy.ONE_SHOT,
+            ),
+            (
+                "someprovider/totally-unknown-model",
+                strategy_selector.ScoringToolStrategy.ONE_SHOT,
+            ),
+        ],
+    )
+    def test_context_present__provider_qualified_name__routed_like_bare_id(
+        self, model_name, expected
+    ):
+        sel = strategy_selector.HeuristicSelector()
+        ctx = _fake_ctx(payload={"trace": {"id": "t"}, "spans": []})
+        assert (
+            sel.select(trace_tool_context=ctx, model_name=model_name, assertions=[])
+            is expected
+        )
+
 
 class TestCapabilityLookup:
     def test_capability_prefix_match__longest_wins(self):
@@ -127,6 +170,80 @@ class TestCapabilityLookup:
     def test_unknown_model__falls_back_to_default(self):
         cap = strategy_selector._capability_for("totally-unknown-model")
         assert cap is model_capabilities.DEFAULT_CAPABILITY
+
+    @pytest.mark.parametrize("model_name", ["claude-opus-5", "claude-sonnet-5"])
+    def test_fifth_generation_claude__context_window_and_agentic_flag(self, model_name):
+        cap = strategy_selector._capability_for(model_name)
+        assert cap.context_window == 1_000_000
+        assert cap.agentic_in_auto is True
+
+    @pytest.mark.parametrize(
+        "model_name", ["claude-opus-4-7", "claude-opus-5", "claude-sonnet-5"]
+    )
+    def test_sampling_rejecting_claude_models__agentic_in_auto(self, model_name):
+        # The agentic loop sends temperature=0, which these models refuse. It is
+        # dropped by `apply_model_specific_filters` on the LiteLLM path and by
+        # `drop_unsupported_sampling_params` on the native Anthropic path.
+        cap = strategy_selector._capability_for(model_name)
+        assert cap.agentic_in_auto is True
+
+    def test_custom_table_with_empty_prefix__prefers_real_match(self):
+        # An empty prefix matches every name, so it only applies when no
+        # other entry matches, for a qualified name too.
+        table = [
+            model_capabilities.ModelCapability(
+                "", context_window=16_000, agentic_in_auto=False
+            ),
+            model_capabilities.ModelCapability(
+                "claude-sonnet-4-6", context_window=1_000_000, agentic_in_auto=True
+            ),
+        ]
+        cap = strategy_selector._capability_for(
+            "anthropic/claude-sonnet-4-6", capabilities=table
+        )
+        assert cap.model_name_prefix == "claude-sonnet-4-6"
+        assert cap.context_window == 1_000_000
+
+    def test_custom_table_empty_prefix__serves_unmatched_models(self):
+        # A caller-supplied catch-all wins over DEFAULT_CAPABILITY.
+        catch_all = model_capabilities.ModelCapability(
+            "", context_window=250_000, agentic_in_auto=True
+        )
+        table = [
+            catch_all,
+            model_capabilities.ModelCapability(
+                "claude-sonnet-4-6", context_window=1_000_000, agentic_in_auto=True
+            ),
+        ]
+        cap = strategy_selector._capability_for(
+            "some-unlisted-model", capabilities=table
+        )
+        assert cap is catch_all
+        assert cap is not model_capabilities.DEFAULT_CAPABILITY
+
+    def test_custom_table_without_catch_all__still_uses_default(self):
+        table = [
+            model_capabilities.ModelCapability(
+                "claude-sonnet-4-6", context_window=1_000_000, agentic_in_auto=True
+            ),
+        ]
+        cap = strategy_selector._capability_for(
+            "some-unlisted-model", capabilities=table
+        )
+        assert cap is model_capabilities.DEFAULT_CAPABILITY
+
+
+class TestBudgetTokens:
+    @pytest.mark.parametrize(
+        "model_name",
+        [
+            "claude-sonnet-4-6",
+            "anthropic/claude-sonnet-4-6",
+            "bedrock/us.anthropic.claude-sonnet-4-6",
+        ],
+    )
+    def test_provider_qualified_name__same_budget_as_bare_id(self, model_name):
+        assert strategy_selector.compute_budget_tokens(model_name) == 498_500
 
 
 class TestLLMJudgeIntegration:

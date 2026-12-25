@@ -24,3 +24,15 @@ def is_anthropic_model(model_name: str) -> bool:
     propagates everywhere.
     """
     return model_name.startswith("anthropic/") or model_name.startswith("claude")
+
+
+def bare_model_id(model_name: str) -> str:
+    """The model id without its provider route, Bedrock vendor segment or
+    Vertex AI version.
+
+    ``"bedrock/converse/us.anthropic.claude-opus-5"`` -> ``"claude-opus-5"``,
+    ``"vertex_ai/claude-opus-4-7@default"`` -> ``"claude-opus-4-7"``. A name
+    without any of these is returned as is.
+    """
+    bare_id = model_name.rsplit("/", 1)[-1].rpartition("anthropic.")[2]
+    return bare_id.partition("@")[0]

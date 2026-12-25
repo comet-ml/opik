@@ -332,6 +332,96 @@ def test_litellm_chat_model__route_listed_without_the_flag__sampling_params_kept
     assert kwargs["temperature"] == 0.0
 
 
+# Shaped like the map bundled with LiteLLM 1.85.0: Opus 4.7 is listed without
+# `supports_sampling_params`, Opus 5 and Sonnet 5 are not listed.
+_MODEL_MAP_WITHOUT_SAMPLING_FLAG = {
+    "claude-opus-4-7": {"litellm_provider": "anthropic"},
+    "us.anthropic.claude-opus-4-7": {"litellm_provider": "bedrock_converse"},
+    "vertex_ai/claude-opus-4-7@default": {
+        "litellm_provider": "vertex_ai-anthropic_models"
+    },
+    "perplexity/anthropic/claude-opus-4-7": {"litellm_provider": "perplexity"},
+    "claude-opus-4-6": {"litellm_provider": "anthropic"},
+    "claude-sonnet-4-6": {"litellm_provider": "anthropic"},
+    "us.anthropic.claude-sonnet-4-6": {"litellm_provider": "bedrock_converse"},
+    "claude-haiku-4-5": {"litellm_provider": "anthropic"},
+}
+
+
+@pytest.mark.parametrize(
+    "model_name",
+    [
+        "claude-opus-4-7",
+        "anthropic/claude-opus-4-7",
+        "bedrock/us.anthropic.claude-opus-4-7",
+        "bedrock/converse/us.anthropic.claude-opus-4-7",
+        "vertex_ai/claude-opus-4-7@default",
+        "anthropic/claude-opus-5",
+        "bedrock/global.anthropic.claude-opus-5",
+        "azure_ai/claude-sonnet-5",
+    ],
+)
+def test_litellm_chat_model__direct_claude_route_without_the_flag__sampling_params_dropped(
+    monkeypatch, model_name
+):
+    stub = _install_litellm_stub(monkeypatch)
+    stub.model_cost = _MODEL_MAP_WITHOUT_SAMPLING_FLAG
+
+    model = litellm_chat_model.LiteLLMChatModel(model_name=model_name)
+    model.generate_chat_completion(
+        messages=[{"role": "user", "content": "hello"}],
+        temperature=0,
+        top_p=0.9,
+        top_k=5,
+        max_tokens=10,
+    )
+
+    _, _, kwargs = stub._calls[-1]
+    assert "temperature" not in kwargs
+    assert "top_p" not in kwargs
+    assert "top_k" not in kwargs
+    assert kwargs["max_tokens"] == 10
+
+
+@pytest.mark.parametrize(
+    "model_name",
+    [
+        "claude-opus-4-6",
+        "anthropic/claude-sonnet-4-6",
+        "bedrock/us.anthropic.claude-sonnet-4-6",
+        "claude-haiku-4-5",
+        "perplexity/anthropic/claude-opus-4-7",
+    ],
+)
+def test_litellm_chat_model__earlier_claude_or_aggregator_without_the_flag__sampling_params_kept(
+    monkeypatch, model_name
+):
+    stub = _install_litellm_stub(monkeypatch)
+    stub.model_cost = _MODEL_MAP_WITHOUT_SAMPLING_FLAG
+
+    model = litellm_chat_model.LiteLLMChatModel(model_name=model_name)
+    model.generate_chat_completion(
+        messages=[{"role": "user", "content": "hello"}], temperature=0, top_p=0.9
+    )
+
+    _, _, kwargs = stub._calls[-1]
+    assert kwargs["temperature"] == 0
+    assert kwargs["top_p"] == 0.9
+
+
+def test_litellm_chat_model__model_map_accepts_sampling__name_not_consulted(
+    monkeypatch,
+):
+    stub = _install_litellm_stub(monkeypatch)
+    stub.model_cost = {"claude-opus-5": {"supports_sampling_params": True}}
+
+    model = litellm_chat_model.LiteLLMChatModel(model_name="anthropic/claude-opus-5")
+    model.generate_string("hello", temperature=0.0)
+
+    _, _, kwargs = stub._calls[-1]
+    assert kwargs["temperature"] == 0.0
+
+
 def test_litellm_chat_model__model_map_has_no_sampling_flag__sampling_params_kept(
     monkeypatch,
 ):
