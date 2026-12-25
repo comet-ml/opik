@@ -190,10 +190,11 @@ class ParameterSpec(BaseModel):
             # Rounded so that float noise in a window edge doesn't add a step.
             return round((Decimal(str(value)) - origin) / step, 9)
 
-        first = math.floor(steps_from_min(low))
         last = min(
             math.ceil(steps_from_min(high)), math.floor(steps_from_min(self.high))
         )
+        # narrow() treats an empty window as "keep the full range", so keep two values.
+        first = max(0, min(math.floor(steps_from_min(low)), last - 1))
         return float(origin + first * step), float(origin + last * step)
 
     def _assign_nested(

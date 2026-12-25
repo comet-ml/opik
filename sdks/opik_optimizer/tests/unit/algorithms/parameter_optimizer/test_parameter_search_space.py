@@ -99,6 +99,30 @@ def test_narrow_around__step_given__samples_stay_on_the_step_grid(
     assert sorted(sampled) == pytest.approx(expected_values)
 
 
+@pytest.mark.parametrize(
+    "distribution, low, high, step, center, expected_bounds",
+    [
+        ("float", 0.0, 1.0, 0.3, 0.95, (0.6, 0.9)),
+        ("int", 0, 10, 3, 10, (6, 9)),
+    ],
+)
+def test_narrow_around__center_above_the_last_step__window_stays_narrow(
+    distribution: str,
+    low: float,
+    high: float,
+    step: float,
+    center: float,
+    expected_bounds: tuple[float, float],
+) -> None:
+    space = opik_optimizer.ParameterSearchSpace.model_validate(
+        {"value": {"type": distribution, "min": low, "max": high, "step": step}}
+    )
+
+    spec = space.narrow_around({"value": center}, scale=0.05).parameters[0]
+
+    assert (spec.low, spec.high) == pytest.approx(expected_bounds)
+
+
 def test_describe_returns_summary() -> None:
     space = ParameterSearchSpace.model_validate(
         {
