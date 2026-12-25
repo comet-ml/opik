@@ -251,6 +251,8 @@ def _claude_version(model_name: str) -> Optional[Tuple[str, Tuple[int, int]]]:
 
 
 def rejects_sampling_params(model_name: str) -> bool:
+    """Whether a bare Claude id refuses temperature, top_p and top_k: Opus from
+    4.7 and every family from 5.0. False for a name that is not a Claude id."""
     claude_version = _claude_version(model_name)
     if claude_version is None:
         return False

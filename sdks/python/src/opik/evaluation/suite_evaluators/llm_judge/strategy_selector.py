@@ -11,6 +11,7 @@ import enum
 import logging
 from typing import Any, List, Literal, Optional, Sequence, Union
 
+from ...models import model_name_helper
 from . import config as llm_judge_config
 from . import model_capabilities as capabilities_registry
 
@@ -82,12 +83,7 @@ def _capability_for(
         if capabilities is not None
         else capabilities_registry.MODEL_CAPABILITIES
     )
-    candidates = [model_name]
-    if "/" in model_name:
-        # Bedrock keeps a geo/vendor prefix: "bedrock/us.anthropic.claude-sonnet-4-6".
-        candidates.append(model_name.rsplit("/", 1)[1].rpartition("anthropic.")[2])
-
-    for candidate in candidates:
+    for candidate in (model_name, model_name_helper.bare_model_id(model_name)):
         match = _match(candidate, table)
         if match is not None:
             return match

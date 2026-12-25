@@ -119,6 +119,10 @@ class TestHeuristicSelector:
                 strategy_selector.ScoringToolStrategy.AGENTIC,
             ),
             (
+                "us.anthropic.claude-sonnet-4-6",
+                strategy_selector.ScoringToolStrategy.AGENTIC,
+            ),
+            (
                 "bedrock/converse/us.anthropic.claude-haiku-4-5-20251001-v1:0",
                 strategy_selector.ScoringToolStrategy.AGENTIC,
             ),

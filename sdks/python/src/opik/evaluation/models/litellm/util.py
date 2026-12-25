@@ -6,6 +6,7 @@ import itertools
 import re
 from typing import Any, Callable, Dict, Optional, Set
 
+from .. import model_name_helper
 from ..anthropic import message_adapter
 
 SAMPLING_PARAMS = ("temperature", "top_p", "top_k")
@@ -140,9 +141,9 @@ def _is_direct_claude_refusing_sampling_params(model_name: str) -> bool:
     route, _, _ = model_name.rpartition("/")
     if route and route.split("/", 1)[0] not in _DIRECT_CLAUDE_ROUTES:
         return False
-    # "bedrock/us.anthropic.claude-opus-5", "vertex_ai/claude-opus-4-7@default"
-    bare_id = model_name.rsplit("/", 1)[-1].rpartition("anthropic.")[2]
-    return message_adapter.rejects_sampling_params(bare_id.partition("@")[0])
+    return message_adapter.rejects_sampling_params(
+        model_name_helper.bare_model_id(model_name)
+    )
 
 
 def takes_reasoning_effort(model_name: str) -> bool:
