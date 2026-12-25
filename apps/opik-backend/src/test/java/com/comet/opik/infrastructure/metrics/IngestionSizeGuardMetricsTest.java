@@ -1,13 +1,25 @@
 package com.comet.opik.infrastructure.metrics;
 
+import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.core.exc.StreamConstraintsException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.metrics.data.LongPointData;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
+import org.apache.commons.lang3.RandomStringUtils;
+import org.glassfish.jersey.server.ExtendedUriInfo;
+import org.glassfish.jersey.uri.UriTemplate;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 import static com.comet.opik.infrastructure.metrics.IngestionSizeGuardMetrics.GUARD_DOCUMENT_LENGTH;
 import static com.comet.opik.infrastructure.metrics.IngestionSizeGuardMetrics.GUARD_STRING_LENGTH;
@@ -15,9 +27,43 @@ import static com.comet.opik.infrastructure.metrics.IngestionSizeGuardMetrics.GU
 import static com.comet.opik.infrastructure.metrics.IngestionSizeGuardMetrics.classifyStreamConstraint;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
-@DisplayName("IngestionSizeGuardMetrics.classifyStreamConstraint")
+@DisplayName("IngestionSizeGuardMetrics")
 class IngestionSizeGuardMetricsTest {
+
+    // Literals, not the class's constants: dashboards filter on these values, so a rename must fail here
+    @Test
+    @DisplayName("a protobuf document-length rejection counts one protobuf_parser/document_length rejection")
+    void protobufDocumentLengthRejection() {
+        var reader = InMemoryMetricReader.create();
+        var metrics = new IngestionSizeGuardMetrics(
+                SdkMeterProvider.builder().registerMetricReader(reader).build().get("ingestion_size_guard"));
+        var uriInfo = mock(ExtendedUriInfo.class);
+        when(uriInfo.getMatchedTemplates()).thenReturn(
+                List.of(new UriTemplate("/traces"), new UriTemplate("/v1/private/otel/v1")));
+        var workspaceId = RandomStringUtils.secure().nextAlphanumeric(20);
+        var workspaceName = RandomStringUtils.secure().nextAlphanumeric(20);
+        var requestContext = new RequestContext();
+        requestContext.setWorkspaceId(workspaceId);
+        requestContext.setWorkspaceName(workspaceName);
+
+        metrics.recordProtobufDocumentLengthRejection(uriInfo, () -> requestContext);
+
+        var actualRejections = reader.collectAllMetrics().stream()
+                .filter(metric -> metric.getName().equals("ingestion_size_guard_rejections_total"))
+                .flatMap(metric -> metric.getLongSumData().getPoints().stream())
+                .collect(Collectors.toMap(LongPointData::getAttributes, LongPointData::getValue));
+        var expectedAttributes = Attributes.builder()
+                .put(AttributeKey.stringKey("component"), "protobuf_parser")
+                .put(AttributeKey.stringKey("guard"), "document_length")
+                .put(AttributeKey.stringKey("endpoint"), "/v1/private/otel/v1/traces")
+                .put(AttributeKey.stringKey("workspace_id"), workspaceId)
+                .put(AttributeKey.stringKey("workspace_name"), workspaceName)
+                .build();
+        assertThat(actualRejections).isEqualTo(Map.of(expectedAttributes, 1L));
+    }
 
     @Test
     @DisplayName("document-length overrun maps to document_length")
