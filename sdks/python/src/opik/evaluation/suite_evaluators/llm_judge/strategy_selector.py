@@ -71,11 +71,11 @@ def _capability_for(
     matching prefix, so versioned ids like ``"gpt-5-nano-2025-08-07"``
     still resolve. Unknown models get ``DEFAULT_CAPABILITY``.
 
-    A provider-qualified name (``"anthropic/claude-sonnet-4-6"``) is matched on
-    its bare id. Model adapters keep the qualified form on ``model_name`` for
-    tracing and pricing, so it is the qualified string that arrives here; without
-    stripping, every qualified name silently lands on ``DEFAULT_CAPABILITY`` and
-    both the token budget and ``agentic_in_auto`` change.
+    A provider-qualified name is matched on its bare id: the part after the
+    last ``/``, without a Bedrock ``<geo>.anthropic.`` segment
+    (``"bedrock/us.anthropic.claude-sonnet-4-6"`` -> ``"claude-sonnet-4-6"``).
+    Model adapters keep the qualified form on ``model_name`` for tracing and
+    pricing, so that is the string that arrives here.
     """
     table = (
         capabilities

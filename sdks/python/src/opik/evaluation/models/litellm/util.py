@@ -6,6 +6,8 @@ import itertools
 import re
 from typing import Any, Callable, Dict, Optional, Set
 
+from ..anthropic import message_adapter
+
 SAMPLING_PARAMS = ("temperature", "top_p", "top_k")
 
 _OPENAI_GPT_VERSION = re.compile(r"^gpt-(\d+)(?:\.(\d+))?(?![\d.])")
@@ -14,6 +16,13 @@ _OPENAI_GPT_VERSION = re.compile(r"^gpt-(\d+)(?:\.(\d+))?(?![\d.])")
 # on purpose: is_openai_gpt_5_4_plus must not match them, because LiteLLM's
 # Responses bridge for tool calls exists only on the direct OpenAI route.
 _ROUTING_PREFIXES = ("openrouter/", "azure/")
+
+# Where LiteLLM's model map has `supports_sampling_params`, it sets it to false on
+# all of these routes for Claude models that refuse the params. Aggregators
+# (openrouter/, perplexity/) are listed without it, so their entry stands.
+_DIRECT_CLAUDE_ROUTES = frozenset(
+    {"anthropic", "azure_ai", "bedrock", "bedrock_mantle", "vertex_ai"}
+)
 
 # "Function calling with a response mime type: 'application/json' is unsupported"
 # on Google AI Studio and Vertex AI; Gemini 3 takes both.
@@ -72,8 +81,9 @@ def apply_model_specific_filters(
     """Adjust/drop params for specific model families before calling LiteLLM.
 
     Currently handles:
-    - Models LiteLLM's model map marks with ``supports_sampling_params: false``
-      (Claude Opus 4.7+, Claude 5.x): temperature, top_p and top_k are dropped.
+    - Models that refuse sampling params (Claude Opus 4.7+, Claude 5.x), going by
+      LiteLLM's model map, or by the name when the map doesn't say: temperature,
+      top_p and top_k are dropped.
     - GPT-5 / GPT-6, also behind OpenRouter or Azure: only honour temperature=1
       and do not return log probabilities.
     - Bedrock GPT-5.x / GPT-6: same as GPT-5, and temperature is dropped even at 1
@@ -117,8 +127,22 @@ def rejects_sampling_params(model_name: str) -> bool:
     for start in range(len(parts)):
         info = model_cost.get("/".join(parts[start:]))
         if isinstance(info, dict):
-            return info.get("supports_sampling_params") is False
-    return False
+            supported = info.get("supports_sampling_params")
+            if supported is not None:
+                return supported is False
+            break
+    return _is_direct_claude_refusing_sampling_params(model_name)
+
+
+def _is_direct_claude_refusing_sampling_params(model_name: str) -> bool:
+    """Name-based answer for LiteLLM model maps that predate the model or the
+    ``supports_sampling_params`` flag, e.g. the map bundled with 1.85.0."""
+    route, _, _ = model_name.rpartition("/")
+    if route and route.split("/", 1)[0] not in _DIRECT_CLAUDE_ROUTES:
+        return False
+    # "bedrock/us.anthropic.claude-opus-5", "vertex_ai/claude-opus-4-7@default"
+    bare_id = model_name.rsplit("/", 1)[-1].rpartition("anthropic.")[2]
+    return message_adapter.rejects_sampling_params(bare_id.partition("@")[0])
 
 
 def takes_reasoning_effort(model_name: str) -> bool:

@@ -250,7 +250,7 @@ def _claude_version(model_name: str) -> Optional[Tuple[str, Tuple[int, int]]]:
     return family, (int(major), int(minor or 0))
 
 
-def _rejects_sampling_params(model_name: str) -> bool:
+def rejects_sampling_params(model_name: str) -> bool:
     claude_version = _claude_version(model_name)
     if claude_version is None:
         return False
@@ -300,7 +300,7 @@ def drop_unsupported_sampling_params(
 ) -> None:
     # Anthropic SDKs from 1.0.0 no longer take these, so this only matters on
     # older SDKs, where `filter_unsupported_params` leaves them in.
-    if not _rejects_sampling_params(model_name):
+    if not rejects_sampling_params(model_name):
         return
     present = [param for param in _SAMPLING_PARAMS if param in params]
     for param in present:

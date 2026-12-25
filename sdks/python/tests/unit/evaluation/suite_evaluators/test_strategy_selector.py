@@ -107,6 +107,45 @@ class TestHeuristicSelector:
             is strategy_selector.ScoringToolStrategy.ONE_SHOT
         )
 
+    @pytest.mark.parametrize(
+        "model_name, expected",
+        [
+            (
+                "anthropic/claude-sonnet-4-6",
+                strategy_selector.ScoringToolStrategy.AGENTIC,
+            ),
+            (
+                "bedrock/us.anthropic.claude-sonnet-4-6",
+                strategy_selector.ScoringToolStrategy.AGENTIC,
+            ),
+            (
+                "bedrock/converse/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+                strategy_selector.ScoringToolStrategy.AGENTIC,
+            ),
+            (
+                "bedrock/global.anthropic.claude-opus-5",
+                strategy_selector.ScoringToolStrategy.AGENTIC,
+            ),
+            (
+                "openrouter/openai/gpt-5-nano",
+                strategy_selector.ScoringToolStrategy.ONE_SHOT,
+            ),
+            (
+                "someprovider/totally-unknown-model",
+                strategy_selector.ScoringToolStrategy.ONE_SHOT,
+            ),
+        ],
+    )
+    def test_context_present__provider_qualified_name__routed_like_bare_id(
+        self, model_name, expected
+    ):
+        sel = strategy_selector.HeuristicSelector()
+        ctx = _fake_ctx(payload={"trace": {"id": "t"}, "spans": []})
+        assert (
+            sel.select(trace_tool_context=ctx, model_name=model_name, assertions=[])
+            is expected
+        )
+
 
 class TestCapabilityLookup:
     def test_capability_prefix_match__longest_wins(self):
@@ -128,68 +167,25 @@ class TestCapabilityLookup:
         cap = strategy_selector._capability_for("totally-unknown-model")
         assert cap is model_capabilities.DEFAULT_CAPABILITY
 
-    def test_provider_qualified_name__resolves_same_as_bare(self):
-        # `AnthropicChatModel` defaults to a provider-qualified name and
-        # `base_model` stores it verbatim, so the qualified form is what
-        # reaches the capability lookup. It has to resolve to the same
-        # entry as the bare id, otherwise the judge silently drops to
-        # DEFAULT_CAPABILITY.
-        bare = strategy_selector._capability_for("claude-sonnet-4-6")
-        qualified = strategy_selector._capability_for("anthropic/claude-sonnet-4-6")
-        assert qualified is bare
-        assert qualified is not model_capabilities.DEFAULT_CAPABILITY
-
-    def test_provider_qualified_name__preserves_agentic_flag(self):
-        # The fall-through changes more than the token budget: it also
-        # flips `agentic_in_auto`, which changes strategy selection under
-        # `auto` rather than just how rich the overview is.
-        cap = strategy_selector._capability_for("anthropic/claude-sonnet-4-6")
+    @pytest.mark.parametrize("model_name", ["claude-opus-5", "claude-sonnet-5"])
+    def test_fifth_generation_claude__context_window_and_agentic_flag(self, model_name):
+        cap = strategy_selector._capability_for(model_name)
+        assert cap.context_window == 1_000_000
         assert cap.agentic_in_auto is True
-
-    def test_unknown_provider_prefix__still_falls_back(self):
-        cap = strategy_selector._capability_for("someprovider/totally-unknown-model")
-        assert cap is model_capabilities.DEFAULT_CAPABILITY
-
-    def test_bedrock_name__resolves_same_as_bare(self):
-        # LiteLLM Bedrock ids keep a geo/vendor prefix after the provider.
-        for bedrock_name, bare in (
-            ("bedrock/us.anthropic.claude-sonnet-4-6", "claude-sonnet-4-6"),
-            ("bedrock/global.anthropic.claude-opus-5", "claude-opus-5"),
-            (
-                "bedrock/converse/us.anthropic.claude-haiku-4-5-20251001-v1:0",
-                "claude-haiku-4-5",
-            ),
-        ):
-            cap = strategy_selector._capability_for(bedrock_name)
-            assert cap is strategy_selector._capability_for(bare), bedrock_name
-
-    def test_fifth_generation_models__are_registered(self):
-        for model_name in ("claude-opus-5", "claude-sonnet-5"):
-            cap = strategy_selector._capability_for(model_name)
-            assert cap is not model_capabilities.DEFAULT_CAPABILITY, model_name
-
-    def test_fifth_generation_models__have_expected_capabilities(self):
-        # Asserting only "not DEFAULT_CAPABILITY" would pass on a wrong
-        # prefix match, so pin the values.
-        for model_name in ("claude-opus-5", "claude-sonnet-5"):
-            cap = strategy_selector._capability_for(model_name)
-            assert cap.model_name_prefix == model_name, model_name
-            assert cap.context_window == 1_000_000, model_name
 
     @pytest.mark.parametrize(
         "model_name", ["claude-opus-4-7", "claude-opus-5", "claude-sonnet-5"]
     )
-    def test_default_temperature_only_models__keep_agentic_auto(self, model_name):
-        # These models reject a non-default temperature. The model filters
-        # drop the loop's temperature=0 for them, so `auto` keeps them on
-        # the agentic path like the other 1M-context Claude models.
+    def test_sampling_rejecting_claude_models__agentic_in_auto(self, model_name):
+        # The agentic loop sends temperature=0, which these models refuse. It is
+        # dropped by `apply_model_specific_filters` on the LiteLLM path and by
+        # `drop_unsupported_sampling_params` on the native Anthropic path.
         cap = strategy_selector._capability_for(model_name)
         assert cap.agentic_in_auto is True
 
     def test_custom_table_with_empty_prefix__prefers_real_match(self):
-        # An empty prefix matches every name via startswith. Without
-        # deferring it, a caller-supplied table containing a catch-all
-        # entry would shadow the real match for a qualified name.
+        # An empty prefix matches every name, so it only applies when no
+        # other entry matches, for a qualified name too.
         table = [
             model_capabilities.ModelCapability(
                 "", context_window=16_000, agentic_in_auto=False
@@ -205,10 +201,7 @@ class TestCapabilityLookup:
         assert cap.context_window == 1_000_000
 
     def test_custom_table_empty_prefix__serves_unmatched_models(self):
-        # A caller-supplied catch-all is a deliberate configuration, not
-        # noise. It must lose to any specific match but still win over
-        # DEFAULT_CAPABILITY, otherwise the caller's configured limits are
-        # silently discarded for every unmatched model.
+        # A caller-supplied catch-all wins over DEFAULT_CAPABILITY.
         catch_all = model_capabilities.ModelCapability(
             "", context_window=250_000, agentic_in_auto=True
         )
@@ -237,15 +230,16 @@ class TestCapabilityLookup:
 
 
 class TestBudgetTokens:
-    def test_qualified_name__matches_bare_budget(self):
-        assert strategy_selector.compute_budget_tokens(
-            "anthropic/claude-sonnet-4-6"
-        ) == strategy_selector.compute_budget_tokens("claude-sonnet-4-6")
-
-    def test_qualified_name__is_not_the_default_budget(self):
-        assert strategy_selector.compute_budget_tokens(
-            "anthropic/claude-sonnet-4-6"
-        ) != strategy_selector.compute_budget_tokens("totally-unknown-model")
+    @pytest.mark.parametrize(
+        "model_name",
+        [
+            "claude-sonnet-4-6",
+            "anthropic/claude-sonnet-4-6",
+            "bedrock/us.anthropic.claude-sonnet-4-6",
+        ],
+    )
+    def test_provider_qualified_name__same_budget_as_bare_id(self, model_name):
+        assert strategy_selector.compute_budget_tokens(model_name) == 498_500
 
 
 class TestLLMJudgeIntegration:

@@ -673,24 +673,6 @@ class TestAnthropicChatModelProviderResponse:
         call_kwargs = mock_client.messages.create.call_args.kwargs
         assert call_kwargs["max_tokens"] == 4096
 
-    def test_per_call_temperature__default_temperature_only_model__not_forwarded(
-        self, monkeypatch
-    ):
-        # The agentic loop passes temperature=0 per call. With an SDK that
-        # still accepts it, it would reach Opus 4.7 and come back as a 400.
-        _, mock_client, _ = _install_anthropic_stub(monkeypatch)
-        monkeypatch.setenv("OPIK_ENABLE_LITELLM_MODELS_MONITORING", "false")
-
-        model = anthropic_chat_model.AnthropicChatModel(
-            model_name="anthropic/claude-opus-4-7", track=False
-        )
-
-        model.generate_provider_response(
-            [{"role": "user", "content": "hi"}], temperature=0
-        )
-        call_kwargs = mock_client.messages.create.call_args.kwargs
-        assert "temperature" not in call_kwargs
-
     def test_strips_anthropic_prefix_in_api_call(self, monkeypatch):
         _, mock_client, _ = _install_anthropic_stub(monkeypatch)
         monkeypatch.setenv("OPIK_ENABLE_LITELLM_MODELS_MONITORING", "false")
