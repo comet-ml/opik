@@ -1,10 +1,14 @@
 from ...api_objects import chat_prompt
 from typing import Any
 import copy
+import logging
 import rapidfuzz
 from ...utils.helpers import json_to_dict
+from ...utils import prompt_roles
 from ...utils.toolcalling.ops import toolcalling as toolcalling_utils
 from ...utils.text import normalize_llm_text
+
+logger = logging.getLogger(__name__)
 
 
 # FIXME: Refactor and move to prompts.py and prompt library.
@@ -53,6 +57,45 @@ def calculate_population_diversity(population: list[Any] | None) -> float:
                 count += 1
 
     return total_distance / count if count > 0 else 0.0
+
+
+def restore_disallowed_roles(
+    original_messages: list[dict[str, Any]],
+    new_messages: list[dict[str, Any]],
+    allowed_roles: set[str] | None,
+) -> list[dict[str, Any]]:
+    """Put back the messages whose role `optimize_prompts` does not allow to change.
+
+    When every role is allowed, the candidate is returned as is, so it may also add
+    or remove messages.
+    """
+    if allowed_roles is None or allowed_roles >= prompt_roles.ALLOWED_PROMPT_ROLES:
+        return new_messages
+
+    dropped = prompt_roles.count_disallowed_role_updates(
+        original_messages, new_messages, allowed_roles
+    )
+    # With no allowed roles the count covers every message, changed or not.
+    if allowed_roles and dropped:
+        logger.debug(
+            "Evolutionary candidate dropped %s update(s) due to optimize_prompts constraints.",
+            dropped,
+        )
+    return prompt_roles.apply_role_constraints(
+        original_messages, new_messages, allowed_roles
+    )
+
+
+def is_same_candidate(individual_1: Any, individual_2: Any) -> bool:
+    """Compare messages and tools, as candidates can differ only in their tools."""
+    return individual_1 == individual_2 and _tools_by_prompt(
+        individual_1
+    ) == _tools_by_prompt(individual_2)
+
+
+def _tools_by_prompt(individual: Any) -> dict[str, Any]:
+    prompts_metadata = getattr(individual, "prompts_metadata", {})
+    return {name: meta.get("tools") for name, meta in prompts_metadata.items()}
 
 
 def update_individual_with_prompt(
