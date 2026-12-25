@@ -63,15 +63,28 @@ def _end_abandoned_stream(
     )
 
 
+def _finish_unstarted_stream(stream: Any) -> None:
+    # Closing a generator that never started does not run its ``finally`` block,
+    # so finalize the span/trace here instead. ``_finish_stream`` keeps this
+    # exactly-once even if the stream is finalized again later.
+    if hasattr(stream, "opik_tracked_instance"):
+        delattr(stream, "opik_tracked_instance")
+    finalizer: Optional[weakref.finalize] = stream.__dict__.get("opik_finalizer")
+    if finalizer is not None:
+        finalizer.detach()
+    _end_abandoned_stream(
+        stream.opik_state,
+        stream.span_to_end,
+        stream.trace_to_end,
+        stream.opik_generations_aggregator,
+        stream.opik_finally_callback,
+    )
 
+
+# Iterator returned to callers. Holds the stream strongly so a temporary stream
+# stays alive for a for-loop, while the tracked generator stored on the stream
+# keeps only a weak reference, avoiding a cycle that delays collection until GC.
 class _SyncIteratorProxy:
-    """Iterator returned to callers.
-
-    Holds the stream strongly so a temporary stream stays alive for a for-loop,
-    while the tracked generator stored on the stream keeps only a weak reference.
-    That avoids a reference cycle that delays collection until the cyclic GC.
-    """
-
     def __init__(self, stream: Any, events: Iterator[Any]) -> None:
         self._stream = stream
         self._events = events
@@ -82,10 +95,16 @@ class _SyncIteratorProxy:
     def __next__(self) -> Any:
         return next(self._events)
 
+    def close(self) -> None:
+        events: Any = self._events
+        unstarted = not self._stream.opik_state["started"]
+        events.close()
+        if unstarted:
+            _finish_unstarted_stream(self._stream)
 
+
+# Async iterator returned to callers. See ``_SyncIteratorProxy``.
 class _AsyncIteratorProxy:
-    """Async iterator returned to callers. See ``_SyncIteratorProxy``."""
-
     def __init__(self, stream: Any, events: AsyncIterator[Any]) -> None:
         self._stream = stream
         self._events = events
@@ -95,6 +114,13 @@ class _AsyncIteratorProxy:
 
     async def __anext__(self) -> Any:
         return await self._events.__anext__()
+
+    async def aclose(self) -> None:
+        events: Any = self._events
+        unstarted = not self._stream.opik_state["started"]
+        await events.aclose()
+        if unstarted:
+            _finish_unstarted_stream(self._stream)
 
 
 def _ensure_sync_class_patched(stream_cls: Any) -> None:
@@ -119,6 +145,7 @@ def _ensure_sync_class_patched(stream_cls: Any) -> None:
             if self is None:
                 return
             state: Dict[str, Any] = self.opik_state
+            state["started"] = True
             error_info: Optional[ErrorInfoDict] = None
             try:
                 while True:
@@ -184,9 +211,8 @@ def _ensure_sync_class_patched(stream_cls: Any) -> None:
             return events
 
         def __iter__(self: Any) -> Iterator[Any]:
-            if (
-                "opik_events" not in self.__dict__
-                and not hasattr(self, "opik_tracked_instance")
+            if "opik_events" not in self.__dict__ and not hasattr(
+                self, "opik_tracked_instance"
             ):
                 return original_iter(self) if original_iter is not None else self
             return _SyncIteratorProxy(self, _events_for(self))
@@ -208,7 +234,10 @@ def _ensure_sync_class_patched(stream_cls: Any) -> None:
                 try:
                     events = self.__dict__.get("opik_events")
                     if events is not None and not events.gi_running:
+                        unstarted = not self.opik_state["started"]
                         events.close()
+                        if unstarted:
+                            _finish_unstarted_stream(self)
                     elif hasattr(self, "opik_tracked_instance"):
                         delattr(self, "opik_tracked_instance")
                         finalizer: Optional[weakref.finalize] = self.__dict__.get(
@@ -247,11 +276,14 @@ def _ensure_async_class_patched(stream_cls: Any) -> None:
             original_aexit,
         )
 
-        async def _tracked_aiter(stream_ref: "weakref.ReferenceType[Any]") -> AsyncIterator[Any]:
+        async def _tracked_aiter(
+            stream_ref: "weakref.ReferenceType[Any]",
+        ) -> AsyncIterator[Any]:
             self = stream_ref()
             if self is None:
                 return
             state: Dict[str, Any] = self.opik_state
+            state["started"] = True
             error_info: Optional[ErrorInfoDict] = None
             try:
                 while True:
@@ -317,9 +349,8 @@ def _ensure_async_class_patched(stream_cls: Any) -> None:
             return events
 
         def __aiter__(self: Any) -> AsyncIterator[Any]:
-            if (
-                "opik_events" not in self.__dict__
-                and not hasattr(self, "opik_tracked_instance")
+            if "opik_events" not in self.__dict__ and not hasattr(
+                self, "opik_tracked_instance"
             ):
                 return original_aiter(self) if original_aiter is not None else self
             return _AsyncIteratorProxy(self, _events_for(self))
@@ -340,7 +371,10 @@ def _ensure_async_class_patched(stream_cls: Any) -> None:
                 try:
                     events = self.__dict__.get("opik_events")
                     if events is not None and not events.ag_running:
+                        unstarted = not self.opik_state["started"]
                         await events.aclose()
+                        if unstarted:
+                            _finish_unstarted_stream(self)
                     elif hasattr(self, "opik_tracked_instance"):
                         delattr(self, "opik_tracked_instance")
                         finalizer: Optional[weakref.finalize] = self.__dict__.get(
@@ -376,7 +410,7 @@ def patch_sync_event_stream(
     """
     _ensure_sync_class_patched(type(stream))
 
-    state: Dict[str, Any] = {"items": [], "finished": False}
+    state: Dict[str, Any] = {"items": [], "finished": False, "started": False}
     finalizer = weakref.finalize(
         stream,
         _end_abandoned_stream,
@@ -408,7 +442,7 @@ def patch_async_event_stream(
     """Patch an async event stream returned by ``client.chat.stream_async(...)``."""
     _ensure_async_class_patched(type(stream))
 
-    state: Dict[str, Any] = {"items": [], "finished": False}
+    state: Dict[str, Any] = {"items": [], "finished": False, "started": False}
     finalizer = weakref.finalize(
         stream,
         _end_abandoned_stream,

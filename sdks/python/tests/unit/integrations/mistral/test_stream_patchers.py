@@ -312,3 +312,154 @@ async def test_async_event_stream__dropped_after_anext__is_freed_without_cyclic_
         generators_span_to_end=span_data,
         generators_trace_to_end=trace_data,
     )
+
+
+def test_sync_event_stream__iterator_close_after_next__ends_span_immediately():
+    span_data, trace_data = _make_span_and_trace()
+    callback = mock.Mock()
+    stream = stream_patchers.patch_sync_event_stream(
+        stream=_FakeSyncEventStream(["a", "b", "c"]),
+        span_to_end=span_data,
+        trace_to_end=trace_data,
+        generations_aggregator=lambda items: {"text": "".join(items)},
+        finally_callback=callback,
+    )
+
+    it = iter(stream)
+    assert next(it) == "a"
+    it.close()
+
+    callback.assert_called_once_with(
+        output={"text": "a"},
+        error_info=None,
+        capture_output=True,
+        generators_span_to_end=span_data,
+        generators_trace_to_end=trace_data,
+    )
+
+
+@pytest.mark.asyncio
+async def test_async_event_stream__iterator_aclose_after_anext__ends_span_immediately():
+    span_data, trace_data = _make_span_and_trace()
+    callback = mock.Mock()
+    stream = stream_patchers.patch_async_event_stream(
+        stream=_FakeAsyncEventStream(["x", "y", "z"]),
+        span_to_end=span_data,
+        trace_to_end=trace_data,
+        generations_aggregator=lambda items: {"text": "".join(items)},
+        finally_callback=callback,
+    )
+
+    it = aiter(stream)
+    assert await anext(it) == "x"
+    await it.aclose()
+
+    callback.assert_called_once_with(
+        output={"text": "x"},
+        error_info=None,
+        capture_output=True,
+        generators_span_to_end=span_data,
+        generators_trace_to_end=trace_data,
+    )
+
+
+def test_sync_event_stream__context_exit_with_uniterated_iterator__ends_span_immediately():
+    span_data, trace_data = _make_span_and_trace()
+    callback = mock.Mock()
+    stream = stream_patchers.patch_sync_event_stream(
+        stream=_FakeSyncEventStream(["a", "b"]),
+        span_to_end=span_data,
+        trace_to_end=trace_data,
+        generations_aggregator=lambda items: {"text": "".join(items)},
+        finally_callback=callback,
+    )
+
+    with stream:
+        iter(stream)
+
+    assert stream.closed is True
+    callback.assert_called_once_with(
+        output=None,
+        error_info=None,
+        capture_output=True,
+        generators_span_to_end=span_data,
+        generators_trace_to_end=trace_data,
+    )
+
+
+@pytest.mark.asyncio
+async def test_async_event_stream__context_exit_with_uniterated_iterator__ends_span_immediately():
+    span_data, trace_data = _make_span_and_trace()
+    callback = mock.Mock()
+    stream = stream_patchers.patch_async_event_stream(
+        stream=_FakeAsyncEventStream(["x", "y"]),
+        span_to_end=span_data,
+        trace_to_end=trace_data,
+        generations_aggregator=lambda items: {"text": "".join(items)},
+        finally_callback=callback,
+    )
+
+    async with stream:
+        aiter(stream)
+
+    assert stream.closed is True
+    callback.assert_called_once_with(
+        output=None,
+        error_info=None,
+        capture_output=True,
+        generators_span_to_end=span_data,
+        generators_trace_to_end=trace_data,
+    )
+
+
+def test_sync_event_stream__uniterated_iterator_close__ends_span_once():
+    span_data, trace_data = _make_span_and_trace()
+    callback = mock.Mock()
+    stream = stream_patchers.patch_sync_event_stream(
+        stream=_FakeSyncEventStream(["a", "b"]),
+        span_to_end=span_data,
+        trace_to_end=trace_data,
+        generations_aggregator=lambda items: {"text": "".join(items)},
+        finally_callback=callback,
+    )
+
+    with stream:
+        it = iter(stream)
+        it.close()
+        callback.assert_called_once()
+        it.close()
+
+    callback.assert_called_once_with(
+        output=None,
+        error_info=None,
+        capture_output=True,
+        generators_span_to_end=span_data,
+        generators_trace_to_end=trace_data,
+    )
+
+
+@pytest.mark.asyncio
+async def test_async_event_stream__uniterated_iterator_aclose__ends_span_once():
+    span_data, trace_data = _make_span_and_trace()
+    callback = mock.Mock()
+    stream = stream_patchers.patch_async_event_stream(
+        stream=_FakeAsyncEventStream(["x", "y"]),
+        span_to_end=span_data,
+        trace_to_end=trace_data,
+        generations_aggregator=lambda items: {"text": "".join(items)},
+        finally_callback=callback,
+    )
+
+    async with stream:
+        it = aiter(stream)
+        await it.aclose()
+        callback.assert_called_once()
+        await it.aclose()
+
+    callback.assert_called_once_with(
+        output=None,
+        error_info=None,
+        capture_output=True,
+        generators_span_to_end=span_data,
+        generators_trace_to_end=trace_data,
+    )
