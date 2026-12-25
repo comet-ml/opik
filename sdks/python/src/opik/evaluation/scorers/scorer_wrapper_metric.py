@@ -1,4 +1,5 @@
 import functools
+import inspect
 from typing import Any, Callable, Dict, Optional, List, Union
 
 from opik.evaluation.metrics import arguments_helpers, base_metric, score_result
@@ -70,6 +71,19 @@ class ScorerWrapperMetric(base_metric.BaseMetric):
     def _call_scorer(
         self, **arguments: Any
     ) -> Union[score_result.ScoreResult, List[score_result.ScoreResult]]:
+        # Scorers receive a fixed set of arguments, unlike regular metrics.
+        # Bind defaulted positional-only slots before later supplied values.
+        # A truly missing required scorer argument is still a failed score,
+        # not a missing dataset key that aborts evaluation.
+        for name, parameter in inspect.signature(self.scorer).parameters.items():
+            if parameter.kind != inspect.Parameter.POSITIONAL_ONLY:
+                break
+            if name in arguments:
+                continue
+            if parameter.default is inspect.Parameter.empty:
+                raise TypeError(f"Scorer {self.name!r} is missing argument {name!r}")
+            arguments[name] = parameter.default
+
         positional_arguments, keyword_arguments = (
             arguments_helpers.select_score_arguments(
                 score_function=self.scorer,

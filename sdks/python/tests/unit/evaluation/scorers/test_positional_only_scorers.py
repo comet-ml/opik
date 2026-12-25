@@ -118,3 +118,70 @@ def test_score__positional_and_keyword_only_scorer_with_kwargs__receives_inputs(
         "dataset_item": original_item,
         "task_outputs": original_output,
     }
+
+
+def test_evaluate_on_dict_items__defaulted_positional_only_gap__uses_default(
+    fake_backend,
+):
+    def scorer(prefix="status:", dataset_item=None, task_outputs=None, /):
+        return score_result.ScoreResult(
+            name="prefixed",
+            value=float(prefix + task_outputs["output"] == dataset_item["expected"]),
+        )
+
+    result = opik.evaluate_on_dict_items(
+        items=[{"expected": "status:available"}],
+        task=lambda item: {"output": "available"},
+        scoring_functions=[scorer],
+        scoring_threads=1,
+    )
+    assert result.test_results[0].score_results == [
+        score_result.ScoreResult(name="prefixed", value=1.0)
+    ]
+
+
+def test_evaluate_on_dict_items__required_positional_only_gap__only_scorer_fails(
+    fake_backend,
+):
+    def missing(required, dataset_item, task_outputs, /):
+        pytest.fail("A scorer with an unbound required argument must not run")
+
+    def valid(dataset_item, task_outputs):
+        return score_result.ScoreResult(
+            name="valid",
+            value=float(dataset_item["expected"] == task_outputs["output"]),
+        )
+
+    result = opik.evaluate_on_dict_items(
+        items=[{"expected": "available"}],
+        task=lambda item: {"output": "available"},
+        scoring_functions=[missing, valid],
+        scoring_threads=1,
+    )
+    scores = {score.name: score for score in result.test_results[0].score_results}
+    assert scores["missing"].scoring_failed is True
+    assert scores["missing"].value == 0.0
+    assert "required" in scores["missing"].reason
+    assert scores["valid"] == score_result.ScoreResult(name="valid", value=1.0)
+
+
+@pytest.mark.parametrize("has_span", [True, False], ids=["span", "no_span"])
+def test_score__defaulted_positional_only_gap_before_task_span__uses_default(has_span):
+    def scorer(tool="lookup_product", task_span=None, /):
+        return score_result.ScoreResult(
+            name="tool_used",
+            value=float(
+                task_span is not None
+                and any(span.name == tool for span in task_span.spans)
+            ),
+        )
+
+    metric = scorer_wrapper_metric.ScorerWrapperMetricTaskSpan(
+        scorer=scorer, name="tool_used", track=False
+    )
+    result = metric.score(
+        dataset_item={},
+        task_outputs={},
+        task_span=_task_span() if has_span else None,
+    )
+    assert result == score_result.ScoreResult(name="tool_used", value=float(has_span))
