@@ -1,6 +1,9 @@
 import importlib.metadata
 import os
 
+# Restore stdlib regex module names removed in Python 3.15+ before LiteLLM is imported.
+from . import _python_compat
+
 from . import datasets
 from .agents.optimizable_agent import OptimizableAgent
 from .api_objects.chat_prompt import ChatPrompt
@@ -39,6 +42,7 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
 __version__ = importlib.metadata.version("opik_optimizer")
 
+_python_compat.install_removed_regex_modules()
 # Use env override when present, otherwise defaults to WARNING
 setup_logging()
 
