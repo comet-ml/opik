@@ -306,6 +306,76 @@ def test_aisuite_non_openai_provider__stream_with_tool_call__tool_call_logged(
     ]
 
 
+class _FakeUsageOnlyLastChunkStreamingProvider:
+    """Ends the way `stream_options={"include_usage": True}` does: a chunk with no choices."""
+
+    def chat_completions_create_stream(self, model, messages, **kwargs):
+        yield ChatCompletionChunk(
+            choices=[StreamChoice(delta=ChoiceDelta(role="assistant", content="Hi"))]
+        )
+        yield ChatCompletionChunk(choices=[StreamChoice(finish_reason="stop")])
+        yield ChatCompletionChunk(
+            choices=[],
+            usage=CompletionUsage(prompt_tokens=3, completion_tokens=1, total_tokens=4),
+        )
+
+
+def test_aisuite_non_openai_provider__stream_ends_with_usage_only_chunk__output_and_usage_logged(
+    fake_backend,
+):
+    client = aisuite.Client()
+    client.providers["anthropic"] = _FakeUsageOnlyLastChunkStreamingProvider()
+    wrapped_client = track_aisuite(client)
+
+    stream = wrapped_client.chat.completions.create(
+        model=llm_constants.AISUITE_ANTHROPIC_CLAUDE_HAIKU,
+        messages=[{"role": "user", "content": "Hi"}],
+        stream=True,
+    )
+    for _ in stream:
+        pass
+
+    opik.flush_tracker()
+
+    span = fake_backend.trace_trees[0].spans[0]
+    assert span.output == {
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "Hi"},
+                "finish_reason": "stop",
+            }
+        ]
+    }
+    assert span.usage["total_tokens"] == 4
+
+
+def test_aisuite_non_openai_provider__stream_abandoned_early__span_ends_with_text_read_so_far(
+    fake_backend,
+):
+    client = aisuite.Client()
+    client.providers["anthropic"] = _FakeStreamingProvider()
+    wrapped_client = track_aisuite(client)
+
+    stream = wrapped_client.chat.completions.create(
+        model=llm_constants.AISUITE_ANTHROPIC_CLAUDE_HAIKU,
+        messages=[{"role": "user", "content": "Hi"}],
+        stream=True,
+    )
+    for chunk in stream:
+        if chunk.choices[0].delta.content == "Hel":
+            break
+    stream.close()
+
+    opik.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    span = fake_backend.trace_trees[0].spans[0]
+    assert span.end_time is not None
+    assert span.error_info is None
+    assert span.output["choices"][0]["message"]["content"] == "Hel"
+
+
 class _FakeTwoChoiceStreamingProvider:
     def chat_completions_create_stream(self, model, messages, **kwargs):
         yield ChatCompletionChunk(
