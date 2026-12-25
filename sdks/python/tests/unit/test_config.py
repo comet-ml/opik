@@ -336,3 +336,71 @@ def test_read_config_file__legacy_ansi_encoding__values_are_read(tmp_path, monke
         config = OpikConfig()
 
     assert config.project_name == "café"
+
+
+@pytest.mark.parametrize(
+    "env_var, field, default",
+    [
+        ("OPIK_TRACK_DISABLE", "track_disable", False),
+        ("OPIK_BACKGROUND_WORKERS", "background_workers", 4),
+        ("OPIK_CONSOLE_LOGGING_LEVEL", "console_logging_level", "INFO"),
+        ("OPIK_FILE_LOGGING_LEVEL", "file_logging_level", None),
+        ("OPIK_DEFAULT_FLUSH_TIMEOUT", "default_flush_timeout", None),
+        (
+            "OPIK_CONNECTION_MONITOR_PING_INTERVAL",
+            "connection_monitor_ping_interval",
+            10,
+        ),
+        ("OPIK_PROMPT_CACHE_TTL_SECONDS", "prompt_cache_ttl_seconds", 300),
+    ],
+)
+@pytest.mark.parametrize("blank", ["", " "], ids=["empty", "space"])
+def test_opik_config__empty_env_var_for_non_text_setting__default_is_used(
+    monkeypatch, env_var, field, default, blank
+):
+    # An empty value (`OPIK_TRACK_DISABLE=` in a .env file, or a compose
+    # `${VAR}` that is not set) failed validation on `import opik`.
+    monkeypatch.setenv(env_var, blank)
+
+    assert getattr(OpikConfig(), field) == default
+
+
+def test_opik_config__empty_env_var_for_non_text_setting__config_file_value_is_used(
+    tmp_path, monkeypatch
+):
+    config_path = tmp_path / "opik.config"
+    config_path.write_text("[opik]\ntrack_disable = true\n", encoding="utf-8")
+    monkeypatch.setenv("OPIK_CONFIG_PATH", str(config_path))
+    monkeypatch.setenv("OPIK_TRACK_DISABLE", "")
+
+    with patch("builtins.open", wraps=io.open):
+        assert OpikConfig().track_disable is True
+
+
+@pytest.mark.parametrize(
+    "env_var, field",
+    [
+        ("OPIK_ANALYTICS_URL", "analytics_url"),
+        ("OPIK_SENTRY_DSN", "sentry_dsn"),
+        ("OPIK_URL_OVERRIDE", "url_override"),
+        ("OPIK_PROJECT_NAME", "project_name"),
+    ],
+)
+def test_opik_config__empty_env_var_for_text_setting__empty_value_is_kept(
+    monkeypatch, env_var, field
+):
+    # An empty OPIK_ANALYTICS_URL or OPIK_SENTRY_DSN is how reporting is turned off.
+    monkeypatch.setenv(env_var, "")
+
+    assert getattr(OpikConfig(), field) == ""
+
+
+@pytest.mark.parametrize("env_var", ["OPIK_ANALYTICS_ENABLE", "OPIK_SENTRY_ENABLE"])
+@pytest.mark.parametrize("blank", ["", " "], ids=["empty", "space"])
+def test_opik_config__empty_env_var_for_telemetry_switch__still_rejected(
+    monkeypatch, env_var, blank
+):
+    monkeypatch.setenv(env_var, blank)
+
+    with pytest.raises(pydantic.ValidationError):
+        OpikConfig()
