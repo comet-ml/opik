@@ -182,10 +182,7 @@ def test_aisuite_non_openai_provider__stream__aggregated_output_and_usage_logged
 
     opik.flush_tracker()
 
-    assert text == "Hello"
-    assert len(fake_backend.trace_trees) == 1
-    span = fake_backend.trace_trees[0].spans[0]
-    assert span.output == {
+    expected_output = {
         "choices": [
             {
                 "index": 0,
@@ -194,15 +191,53 @@ def test_aisuite_non_openai_provider__stream__aggregated_output_and_usage_logged
             }
         ]
     }
-    assert span.usage == {
-        "prompt_tokens": 12,
-        "completion_tokens": 5,
-        "total_tokens": 17,
-        "original_usage.prompt_tokens": 12,
-        "original_usage.completion_tokens": 5,
-        "original_usage.total_tokens": 17,
+    expected_usage = {"prompt_tokens": 12, "completion_tokens": 5, "total_tokens": 17}
+    expected_metadata = {
+        "stream": True,
+        "model": llm_constants.AISUITE_ANTHROPIC_CLAUDE_HAIKU,
+        "created_from": "aisuite",
+        "type": "aisuite_chat",
     }
-    assert span.end_time is not None
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="chat_completion_create",
+        input={"messages": messages},
+        output=expected_output,
+        tags=["aisuite"],
+        metadata=expected_metadata,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                type="llm",
+                name="chat_completion_create",
+                input={"messages": messages},
+                output=expected_output,
+                tags=["aisuite"],
+                metadata={**expected_metadata, "usage": expected_usage},
+                usage={
+                    **expected_usage,
+                    "original_usage.prompt_tokens": 12,
+                    "original_usage.completion_tokens": 5,
+                    "original_usage.total_tokens": 17,
+                },
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                spans=[],
+                model=llm_constants.ANTHROPIC_CLAUDE_HAIKU,
+                provider="anthropic",
+                source="sdk",
+            )
+        ],
+        source="sdk",
+    )
+
+    assert text == "Hello"
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
 
 
 class _FakeToolCallStreamingProvider:
