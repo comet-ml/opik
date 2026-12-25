@@ -2,6 +2,7 @@ package com.comet.opik.api.resources.v1.events;
 
 import com.comet.opik.api.Source;
 import com.comet.opik.api.Span;
+import com.comet.opik.api.SpanUpdate;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorSpanLlmAsJudge;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorSpanUserDefinedMetricPython;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorType;
@@ -12,15 +13,19 @@ import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchemaType;
 import com.comet.opik.api.events.SpanToScoreLlmAsJudge;
 import com.comet.opik.api.events.SpanToScoreUserDefinedMetricPython;
 import com.comet.opik.api.events.SpansCreated;
+import com.comet.opik.api.events.SpansUpdated;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.filter.SpanField;
 import com.comet.opik.api.filter.SpanFilter;
+import com.comet.opik.domain.ProjectService;
+import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.evaluators.AutomationRuleEvaluatorService;
 import com.comet.opik.domain.evaluators.OnlineScorePublisher;
 import com.comet.opik.domain.evaluators.SpanFilterEvaluationService;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.comet.opik.podam.PodamFactoryUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import dev.langchain4j.data.message.ChatMessageType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,16 +36,19 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -51,6 +59,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -76,6 +85,12 @@ class OnlineScoringSpanSamplerTest {
     private OnlineScorePublisher onlineScorePublisher;
 
     @Mock
+    private SpanService spanService;
+
+    @Mock
+    private ProjectService projectService;
+
+    @Mock
     private ServiceTogglesConfig serviceTogglesConfig;
 
     private OnlineScoringSpanSampler sampler;
@@ -96,7 +111,9 @@ class OnlineScoringSpanSamplerTest {
                 serviceTogglesConfig,
                 ruleEvaluatorService,
                 filterEvaluationService,
-                onlineScorePublisher);
+                onlineScorePublisher,
+                spanService,
+                projectService);
 
         // enqueueMessage is reactive now; the sampler chains .contextWrite(...).subscribe() on the result.
         lenient().when(onlineScorePublisher.enqueueMessage(any(), any(), any())).thenReturn(Mono.empty());
@@ -597,6 +614,72 @@ class OnlineScoringSpanSamplerTest {
         }
     }
 
+    @Nested
+    @DisplayName("Span Update Tests")
+    class SpanUpdateTests {
+
+        @Test
+        @DisplayName("Should not read the spans when the update doesn't end them")
+        void shouldNotReadSpansWhenUpdateHasNoEndTime() {
+            sampler.onSpansUpdated(spansUpdated(SpanUpdate.builder().traceId(UUID.randomUUID()).build()));
+
+            verifyNoInteractions(spanService, ruleEvaluatorService, onlineScorePublisher);
+        }
+
+        @Test
+        @DisplayName("Should not read the spans when the project has no span rule")
+        void shouldNotReadSpansWhenProjectHasNoSpanRule() {
+            when(serviceTogglesConfig.isSpanLlmAsJudgeEnabled()).thenReturn(true);
+            when(ruleEvaluatorService.findAll(projectId, workspaceId, AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE))
+                    .thenReturn(List.of());
+
+            sampler.onSpansUpdated(spansUpdated(
+                    SpanUpdate.builder().traceId(UUID.randomUUID()).endTime(Instant.now()).build()));
+
+            verifyNoInteractions(spanService, onlineScorePublisher);
+        }
+
+        @ParameterizedTest(name = "with only its {0}")
+        @ValueSource(strings = {"input", "output"})
+        @DisplayName("Should score the ended span, read without its attachments and with its project name")
+        void shouldScoreEndedSpan(String field) {
+            var content = podamFactory.manufacturePojo(JsonNode.class);
+            var span = createTestSpan().toBuilder()
+                    .input("input".equals(field) ? content : null)
+                    .output("output".equals(field) ? content : null)
+                    .build();
+            var projectName = "project-%s".formatted(UUID.randomUUID());
+            var evaluator = createTestEvaluator(true, 1.0f, List.of());
+            when(serviceTogglesConfig.isSpanLlmAsJudgeEnabled()).thenReturn(true);
+            doReturn(List.of(evaluator)).when(ruleEvaluatorService).findAll(projectId, workspaceId,
+                    AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE);
+            when(filterEvaluationService.matchesAllFilters(any(), any())).thenReturn(true);
+            when(spanService.getByIds(Set.of(span.id()), true)).thenReturn(Flux.just(span));
+            when(projectService.findIdToNameByIds(workspaceId, Set.of(projectId)))
+                    .thenReturn(Map.of(projectId, projectName));
+
+            sampler.onSpansUpdated(new SpansUpdated(Set.of(span.traceId()), Set.of(span.id()),
+                    SpanUpdate.builder().traceId(span.traceId()).endTime(span.endTime()).build(), projectId,
+                    workspaceId, userName, null));
+
+            var expectedMessage = SpanToScoreLlmAsJudge.builder()
+                    .span(span.toBuilder().projectName(projectName).build())
+                    .ruleId(evaluator.getId())
+                    .ruleName(evaluator.getName())
+                    .llmAsJudgeCode(evaluator.getCode())
+                    .workspaceId(workspaceId)
+                    .userName(userName)
+                    .build();
+            verify(onlineScorePublisher).enqueueMessage(List.of(expectedMessage),
+                    AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE, null);
+        }
+
+        private SpansUpdated spansUpdated(SpanUpdate update) {
+            return new SpansUpdated(Set.of(update.traceId()), Set.of(UUID.randomUUID()), update, projectId, workspaceId,
+                    userName, null);
+        }
+    }
+
     // Helper methods
 
     private Span createTestSpan() {
@@ -610,6 +693,7 @@ class OnlineScoringSpanSamplerTest {
                 .traceId(UUID.randomUUID())
                 .name("test-span")
                 .startTime(Instant.now())
+                .endTime(Instant.now())
                 .source(source)
                 .build();
     }

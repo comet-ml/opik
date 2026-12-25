@@ -13,18 +13,24 @@ import com.comet.opik.api.evaluators.AutomationRuleEvaluatorUserDefinedMetricPyt
 import com.comet.opik.api.events.SpanToScoreLlmAsJudge;
 import com.comet.opik.api.events.SpanToScoreUserDefinedMetricPython;
 import com.comet.opik.api.events.SpansCreated;
+import com.comet.opik.api.events.SpansUpdated;
 import com.comet.opik.api.filter.SpanFilter;
+import com.comet.opik.domain.ProjectService;
+import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.evaluators.AutomationRuleEvaluatorService;
 import com.comet.opik.domain.evaluators.OnlineScorePublisher;
 import com.comet.opik.domain.evaluators.SpanFilterEvaluationService;
 import com.comet.opik.domain.evaluators.UserLog;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.log.LogContextAware;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.eventbus.Subscribe;
 import jakarta.inject.Inject;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.slf4j.Logger;
 import ru.vyarus.dropwizard.guice.module.installer.feature.eager.EagerSingleton;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
@@ -34,6 +40,7 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 import static com.comet.opik.infrastructure.log.LogContextAware.wrapWithMdc;
@@ -54,15 +61,21 @@ public class OnlineScoringSpanSampler {
     private final Logger userFacingLogger;
     private final ServiceTogglesConfig serviceTogglesConfig;
     private final OnlineScorePublisher onlineScorePublisher;
+    private final SpanService spanService;
+    private final ProjectService projectService;
 
     @Inject
     public OnlineScoringSpanSampler(@NonNull @Config("serviceToggles") ServiceTogglesConfig serviceTogglesConfig,
             @NonNull AutomationRuleEvaluatorService ruleEvaluatorService,
             @NonNull SpanFilterEvaluationService filterEvaluationService,
-            @NonNull OnlineScorePublisher onlineScorePublisher) throws NoSuchAlgorithmException {
+            @NonNull OnlineScorePublisher onlineScorePublisher,
+            @NonNull SpanService spanService,
+            @NonNull ProjectService projectService) throws NoSuchAlgorithmException {
         this.ruleEvaluatorService = ruleEvaluatorService;
         this.filterEvaluationService = filterEvaluationService;
         this.onlineScorePublisher = onlineScorePublisher;
+        this.spanService = spanService;
+        this.projectService = projectService;
         this.serviceTogglesConfig = serviceTogglesConfig;
         secureRandom = SecureRandom.getInstanceStrong();
         userFacingLogger = UserFacingLoggingFactory.getLogger(OnlineScoringSpanSampler.class);
@@ -76,15 +89,56 @@ public class OnlineScoringSpanSampler {
      */
     @Subscribe
     public void onSpansCreated(SpansCreated spansBatch) {
-        // Check if feature is enabled before processing spans
-        var spansByProject = spansBatch.spans().stream().collect(Collectors.groupingBy(Span::projectId));
+        // A span with neither end_time nor output was only sent because it started. It's scored once it ends, from its
+        // second creation event or from onSpansUpdated.
+        var spansWithContent = spansBatch.spans().stream()
+                .filter(span -> span.endTime() != null || hasContent(span.output()))
+                .toList();
 
-        var countMap = spansByProject.entrySet().stream()
-                .collect(Collectors.toMap(entry -> "projectId: " + entry.getKey(),
-                        entry -> entry.getValue().size()));
+        log.info("Received SpansCreated, with content '{}', total '{}', workspace '{}'",
+                spansWithContent.size(), spansBatch.spans().size(), spansBatch.workspaceId());
 
-        log.info("Received '{}' spans for workspace '{}': '{}'",
-                spansBatch.spans().size(), spansBatch.workspaceId(), countMap);
+        sampleAndScore(spansWithContent, spansBatch.workspaceId(), spansBatch.userName(), spansBatch.workspaceName());
+    }
+
+    /**
+     * Listen for span updates that set end_time, which is how the SDKs finish a span they created when it started
+     * (e.g. {@code span.end()}). The creation event only had the unfinished span.
+     */
+    @Subscribe
+    public void onSpansUpdated(SpansUpdated event) {
+        if (event.spanUpdate().endTime() == null) {
+            log.debug("SpansUpdated event without endTime -> unfinished span, won't score.");
+            return;
+        }
+        // Most projects have no span rule: check it before reading the spans, when the project is known
+        if (event.projectId() != null && findSpanEvaluators(event.projectId(), event.workspaceId()).isEmpty()) {
+            return;
+        }
+
+        log.info("Received SpansUpdated with end_time, spanIds '{}', workspace '{}'",
+                event.spanIds().size(), event.workspaceId());
+
+        var spans = spanService.getByIds(event.spanIds(), true)
+                .filter(span -> span.endTime() != null)
+                // The Python SDK batches the creations, so the update can arrive first. With neither input nor output,
+                // the span is still partial, and judging it could overwrite the score of its creation.
+                .filter(span -> hasContent(span.input()) || hasContent(span.output()))
+                .collectList()
+                .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, event.workspaceId())
+                        .put(RequestContext.USER_NAME, event.userName()))
+                .block();
+
+        sampleAndScore(withProjectNames(spans, event.workspaceId()), event.workspaceId(), event.userName(),
+                event.workspaceName());
+    }
+
+    private boolean hasContent(JsonNode node) {
+        return node != null && !node.isNull();
+    }
+
+    private void sampleAndScore(List<Span> spansToScore, String workspaceId, String userName, String workspaceName) {
+        var spansByProject = spansToScore.stream().collect(Collectors.groupingBy(Span::projectId));
 
         // fetch automation rules per project
         spansByProject.forEach((projectId, spans) -> {
@@ -94,29 +148,17 @@ public class OnlineScoringSpanSampler {
             var scorableSpans = spans.stream().filter(span -> Source.isLoggingSource(span.source())).toList();
             if (scorableSpans.isEmpty()) {
                 log.info("No scorable spans: source is not SDK, projectId '{}', workspaceId '{}'",
-                        projectId, spansBatch.workspaceId());
+                        projectId, workspaceId);
                 return;
             }
 
             log.info("Fetching evaluators for '{}' spans, project '{}' on workspace '{}'",
-                    scorableSpans.size(), projectId, spansBatch.workspaceId());
+                    scorableSpans.size(), projectId, workspaceId);
 
-            // Fetch all span-level evaluators by filtering at database level
-            // Only fetch evaluators if their respective feature toggles are enabled
-            List<AutomationRuleEvaluator<?, ?>> evaluators = new ArrayList<>();
-            if (serviceTogglesConfig.isSpanLlmAsJudgeEnabled()) {
-                evaluators.addAll(ruleEvaluatorService.findAll(
-                        projectId, spansBatch.workspaceId(), AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE));
-            }
-            if (serviceTogglesConfig.isPythonEvaluatorEnabled()) {
-                evaluators.addAll(ruleEvaluatorService.findAll(
-                        projectId, spansBatch.workspaceId(),
-                        AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON));
-            }
-
+            var evaluators = findSpanEvaluators(projectId, workspaceId);
             if (evaluators.isEmpty()) {
                 log.debug("No span-level evaluators found for project '{}' on workspace '{}'",
-                        projectId, spansBatch.workspaceId());
+                        projectId, workspaceId);
                 return;
             }
 
@@ -133,17 +175,17 @@ public class OnlineScoringSpanSampler {
                         }
                         // samples spans for this rule
                         var samples = scorableSpans.stream()
-                                .filter(span -> shouldSampleSpan(rule, spansBatch.workspaceId(), span))
+                                .filter(span -> shouldSampleSpan(rule, workspaceId, span))
                                 .toList();
 
                         var messages = samples.stream()
-                                .map(span -> toLlmAsJudgeMessage(spansBatch, rule, span))
+                                .map(span -> toLlmAsJudgeMessage(workspaceId, userName, workspaceName, rule, span))
                                 .toList();
                         logSampledSpan(evaluator, messages, scorableSpans.size());
                         if (!messages.isEmpty()) {
                             OnlineScoringSamplerSupport.publishSampled(onlineScorePublisher, log, messages,
-                                    AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE, spansBatch.workspaceId(),
-                                    spansBatch.workspaceName());
+                                    AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE, workspaceId,
+                                    workspaceName);
                         }
                     }
                     case AutomationRuleEvaluatorLlmAsJudge rule -> logUnsupportedEvaluatorType(rule);
@@ -153,29 +195,66 @@ public class OnlineScoringSpanSampler {
                         logUnsupportedEvaluatorType(rule);
                     case AutomationRuleEvaluatorSpanUserDefinedMetricPython rule -> {
                         var samples = scorableSpans.stream()
-                                .filter(span -> shouldSampleSpan(rule, spansBatch.workspaceId(), span))
+                                .filter(span -> shouldSampleSpan(rule, workspaceId, span))
                                 .toList();
                         // After the usual checks, so a disabled or unmatched rule keeps its own skip reason.
                         if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
                             if (!samples.isEmpty()) {
-                                UserLog.logPythonEvaluatorNotAllowed(userFacingLogger, log,
-                                        spansBatch.workspaceId(), rule.getId());
+                                UserLog.logPythonEvaluatorNotAllowed(userFacingLogger, log, workspaceId,
+                                        rule.getId());
                             }
                             return;
                         }
                         var messages = samples.stream()
-                                .map(span -> toUserDefinedMetricPythonMessage(spansBatch, rule, span))
+                                .map(span -> toUserDefinedMetricPythonMessage(workspaceId, userName, workspaceName,
+                                        rule, span))
                                 .toList();
                         logSampledSpan(evaluator, messages, scorableSpans.size());
                         if (!messages.isEmpty()) {
                             OnlineScoringSamplerSupport.publishSampled(onlineScorePublisher, log, messages,
                                     AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON,
-                                    spansBatch.workspaceId(), spansBatch.workspaceName());
+                                    workspaceId, workspaceName);
                         }
                     }
                 }
             });
         });
+    }
+
+    private List<AutomationRuleEvaluator<?, ?>> findSpanEvaluators(UUID projectId, String workspaceId) {
+        // Fetch all span-level evaluators by filtering at database level
+        // Only fetch evaluators if their respective feature toggles are enabled
+        List<AutomationRuleEvaluator<?, ?>> evaluators = new ArrayList<>();
+        if (serviceTogglesConfig.isSpanLlmAsJudgeEnabled()) {
+            evaluators.addAll(ruleEvaluatorService.findAll(
+                    projectId, workspaceId, AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE));
+        }
+        if (serviceTogglesConfig.isPythonEvaluatorEnabled()) {
+            evaluators.addAll(ruleEvaluatorService.findAll(
+                    projectId, workspaceId, AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON));
+        }
+        return evaluators;
+    }
+
+    /**
+     * The spans table has no project name, and a score without one is stored in the Default Project.
+     */
+    private List<Span> withProjectNames(List<Span> spans, String workspaceId) {
+        if (CollectionUtils.isEmpty(spans)) {
+            return List.of();
+        }
+        var projectIds = spans.stream().map(Span::projectId).collect(Collectors.toSet());
+        var projectNamesById = projectService.findIdToNameByIds(workspaceId, projectIds);
+        var unresolvedProjectIds = projectIds.stream()
+                .filter(projectId -> projectNamesById.get(projectId) == null)
+                .toList();
+        if (!unresolvedProjectIds.isEmpty()) {
+            log.warn("Could not resolve the project names of updated spans, projectIds '{}', workspace '{}'",
+                    unresolvedProjectIds, workspaceId);
+        }
+        return spans.stream()
+                .map(span -> span.toBuilder().projectName(projectNamesById.get(span.projectId())).build())
+                .toList();
     }
 
     private void logUnsupportedEvaluatorType(AutomationRuleEvaluator<?, ?> evaluator) {
@@ -220,7 +299,7 @@ public class OnlineScoringSpanSampler {
         return shouldBeSampled;
     }
 
-    private SpanToScoreLlmAsJudge toLlmAsJudgeMessage(SpansCreated spansBatch,
+    private SpanToScoreLlmAsJudge toLlmAsJudgeMessage(String workspaceId, String userName, String workspaceName,
             AutomationRuleEvaluatorSpanLlmAsJudge evaluator,
             Span span) {
         return SpanToScoreLlmAsJudge.builder()
@@ -228,13 +307,14 @@ public class OnlineScoringSpanSampler {
                 .ruleId(evaluator.getId())
                 .ruleName(evaluator.getName())
                 .llmAsJudgeCode(evaluator.getCode())
-                .workspaceId(spansBatch.workspaceId())
-                .userName(spansBatch.userName())
-                .workspaceName(spansBatch.workspaceName())
+                .workspaceId(workspaceId)
+                .userName(userName)
+                .workspaceName(workspaceName)
                 .build();
     }
 
-    private SpanToScoreUserDefinedMetricPython toUserDefinedMetricPythonMessage(SpansCreated spansBatch,
+    private SpanToScoreUserDefinedMetricPython toUserDefinedMetricPythonMessage(String workspaceId, String userName,
+            String workspaceName,
             AutomationRuleEvaluatorSpanUserDefinedMetricPython evaluator,
             Span span) {
         return SpanToScoreUserDefinedMetricPython.builder()
@@ -242,9 +322,9 @@ public class OnlineScoringSpanSampler {
                 .ruleId(evaluator.getId())
                 .ruleName(evaluator.getName())
                 .code(evaluator.getCode())
-                .workspaceId(spansBatch.workspaceId())
-                .userName(spansBatch.userName())
-                .workspaceName(spansBatch.workspaceName())
+                .workspaceId(workspaceId)
+                .userName(userName)
+                .workspaceName(workspaceName)
                 .ruleLastUpdatedBy(evaluator.getLastUpdatedBy())
                 .build();
     }
