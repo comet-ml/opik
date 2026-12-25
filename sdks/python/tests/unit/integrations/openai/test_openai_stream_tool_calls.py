@@ -4,9 +4,13 @@ import httpx
 import openai
 
 import opik
-from opik.integrations.openai import track_openai
+from opik.config import OPIK_PROJECT_DEFAULT_NAME
+from opik.integrations import openai as opik_openai
+
+from ....testlib import ANY_BUT_NONE, ANY_DICT, SpanModel, TraceModel, assert_equal
 
 MODEL = "gemini-3.5-flash"
+MESSAGES = [{"role": "user", "content": "Weather in both cities?"}]
 
 
 def _tool_call_chunk(call_id, name, arguments):
@@ -50,7 +54,7 @@ def _stream_response(request: httpx.Request) -> httpx.Response:
 def test_openai_client_chat_completions_create__streamed_tool_calls_without_index__span_keeps_every_call(
     fake_backend,
 ):
-    wrapped_client = track_openai(
+    wrapped_client = opik_openai.track_openai(
         openai.OpenAI(
             api_key="fake-api-key",
             http_client=httpx.Client(transport=httpx.MockTransport(_stream_response)),
@@ -59,7 +63,7 @@ def test_openai_client_chat_completions_create__streamed_tool_calls_without_inde
 
     stream = wrapped_client.chat.completions.create(
         model=MODEL,
-        messages=[{"role": "user", "content": "Weather in both cities?"}],
+        messages=MESSAGES,
         stream=True,
     )
     for _ in stream:
@@ -67,20 +71,73 @@ def test_openai_client_chat_completions_create__streamed_tool_calls_without_inde
 
     opik.flush_tracker()
 
+    expected_input = {"messages": MESSAGES}
+    expected_output = {
+        "choices": [
+            ANY_DICT.containing(
+                {
+                    "index": 0,
+                    "message": ANY_DICT.containing(
+                        {
+                            "role": "assistant",
+                            "tool_calls": [
+                                {
+                                    "id": "call_a",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "get_weather",
+                                        "arguments": '{"city": "Seattle"}',
+                                    },
+                                },
+                                {
+                                    "id": "call_b",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "get_weather",
+                                        "arguments": '{"city": "San Francisco"}',
+                                    },
+                                },
+                            ],
+                        }
+                    ),
+                }
+            )
+        ]
+    }
+    expected_metadata = ANY_DICT.containing(
+        {"created_from": "openai", "type": "openai_chat", "model": MODEL}
+    )
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="chat_completion_stream",
+        input=expected_input,
+        output=expected_output,
+        tags=["openai"],
+        metadata=expected_metadata,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        project_name=OPIK_PROJECT_DEFAULT_NAME,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                type="llm",
+                name="chat_completion_stream",
+                input=expected_input,
+                output=expected_output,
+                tags=["openai"],
+                metadata=expected_metadata,
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                project_name=OPIK_PROJECT_DEFAULT_NAME,
+                spans=[],
+                model=MODEL,
+                provider="openai",
+                source="sdk",
+            )
+        ],
+        source="sdk",
+    )
+
     assert len(fake_backend.trace_trees) == 1
-    llm_span = fake_backend.trace_trees[0].spans[0]
-    assert llm_span.output["choices"][0]["message"]["tool_calls"] == [
-        {
-            "id": "call_a",
-            "type": "function",
-            "function": {"name": "get_weather", "arguments": '{"city": "Seattle"}'},
-        },
-        {
-            "id": "call_b",
-            "type": "function",
-            "function": {
-                "name": "get_weather",
-                "arguments": '{"city": "San Francisco"}',
-            },
-        },
-    ]
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
