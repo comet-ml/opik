@@ -14,6 +14,7 @@ from opik.cli import install_view
 from opik.cli import mcp as mcp_cli
 from opik.configurator import consent
 from opik.configurator.mcp import install as mcp_install
+from opik.configurator.skills import install as skills_install
 from opik.config import OpikConfig
 
 
@@ -1637,6 +1638,15 @@ class TestResultEventCarriesTheConnectionSignals:
                 mcp_cli.assistants.mcp_installer,
                 "setup_mcp_server",
                 return_value=install_report,
+            ),
+            # Unpatched, the pack is downloaded and installed into the real
+            # ~/.agents/skills and ~/.claude/skills.
+            patch.object(
+                mcp_cli.assistants.skills_installer,
+                "setup_skills",
+                return_value=skills_install.InstallResult(
+                    succeeded=True, skills=["opik"]
+                ),
             ),
             patch.object(mcp_cli.assistants.consent, "granted", return_value=False),
             patch.object(
