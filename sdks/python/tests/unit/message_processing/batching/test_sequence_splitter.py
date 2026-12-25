@@ -180,6 +180,25 @@ def test_get_json_size_basic(test_input):
     assert sequence_splitter._get_json_size(test_input) == expected
 
 
+@pytest.mark.parametrize(
+    "test_input, expected_size",
+    [
+        ('say "hi"', 12),  # each `"` is written as `\"`
+        ("C:\\path\\to\\file", 20),  # each `\` is written as `\\`
+        ("line\nbreak\r\ttab\b\f", 24),  # two-character escapes
+        ("\x00\x01\x0b\x1f\x7f", 27),  # `\u00XX`, while DEL is written as is
+        (json.dumps({"tool": "search", "args": {"query": "a\nb"}}), 58),
+        ({'key "quoted"\n': ['nested "value"\x00']}, 47),
+    ],
+)
+def test_get_json_size__escaped_characters__counts_the_escaped_form(
+    test_input, expected_size
+):
+    serialized = json.dumps(test_input, separators=(",", ":"), ensure_ascii=False)
+    assert len(serialized.encode("utf-8")) == expected_size
+    assert sequence_splitter._get_json_size(test_input) == expected_size
+
+
 def test_get_json_size_complex_nested():
     test_input = {
         "string": "simple value",
