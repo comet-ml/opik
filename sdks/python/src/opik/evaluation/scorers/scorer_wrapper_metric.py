@@ -1,8 +1,7 @@
 import functools
-import inspect
 from typing import Any, Callable, Dict, Optional, List, Union
 
-from opik.evaluation.metrics import base_metric, score_result
+from opik.evaluation.metrics import arguments_helpers, base_metric, score_result
 
 from . import scorer_function
 from ...message_processing.emulation import models
@@ -71,18 +70,14 @@ class ScorerWrapperMetric(base_metric.BaseMetric):
     def _call_scorer(
         self, **arguments: Any
     ) -> Union[score_result.ScoreResult, List[score_result.ScoreResult]]:
-        # A scorer may declare only some of the arguments (e.g. only task_span),
-        # so pass just the ones its signature accepts.
-        parameters = inspect.signature(self.scorer).parameters
-        accepts_var_keyword = any(
-            parameter.kind == inspect.Parameter.VAR_KEYWORD
-            for parameter in parameters.values()
+        positional_arguments, keyword_arguments = (
+            arguments_helpers.select_score_arguments(
+                score_function=self.scorer,
+                kwargs=arguments,
+                score_name=self.name,
+            )
         )
-        if not accepts_var_keyword:
-            arguments = {
-                name: value for name, value in arguments.items() if name in parameters
-            }
-        return self.scorer(**arguments)
+        return self.scorer(*positional_arguments, **keyword_arguments)
 
 
 class ScorerWrapperMetricTaskSpan(ScorerWrapperMetric):
