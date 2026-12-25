@@ -147,6 +147,8 @@ class CreateTraceMessage(BaseMessage, AnonymizableMessage):
             self.input = arguments_utils.recursive_shallow_copy(self.input)
         if self.output is not None:
             self.output = arguments_utils.recursive_shallow_copy(self.output)
+        if self.metadata is not None:
+            self.metadata = arguments_utils.recursive_shallow_copy(self.metadata)
 
     def as_payload_dict(self) -> Dict[str, Any]:
         data = super().as_payload_dict()
@@ -180,6 +182,8 @@ class UpdateTraceMessage(BaseMessage, AnonymizableMessage):
             self.input = arguments_utils.recursive_shallow_copy(self.input)
         if self.output is not None:
             self.output = arguments_utils.recursive_shallow_copy(self.output)
+        if self.metadata is not None:
+            self.metadata = arguments_utils.recursive_shallow_copy(self.metadata)
 
     def as_payload_dict(self) -> Dict[str, Any]:
         data = super().as_payload_dict()
@@ -220,6 +224,8 @@ class CreateSpanMessage(BaseMessage, AnonymizableMessage):
             self.input = arguments_utils.recursive_shallow_copy(self.input)
         if self.output is not None:
             self.output = arguments_utils.recursive_shallow_copy(self.output)
+        if self.metadata is not None:
+            self.metadata = arguments_utils.recursive_shallow_copy(self.metadata)
 
     def as_payload_dict(self) -> Dict[str, Any]:
         data = super().as_payload_dict()
@@ -257,6 +263,8 @@ class UpdateSpanMessage(BaseMessage, AnonymizableMessage):
             self.input = arguments_utils.recursive_shallow_copy(self.input)
         if self.output is not None:
             self.output = arguments_utils.recursive_shallow_copy(self.output)
+        if self.metadata is not None:
+            self.metadata = arguments_utils.recursive_shallow_copy(self.metadata)
 
     def as_payload_dict(self) -> Dict[str, Any]:
         data = super().as_payload_dict()
