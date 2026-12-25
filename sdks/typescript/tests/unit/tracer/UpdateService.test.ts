@@ -114,6 +114,16 @@ describe("UpdateService", () => {
       expect((result.metadata as Record<string, unknown>).key).toBe("new");
     });
 
+    it("should keep existing metadata for keys the update leaves undefined when prompts present", () => {
+      const prompt = makePrompt("p", "tpl");
+      const result = UpdateService.processTraceUpdate(
+        { prompts: [prompt], metadata: { key: undefined } },
+        { key: "logged" }
+      );
+
+      expect((result.metadata as Record<string, unknown>).key).toBe("logged");
+    });
+
     it("should omit prompts field from returned update", () => {
       const prompt = makePrompt("p", "tpl");
       const result = UpdateService.processTraceUpdate({ prompts: [prompt] });
@@ -140,6 +150,15 @@ describe("UpdateService", () => {
   });
 
   describe("processTraceUpdate", () => {
+    it("should leave out fields that are undefined", () => {
+      const result = UpdateService.processTraceUpdate(
+        { output: "result", metadata: undefined, tags: undefined },
+        { initial: "yes" }
+      );
+
+      expect(Object.keys(result)).toEqual(["output"]);
+    });
+
     it("should return updates unchanged when no metadata and no prompts", () => {
       const result = UpdateService.processTraceUpdate({
         output: "some output",
@@ -179,6 +198,15 @@ describe("UpdateService", () => {
         key: "new_value",
         other: "preserved",
       });
+    });
+
+    it("should keep existing metadata for keys the update leaves undefined", () => {
+      const result = UpdateService.processTraceUpdate(
+        { metadata: { user: undefined, plan: null, region: "eu" } },
+        { user: "alice", plan: "pro" }
+      );
+
+      expect(result.metadata).toEqual({ user: "alice", plan: null, region: "eu" });
     });
 
     it("should preserve existing metadata when update has no metadata and no prompts", () => {
@@ -292,6 +320,15 @@ describe("UpdateService", () => {
   });
 
   describe("processSpanUpdate", () => {
+    it("should leave out fields that are undefined", () => {
+      const result = UpdateService.processSpanUpdate(
+        { output: "result", metadata: undefined, tags: undefined },
+        { initial: "yes" }
+      );
+
+      expect(Object.keys(result)).toEqual(["output"]);
+    });
+
     it("should return updates unchanged when no metadata and no prompts", () => {
       const result = UpdateService.processSpanUpdate({
         output: "some output",

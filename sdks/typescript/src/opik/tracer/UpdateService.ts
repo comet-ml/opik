@@ -2,6 +2,7 @@ import type { BasePrompt } from "@/prompt/BasePrompt";
 import type { Prompt } from "@/prompt/Prompt";
 import type { ChatPrompt } from "@/prompt/ChatPrompt";
 import type * as OpikApi from "@/rest_api/api";
+import { filterUndefined } from "@/utils/common";
 import type { PromptInfoDict, TraceUpdateData, SpanUpdateData } from "./types";
 
 function isTextPrompt(p: BasePrompt): p is Prompt {
@@ -112,7 +113,7 @@ export class UpdateService {
     );
 
     const existingObj = this.normalizeMetadata(existingMetadata) ?? {};
-    const newObj = this.normalizeMetadata(newMetadata) ?? {};
+    const newObj = filterUndefined(this.normalizeMetadata(newMetadata) ?? {});
 
     const existingPrompts = append && Array.isArray(existingObj.opik_prompts)
       ? existingObj.opik_prompts as PromptInfoDict[]
@@ -129,14 +130,17 @@ export class UpdateService {
     updates: T,
     existingMetadata?: OpikApi.JsonListString
   ): Omit<T, "prompts" | "appendPrompts"> {
-    const { prompts, appendPrompts, ...restUpdates } = updates;
+    const { prompts, appendPrompts, ...rest } = updates;
+    // An update is merged over the values already logged, so a field or metadata
+    // key it leaves undefined would erase the logged value.
+    const restUpdates = filterUndefined(rest) as typeof rest;
 
     if (!prompts || prompts.length === 0) {
       // Even without prompts, merge existing metadata with new metadata
       // so that update({ metadata: {...} }) preserves prior metadata
       if (restUpdates.metadata && existingMetadata) {
         const existingObj = this.normalizeMetadata(existingMetadata) ?? {};
-        const newObj = this.normalizeMetadata(restUpdates.metadata) ?? {};
+        const newObj = filterUndefined(this.normalizeMetadata(restUpdates.metadata) ?? {});
         return { ...restUpdates, metadata: { ...existingObj, ...newObj } };
       }
       return restUpdates as Omit<T, "prompts" | "appendPrompts">;
