@@ -17,6 +17,7 @@ from .chat_completions.client import AsyncChatCompletionsClient, ChatCompletions
 from .check.client import AsyncCheckClient, CheckClient
 from .core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from .core.request_options import RequestOptions
+from .cost_intelligence_skills.client import AsyncCostIntelligenceSkillsClient, CostIntelligenceSkillsClient
 from .dashboard_saved_queries.client import AsyncDashboardSavedQueriesClient, DashboardSavedQueriesClient
 from .dashboards.client import AsyncDashboardsClient, DashboardsClient
 from .datasets.client import AsyncDatasetsClient, DatasetsClient
@@ -129,6 +130,7 @@ class OpikApi:
         self.mcp_o_auth = McpOAuthClient(client_wrapper=self._client_wrapper)
         self.agent_insights_enrollment = AgentInsightsEnrollmentClient(client_wrapper=self._client_wrapper)
         self.system_analytics_queries = SystemAnalyticsQueriesClient(client_wrapper=self._client_wrapper)
+        self.cost_intelligence_skills = CostIntelligenceSkillsClient(client_wrapper=self._client_wrapper)
         self.system_dashboard_saved_queries = SystemDashboardSavedQueriesClient(client_wrapper=self._client_wrapper)
         self.evaluation_starter_build_reports = EvaluationStarterBuildReportsClient(client_wrapper=self._client_wrapper)
         self.topics = TopicsClient(client_wrapper=self._client_wrapper)
@@ -295,6 +297,7 @@ class AsyncOpikApi:
         self.mcp_o_auth = AsyncMcpOAuthClient(client_wrapper=self._client_wrapper)
         self.agent_insights_enrollment = AsyncAgentInsightsEnrollmentClient(client_wrapper=self._client_wrapper)
         self.system_analytics_queries = AsyncSystemAnalyticsQueriesClient(client_wrapper=self._client_wrapper)
+        self.cost_intelligence_skills = AsyncCostIntelligenceSkillsClient(client_wrapper=self._client_wrapper)
         self.system_dashboard_saved_queries = AsyncSystemDashboardSavedQueriesClient(
             client_wrapper=self._client_wrapper
         )

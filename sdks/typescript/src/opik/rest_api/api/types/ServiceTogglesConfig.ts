@@ -13,9 +13,6 @@ export interface ServiceTogglesConfig {
     welcomeWizardEnabled: boolean;
     exportEnabled: boolean;
     costIntelligenceEnabled: boolean;
-    modelPricesEnabled: boolean;
-    customRatesEnabled: boolean;
-    customRatesOrganizations?: string;
     datasetVersioningEnabled: boolean;
     datasetExportEnabled: boolean;
     demoDataEnabled: boolean;
@@ -30,6 +27,7 @@ export interface ServiceTogglesConfig {
     ollieEnabled: boolean;
     agentInsightsEnabled: boolean;
     agentInsightsGuidanceEnabled: boolean;
+    skillReviewsEnabled: boolean;
     evaluationStartersEnabled: boolean;
     opikConnectEnabled: boolean;
     projectHomepageEnabled: boolean;

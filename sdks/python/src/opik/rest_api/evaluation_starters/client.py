@@ -7,6 +7,7 @@ from ..core.request_options import RequestOptions
 from ..types.evaluation_starter_build import EvaluationStarterBuild
 from ..types.evaluation_starter_case import EvaluationStarterCase
 from ..types.evaluation_starter_check import EvaluationStarterCheck
+from ..types.evaluation_starter_guide import EvaluationStarterGuide
 from ..types.evaluation_starter_offer import EvaluationStarterOffer
 from .raw_client import AsyncRawEvaluationStartersClient, RawEvaluationStartersClient
 from .types.evaluation_starter_build_request_starter_id import EvaluationStarterBuildRequestStarterId
@@ -71,10 +72,10 @@ class EvaluationStartersClient:
         description : typing.Optional[str]
 
         flow : typing.Optional[EvaluationStarterProposalFlow]
-            How the cases were made. May be left out: it is 'code' without a build, and the build's own with one
+            How the cases were made. May be left out: with a build it is the build's own; without one it is 'traces' when the cases name traces and 'code' otherwise
 
         build_id : typing.Optional[str]
-            The build whose proposal this is. Required unless flow is code
+            The build whose proposal this is. Required for flows starter and goal, and only for them
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -215,6 +216,37 @@ class EvaluationStartersClient:
         _response = self._raw_client.get_evaluation_starter_build(id, request_options=request_options)
         return _response.data
 
+    def get_evaluation_starter_guide(
+        self, *, project_id: str, starter_id: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> EvaluationStarterGuide:
+        """
+        Returns which traces make good cases for a starter, what its checks look for, and recent traces of the project to read first. For a client that picks the traces itself.
+
+        Parameters
+        ----------
+        project_id : str
+
+        starter_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        EvaluationStarterGuide
+            Guide
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.evaluation_starters.get_evaluation_starter_guide(project_id='project_id', starter_id='starter_id', )
+        """
+        _response = self._raw_client.get_evaluation_starter_guide(
+            project_id=project_id, starter_id=starter_id, request_options=request_options
+        )
+        return _response.data
+
     def start_evaluation_starter_build(
         self,
         *,
@@ -314,10 +346,10 @@ class AsyncEvaluationStartersClient:
         description : typing.Optional[str]
 
         flow : typing.Optional[EvaluationStarterProposalFlow]
-            How the cases were made. May be left out: it is 'code' without a build, and the build's own with one
+            How the cases were made. May be left out: with a build it is the build's own; without one it is 'traces' when the cases name traces and 'code' otherwise
 
         build_id : typing.Optional[str]
-            The build whose proposal this is. Required unless flow is code
+            The build whose proposal this is. Required for flows starter and goal, and only for them
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -475,6 +507,40 @@ class AsyncEvaluationStartersClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.get_evaluation_starter_build(id, request_options=request_options)
+        return _response.data
+
+    async def get_evaluation_starter_guide(
+        self, *, project_id: str, starter_id: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> EvaluationStarterGuide:
+        """
+        Returns which traces make good cases for a starter, what its checks look for, and recent traces of the project to read first. For a client that picks the traces itself.
+
+        Parameters
+        ----------
+        project_id : str
+
+        starter_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        EvaluationStarterGuide
+            Guide
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.evaluation_starters.get_evaluation_starter_guide(project_id='project_id', starter_id='starter_id', )
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.get_evaluation_starter_guide(
+            project_id=project_id, starter_id=starter_id, request_options=request_options
+        )
         return _response.data
 
     async def start_evaluation_starter_build(

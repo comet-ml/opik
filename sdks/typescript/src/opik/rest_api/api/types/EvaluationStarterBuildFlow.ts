@@ -2,6 +2,7 @@
 
 export const EvaluationStarterBuildFlow = {
     Code: "code",
+    Traces: "traces",
     Starter: "starter",
     Goal: "goal",
 } as const;

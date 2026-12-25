@@ -174,9 +174,9 @@ class RawOllamaClient:
                 raise BadGatewayError(
                     headers=dict(_response.headers),
                     body=typing.cast(
-                        OllamaConnectionTestResponse,
+                        typing.Optional[typing.Any],
                         parse_obj_as(
-                            type_=OllamaConnectionTestResponse,  # type: ignore
+                            type_=typing.Optional[typing.Any],  # type: ignore
                             object_=_response.json(),
                         ),
                     ),
@@ -353,9 +353,9 @@ class AsyncRawOllamaClient:
                 raise BadGatewayError(
                     headers=dict(_response.headers),
                     body=typing.cast(
-                        OllamaConnectionTestResponse,
+                        typing.Optional[typing.Any],
                         parse_obj_as(
-                            type_=OllamaConnectionTestResponse,  # type: ignore
+                            type_=typing.Optional[typing.Any],  # type: ignore
                             object_=_response.json(),
                         ),
                     ),
