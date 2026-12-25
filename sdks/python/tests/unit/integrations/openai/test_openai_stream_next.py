@@ -8,7 +8,12 @@ import openai
 import pytest
 
 import opik
-from opik.integrations.openai import track_openai
+from opik import context_storage
+from opik.integrations.openai import (
+    chat_completion_chunks_aggregator,
+    openai_chat_completions_decorator,
+    track_openai,
+)
 from ....testlib import (
     ANY,
     ANY_BUT_NONE,
@@ -333,3 +338,138 @@ def test_openai_stream__loop_broken_early__span_ended_without_gc(fake_backend):
         _assert_trace(fake_backend, "one ")
     finally:
         gc.enable()
+
+
+@pytest.mark.asyncio
+async def test_openai_async_stream__async_for_loop__span_ended_and_context_clean(
+    fake_backend,
+):
+    stream = await _async_client().chat.completions.create(**_create_kwargs())
+    read = [chunk.choices[0].delta.content async for chunk in stream]
+
+    assert "".join(read) == "one two three"
+    assert context_storage.top_span_data() is None
+    assert context_storage.get_trace_data() is None
+    _assert_trace(fake_backend, "one two three")
+
+
+@pytest.mark.asyncio
+async def test_openai_async_stream__nested_inside_tracked_async_function__preserves_parent_span(
+    fake_backend,
+):
+    @opik.track
+    async def outer():
+        parent_span_before = context_storage.top_span_data()
+        stream = await _async_client().chat.completions.create(**_create_kwargs())
+        # Exiting create() must keep the enclosing outer span on the context stack.
+        assert context_storage.top_span_data() is parent_span_before
+        read = [chunk.choices[0].delta.content async for chunk in stream]
+        return "".join(read)
+
+    result = await outer()
+
+    assert result == "one two three"
+    assert context_storage.top_span_data() is None
+    assert context_storage.get_trace_data() is None
+    opik.flush_tracker()
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        TraceModel(
+            id=ANY_BUT_NONE,
+            name="outer",
+            input={},
+            output={"output": "one two three"},
+            start_time=ANY_BUT_NONE,
+            end_time=ANY_BUT_NONE,
+            last_updated_at=ANY_BUT_NONE,
+            spans=[
+                SpanModel(
+                    id=ANY_BUT_NONE,
+                    name="outer",
+                    type="general",
+                    input={},
+                    output={"output": "one two three"},
+                    start_time=ANY_BUT_NONE,
+                    end_time=ANY_BUT_NONE,
+                    spans=[
+                        SpanModel(
+                            id=ANY_BUT_NONE,
+                            type="llm",
+                            name="chat_completion_stream",
+                            input=ANY_DICT.containing(
+                                {"messages": [{"role": "user", "content": "hi"}]}
+                            ),
+                            output={
+                                "choices": [
+                                    {
+                                        "index": 0,
+                                        "message": {
+                                            "role": "assistant",
+                                            "content": "one two three",
+                                        },
+                                        "finish_reason": "stop",
+                                    }
+                                ]
+                            },
+                            tags=["openai"],
+                            metadata=ANY_DICT,
+                            usage=ANY,
+                            start_time=ANY_BUT_NONE,
+                            end_time=ANY_BUT_NONE,
+                            spans=[],
+                            model=MODEL,
+                            provider="openai",
+                        )
+                    ],
+                )
+            ],
+        ),
+        fake_backend.trace_trees[0],
+    )
+
+
+@pytest.mark.asyncio
+async def test_openai_async_stream__trace_only_sync_passthrough__returns_stream_without_assertion(
+    fake_backend,
+):
+    raw_async_client = openai.AsyncOpenAI(
+        api_key="fake-api-key",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(_handler)),
+    )
+    decorator_factory = (
+        openai_chat_completions_decorator.OpenaiChatCompletionsTrackDecorator()
+    )
+
+    @decorator_factory.track(
+        type="llm",
+        name="chat_completion_create",
+        generations_aggregator=chat_completion_chunks_aggregator.aggregate,
+        create_duplicate_root_span=False,
+    )
+    def sync_passthrough():
+        return raw_async_client.chat.completions.create(**_create_kwargs())
+
+    stream = await sync_passthrough()
+    read = [chunk.choices[0].delta.content async for chunk in stream]
+
+    assert "".join(read) == "one two three"
+    assert context_storage.top_span_data() is None
+    assert context_storage.get_trace_data() is None
+    opik.flush_tracker()
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        TraceModel(
+            id=ANY_BUT_NONE,
+            name="chat_completion_create",
+            input={},
+            output={"output": ANY_BUT_NONE},
+            tags=["openai"],
+            metadata=ANY_DICT,
+            start_time=ANY_BUT_NONE,
+            end_time=ANY_BUT_NONE,
+            last_updated_at=ANY_BUT_NONE,
+            error_info=None,
+            spans=[],
+        ),
+        fake_backend.trace_trees[0],
+    )

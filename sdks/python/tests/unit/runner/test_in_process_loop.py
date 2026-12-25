@@ -322,6 +322,86 @@ class TestJobExecution:
         call_kwargs = mock_api.runners.report_job_result.call_args[1]
         assert call_kwargs["status"] == "completed"
 
+    def test_execute_job__sync_passthrough_async_entrypoint__awaits_result(
+        self, mock_api, shutdown_event
+    ):
+        import functools
+
+        def passthrough(async_fn):
+            @functools.wraps(async_fn)
+            def wrapper(*args, **kwargs):
+                return async_fn(*args, **kwargs)
+
+            return wrapper
+
+        @passthrough
+        async def my_agent(q, **kwargs):
+            await asyncio.sleep(0)
+            return f"answer: {q}"
+
+        registry.register("my_passthrough_agent", my_agent, "proj", [], "")
+
+        lp = in_process_loop.InProcessRunnerLoop(
+            mock_api,
+            "r-1",
+            shutdown_event,
+        )
+
+        job = LocalRunnerJob(
+            id="j-1", agent_name="my_passthrough_agent", inputs={"q": "hello"}
+        )
+
+        loop = asyncio.new_event_loop()
+        loop.run_until_complete(lp._execute_job(job))
+        loop.close()
+
+        call_kwargs = mock_api.runners.report_job_result.call_args[1]
+        assert call_kwargs["status"] == "completed"
+        assert call_kwargs["result"] == {"result": "answer: hello"}
+
+    def test_execute_job__tracked_sync_passthrough_async_entrypoint__awaits_and_logs_trace(
+        self, mock_api, shutdown_event, fake_backend
+    ):
+        import functools
+        import opik
+
+        def passthrough(async_fn):
+            @functools.wraps(async_fn)
+            def wrapper(*args, **kwargs):
+                return async_fn(*args, **kwargs)
+
+            return wrapper
+
+        @opik.track(
+            name="tracked_passthrough_agent", entrypoint=True, project_name="proj"
+        )
+        @passthrough
+        async def my_agent(q):
+            await asyncio.sleep(0)
+            return f"answer: {q}"
+
+        lp = in_process_loop.InProcessRunnerLoop(
+            mock_api,
+            "r-1",
+            shutdown_event,
+        )
+
+        job = LocalRunnerJob(
+            id="j-1", agent_name="tracked_passthrough_agent", inputs={"q": "hello"}
+        )
+
+        loop = asyncio.new_event_loop()
+        loop.run_until_complete(lp._execute_job(job))
+        loop.close()
+
+        call_kwargs = mock_api.runners.report_job_result.call_args[1]
+        assert call_kwargs["status"] == "completed"
+        assert call_kwargs["result"] == {"result": "answer: hello"}
+
+        opik.flush_tracker()
+        assert len(fake_backend.trace_trees) == 1
+        assert fake_backend.trace_trees[0].output == {"output": "answer: hello"}
+
     def test_execute_job__unknown_agent__reports_failed(self, mock_api, shutdown_event):
         lp = in_process_loop.InProcessRunnerLoop(
             mock_api,

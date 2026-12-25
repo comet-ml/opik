@@ -329,6 +329,16 @@ class InProcessRunnerLoop:
                         None, ctx.run, _run_sync
                     )
 
+                if inspect.isawaitable(result):
+                    with (
+                        agent_config_context(mask_id, blueprint_name),
+                        prompt_mask_context_module.prompt_mask_context(masks),
+                    ):
+                        if timeout:
+                            result = await asyncio.wait_for(result, timeout=timeout)
+                        else:
+                            result = await result
+
             if not isinstance(result, (dict, str, int, float, bool, list, type(None))):
                 result = str(result)
 
