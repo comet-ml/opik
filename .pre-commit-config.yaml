@@ -487,6 +487,12 @@ repos:
         additional_dependencies: [pyyaml==6.0.3]
         files: ^scripts/(test_)?check_workflow_artifact_secrets\.py$
         pass_filenames: false
+      - id: pending-pr-comments-tests
+        name: 🧪 PR comments detector tests
+        entry: python .agents/skills/address-github-pr-comments/scripts/test_pending_pr_comments.py
+        language: python
+        files: ^\.agents/skills/address-github-pr-comments/scripts/(test_)?pending_pr_comments\.py$
+        pass_filenames: false
 
   # ---------------------------------------------------------------------------
   # Java backend — semgrep, running this repo's own rules from .semgrep/ (no

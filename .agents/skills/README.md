@@ -24,11 +24,11 @@ Domain-specific agent skills for the Opik monorepo. Each skill provides patterns
 ## Workflows (run by name)
 
 These skills run only when you ask for them by name: `/create-pr` in Claude Code and Cursor, `$create-pr` in Codex. `disable-model-invocation: true` in the frontmatter, and `agents/openai.yaml` for Codex, keep agents from starting them on their own.
-`pr-description-sync` is a shared step the PR workflows call after a push.
+`pr-description-sync` and `pr-comments-watch` are shared steps the PR workflows call after a push: the first keeps the PR description in sync, the second checks for new review comments 10 minutes after each push and prompts only when something needs an answer.
 
 | Skill | Path | Description |
 |-------|------|-------------|
-| address-github-pr-comments | `address-github-pr-comments/` | Fetch the open GitHub PR for the current branch, list the review comments not yet addressed, and propose how to address or close each one. |
+| address-github-pr-comments | `address-github-pr-comments/` | Fetch the GitHub PR for the current branch (open, merged or closed), list the review comments not yet addressed, and propose how to address or close each one. |
 | analyze-sentry-issue | `analyze-sentry-issue/` | Triage a Sentry issue end to end through the Sentry MCP: aggregate its events, find the emitting code, diagnose the root cause and observability gaps, and propose fixes. |
 | build-opik-external-integration | `build-opik-external-integration/` | Start building or updating an Opik integration that lives outside this repo (a standalone opik-* package or Opik support in a third-party project); collects the inputs, then runs the opik-external-integrations skill. |
 | build-opik-integration | `build-opik-integration/` | Start building or updating an Opik SDK integration (Python or TypeScript) inside this repo; collects the inputs, then runs the opik-integrations skill. |

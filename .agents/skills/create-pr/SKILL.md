@@ -21,6 +21,7 @@ This workflow will:
 - Pre-fill PR template with extracted information
 - Validate PR title and description against pr-lint rules before submission
 - Create the GitHub draft PR with the GitHub CLI
+- Start follow-up checks that prompt when new review comments arrive (`pr-comments-watch`)
 - Update Jira ticket status to "In Review" (for OPIK branches, and only once the PR is no longer a draft)
 - Document progress directly in Jira for OPIK branches using the same analysis logic as `share-progress-in-jira`
 
@@ -127,7 +128,7 @@ This workflow will:
 - **Search existing PRs**: `gh pr list --head <branch> --state open`.
 - **If PR exists**: Show existing PR and ask:
   > "PR already exists for this branch: <PR_URL>. Continue with the flow (quality checks, Jira status, progress comment)? (y/n)"
-  - **If yes**: Continue with Steps 5–11. The `pr-description-sync` skill ran at the end of Step 3 — it refreshed the description if needed (no-op when the body was already in sync, or the user opted out for this repo). Either way, do not attempt a second refresh here.
+  - **If yes**: Continue with Steps 5–11 (Step 9 skips creation and only starts the follow-up checks). The `pr-description-sync` skill ran at the end of Step 3 — it refreshed the description if needed (no-op when the body was already in sync, or the user opted out for this repo). Either way, do not attempt a second refresh here.
   - **If no**: Stop the flow
 - **If no PR exists**: Continue to PR creation
 
@@ -263,6 +264,7 @@ Before creating the PR, validate the generated title and body against the same r
 - **Create a draft PR** in `comet-ml/opik` with the pre-filled template (`gh pr create --draft`).
 - **Verify creation**: Confirm PR was created successfully
 - **If creation fails**: Show error details and stop
+- **Start follow-up checks**: invoke the `pr-comments-watch` skill (`.agents/skills/pr-comments-watch/SKILL.md`) with the PR number, for a new PR or the existing one from Step 4. Baz and the other reviewers usually answer within minutes of a push; the watch checks again 10 minutes after each push and prompts only when something new needs an answer.
 
 ---
 
@@ -302,6 +304,7 @@ Before creating the PR, validate the generated title and body against the same r
   - ✅ PR template pre-filled
   - ✅ PR title and description pass pr-lint validation
   - ✅ GitHub PR created successfully
+  - ✅ Follow-up checks for review comments started (or skipped, with the reason)
   - ✅ Jira ticket status updated to "In Review" — or ⏸️ **skipped, PR is still a draft; status left at "<current status>"** (for OPIK branches). Report the skip as its own explicit line, naming the ticket's real status rather than an assumed one; an omitted ✅ reads as a failure rather than as intent.
   - ✅ Progress documented in Jira (for OPIK branches)
 - **Show summary**: Display PR URL and Jira ticket status (if applicable)
@@ -378,7 +381,7 @@ The command is successful when:
 7. ✅ Quality checks pass (linter, type checking, or Maven)
 8. ✅ PR template is pre-filled with meaningful content
 9. ✅ PR title and description pass pr-lint validation before submission
-10. ✅ GitHub PR is created successfully
+10. ✅ GitHub PR is created successfully, and follow-up checks for review comments are started
 11. ✅ Jira ticket status is updated to "In Review" when the PR is ready for review, or deliberately left unchanged (with the reason reported) while the PR is a draft — for OPIK branches
 12. ✅ Progress is documented in Jira (via direct MCP call, for OPIK branches)
 13. ✅ All operations complete with clear feedback
