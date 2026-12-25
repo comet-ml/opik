@@ -8,7 +8,6 @@ from typing import (
     Dict,
     List,
     Optional,
-    Set,
     Tuple,
     Union,
     NamedTuple,
@@ -29,7 +28,8 @@ from . import (
 
 LOGGER = logging.getLogger(__name__)
 
-TRACES_CREATED_BY_DECORATOR: Set[str] = set()
+# Map each trace to its root span ID, or None for a trace-only call.
+TRACES_CREATED_BY_DECORATOR: Dict[str, Optional[str]] = {}
 
 
 class TrackingStartOptions(NamedTuple):
@@ -512,7 +512,9 @@ class BaseTrackDecorator(abc.ABC):
                         span_before.id
                     )
                     if trace_before is not None:
-                        _pop_decorator_owned_trace(trace_before)
+                        _pop_decorator_owned_trace(
+                            trace_before, root_span_id=span_before.id
+                        )
             else:
                 if trace_before is not None:
                     _pop_decorator_owned_trace(trace_before)
@@ -704,10 +706,11 @@ class BaseTrackDecorator(abc.ABC):
                         output={"output": output}
                     )
             else:
-                # just use output as end arguments
-                end_arguments = arguments_helpers.EndSpanParameters(
-                    output={"output": output}
-                )
+                if not capture_output:
+                    output = None
+                elif not isinstance(output, dict):
+                    output = {"output": output}
+                end_arguments = arguments_helpers.EndSpanParameters(output=output)
         else:
             end_arguments = arguments_helpers.EndSpanParameters(error_info=error_info)
 
@@ -836,12 +839,14 @@ def pop_end_candidates() -> Tuple[span.SpanData, Optional[trace.TraceData]]:
 
     context_storage.release_context_project_name_if_owner(span_data_to_end.id)
 
-    trace_data_to_end = pop_end_candidate_trace_data()
+    trace_data_to_end = _pop_decorator_owned_trace(root_span_id=span_data_to_end.id)
     return span_data_to_end, trace_data_to_end
 
 
 def _pop_decorator_owned_trace(
     expected_trace: Optional[trace.TraceData] = None,
+    *,
+    root_span_id: Optional[str] = None,
 ) -> Optional[trace.TraceData]:
     # Pops the current trace if the decorator created it and no span is on the context;
     # if `expected_trace` is given, the current trace must be that very object.
@@ -851,9 +856,10 @@ def _pop_decorator_owned_trace(
         and current_trace is not None
         and (expected_trace is None or current_trace is expected_trace)
         and current_trace.id in TRACES_CREATED_BY_DECORATOR
+        and TRACES_CREATED_BY_DECORATOR[current_trace.id] == root_span_id
     ):
         trace_data_to_end = context_storage.pop_trace_data(ensure_id=current_trace.id)
-        TRACES_CREATED_BY_DECORATOR.discard(current_trace.id)
+        del TRACES_CREATED_BY_DECORATOR[current_trace.id]
         context_storage.release_context_project_name_if_owner(current_trace.id)
         return trace_data_to_end
 
@@ -861,21 +867,7 @@ def _pop_decorator_owned_trace(
 
 
 def pop_end_candidate_trace_data() -> Optional[trace.TraceData]:
-    """
-    Pops the most recently created trace data from the stack if it meets specific criteria.
-
-    This function checks whether the context storage's span data stack is empty, and if so, it attempts
-    to pop and return the most recently created trace data associated with the context. The trace data
-    is only removed if its ID is part of a predefined set of trace IDs created using a decorator. If the
-    criteria are not met, None is returned.
-
-    Note: Decorator can't attach any child objects to the popped ones because
-    they are no longer in the context stack.
-
-    Returns:
-        The trace data popped from the stack if the criteria are met;
-        otherwise, None.
-    """
+    """Pop a decorator-created trace that has no root span or active children."""
     return _pop_decorator_owned_trace()
 
 
@@ -956,6 +948,11 @@ def add_start_candidates(
     if span_creation_result.trace_data is not None:
         add_start_trace_candidate(
             trace_data=span_creation_result.trace_data,
+            root_span_id=(
+                span_creation_result.span_data.id
+                if span_creation_result.should_process_span_data
+                else None
+            ),
             opik_args_data=opik_args_data,
             tracing_active=tracing_active,
         )
@@ -969,6 +966,7 @@ def add_start_trace_candidate(
     trace_data: trace.TraceData,
     opik_args_data: Optional[opik_args.OpikArgs],
     tracing_active: bool,
+    root_span_id: Optional[str] = None,
 ) -> None:
     """
     Adds a start trace candidate to the current context storage and updates
@@ -986,9 +984,10 @@ def add_start_trace_candidate(
             to be applied to the trace. This may include configurations
             that modify or enrich the trace data.
         tracing_active: A boolean indicating whether a tracing is active.
+        root_span_id: ID of the span that owns this trace, or None for a trace-only call.
     """
     context_storage.set_trace_data(trace_data)
-    TRACES_CREATED_BY_DECORATOR.add(trace_data.id)
+    TRACES_CREATED_BY_DECORATOR[trace_data.id] = root_span_id
 
     # Handle thread_id and trace updates after span/trace creation
     opik_args.apply_opik_args_to_trace(opik_args=opik_args_data, trace_data=trace_data)
