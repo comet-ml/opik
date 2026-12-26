@@ -500,11 +500,15 @@ export class EvaluationEngine<T = Record<string, unknown>> {
           ? metricResults
           : [metricResults];
 
+        const computedResults = resultArray.filter(
+          (result) => !result.scoringFailed,
+        );
+
         scoreResults.push(...resultArray);
         if (metric instanceof BaseSuiteEvaluator) {
-          assertionResults.push(...resultArray);
+          assertionResults.push(...computedResults);
         } else {
-          feedbackScoreResults.push(...resultArray);
+          feedbackScoreResults.push(...computedResults);
         }
       } catch (error) {
         const errorMessage =
