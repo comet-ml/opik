@@ -232,6 +232,31 @@ def patch_async_stream(
     return stream
 
 
+def _finish_failed_stream_manager(
+    manager: Any,
+    exception: BaseException,
+) -> None:
+    # The request is sent when the manager is entered. If that fails there is no
+    # stream to iterate, so nothing else would end the span.
+    if not hasattr(manager, "opik_tracked_instance"):
+        return
+
+    delattr(manager, "opik_tracked_instance")
+    LOGGER.debug(
+        "Exception raised entering %s: %s",
+        type(manager).__name__,
+        str(exception),
+        exc_info=True,
+    )
+    manager.opik_finally_callback(
+        output=None,
+        error_info=error_info_collector.collect(exception),
+        capture_output=True,
+        generators_span_to_end=manager.span_to_end,
+        generators_trace_to_end=manager.trace_to_end,
+    )
+
+
 def patch_sync_chat_completion_stream_manager(
     chat_completion_stream_manager: openai.lib.streaming.chat.ChatCompletionStreamManager,
     span_to_end: span.SpanData,
@@ -259,7 +284,11 @@ def patch_sync_chat_completion_stream_manager(
         def wrapper(
             self: openai.lib.streaming.chat.ChatCompletionStreamManager,
         ) -> openai.lib.streaming.chat.ChatCompletionStream:
-            chat_completion_stream = enter_func(self)
+            try:
+                chat_completion_stream = enter_func(self)
+            except BaseException as exception:
+                _finish_failed_stream_manager(self, exception)
+                raise
 
             if hasattr(self, "opik_tracked_instance"):
                 delattr(self, "opik_tracked_instance")
@@ -321,7 +350,11 @@ def patch_async_chat_completion_stream_manager(
         async def wrapper(
             self: openai.lib.streaming.chat.AsyncChatCompletionStreamManager,
         ) -> openai.lib.streaming.chat.AsyncChatCompletionStream:
-            async_chat_completion_stream = await aenter_func(self)
+            try:
+                async_chat_completion_stream = await aenter_func(self)
+            except BaseException as exception:
+                _finish_failed_stream_manager(self, exception)
+                raise
 
             if hasattr(self, "opik_tracked_instance"):
                 delattr(self, "opik_tracked_instance")
