@@ -90,3 +90,21 @@ class ChainedMessageProcessor(BaseMessageProcessor):
                 added to the front of the processor list.
         """
         self._processors.insert(0, processor)
+
+    def flush(self, timeout: Optional[float] = None) -> bool:
+        """Flush processors that own asynchronous secondary destinations."""
+        successful = True
+        for processor in self._processors:
+            flush = getattr(processor, "flush", None)
+            if flush is not None:
+                successful = bool(flush(timeout)) and successful
+        return successful
+
+    def close(self, timeout: Optional[float] = None, flush: bool = True) -> bool:
+        """Close processors that own background resources."""
+        successful = True
+        for processor in self._processors:
+            close = getattr(processor, "close", None)
+            if close is not None:
+                successful = bool(close(timeout, flush=flush)) and successful
+        return successful

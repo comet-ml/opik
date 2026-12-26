@@ -134,6 +134,7 @@ class Streamer:
             self._fallback_replay_manager.join(timeout)
             self._close_queue_consumers()
             # An uncounted store (None) may have held messages, so not a success.
+            self._close_secondary_processors(timeout, flush=False)
             return flushed and undelivered == 0
         else:
             with self._lock:
@@ -156,6 +157,7 @@ class Streamer:
                 )
             self._message_queue.clear()
             self._close_queue_consumers()
+            self._close_secondary_processors(None, flush=False)
             return False
 
     def drain_to_processors(self, timeout: Optional[float] = None) -> bool:
@@ -224,10 +226,26 @@ class Streamer:
             sleep_time=upload_sleep_time,
         )
 
-        flushed = upload_flushed and self._all_done() and replayed
+        processor_flushed = self._flush_secondary_processors(
+            None if end_time is None else max(0.0, end_time - time.time())
+        )
+        flushed = upload_flushed and self._all_done() and replayed and processor_flushed
         LOGGER.debug(f"Streamer flushed completely: {flushed}")
 
         return flushed
+
+    def _flush_secondary_processors(self, timeout: Optional[float]) -> bool:
+        processor = getattr(self._queue_consumers[0], "_message_processor", None)
+        flush = getattr(processor, "flush", None)
+        return True if flush is None else bool(flush(timeout))
+
+    def _close_secondary_processors(
+        self, timeout: Optional[float], flush: bool
+    ) -> None:
+        processor = getattr(self._queue_consumers[0], "_message_processor", None)
+        close = getattr(processor, "close", None)
+        if close is not None:
+            close(timeout, flush=flush)
 
     def _record_undelivered_messages(self) -> Optional[int]:
         """Returns the number of parked messages recorded as dropped, or None if
