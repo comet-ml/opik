@@ -8,6 +8,8 @@ import pytest
 from opik.rest_api.types import span_public as rest_api_types
 from opik.rest_api.types import trace_thread as trace_thread_types
 from opik.api_objects import rest_stream_parser
+from opik.rest_api.core.api_error import ApiError
+from opik.rest_client_configurator import public_methods_patcher, retry_decorator
 
 SPANS_STREAM_JSON = [
     {
@@ -172,6 +174,78 @@ def test_read_and_parse_full_stream__shrink_floor_reached__reraises(
             max_results=None,
             max_endpoint_batch_size=rest_stream_parser.MIN_ENDPOINT_BATCH_SIZE,
         )
+
+
+def _patch_with_retry_without_sleep(instance):
+    public_methods_patcher.patch(
+       instance,
+       lambda method: retry_decorator.opik_rest_retry(method).retry_with(
+           sleep=lambda _: None
+       ),
+    )
+
+
+@pytest.mark.parametrize("materialise", [True, False])
+def test_read_and_parse_full_stream__stopped_backend__each_page_size_tried_once(
+    materialise,
+):
+    # The REST methods are patched with the retry decorator, which retries
+    # ConnectError three times. The paginated reader already retries it by
+    # halving the page, so the decorator must not retry it first: a stopped
+    # backend should see one request per page size, not three.
+    requested_sizes = []
+
+    class Client:
+        def search_spans(self, limit):
+            requested_sizes.append(limit)
+            raise httpx.ConnectError("backend stopped")
+            yield  # pragma: no cover - makes this a generator function
+
+    client = Client()
+    _patch_with_retry_without_sleep(client)
+
+    with pytest.raises(httpx.ConnectError):
+        rest_stream_parser.read_and_parse_full_stream(
+            # materialise=False is the lazy-source shape: the request fires
+            # while the reader parses, inside the same handled-errors block.
+            read_source=lambda size, cursor: (
+                list(client.search_spans(limit=size))
+                if materialise
+                else client.search_spans(limit=size)
+            ),
+            parsed_item_class=rest_api_types.SpanPublic,
+            max_results=None,
+            max_endpoint_batch_size=200,
+        )
+
+    assert requested_sizes == [200, 100, 50]
+
+
+def test_read_and_parse_full_stream__server_error__still_retried_by_decorator(
+    spans_stream_source,
+):
+    # Errors the reader does not handle keep the decorator's retry.
+    calls = {"n": 0}
+
+    class Client:
+        def search_spans(self, limit):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise ApiError(status_code=503, body="unavailable")
+            yield from spans_stream_source
+
+    client = Client()
+    _patch_with_retry_without_sleep(client)
+
+    spans = rest_stream_parser.read_and_parse_full_stream(
+        read_source=lambda size, cursor: list(client.search_spans(limit=size)),
+        parsed_item_class=rest_api_types.SpanPublic,
+        max_results=None,
+        max_endpoint_batch_size=200,
+    )
+
+    assert calls["n"] == 2
+    assert len(spans) == 2
 
 
 def test_read_and_parse_full_stream__non_size_correlated_error__propagates(

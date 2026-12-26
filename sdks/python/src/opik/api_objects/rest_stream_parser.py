@@ -4,6 +4,8 @@ from typing import Callable, Dict, Iterable, Type, List, Optional, Tuple, TypeVa
 
 import httpx
 
+from opik.rest_client_configurator import retry_decorator
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -82,15 +84,19 @@ def read_and_parse_full_stream(
         page_last_id: Dict[str, Optional[str]] = {"id": None}
         page_cursor_known: Dict[str, bool] = {"known": False}
         try:
-            results_stream = read_source(current_batch_size, last_retrieved_id)
-            parsed_items = read_and_parse_stream(
-                stream=results_stream,
-                item_class=parsed_item_class,
-                dropped_records_out=dropped_records,
-                last_id_out=page_last_id,
-                cursor_known_out=page_cursor_known,
-                cursor_field=cursor_field,
-            )
+            # This reader already retries size-correlated errors by halving
+            # the page; the REST retry decorator must not retry them first,
+            # or every page size is tried three times before shrinking.
+            with retry_decorator.errors_handled_by_caller(*_SIZE_CORRELATED_ERRORS):
+                results_stream = read_source(current_batch_size, last_retrieved_id)
+                parsed_items = read_and_parse_stream(
+                    stream=results_stream,
+                    item_class=parsed_item_class,
+                    dropped_records_out=dropped_records,
+                    last_id_out=page_last_id,
+                    cursor_known_out=page_cursor_known,
+                    cursor_field=cursor_field,
+                )
         except _SIZE_CORRELATED_ERRORS as exc:
             if current_batch_size <= MIN_ENDPOINT_BATCH_SIZE:
                 # Already at the floor — the failure isn't size-correlated.

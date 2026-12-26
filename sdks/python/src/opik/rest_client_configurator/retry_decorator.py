@@ -1,6 +1,6 @@
 import contextlib
 import contextvars
-from typing import Iterator
+from typing import Iterator, Tuple, Type
 
 import tenacity
 import httpx
@@ -13,6 +13,10 @@ RETRYABLE_STATUS_CODES = [429, 500, 502, 503, 504]
 
 _caller_handles_rate_limits: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "caller_handles_rate_limits", default=False
+)
+
+_errors_handled_by_caller: contextvars.ContextVar[Tuple[Type[Exception], ...]] = (
+    contextvars.ContextVar("errors_handled_by_caller", default=())
 )
 
 
@@ -28,7 +32,24 @@ def rate_limits_handled_by_caller() -> Iterator[None]:
         _caller_handles_rate_limits.reset(token)
 
 
+@contextlib.contextmanager
+def errors_handled_by_caller(*error_types: Type[Exception]) -> Iterator[None]:
+    """REST calls made inside this block raise these errors straight away
+    instead of retrying them, for callers that already retry them
+    themselves — retrying here too would multiply the attempts. Other
+    retryable errors still retry.
+    """
+    token = _errors_handled_by_caller.set(_errors_handled_by_caller.get() + error_types)
+    try:
+        yield
+    finally:
+        _errors_handled_by_caller.reset(token)
+
+
 def _allowed_to_retry(exception: Exception) -> bool:
+    if isinstance(exception, _errors_handled_by_caller.get()):
+        return False
+
     if isinstance(
         exception,
         (
