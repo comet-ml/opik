@@ -8,7 +8,9 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.comet.opik.infrastructure.net.DestinationGuard;
 import com.comet.opik.infrastructure.net.DestinationGuardDnsResolver;
+import com.comet.opik.infrastructure.net.DestinationGuardException;
 import com.comet.opik.infrastructure.net.LoggableUrl;
+import com.comet.opik.infrastructure.net.NonPublicDestinationException;
 import com.comet.opik.utils.RetryUtils;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -22,6 +24,7 @@ import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.glassfish.jersey.client.ClientProperties;
 import org.slf4j.Logger;
 import reactor.core.publisher.Mono;
@@ -47,6 +50,10 @@ public class WebhookHttpClient {
     private static final String USER_AGENT_VALUE = "Opik-Webhook/1.0";
     public static final String BEARER_PREFIX = "Bearer ";
 
+    public static final String REFUSED_HINT = " (self-hosted deployments sending webhooks to an internal service can"
+            + " list its private addresses in WEBHOOK_DESTINATION_GUARD_ALLOWED_CIDRS,"
+            + " or set WEBHOOK_DESTINATION_GUARD=relaxed)";
+
     private final @NonNull Client httpClient;
     private final @NonNull WebhookConfig webhookConfig;
     private final Logger userFacingLog;
@@ -63,6 +70,7 @@ public class WebhookHttpClient {
         this.destinationGuard = DestinationGuard.builder()
                 .mode(webhookConfig.getDestinationGuard())
                 .scheme(webhookConfig.getDestinationScheme())
+                .allowedCidrs(webhookConfig.getDestinationGuardAllowedCidrs())
                 .build();
         this.responseBodyMaxSize = Math.toIntExact(webhookConfig.getResponseBodyMaxSize().toBytes());
     }
@@ -107,16 +115,27 @@ public class WebhookHttpClient {
 
     private void logError(WebhookEvent<?> event, String workspaceId, String message, Throwable throwable) {
         try (var logContext = wrapWithMdc(buildMdcMap(event, workspaceId))) {
-            // the type only: a connection failure's message can carry the destination URL
-            userFacingLog.error("{}, error type '{}'", message, ProviderFailures.rootType(throwable));
+            userFacingLog.error("{}, {}", message, loggableFailure(throwable));
         }
+    }
+
+    public static String loggableFailure(@NonNull Throwable throwable) {
+        // a guard refusal names the host at most, any other failure's message can carry the destination URL
+        var refusal = ExceptionUtils.throwableOfType(throwable, DestinationGuardException.class);
+        if (refusal == null) {
+            return "error type '%s'".formatted(ProviderFailures.rootType(throwable));
+        }
+        // refused at connect time, when the host resolved to a public address in validateDestination
+        return refusal instanceof NonPublicDestinationException
+                ? refusal.getMessage() + REFUSED_HINT
+                : refusal.getMessage();
     }
 
     private Mono<String> performWebhookRequest(WebhookEvent<?> event, String jsonPayload,
             String workspaceId) {
         return Mono.<String>create(sink -> {
             try {
-                destinationGuard.validate(event.getUrl());
+                validateDestination(event.getUrl());
 
                 var target = httpClient.target(event.getUrl());
                 var requestBuilder = target.request(MediaType.APPLICATION_JSON);
@@ -183,6 +202,14 @@ public class WebhookHttpClient {
                 .doFinally(signalType -> {
                     log.debug("Webhook '{}' request completed with signal: '{}'", event.getId(), signalType);
                 });
+    }
+
+    private void validateDestination(String url) {
+        try {
+            destinationGuard.validate(url);
+        } catch (NonPublicDestinationException exception) {
+            throw new DestinationGuardException(exception.getMessage() + REFUSED_HINT, exception);
+        }
     }
 
     private boolean isSuccessfulResponse(Response response) {

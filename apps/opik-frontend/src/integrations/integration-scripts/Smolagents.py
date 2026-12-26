@@ -5,7 +5,7 @@ from openinference.instrumentation.smolagents import SmolagentsInstrumentor
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-from smolagents import CodeAgent, OpenAIServerModel, WebSearchTool
+from smolagents import CodeAgent, OpenAIServerModel, REMOVE_PARAMETER, WebSearchTool
 
 opik.configure(project_name="PROJECT_NAME_PLACEHOLDER")  # HIGHLIGHTED_LINE
 
@@ -32,7 +32,7 @@ trace_provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter()))
 SmolagentsInstrumentor().instrument(tracer_provider=trace_provider)
 
 # Create and use SmolAgents
-model = OpenAIServerModel(model_id="gpt-4o")
+model = OpenAIServerModel(model_id="gpt-6-luna", stop=REMOVE_PARAMETER)
 
 agent = CodeAgent(tools=[WebSearchTool()], model=model, stream_outputs=True)
 

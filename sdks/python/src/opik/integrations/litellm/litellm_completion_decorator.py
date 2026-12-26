@@ -16,6 +16,7 @@ from opik.api_objects import span
 from opik.decorator import arguments_helpers, base_track_decorator
 from opik.llm_usage import litellm_provider_mapping
 from opik.types import LLMProvider
+from opik.integrations import _credential_arguments
 
 import litellm
 import litellm.types.utils
@@ -58,6 +59,11 @@ SENSITIVE_PARAMS_TO_EXCLUDE: List[str] = [
     "togetherai_api_key",
     "baseten_api_key",
     "openrouter_api_key",
+    "aws_role_name",
+    "aws_external_id",
+    "arize_space_key",
+    "signoz_ingestion_key",
+    "secret_fields",
 ]
 
 
@@ -153,6 +159,7 @@ class LiteLLMCompletionTrackDecorator(base_track_decorator.BaseTrackDecorator):
         input_data, new_metadata = dict_utils.split_dict_by_keys(
             filtered_kwargs, keys=KWARGS_KEYS_TO_LOG_AS_INPUTS
         )
+        new_metadata = _credential_arguments.remove_credentials(new_metadata)
         metadata = dict_utils.deepmerge(metadata, new_metadata)
         metadata["created_from"] = "litellm"
 

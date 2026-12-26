@@ -390,6 +390,67 @@ describe("OpenAI Parsers", () => {
         expect(result?.["original_usage.completion_tokens_details.accepted_prediction_tokens"]).toBe(3);
       });
     });
+
+    describe("response API web searches", () => {
+      const webSearchCall = (action: Record<string, unknown>) => ({
+        type: "web_search_call",
+        status: "completed",
+        action,
+      });
+      const search = webSearchCall({ type: "search", query: "weather" });
+      const openPage = webSearchCall({
+        type: "open_page",
+        url: "https://example.com",
+      });
+      const findInPage = webSearchCall({
+        type: "find_in_page",
+        url: "https://example.com",
+        pattern: "Paris",
+      });
+      const functionCall = { type: "function_call", name: "get_weather" };
+      const message = { type: "message", role: "assistant", content: [] };
+      const usage = { input_tokens: 15, output_tokens: 25, total_tokens: 40 };
+
+      it.each([
+        ["counts search actions", [search, search, message], undefined, 2],
+        [
+          "skips open_page and find_in_page actions",
+          [search, openPage, findInPage, message],
+          undefined,
+          1,
+        ],
+        [
+          "logs no count for open_page and find_in_page only",
+          [openPage, findInPage, message],
+          undefined,
+          undefined,
+        ],
+        [
+          "skips other tool calls",
+          [functionCall, search, message],
+          undefined,
+          1,
+        ],
+        ["logs no count without searches", [message], undefined, undefined],
+        [
+          "prefers tool_usage over the output items",
+          [search, search, message],
+          { web_search: { num_requests: 1 } },
+          1,
+        ],
+        [
+          "logs no count when tool_usage reports none",
+          [search, message],
+          { web_search: { num_requests: 0 } },
+          undefined,
+        ],
+      ])("%s", (_, output, toolUsage, expected) => {
+        const result = parseUsage({ usage, output, tool_usage: toolUsage });
+
+        expect(result?.prompt_tokens).toBe(15);
+        expect(result?.["original_usage.web_search_requests"]).toBe(expected);
+      });
+    });
   });
 
   describe("streamed tool calls", () => {

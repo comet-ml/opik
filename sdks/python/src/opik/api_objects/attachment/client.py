@@ -1,10 +1,11 @@
 import base64
+import contextlib
 import logging
 import os
 import mimetypes
 import httpx
 import json.decoder
-from opik import s3_httpx_client
+from opik import httpx_client, s3_httpx_client
 from typing import Iterator, List, Literal, Optional
 from typing_extensions import TypeAlias
 
@@ -137,13 +138,27 @@ class AttachmentClient:
         if attachment_to_download.link is None:
             raise ValueError(f"No download URL available for attachment: {file_name}")
 
-        httpx_client_upload = (
-            s3_httpx_client.get_cached()
-            if url_helpers.is_aws_presigned_url(attachment_to_download.link)
-            else self._rest_httpx_client
-        )
+        link = attachment_to_download.link
+        if url_helpers.is_aws_presigned_url(link):
+            s3_client = s3_httpx_client.get_cached()
+            response = s3_client.send(s3_client.build_request("GET", link), stream=True)
+        elif url_helpers.is_same_origin(link, self._url_override):
+            response = self._rest_httpx_client.send(
+                self._rest_httpx_client.build_request("GET", link), stream=True
+            )
+        else:
+            LOGGER.warning(
+                "Attachment link for '%s' does not point to the configured Opik URL, "
+                "downloading it without Opik credentials",
+                file_name,
+            )
+            response = httpx_client.send_without_opik_credentials(
+                self._rest_httpx_client,
+                self._rest_httpx_client.build_request("GET", link),
+                stream=True,
+            )
 
-        with httpx_client_upload.stream("GET", attachment_to_download.link) as response:
+        with contextlib.closing(response):
             try:
                 if 200 <= response.status_code < 300:
                     for chunk in response.iter_bytes():

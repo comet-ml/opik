@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef } from "react";
 import { Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import DebounceInput from "@/shared/DebounceInput/DebounceInput";
@@ -6,13 +6,16 @@ import DebounceInput from "@/shared/DebounceInput/DebounceInput";
 type CodeBlockSearchProps = {
   searchValue?: string;
   onSearch: (value: string) => void;
+  isExpanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
 };
 
 const CodeBlockSearch: React.FC<CodeBlockSearchProps> = ({
   searchValue,
   onSearch,
+  isExpanded,
+  onExpandedChange,
 }) => {
-  const [isExpanded, setIsExpanded] = useState(Boolean(searchValue));
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -23,7 +26,7 @@ const CodeBlockSearch: React.FC<CodeBlockSearchProps> = ({
 
   const handleCollapse = () => {
     onSearch("");
-    setIsExpanded(false);
+    onExpandedChange(false);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -34,7 +37,7 @@ const CodeBlockSearch: React.FC<CodeBlockSearchProps> = ({
     <div className="relative">
       <button
         type="button"
-        onClick={() => setIsExpanded(true)}
+        onClick={() => onExpandedChange(true)}
         aria-label="Search"
         className={cn(
           "flex size-3.5 shrink-0 items-center justify-center text-muted-slate transition-colors hover:text-foreground",

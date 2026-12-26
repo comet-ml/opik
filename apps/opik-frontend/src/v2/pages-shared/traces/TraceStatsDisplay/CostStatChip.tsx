@@ -2,7 +2,7 @@ import React from "react";
 import { Coins, Maximize2 } from "lucide-react";
 
 import CostBreakdownHoverCard, {
-  useHasCostBreakdown,
+  hasCostBreakdown,
 } from "@/shared/CostBreakdown/CostBreakdownHoverCard";
 import { CostBreakdownTarget } from "@/shared/CostBreakdown/types";
 import StatChip from "@/v2/pages-shared/traces/TraceStatsDisplay/StatChip";
@@ -14,7 +14,7 @@ type CostStatChipProps = {
 };
 
 const CostStatChip: React.FC<CostStatChipProps> = ({ cost, target }) => {
-  const hasBreakdown = useHasCostBreakdown(target);
+  const hasBreakdown = hasCostBreakdown(target);
 
   return (
     <CostBreakdownHoverCard

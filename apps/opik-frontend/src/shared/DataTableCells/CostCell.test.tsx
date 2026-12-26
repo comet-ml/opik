@@ -11,19 +11,14 @@ import CellWrapper from "./CellWrapper";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import CostCell from "./CostCell";
 
-const { get, isEnabled } = vi.hoisted(() => ({
+const { get } = vi.hoisted(() => ({
   get: vi.fn(),
-  isEnabled: vi.fn(),
 }));
 
 vi.mock("@/api/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/api")>();
   return { ...actual, default: { get, post: vi.fn() } };
 });
-
-vi.mock("@/contexts/feature-toggles-provider", () => ({
-  useIsFeatureEnabled: () => isEnabled(),
-}));
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
@@ -75,40 +70,15 @@ const withTarget = contextOf({ costBreakdownTarget: traceCostTarget });
 describe("CostCell", () => {
   beforeEach(() => {
     get.mockReset();
-    isEnabled.mockReset();
-  });
-
-  it("renders what it rendered before when model prices are off", () => {
-    isEnabled.mockReturnValue(false);
-    const before = htmlOf(previousCostCell(contextOf()));
-
-    expect(htmlOf(costCell(withTarget))).toBe(before);
-    expect(htmlOf(costCell(contextOf()))).toBe(before);
   });
 
   it("renders what it rendered before for a column without a breakdown target", () => {
-    isEnabled.mockReturnValue(true);
-
     expect(htmlOf(costCell(contextOf()))).toBe(
       htmlOf(previousCostCell(contextOf())),
     );
   });
 
-  it("sends no request on hover when model prices are off", async () => {
-    isEnabled.mockReturnValue(false);
-    render(inProviders(costCell(withTarget)));
-
-    fireEvent.pointerEnter(screen.getByText(formatCost(VALUE)), {
-      pointerType: "mouse",
-    });
-    await new Promise((resolve) => setTimeout(resolve, 600));
-
-    expect(get).not.toHaveBeenCalled();
-    expect(screen.queryByText("Estimated cost")).toBeNull();
-  });
-
-  it("opens the cost card of the column's target when model prices are on", async () => {
-    isEnabled.mockReturnValue(true);
+  it("opens the cost card of the column's target", async () => {
     get.mockResolvedValue({ data: { content: [], total: 0, sortable_by: [] } });
     render(inProviders(costCell(withTarget)));
 

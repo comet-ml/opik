@@ -1,5 +1,6 @@
 import { WithRawResponse } from "../src/opik/rest_api/core/fetcher/RawResponse";
 import { HttpResponsePromise } from "../src/opik/rest_api/core/fetcher/HttpResponsePromise";
+import { CheckClient } from "../src/opik/rest_api/api/resources/check/client/Client";
 
 export function createMockHttpResponsePromise<T>(
   data?: T
@@ -124,4 +125,11 @@ export function mockAPIFunctionWithStream<T>(
   };
 
   return HttpResponsePromise.fromResult(withRawResponse);
+}
+
+// Clients with an API key and workspace "default" look up their workspace name; keep unit tests offline.
+export function mockWorkspaceNameLookup(workspaceName = "default") {
+  return vi
+    .spyOn(CheckClient.prototype, "getWorkspaceName")
+    .mockImplementation(() => createMockHttpResponsePromise({ workspaceName }));
 }

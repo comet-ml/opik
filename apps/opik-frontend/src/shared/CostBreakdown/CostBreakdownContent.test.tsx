@@ -1,14 +1,14 @@
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { TooltipProvider } from "@/ui/tooltip";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import { ORGANIZATION_ROLE_TYPE } from "@/plugins/comet/types";
 import OpikCostCenterLink from "@/plugins/comet/OpikCostCenterLink";
 import CostBreakdownHoverCard from "./CostBreakdownHoverCard";
 import { CostBreakdownTarget } from "./types";
 
-const { isEnabled, plugin, organization, navigate } = vi.hoisted(() => ({
-  isEnabled: vi.fn(),
+const { plugin, organization, navigate } = vi.hoisted(() => ({
   plugin: {
     CollaboratorsTab: null as unknown,
     OpikCostCenterLink: null as unknown,
@@ -17,8 +17,9 @@ const { isEnabled, plugin, organization, navigate } = vi.hoisted(() => ({
   navigate: vi.fn(),
 }));
 
-vi.mock("@/contexts/feature-toggles-provider", () => ({
-  useIsFeatureEnabled: () => isEnabled(),
+vi.mock("@/lib/analytics/tracking", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/analytics/tracking")>()),
+  trackEvent: vi.fn(),
 }));
 
 vi.mock("@/store/PluginsStore", () => ({
@@ -120,12 +121,7 @@ const hoverCost = () =>
   fireEvent.pointerEnter(screen.getByText("$0.42"), { pointerType: "mouse" });
 
 describe("CostBreakdownContent Cost center footer", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   beforeEach(() => {
-    isEnabled.mockReturnValue(true);
     plugin.CollaboratorsTab = null;
     plugin.OpikCostCenterLink = null;
     organization.role = ORGANIZATION_ROLE_TYPE.admin;
@@ -219,19 +215,26 @@ describe("CostBreakdownContent Cost center footer", () => {
     expect(docsLink.getAttribute("target")).toBe("_blank");
   });
 
-  it("shows no link when model prices are off and the breakdown never opens", () => {
-    vi.useFakeTimers();
-    isEnabled.mockReturnValue(false);
-    renderCost();
+  it.each(Object.keys(TARGETS) as CostBreakdownTarget["kind"][])(
+    "counts a click on how a %s cost is computed",
+    async (kind) => {
+      vi.mocked(trackEvent).mockClear();
+      renderCost(TARGETS[kind]);
 
-    hoverCost();
-    act(() => {
-      vi.advanceTimersByTime(600);
-    });
+      hoverCost();
+      fireEvent.click(
+        await screen.findByRole("link", { name: DOCS_LINK_NAME }),
+      );
 
-    expect(screen.queryByText("span breakdown")).toBeNull();
-    expect(screen.queryByTestId("link")).toBeNull();
-    expect(screen.queryByText(ADMIN_TEXT)).toBeNull();
-    expect(screen.queryByText(DOCS_LINK_NAME)).toBeNull();
-  });
+      // The card's own open count can land in the same window.
+      const docsClicks = vi
+        .mocked(trackEvent)
+        .mock.calls.filter(
+          ([event]) => event === OpikEvent.COST_BREAKDOWN_DOCS_CLICKED,
+        );
+      expect(docsClicks).toEqual([
+        [OpikEvent.COST_BREAKDOWN_DOCS_CLICKED, { entity_type: kind }],
+      ]);
+    },
+  );
 });

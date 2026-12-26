@@ -323,6 +323,15 @@ const priceInput = (label: string) =>
 const priceLine = (label: string) =>
   priceInput(label).closest<HTMLElement>('[data-testid="model-price-line"]')!;
 
+const addTokenPrice = (label: string) => {
+  fireEvent.click(screen.getByRole("button", { name: /Add price/ }));
+  const names = screen.getAllByRole("combobox", { name: "Field or usage key" });
+  fireEvent.focus(names[names.length - 1]);
+  fireEvent.click(
+    screen.getByRole("option", { name: new RegExp(`^${label}`) }),
+  );
+};
+
 const replaceResult = (dryRun: boolean, warnings: unknown[] = []) => ({
   version: dryRun ? 3 : 4,
   saved: !dryRun,
@@ -1259,142 +1268,6 @@ describe("CostCenterTab", () => {
     });
   });
 
-  describe("a row only custom rates price, while they are off", () => {
-    it("can't be saved without a token price, so the rates the server leaves out aren't deleted", () => {
-      catalogState.current = catalogOf(3, [
-        GPT_4O_ENTRY,
-        customEntry({
-          id: "row-9",
-          model: "acme-transcribe",
-          provider: "",
-          kind: "fixed",
-        }),
-      ]);
-      renderTab(ADMIN);
-
-      openRow("acme-transcribe");
-      expect(
-        screen.getByText(/they're this model's only saved prices/),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: "Save changes" }),
-      ).toBeDisabled();
-      fireEvent.change(screen.getByLabelText("Note"), {
-        target: { value: "Edited" },
-      });
-
-      expect(
-        screen.getByRole("button", { name: "Save changes" }),
-      ).toBeDisabled();
-      expect(mutateAsync).not.toHaveBeenCalled();
-    });
-
-    it("can be saved once it has a token price, keeping its rates", async () => {
-      catalogState.current = catalogOf(3, [
-        GPT_4O_ENTRY,
-        customEntry({
-          id: "row-9",
-          model: "acme-transcribe",
-          provider: "",
-          kind: "fixed",
-        }),
-      ]);
-      mutateAsync.mockImplementation(async ({ dryRun }) =>
-        replaceResult(dryRun),
-      );
-      renderTab(ADMIN);
-
-      openRow("acme-transcribe");
-      expect(
-        screen.getByText(/Add a token price to save it\./),
-      ).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Add price" }));
-      fireEvent.change(priceInput("Input"), { target: { value: "1" } });
-
-      expect(
-        screen.getByText(
-          /Saving keeps this model's custom rates, and they bill again once custom rates are back on\.$/,
-        ),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: "Delete model" }),
-      ).toBeDisabled();
-      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
-
-      const sent = sentRows().find(
-        (row: ModelPriceRow) => row.model === "acme-transcribe",
-      );
-      expect(sent).toMatchObject({ input_price: "1" });
-      expect(sent).not.toHaveProperty("custom_rates");
-    });
-
-    it("can't be deleted from the table or its panel", () => {
-      catalogState.current = catalogOf(3, [
-        GPT_4O_ENTRY,
-        customEntry({
-          id: "row-9",
-          model: "acme-transcribe",
-          provider: "",
-          kind: "fixed",
-        }),
-      ]);
-      renderTab(ADMIN);
-
-      expect(
-        screen.getByRole("button", { name: "Delete: acme-transcribe" }),
-      ).toBeDisabled();
-      expect(
-        screen.getByRole("button", { name: "Restore all defaults: gpt-4o" }),
-      ).toBeEnabled();
-      openRow("acme-transcribe");
-      expect(
-        screen.getByRole("button", { name: "Delete model" }),
-      ).toBeDisabled();
-    });
-
-    it("saves once it has a token price, and leaves the rates to the server", async () => {
-      mutateAsync.mockImplementation(async ({ dryRun }) =>
-        replaceResult(dryRun),
-      );
-      catalogState.current = catalogOf(3, [
-        {
-          ...defaultEntry("gpt-4o", "openai", GPT_4O_BUILT_IN),
-          row: {
-            id: "row-5",
-            model: "gpt-4o",
-            provider: "openai",
-            kind: "fixed",
-          },
-        },
-        ACME_ENTRY,
-      ]);
-      renderTab(ADMIN);
-
-      openRow("gpt-4o");
-      expect(screen.getByText(/Add a token price to save it/)).toBeVisible();
-      expect(
-        screen.getByRole("button", { name: "Save changes" }),
-      ).toBeDisabled();
-
-      fireEvent.change(priceInput("Input"), { target: { value: "2" } });
-
-      expect(screen.queryByText(/Add a token price to save it/)).toBeNull();
-      expect(
-        screen.getByText(/Saving keeps this model's custom rates/),
-      ).toBeVisible();
-      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-
-      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
-      expect(sentRows()).toContainEqual({
-        model: "gpt-4o",
-        provider: "openai",
-        kind: "fixed",
-        input_price: "2",
-      });
-    });
-  });
-
   describe("pinning", () => {
     it("shows pinned rows first and remembers them", () => {
       const { unmount } = renderTab(ADMIN);
@@ -1566,7 +1439,6 @@ describe("CostCenterTab", () => {
     it("says restoring an override's defaults removes its custom rates too", async () => {
       catalogState.current = catalogOfList({
         ...LIST,
-        custom_rates_enabled: true,
         rows: [
           {
             ...LIST.rows[0],
@@ -1613,34 +1485,6 @@ describe("CostCenterTab", () => {
         await screen.findByText(/use Opik's built-in price for this model/),
       ).toBeVisible();
       expect(screen.queryByText(/won't have a price/)).toBeNull();
-    });
-
-    it("lists a row that only carries custom rates, while they are off, as the default its spans pay", () => {
-      const ratesOnly = {
-        id: "row-5",
-        model: "gpt-4o",
-        provider: "openai",
-        kind: "fixed" as const,
-      };
-      catalogState.current = catalogOf(3, [
-        {
-          ...defaultEntry("gpt-4o", "openai", GPT_4O_BUILT_IN),
-          row: ratesOnly,
-        },
-        ...CATALOG.entries.slice(1, 3),
-      ]);
-      renderTab(ADMIN);
-
-      expect(within(rowOf("gpt-4o")).getByText("Opik")).toBeVisible();
-      expect(rowAction("gpt-4o", /^(Delete|Restore)/)).toBeNull();
-
-      openRow("gpt-4o");
-      const drawer = screen.getByRole("dialog");
-      expect(within(drawer).getAllByText("Opik").length).toBeGreaterThan(0);
-      expect(within(drawer).queryByText("Custom")).toBeNull();
-      expect(
-        within(drawer).queryByRole("button", { name: /Restore all defaults/ }),
-      ).toBeNull();
     });
 
     it("offers no row action for built-in prices or to read-only users", () => {
@@ -1822,6 +1666,7 @@ describe("CostCenterTab", () => {
         input_price: "0",
         output_price: "0",
         note: "Free for the pilot",
+        custom_rates: [],
       });
     });
 
@@ -1903,6 +1748,7 @@ describe("CostCenterTab", () => {
         cache_read_price: "0",
         cache_write_price: "0",
         note: "Free for the pilot",
+        custom_rates: [],
       });
     });
 
@@ -1972,6 +1818,7 @@ describe("CostCenterTab", () => {
         kind: "fixed",
         input_price: "0",
         output_price: "0",
+        custom_rates: [],
       });
     });
 
@@ -1981,7 +1828,7 @@ describe("CostCenterTab", () => {
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       expect(screen.queryByText(/billed at the input price/)).toBeNull();
 
-      fireEvent.click(screen.getByRole("button", { name: /Add price/ }));
+      addTokenPrice("Cache read");
       fireEvent.change(priceInput("Cache read"), { target: { value: "0.1" } });
       expect(screen.queryByText(/billed at the input price/)).toBeNull();
     });
@@ -1997,7 +1844,7 @@ describe("CostCenterTab", () => {
       );
 
       openRow("acme-llama-70b");
-      fireEvent.click(screen.getByRole("button", { name: /Add price/ }));
+      addTokenPrice("Cache read");
       fireEvent.change(priceInput("Cache read"), { target: { value: "0" } });
       fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
       expect(priceLine("Cache read")).toHaveTextContent(
@@ -2404,6 +2251,7 @@ describe("CostCenterTab", () => {
           input_price: "2",
           output_price: "12",
           cache_read_price: "1.25",
+          custom_rates: [],
         });
       });
 
@@ -2578,6 +2426,7 @@ describe("CostCenterTab", () => {
           kind: "fixed",
           input_price: "3",
           output_price: "14",
+          custom_rates: [],
         });
       });
     });
@@ -2738,6 +2587,7 @@ describe("CostCenterTab", () => {
               kind: "fixed",
               input_price: "1.9",
               note: "Contract rate",
+              custom_rates: [],
             },
             {
               model: "acme-llama-70b",
@@ -3656,6 +3506,7 @@ describe("CostCenterTab", () => {
           kind: "fixed",
           input_price: "2",
           output_price: "5",
+          custom_rates: [],
         });
       });
 
@@ -3690,6 +3541,7 @@ describe("CostCenterTab", () => {
           input_price: "0.6",
           output_price: "6",
           note: "Q4 contract",
+          custom_rates: [],
         });
       });
 
@@ -4252,7 +4104,7 @@ describe("CostCenterTab", () => {
       });
     });
 
-    it("lists the keys of each file format and four short tips", () => {
+    it("lists the keys of each file format and five short tips", () => {
       renderTab(ADMIN);
       fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
       fireEvent.click(screen.getByRole("button", { name: "File format" }));
@@ -4275,6 +4127,14 @@ describe("CostCenterTab", () => {
         "cache_read_input_token_cost",
         "cache_creation_input_token_cost",
         "note",
+        "input_cost_per_character",
+        "output_cost_per_second",
+        "output_cost_per_video_per_second",
+        "input_cost_per_audio_token",
+        "output_cost_per_audio_token",
+        "output_cost_per_reasoning_token",
+        "custom_rates",
+        "custom_rate_units",
         "model",
         "provider",
         "input_price_per_1m",
@@ -4283,6 +4143,8 @@ describe("CostCenterTab", () => {
         "cache_write_price_per_1m",
         "priced_like",
         "note",
+        "custom_rates",
+        "custom_rate_units",
       ]);
       expect(
         within(format)
@@ -4293,6 +4155,7 @@ describe("CostCenterTab", () => {
         "Leave the provider out for any provider.",
         "For an alias, set priced_like, e.g. gpt-4o on openai.",
         "In a CSV, an empty cell clears that value and a missing column keeps it. Default rows are skipped.",
+        expect.stringMatching(/^Custom rates are keyed by usage key\./),
       ]);
     });
 
@@ -4740,21 +4603,18 @@ describe("CostCenterTab", () => {
       rate_per: 1_000_000,
       built_in: true,
     };
-    const withRates = (enabled = true) => {
+    const withRates = () => {
       catalogState.current = catalogOfList({
         ...LIST,
         rows: [
           {
             ...LIST.rows[0],
-            custom_rates: enabled
-              ? [{ field_key: "web_search_requests", rate: "10" }]
-              : undefined,
+            custom_rates: [{ field_key: "web_search_requests", rate: "10" }],
           },
           ...LIST.rows.slice(1),
         ],
-        fields: enabled ? [WEB_SEARCH] : undefined,
-        built_in_fields: enabled ? [AUDIO] : undefined,
-        custom_rates_enabled: enabled,
+        fields: [WEB_SEARCH],
+        built_in_fields: [AUDIO],
       });
     };
     const addPrice = (typed?: string) => {
@@ -4780,40 +4640,6 @@ describe("CostCenterTab", () => {
       fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
       await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
     };
-
-    it("shows no fields switch or rates while custom rates are off", () => {
-      withRates(false);
-      renderTab(ADMIN);
-
-      expect(
-        screen.queryByRole("button", { name: "Manage fields" }),
-      ).toBeNull();
-      expect(screen.queryByRole("columnheader", { name: /More/ })).toBeNull();
-      openRow("gpt-4o");
-      expect(screen.queryAllByTestId("custom-rate-line")).toHaveLength(0);
-    });
-
-    it("sends no rates while custom rates are off, so the saved ones are kept", async () => {
-      withRates(false);
-      renderTab(ADMIN);
-
-      openRow("gpt-4o");
-      fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
-      await saveDrawer();
-
-      expect(sentRows()[0]).not.toHaveProperty("custom_rates");
-    });
-
-    it("leaves custom rates out of the batch paste example while they are off", () => {
-      withRates(false);
-      renderTab(ADMIN);
-
-      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
-
-      expect(
-        screen.getByRole("textbox").getAttribute("placeholder"),
-      ).not.toContain("custom_rates");
-    });
 
     it("shows custom rates in the batch paste example, and the example previews as it is", async () => {
       withRates();
@@ -4927,27 +4753,6 @@ describe("CostCenterTab", () => {
         expect(screen.getByText("1 of 50")).toBeInTheDocument();
       });
 
-      it("offers no custom fields list while custom rates are off", () => {
-        withRates(false);
-        renderTab(ADMIN);
-
-        expect(
-          screen.queryByRole("button", { name: "Custom fields" }),
-        ).toBeNull();
-      });
-
-      it("offers no field columns while custom rates are off", async () => {
-        withRates(false);
-        renderTab(ADMIN);
-
-        openColumnsMenu();
-        await menuItem(/^Cache write/);
-
-        expect(
-          screen.queryByRole("button", { name: /^Web searches/ }),
-        ).toBeNull();
-      });
-
       it("shows the rate each model bills, from the row that prices a dated name and an alias's target", () => {
         withRates();
         const loaded = catalogState.current as ModelPriceCatalog;
@@ -5013,7 +4818,6 @@ describe("CostCenterTab", () => {
           ]),
           fields: [WEB_SEARCH],
           built_in_fields: [video],
-          custom_rates_enabled: true,
         };
         window.localStorage.setItem(
           "cost-center:selected-columns",
@@ -5531,7 +5335,7 @@ describe("CostCenterTab", () => {
         );
       });
 
-      it("reuses the organization's field for the key in another letter case, listed once", async () => {
+      it("reuses the organization's field for the key in another letter case, listed once under its own label", async () => {
         withRates();
         const loaded = shownList();
         catalogState.current = catalogOfList({
@@ -5551,11 +5355,14 @@ describe("CostCenterTab", () => {
 
         openRow("gpt-4o");
         addPrice("searches");
-        expect(screen.queryByRole("option", { name: /^Searches/ })).toBeNull();
-        expect(providerKey()).toHaveTextContent(
+        expect(
+          screen.queryByRole("option", { name: /^Web searches · Anthropic/ }),
+        ).toBeNull();
+        const saved = screen.getByRole("option", { name: /^Searches/ });
+        expect(saved).toHaveTextContent(
           "Server_Tool_Use.Web_Search_Requests · per request",
         );
-        fireEvent.click(providerKey());
+        fireEvent.click(saved);
         fireEvent.change(rateInput("Searches"), { target: { value: "0.01" } });
         await saveDrawer();
 
@@ -5943,7 +5750,6 @@ describe("CostCenterTab", () => {
           },
         ],
         fields: fees,
-        custom_rates_enabled: true,
       });
       renderTab(ADMIN);
 
@@ -6268,20 +6074,6 @@ describe("CostCenterTab", () => {
       );
     });
 
-    it("adds only token prices, from their own picker, while custom rates are off", () => {
-      withRates(false);
-      renderTab(ADMIN);
-
-      openRow("acme-llama-70b");
-      fireEvent.click(screen.getByRole("button", { name: "Add price" }));
-
-      expect(priceInput("Cache read")).toBeInTheDocument();
-      expect(
-        screen.queryByRole("combobox", { name: "Field or usage key" }),
-      ).toBeNull();
-      expect(screen.queryAllByTestId("custom-rate-line")).toHaveLength(0);
-    });
-
     it("imports a file's custom rates, adding a field for a new key in the same save", async () => {
       withRates();
       mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
@@ -6446,76 +6238,68 @@ describe("CostCenterTab", () => {
       );
     });
 
-    it("keeps fields and rates out of history while custom rates are off", async () => {
-      const entries = (enabled: boolean) => {
-        withRates(enabled);
-        historyState.current = {
-          data: {
-            pages: [
-              {
-                ...HISTORY,
-                content: [
-                  {
-                    list_version: 5,
-                    row_id: "field-1",
-                    entity: "field",
-                    action: "created",
-                    after_field: WEB_SEARCH,
-                    created_at: "2026-11-02T10:00:00Z",
-                    created_by: "maria",
+    it("shows field and rate changes in history", async () => {
+      withRates();
+      historyState.current = {
+        data: {
+          pages: [
+            {
+              ...HISTORY,
+              content: [
+                {
+                  list_version: 5,
+                  row_id: "field-1",
+                  entity: "field",
+                  action: "created",
+                  after_field: WEB_SEARCH,
+                  created_at: "2026-11-02T10:00:00Z",
+                  created_by: "maria",
+                },
+                {
+                  list_version: 5,
+                  row_id: "row-1",
+                  action: "updated",
+                  before: LIST.rows[0],
+                  after: {
+                    ...LIST.rows[0],
+                    input_price: "1.9",
+                    custom_rates: [
+                      { field_key: "web_search_requests", rate: "10" },
+                    ],
                   },
-                  {
-                    list_version: 5,
-                    row_id: "row-1",
-                    action: "updated",
-                    before: LIST.rows[0],
-                    after: {
-                      ...LIST.rows[0],
-                      input_price: "1.9",
-                      custom_rates: [
-                        { field_key: "web_search_requests", rate: "10" },
-                      ],
-                    },
-                    created_at: "2026-11-02T10:00:00Z",
-                    created_by: "maria",
+                  created_at: "2026-11-02T10:00:00Z",
+                  created_by: "maria",
+                },
+                {
+                  list_version: 4,
+                  row_id: "row-2",
+                  action: "updated",
+                  before: LIST.rows[1],
+                  after: {
+                    ...LIST.rows[1],
+                    custom_rates: [
+                      { field_key: "web_search_requests", rate: "5" },
+                    ],
                   },
-                  {
-                    list_version: 4,
-                    row_id: "row-2",
-                    action: "updated",
-                    before: LIST.rows[1],
-                    after: {
-                      ...LIST.rows[1],
-                      custom_rates: [
-                        { field_key: "web_search_requests", rate: "5" },
-                      ],
-                    },
-                    created_at: "2026-11-01T12:00:00Z",
-                    created_by: "maria",
-                  },
-                ],
-              },
-            ],
-          },
-          hasNextPage: false,
-          fetchNextPage,
-          isFetchingNextPage: false,
-        };
+                  created_at: "2026-11-01T12:00:00Z",
+                  created_by: "maria",
+                },
+              ],
+            },
+          ],
+        },
+        hasNextPage: false,
+        fetchNextPage,
+        isFetchingNextPage: false,
       };
-      entries(false);
-      const view = renderTab(ADMIN);
+      renderTab(ADMIN);
 
       fireEvent.click(screen.getByRole("button", { name: "History" }));
       const sheet = await screen.findByTestId("model-price-history");
       expect(sheet).toHaveTextContent("input 2 → 1.9");
-      expect(sheet).not.toHaveTextContent("Web searches");
-      expect(sheet).not.toHaveTextContent("web_search_requests");
-      expect(within(sheet).queryByText("v4")).toBeNull();
-
-      entries(true);
-      view.rerender(tabTree(ADMIN));
       expect(sheet).toHaveTextContent("added field Web searches");
       expect(sheet).toHaveTextContent("rate web_search_requests not set → 10");
+      expect(within(sheet).getByText("v4")).toBeVisible();
     });
   });
 });

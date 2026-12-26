@@ -288,7 +288,6 @@ type PricesTableProps = {
   onClearFilters: () => void;
   canEdit: boolean;
   onRemove: (entry: CatalogEntry) => void;
-  customRatesEnabled: boolean;
 };
 
 const PricesTable: React.FC<PricesTableProps> = ({
@@ -307,7 +306,6 @@ const PricesTable: React.FC<PricesTableProps> = ({
   onClearFilters,
   canEdit,
   onRemove,
-  customRatesEnabled,
 }) => {
   const columns = useMemo<ColumnDef<CatalogEntry>[]>(
     () => [
@@ -331,7 +329,6 @@ const PricesTable: React.FC<PricesTableProps> = ({
                 cell: PriceRowActionsCell as never,
                 customMeta: {
                   onRemove,
-                  customRatesEnabled,
                 } satisfies PriceRowActions,
               }),
               size: ICON_COLUMN_SIZE,
@@ -339,14 +336,7 @@ const PricesTable: React.FC<PricesTableProps> = ({
           ]
         : []),
     ],
-    [
-      priceColumns,
-      selectedColumns,
-      columnsOrder,
-      canEdit,
-      onRemove,
-      customRatesEnabled,
-    ],
+    [priceColumns, selectedColumns, columnsOrder, canEdit, onRemove],
   );
 
   const rowPinning = useMemo<RowPinningState>(

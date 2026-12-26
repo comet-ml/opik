@@ -103,27 +103,23 @@ def _materialize_for_checkpoint(
     total_items: Optional[int],
     dataset_item_ids: Optional[List[str]],
     dataset_sampler: Optional[samplers.BaseDatasetSampler],
+    nb_samples: Optional[int],
+    dataset_filter_string: Optional[str],
 ) -> Tuple[Iterator[dataset_item.DatasetItem], Optional[int], Optional[List[str]]]:
     """
     Resolve the (iterator, total, resolved_ids) tuple for the engine + the
     resume checkpoint, without breaking lazy streaming when streaming is
     possible.
 
-    Three cases:
-      * Sampler (with or without explicit ids) → the iterator was already
-        built from a materialized list inside ``resolve_dataset_items``;
-        we drain it once to surface the post-sampler ids for the
-        checkpoint, then hand a fresh iterator over the same list to the
-        engine. Sampler precedence ensures the checkpoint reflects what
-        the engine actually iterated, not the raw input ids — otherwise a
-        resume would replay a different item set than the original eval.
-      * Explicit ``dataset_item_ids`` only → ids are known up front; the
-        checkpoint gets them directly and the iterator is left untouched
-        so the engine can still consume it lazily.
-      * Neither → streaming. No checkpoint needed; the iterator is passed
-        straight to the engine.
+    Resume treats checkpoint IDs as the final selection. A sampler, or a
+    limit or filter applied to explicit IDs, can narrow that selection.
+    Capture the IDs in stream order before the engine starts in those cases.
+    Explicit IDs alone and runs without a checkpoint can stay lazy.
     """
-    if dataset_sampler is not None:
+    if dataset_sampler is not None or (
+        dataset_item_ids is not None
+        and (nb_samples is not None or dataset_filter_string)
+    ):
         materialized = list(items_iter)
         return (
             iter(materialized),
@@ -350,6 +346,8 @@ def evaluate(
         total_items=total_items,
         dataset_item_ids=dataset_item_ids,
         dataset_sampler=dataset_sampler,
+        nb_samples=nb_samples,
+        dataset_filter_string=dataset_filter_string,
     )
     resume_integration.write_checkpoint_if_needed(
         experiment_id=experiment.id,
@@ -1212,6 +1210,8 @@ def evaluate_prompt(
         total_items=total_items,
         dataset_item_ids=dataset_item_ids,
         dataset_sampler=dataset_sampler,
+        nb_samples=nb_samples,
+        dataset_filter_string=dataset_filter_string,
     )
     resume_integration.write_checkpoint_if_needed(
         experiment_id=experiment.id,
@@ -1488,6 +1488,8 @@ def evaluate_optimization_trial(
         total_items=total_items,
         dataset_item_ids=dataset_item_ids,
         dataset_sampler=dataset_sampler,
+        nb_samples=nb_samples,
+        dataset_filter_string=dataset_filter_string,
     )
     resume_integration.write_checkpoint_if_needed(
         experiment_id=experiment.id,

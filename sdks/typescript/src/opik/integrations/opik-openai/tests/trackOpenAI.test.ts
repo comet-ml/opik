@@ -287,6 +287,70 @@ describe("trackOpenAI errors", () => {
     expect(parent.span).toHaveBeenCalledTimes(1);
     expect(parent.span.mock.calls[0][0].errorInfo.message).toBe(message);
     expect(parent.span.mock.calls[0][0].type).toBe("llm");
+    // the parent belongs to the caller, who ends it
+    expect(parent.end).not.toHaveBeenCalled();
+    expect(parent.update).not.toHaveBeenCalled();
+  });
+
+  it("leaves a parent passed in open when its stream fails", async () => {
+    const parent = { span: vi.fn(), update: vi.fn(), end: vi.fn() };
+    const client = { flush: vi.fn(), trace: vi.fn() } as unknown as Opik;
+    const message = `reset_${crypto.randomUUID()}`;
+    const tracked = trackOpenAI(
+      {
+        chat: {
+          completions: {
+            create: async function* (params: unknown) {
+              void params;
+              yield chunk({ content: "partial" });
+              throw new Error(message);
+            },
+          },
+        },
+      },
+      { parent: parent as never, client }
+    );
+
+    const stream = (await tracked.chat.completions.create({
+      model: "gpt-5.5",
+      messages: [{ role: "user", content: "hi" }],
+      stream: true,
+    })) as AsyncIterable<unknown>;
+    const consume = async () => {
+      for await (const item of stream) {
+        expect(item).toBeDefined();
+      }
+    };
+
+    await expect(consume()).rejects.toThrow(message);
+    expect(parent.span).toHaveBeenCalledTimes(1);
+    expect(parent.span.mock.calls[0][0].errorInfo).toMatchObject({ message });
+    expect(parent.end).not.toHaveBeenCalled();
+  });
+
+  it("ends the trace it created when the call fails", async () => {
+    const trace = { span: vi.fn(), update: vi.fn(), end: vi.fn() };
+    const client = { flush: vi.fn(), trace: vi.fn(() => trace) };
+    const message = `boom_${crypto.randomUUID()}`;
+    const failCompletion = async (params: unknown) => {
+      void params;
+      throw new Error(message);
+    };
+    const tracked = trackOpenAI(
+      { chat: { completions: { create: failCompletion } } },
+      { client: client as unknown as Opik }
+    );
+
+    await expect(
+      tracked.chat.completions.create({
+        model: "gpt-5.5",
+        messages: [{ role: "user", content: "hi" }],
+      })
+    ).rejects.toThrow(message);
+
+    expect(client.trace).toHaveBeenCalledTimes(1);
+    expect(trace.span.mock.calls[0][0].errorInfo.message).toBe(message);
+    expect(trace.end).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -670,5 +734,94 @@ describe("trackOpenAI stream helpers", () => {
     expect(JSON.stringify(parent.span.mock.calls[0][0].output)).toContain(
       `${first}${second}`
     );
+  });
+});
+
+describe("trackOpenAI web searches", () => {
+  const webSearchCall = (id: string, action: Record<string, unknown>) => ({
+    id,
+    type: "web_search_call",
+    status: "completed",
+    action,
+  });
+  const search = (id: string) =>
+    webSearchCall(id, { type: "search", query: "weather in Paris" });
+  const message = {
+    id: "msg_1",
+    type: "message",
+    role: "assistant",
+    status: "completed",
+    content: [{ type: "output_text", text: "Sunny.", annotations: [] }],
+  };
+  const response = (
+    output: unknown[],
+    extra: Record<string, unknown> = {}
+  ) => ({
+    id: "resp_1",
+    object: "response",
+    created_at: 0,
+    model: "gpt-5.5",
+    status: "completed",
+    output,
+    usage: { input_tokens: 3, output_tokens: 5, total_tokens: 8 },
+    ...extra,
+  });
+  const usageWithOneSearch = {
+    prompt_tokens: 3,
+    completion_tokens: 5,
+    total_tokens: 8,
+    "original_usage.input_tokens": 3,
+    "original_usage.output_tokens": 5,
+    "original_usage.total_tokens": 8,
+    "original_usage.web_search_requests": 1,
+  };
+
+  it("counts only search actions of a response", async () => {
+    const openPage = webSearchCall("ws_2", {
+      type: "open_page",
+      url: "https://example.com",
+    });
+    const { tracked, parent } = trackedClient(
+      JSON.stringify(response([search("ws_1"), openPage, message])),
+      "application/json"
+    );
+
+    await tracked.responses.create({ model: "gpt-5.5", input: "Weather?" });
+
+    expect(parent.span).toHaveBeenCalledTimes(1);
+    expect(parent.span.mock.calls[0][0].usage).toEqual(usageWithOneSearch);
+  });
+
+  it("counts the searches of a streamed response from its tool_usage", async () => {
+    const sse = [
+      {
+        type: "response.created",
+        sequence_number: 0,
+        response: response([], { status: "in_progress", usage: null }),
+      },
+      {
+        type: "response.completed",
+        sequence_number: 1,
+        response: response([search("ws_1"), search("ws_2"), message], {
+          tool_usage: { web_search: { num_requests: 1 } },
+        }),
+      },
+    ]
+      .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+      .concat("data: [DONE]\n\n")
+      .join("");
+    const { tracked, parent } = trackedClient(sse, "text/event-stream");
+
+    const stream = await tracked.responses.create({
+      model: "gpt-5.5",
+      input: "Weather?",
+      stream: true,
+    });
+    for await (const event of stream) {
+      expect(event).toBeDefined();
+    }
+
+    expect(parent.span).toHaveBeenCalledTimes(1);
+    expect(parent.span.mock.calls[0][0].usage).toEqual(usageWithOneSearch);
   });
 });

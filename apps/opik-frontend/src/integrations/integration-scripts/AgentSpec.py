@@ -2,6 +2,7 @@ import asyncio
 import uuid
 from pyagentspec.agent import Agent
 from pyagentspec.llms import OpenAiConfig
+from pyagentspec.llms.openaicompatibleconfig import OpenAIAPIType
 from pyagentspec.property import FloatProperty
 from pyagentspec.tools import ServerTool
 
@@ -37,7 +38,11 @@ def build_agentspec_agent() -> Agent:
     return Agent(
         name="calculator_agent",
         description="An agent that provides assistance with tool use.",
-        llm_config=OpenAiConfig(name="openai-gpt-5-mini", model_id="gpt-5-mini"),
+        llm_config=OpenAiConfig(
+            name="openai-gpt-6-luna",
+            model_id="gpt-6-luna",
+            api_type=OpenAIAPIType.RESPONSES,
+        ),
         system_prompt=(
             "You are a helpful calculator agent.\n"
             "Your duty is to compute the result of the given operation using tools, "

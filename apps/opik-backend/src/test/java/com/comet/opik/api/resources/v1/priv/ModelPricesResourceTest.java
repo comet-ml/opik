@@ -19,7 +19,6 @@ import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
-import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.cost.BuiltInPricesVersion;
@@ -29,6 +28,7 @@ import com.comet.opik.domain.cost.CustomModelPrice;
 import com.comet.opik.domain.cost.CustomModelPriceValidator;
 import com.comet.opik.domain.cost.ModelPriceHistoryAction;
 import com.comet.opik.domain.cost.ModelPriceHistoryEntity;
+import com.comet.opik.domain.cost.ModelPriceMapper;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.utils.JsonUtils;
@@ -102,7 +102,6 @@ class ModelPricesResourceTest {
                         .jdbcUrl(MYSQL.getJdbcUrl())
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(REDIS.getRedisURI())
-                        .customConfigs(List.of(new CustomConfig("serviceToggles.modelPricesEnabled", "true")))
                         .build());
     }
 
@@ -128,7 +127,7 @@ class ModelPricesResourceTest {
     }
 
     private static List<CustomModelPriceValidator.Problem> warningsOf(List<? extends JsonNode> rows) {
-        return CustomModelPriceValidator.validate(new ArrayList<>(rows), null, true).warnings();
+        return CustomModelPriceValidator.validate(new ArrayList<>(rows), null).warnings();
     }
 
     private static CustomModelPriceValidator.Problem problem(int row, String field,
@@ -199,6 +198,16 @@ class ModelPricesResourceTest {
 
     private static Map<String, Object> body(List<? extends JsonNode> rows, long expectedVersion) {
         return Map.of("rows", rows, "expected_version", expectedVersion);
+    }
+
+    private static CustomModelPriceList listOf(long version, List<CustomModelPriceRow> rows) {
+        return CustomModelPriceList.builder()
+                .version(version)
+                .rows(rows)
+                .fields(List.of())
+                .builtInFields(ModelPriceMapper.INSTANCE.builtInFields())
+                .customRatesEnabled(true)
+                .build();
     }
 
     private CustomModelPriceList find() {
@@ -291,7 +300,7 @@ class ModelPricesResourceTest {
                         .build());
         var list = find();
         assertThat(list).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS)
-                .isEqualTo(CustomModelPriceList.builder().version(before + 1).rows(expectedRows).build());
+                .isEqualTo(listOf(before + 1, expectedRows));
         assertThat(list.rows()).allSatisfy(row -> {
             assertThat(row.id()).isNotNull();
             assertThat(row.createdAt()).isNotNull();
@@ -326,10 +335,7 @@ class ModelPricesResourceTest {
         replace(List.of(fixed(model, "ollama:local", "2.00", "8.00")));
         var list = find();
         assertThat(list).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS)
-                .isEqualTo(CustomModelPriceList.builder()
-                        .version(list.version())
-                        .rows(List.of(listedFixed(model, "ollama:local", "2", "8")))
-                        .build());
+                .isEqualTo(listOf(list.version(), List.of(listedFixed(model, "ollama:local", "2", "8"))));
 
         var warnings = List.of(providerUnpriced(0, "ollama:local"), noBase(0, model, "ollama:local"));
         List<JsonNode> readBack = new ArrayList<>(list.rows().stream().map(JsonUtils::valueToTree).toList());
@@ -481,29 +487,6 @@ class ModelPricesResourceTest {
                             tuple(2, "organization_id", CustomModelPriceValidator.Code.UNKNOWN_FIELD));
         }
         assertThat(find()).isEqualTo(before);
-    }
-
-    @Test
-    void customRatesAreRefusedWhileTheirToggleIsOff() {
-        replace(List.of());
-        var before = find();
-        var row = fixed(randomModel(), "openai", "1.00", "4.00");
-        row.putArray("custom_rates").addObject().put("field_key", "audio_input_tokens").put("rate", "40");
-        var field = JsonUtils.createObjectNode().put("field_key", "web_search_requests").put("label", "Web searches")
-                .put("unit", "request");
-
-        try (var response = put(Map.of("rows", List.of(row), "fields", List.of(field), "expected_version",
-                before.version()), false)) {
-            assertThat(response.getStatus()).isEqualTo(422);
-            assertThat(response.readEntity(CustomModelPriceProblems.class).errors())
-                    .extracting(CustomModelPriceValidator.Problem::field, CustomModelPriceValidator.Problem::code)
-                    .containsExactlyInAnyOrder(
-                            tuple("fields", CustomModelPriceValidator.Code.CUSTOM_RATES_DISABLED),
-                            tuple("custom_rates", CustomModelPriceValidator.Code.CUSTOM_RATES_DISABLED));
-        }
-        assertThat(find()).isEqualTo(before);
-        assertThat(before.customRatesEnabled()).isFalse();
-        assertThat(before.fields()).isNull();
     }
 
     @Test

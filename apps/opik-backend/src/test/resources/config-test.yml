@@ -255,6 +255,24 @@ databaseAnalyticsReadOnlyFreeFormExtendedSql:
   password: opik
   socketTimeout: 200s
 
+# Description: credentials for the Cost Intelligence read-only user (skill reviews). Required even when the feature is
+# off: an absent block fails config validation at boot.
+databaseAnalyticsReadOnlyCostIntelligenceSql:
+  #  Default: comet_readonly_cost_intelligence_sql_user
+  #  Description: The read-only username used to connect to the server
+  username: comet_readonly_cost_intelligence_sql_user
+  password: opik
+  socketTimeout: 200s
+
+# Calls forwarded to cost-api for the skill library and skill reviews. The base URL is cipxTokenValidation.url.
+costIntelligenceSkills:
+  # Default: 5s
+  # Description: Maximum time to open a connection to cost-api. Between 100ms and 30s
+  connectTimeout: 5s
+  # Default: 30s
+  # Description: Maximum time between bytes of a cost-api response. Between 100ms and 2m
+  readTimeout: 30s
+
 # Description: the free-form SQL post-run check, defense in depth on top of the row policies. It verifies from each
 #   query's system.query_log entries and plan that every table it read was read under a row policy.
 freeFormSqlPostRunCheck:
@@ -315,6 +333,11 @@ health:
       initialState: false
       schedule: { initialDelay: 0ms, checkInterval: 100ms, downtimeInterval: 100ms, failureAttempts: 1, successAttempts: 1 }
     - name: clickhouse-readonly-freeform-extended-sql
+      critical: false
+      type: ready
+      initialState: false
+      schedule: { initialDelay: 0ms, checkInterval: 100ms, downtimeInterval: 100ms, failureAttempts: 1, successAttempts: 1 }
+    - name: clickhouse-readonly-cost-intelligence-sql
       critical: false
       type: ready
       initialState: false
@@ -866,6 +889,9 @@ datasetExport:
 # Dynamic token auth for custom LLM providers: tests hit localhost token endpoints over http
 llmProviderTokenAuth:
   destinationGuard: "relaxed"
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that custom-provider token URLs may still reach in strict mode
+  destinationGuardAllowedCidrs: ""
 
 # LLM providers client configuration
 llmProviderClient:
@@ -892,6 +918,9 @@ llmProviderClient:
   # Description: Destination policy for user-configured LLM provider base URLs
   # Tests point providers at local mock servers
   destinationGuard: relaxed
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that LLM provider base URLs may still reach in strict mode
+  destinationGuardAllowedCidrs: ""
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https, as self-hosted model servers commonly run without TLS
@@ -906,6 +935,9 @@ llmProviderClient:
   #   detects the MIME type of an extensionless video URL, and the download of the image, audio, video and PDF URLs
   #   that Gemini and Vertex AI receive as inline data
   videoUrlDestinationGuard: strict
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that media URLs may still reach in strict mode
+  videoUrlDestinationGuardAllowedCidrs: ""
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https
@@ -1408,15 +1440,6 @@ serviceToggles:
   # Default: false
   # Description: Whether or not the Cost Intelligence (AI Spend) feature is enabled
   costIntelligenceEnabled: "false"
-  # Default: false
-  # Description: Whether or not organization admins can set custom model prices through /v1/private/model-prices
-  modelPricesEnabled: "false"
-  # Default: false
-  # Description: Whether or not organization admins can define priced fields (audio, video, requests and others) and set custom rates on model price rows. Needs modelPricesEnabled
-  customRatesEnabled: "false"
-  # Default: empty
-  # Description: Comma-separated organization ids custom rates are limited to, matched exactly (case-sensitive, spaces around ids ignored). Blank means every organization
-  customRatesOrganizations: ""
   # Default: true
   # Description: Whether or not OpenAI provider is enabled
   openaiProviderEnabled: "true"
@@ -1452,6 +1475,10 @@ serviceToggles:
   # Default: false
   # Description: Whether Agent Insights project guidance is enabled, effective only while Agent Insights is active.
   agentInsightsGuidanceEnabled: "false"
+  # Default: false
+  # Description: Whether skill reviews are enabled, effective only while ollieEnabled is on. Gates the nightly skill
+  #   reviews sweep, the Cost Intelligence query route and the skill library forwarding routes (501 when off).
+  skillReviewsEnabled: "false"
   # Default: false
   # Description: Whether evaluation starters are enabled. Tests flip this on, and ollieEnabled for builds.
   evaluationStartersEnabled: "false"
@@ -1689,6 +1716,9 @@ webhook:
   # Default: strict
   # Description: Outbound destination policy for webhook URLs; relaxed here because tests target local mock servers
   destinationGuard: "relaxed"
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that webhook URLs may still reach in strict mode
+  destinationGuardAllowedCidrs: ""
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https
@@ -1768,7 +1798,7 @@ evaluationStarters:
   # Description: How long a build may stay in progress before it reads as failed
   buildTimeout: 15m
   # Default: 15
-  # Description: Cases a build may propose
+  # Description: Cases a build, or a client that picks the traces itself, may propose
   maxCases: 15
 
 # Environment CRUD configuration

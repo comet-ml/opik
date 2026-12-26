@@ -130,7 +130,11 @@ class BaseBLEU(base_metric.BaseMetric):
     def _truncate_weights(self, max_len: int) -> Tuple[float, ...]:
         used_order = min(self.n_grams, max_len)
         used_weights = self.weights[:used_order]
-        total = sum(used_weights) or 1.0
+        total = sum(used_weights)
+        if total == 0:
+            # Truncating would leave only the brevity penalty, so let NLTK
+            # score the configured orders, smoothing included.
+            return tuple(self.weights)
         normalized = [w / total for w in used_weights]
         return tuple(normalized)
 

@@ -24,22 +24,36 @@ import java.util.stream.Stream;
 public class ProviderRegistry {
 
     // Names clients send that aren't in the price file, each mapped to the provider it means.
-    private static final Map<String, String> LITELLM_NAME_BY_ALIAS = Map.of(
+    private static final Map<String, String> LITELLM_NAME_BY_ALIAS = Map.ofEntries(
             // The Python SDK's provider names, which OTel ingestion's provider resolvers also store on spans.
-            "google_ai", "gemini",
-            "google_vertexai", "vertex_ai-language-models",
-            "anthropic_vertexai", "vertex_ai-anthropic_models",
+            Map.entry("google_ai", "gemini"),
+            Map.entry("google_vertexai", "vertex_ai-language-models"),
+            Map.entry("anthropic_vertexai", "vertex_ai-anthropic_models"),
             // Online evaluation's LlmProvider value for Vertex, which only offers Gemini models there.
-            "vertex-ai", "vertex_ai-language-models",
+            Map.entry("vertex-ai", "vertex_ai-language-models"),
             // OpenRouter's vendor prefixes, seen when the model name supplies the provider.
-            "moonshotai", "moonshot",
-            "z-ai", "zai",
+            Map.entry("moonshotai", "moonshot"),
+            Map.entry("z-ai", "zai"),
             // The name in Together's API host, api.together.xyz.
-            "together", "together_ai",
+            Map.entry("together", "together_ai"),
             // OTel GenAI semconv names OTel ingestion stores on spans as the provider they name, so organization rows
             // saved under them before the rename keep pricing those spans.
-            "moonshot_ai", "moonshot",
-            "ibm.watsonx.ai", "watsonx");
+            Map.entry("moonshot_ai", "moonshot"),
+            Map.entry("ibm.watsonx.ai", "watsonx"),
+            // The Vercel AI SDK's names, a provider and the API its model calls. A .chat name of a priced provider, like
+            // openai.chat, needs no entry: .chat is a registered domain suffix, so it resolves as an API host.
+            Map.entry("openai.responses", "openai"),
+            Map.entry("openai.completion", "text-completion-openai"),
+            Map.entry("azure.responses", "azure"),
+            Map.entry("azure.completion", "azure_text"),
+            Map.entry("anthropic.messages", "anthropic"),
+            Map.entry("google.generative-ai", "gemini"),
+            Map.entry("google.vertex.chat", "vertex_ai-language-models"),
+            Map.entry("vertex.anthropic.messages", "vertex_ai-anthropic_models"),
+            Map.entry("amazon-bedrock", "bedrock"),
+            Map.entry("bedrock.anthropic.messages", "bedrock"),
+            Map.entry("azure.deepseek", "azure_ai"),
+            Map.entry("xai.responses", "xai"));
 
     // Providers LiteLLM splits one vendor's models between: most Bedrock models are only under its Converse provider,
     // the newer Vertex Gemini models only under vertex_ai, and Cohere's chat models only under cohere_chat.

@@ -25,9 +25,23 @@
   ],
   "packageRules": [
     {
+      "description": "python-backend stays on the docker image built on Alpine 3.24: some registries' image scanners cannot scan Alpine 3.25 yet, and Docker rebuilds even older tags on 3.25. Re-enable once they can",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["apps/opik-python-backend/**"],
+      "matchDepNames": ["docker"],
+      "enabled": false
+    },
+    {
       "description": "Each npm project's .npmrc sets min-release-age=7, so npm cannot install a version younger than 7 days; wait the same before proposing it",
       "matchManagers": ["npm"],
       "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "TanStack Router past 1.36 changes route typing and basepath handling, so its upgrade is its own piece of work; until then it stays on 1.36 (pinned ~1.36.3 in package.json). Lift together",
+      "matchManagers": ["npm"],
+      "matchFileNames": ["apps/opik-frontend/**"],
+      "matchPackageNames": ["@tanstack/react-router", "@tanstack/router-devtools"],
+      "allowedVersions": "<1.37"
     },
     {
       "description": "Opik's own images in the chart are set by the release, not Renovate",

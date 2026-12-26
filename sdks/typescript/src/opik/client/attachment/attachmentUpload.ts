@@ -1,4 +1,5 @@
 import type { OpikApiClientTemp } from "@/client/OpikApiClientTemp";
+import { logger } from "@/utils/logger";
 import type { ExtractedAttachment } from "./attachmentExtraction";
 
 /**
@@ -26,6 +27,16 @@ export interface AttachmentUploadTarget {
   entityId: string;
   projectName?: string;
 }
+
+const isSameOrigin = (url: string, baseUrl: string): boolean => {
+  try {
+    const origin = new URL(url).origin;
+    // Non-http(s) URLs all report the opaque origin "null".
+    return origin !== "null" && origin === new URL(baseUrl).origin;
+  } catch {
+    return false;
+  }
+};
 
 const putBytes = async (
   url: string,
@@ -69,16 +80,22 @@ export const uploadInlineAttachment = async (
   );
 
   if (response.uploadId === LOCAL_UPLOAD_MAGIC_ID) {
-    // Local backend: a single authenticated PUT of the whole file, no completion call.
-    const headers: Record<string, string> = {
-      "Content-Type": mimeType,
-      "Comet-Workspace": config.workspaceName,
-      ...config.extraHeaders,
-    };
-    if (config.apiKey) {
-      headers.authorization = config.apiKey;
+    // Local backend: a single PUT of the whole file, no completion call. Opik
+    // credentials go only to the configured Opik origin.
+    const uploadUrl = response.preSignUrls[0];
+    const headers: Record<string, string> = { "Content-Type": mimeType };
+    if (isSameOrigin(uploadUrl, config.apiUrl)) {
+      headers["Comet-Workspace"] = config.workspaceName;
+      Object.assign(headers, config.extraHeaders);
+      if (config.apiKey) {
+        headers.authorization = config.apiKey;
+      }
+    } else {
+      logger.warn(
+        `Upload URL for attachment '${fileName}' does not point to the configured Opik URL, uploading it without Opik credentials`,
+      );
     }
-    await putBytes(response.preSignUrls[0], data, headers);
+    await putBytes(uploadUrl, data, headers);
     return;
   }
 

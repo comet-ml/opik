@@ -113,12 +113,19 @@ export const restoreOsc8Links = (
   html: string,
   links: Map<string, LinkInfo>,
 ): string => {
-  let result = html;
+  const restored = new Set<string>();
 
-  links.forEach(({ url, text }, placeholder) => {
-    const trimmedUrl = url.trim();
+  // One pass with a replacer function: restored links are never scanned again,
+  // and "$" sequences in a URL are not read as replacement patterns.
+  return html.replace(/__OPIK_LINK_\d+__/g, (placeholder) => {
+    const link = links.get(placeholder);
+    // Only the first match is restored; later copies of the same text stay text, as before.
+    if (!link || restored.has(placeholder)) return placeholder;
+    restored.add(placeholder);
+
+    const trimmedUrl = link.url.trim();
     // Escape text for HTML
-    const safeText = text
+    const safeText = link.text
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;");
@@ -126,19 +133,13 @@ export const restoreOsc8Links = (
     // Strictly validate protocol to prevent javascript: or data: XSS payloads
     const isSafeProtocol =
       /^https?:\/\//i.test(trimmedUrl) || /^mailto:/i.test(trimmedUrl);
-    if (!isSafeProtocol) {
-      result = result.replace(placeholder, safeText);
-      return;
-    }
+    if (!isSafeProtocol) return safeText;
 
     // Escape URL for href attribute
     const safeUrl = trimmedUrl.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
-    const link = `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-blue-400 underline hover:text-blue-300">${safeText}</a>`;
-    result = result.replace(placeholder, link);
+    return `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-blue-400 underline hover:text-blue-300">${safeText}</a>`;
   });
-
-  return result;
 };
 
 /**

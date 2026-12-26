@@ -4,6 +4,7 @@ import com.comet.opik.domain.cost.CostService;
 import com.comet.opik.domain.cost.CostSource;
 import com.comet.opik.domain.cost.ModelPriceService;
 import com.comet.opik.domain.cost.PriceLayers;
+import com.comet.opik.domain.cost.PriceLookupCaller;
 import com.comet.opik.domain.evaluation.LlmUsageExtractor;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -112,7 +113,7 @@ public final class BudgetGuard {
             if (usage == null) {
                 return;
             }
-            var priced = CostService.price(model, provider, usage, null, priceLayers);
+            var priced = CostService.price(model, provider, usage, null, priceLayers, PriceLookupCaller.SPEND_LIMIT);
             var cost = priced.cost();
             if (cost.signum() == 0 && priced.source() != CostSource.ORGANIZATION && !unpricedWarned) {
                 // The model resolved but (model, provider) has no entry in the price table, so every

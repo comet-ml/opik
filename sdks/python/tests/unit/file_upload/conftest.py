@@ -1,3 +1,4 @@
+import base64
 import tempfile
 from unittest import mock
 
@@ -12,6 +13,8 @@ from opik.message_processing import messages
 from opik.rest_api import types as rest_api_types
 
 FILE_SIZE = 12 * 1024 * 1024
+URL_OVERRIDE = "https://localhost:8080/"
+ENCODED_URL_OVERRIDE = base64.b64encode(URL_OVERRIDE.encode("utf-8")).decode("utf-8")
 
 
 @pytest.fixture
@@ -32,7 +35,7 @@ def attachment(data_file):
         entity_type="span",
         entity_id="entity_id",
         project_name="project_name",
-        encoded_url_override="encoded_url_override_path",
+        encoded_url_override=ENCODED_URL_OVERRIDE,
     )
     yield attachment
 
@@ -55,7 +58,7 @@ def attachment_to_be_deleted(permanent_data_file):
         entity_type="span",
         entity_id="entity_id",
         project_name="project_name",
-        encoded_url_override="encoded_url_override_path",
+        encoded_url_override=ENCODED_URL_OVERRIDE,
         delete_after_upload=True,
     )
     yield attachment

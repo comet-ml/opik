@@ -90,6 +90,7 @@ import com.fasterxml.jackson.databind.node.TextNode;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.google.common.base.Suppliers;
 import com.google.common.eventbus.EventBus;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
@@ -152,6 +153,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -1310,9 +1312,16 @@ class ExperimentsResourceTest {
                     unexpectedExperiments, apiKey, false, Map.of(), null);
         }
 
-        @ParameterizedTest
-        @MethodSource
-        void findByFilterMetadata(Operator operator, String key, String value) {
+        /** Created once: the metadata filter cases only read it. */
+        private final Supplier<MetadataFilterData> metadataFilterData = Suppliers
+                .memoize(this::createMetadataFilterData);
+
+        private record MetadataFilterData(String workspaceName, String apiKey, String name, UUID datasetId,
+                List<Experiment> experiments,
+                List<Experiment> unexpectedExperiments) {
+        }
+
+        private MetadataFilterData createMetadataFilterData() {
             var workspaceName = UUID.randomUUID().toString();
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
@@ -1341,12 +1350,21 @@ class ExperimentsResourceTest {
                     .forEach(unexpectedExperiment -> experimentResourceClient.create(unexpectedExperiment, apiKey,
                             workspaceName));
 
-            var pageSize = experiments.size() - 2;
             var datasetId = getAndAssert(experiments.getFirst().id(), experiments.getFirst(), workspaceName, apiKey)
                     .datasetId();
-            var expectedExperiments1 = experiments.subList(pageSize - 1, experiments.size()).reversed();
-            var expectedExperiments2 = experiments.subList(0, pageSize - 1).reversed();
-            var expectedTotal = experiments.size();
+
+            return new MetadataFilterData(workspaceName, apiKey, name, datasetId, experiments, unexpectedExperiments);
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void findByFilterMetadata(Operator operator, String key, String value) {
+            var data = metadataFilterData.get();
+
+            var pageSize = data.experiments().size() - 2;
+            var expectedExperiments1 = data.experiments().subList(pageSize - 1, data.experiments().size()).reversed();
+            var expectedExperiments2 = data.experiments().subList(0, pageSize - 1).reversed();
+            var expectedTotal = data.experiments().size();
 
             var filters = List.of(ExperimentFilter.builder()
                     .field(ExperimentField.METADATA)
@@ -1355,10 +1373,12 @@ class ExperimentsResourceTest {
                     .value(value)
                     .build());
 
-            findAndAssert(workspaceName, 1, pageSize, datasetId, name, expectedExperiments1, expectedTotal,
-                    unexpectedExperiments, apiKey, false, Map.of(), null, null, null, null, filters);
-            findAndAssert(workspaceName, 2, pageSize, datasetId, name, expectedExperiments2, expectedTotal,
-                    unexpectedExperiments, apiKey, false, Map.of(), null, null, null, null, filters);
+            findAndAssert(data.workspaceName(), 1, pageSize, data.datasetId(), data.name(), expectedExperiments1,
+                    expectedTotal,
+                    data.unexpectedExperiments(), data.apiKey(), false, Map.of(), null, null, null, null, filters);
+            findAndAssert(data.workspaceName(), 2, pageSize, data.datasetId(), data.name(), expectedExperiments2,
+                    expectedTotal,
+                    data.unexpectedExperiments(), data.apiKey(), false, Map.of(), null, null, null, null, filters);
         }
 
         private Stream<Arguments> findByFilterMetadata() {
@@ -2991,11 +3011,13 @@ class ExperimentsResourceTest {
                     arguments(10, 5));
         }
 
-        @ParameterizedTest
-        @MethodSource("com.comet.opik.api.resources.v1.priv.ExperimentsResourceTest#experimentSortingFields")
-        @DisplayName("when sorting by field and direction, then return page")
-        void whenSortingByFieldAndDirection__thenReturnPage(
-                Comparator<Experiment> comparator, SortingField sortingField) {
+        /** Created once: the sorting cases only read it. */
+        private final Supplier<SortingData> sortingData = Suppliers.memoize(this::createSortingData);
+
+        private record SortingData(String workspaceName, String apiKey, List<Experiment> experiments) {
+        }
+
+        private SortingData createSortingData() {
             var workspaceName = UUID.randomUUID().toString();
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
@@ -3015,7 +3037,17 @@ class ExperimentsResourceTest {
                             project.name(), projectId))
                     .toList();
 
-            var expectedExperiments = experiments
+            return new SortingData(workspaceName, apiKey, experiments);
+        }
+
+        @ParameterizedTest
+        @MethodSource("com.comet.opik.api.resources.v1.priv.ExperimentsResourceTest#experimentSortingFields")
+        @DisplayName("when sorting by field and direction, then return page")
+        void whenSortingByFieldAndDirection__thenReturnPage(
+                Comparator<Experiment> comparator, SortingField sortingField) {
+            var data = sortingData.get();
+
+            var expectedExperiments = data.experiments()
                     .stream()
                     .sorted(comparator)
                     .toList();
@@ -3025,8 +3057,9 @@ class ExperimentsResourceTest {
                             .stream()
                             .collect(toMap(FeedbackScoreAverage::name, FeedbackScoreAverage::value))))
                     .collect(toMap(Map.Entry::getKey, Map.Entry::getValue));
-            findAndAssert(workspaceName, 1, expectedExperiments.size(), null, null, expectedExperiments,
-                    expectedExperiments.size(), List.of(), apiKey, false, expectedScores, null, List.of(sortingField),
+            findAndAssert(data.workspaceName(), 1, expectedExperiments.size(), null, null, expectedExperiments,
+                    expectedExperiments.size(), List.of(), data.apiKey(), false, expectedScores, null,
+                    List.of(sortingField),
                     null, null, null);
         }
 
@@ -3272,11 +3305,15 @@ class ExperimentsResourceTest {
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class GroupExperimentsAggregations {
 
-        @ParameterizedTest
-        @MethodSource
-        void findGroupsAggregationsWithFilter__happyFlow(boolean withFilter, List<GroupBy> groups,
-                Function<Experiment, ExperimentFilter> filterFunction,
-                Function<Experiment, Predicate<Experiment>> predicateFunction) {
+        /** Created once: the grouping cases only read it. */
+        private final Supplier<GroupingData> groupingData = Suppliers.memoize(this::createGroupingData);
+
+        private record GroupingData(String workspaceName, String apiKey, List<Experiment> experiments,
+                Map<UUID, List<ExperimentItem>> experimentToItems, Map<UUID, List<Span>> traceToSpans,
+                List<Trace> traces, Map<UUID, Project> projects) {
+        }
+
+        private GroupingData createGroupingData() {
             var workspaceName = UUID.randomUUID().toString();
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
@@ -3403,33 +3440,44 @@ class ExperimentsResourceTest {
                                 .build());
             }).toList();
 
+            var projectMap = projects.stream()
+                    .collect(Collectors.toMap(Project::id, Function.identity()));
+
+            return new GroupingData(workspaceName, apiKey, allExperiments, experimentToItems, traceToSpans, tracesAll,
+                    projectMap);
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void findGroupsAggregationsWithFilter__happyFlow(boolean withFilter, List<GroupBy> groups,
+                Function<Experiment, ExperimentFilter> filterFunction,
+                Function<Experiment, Predicate<Experiment>> predicateFunction) {
+            var data = groupingData.get();
+
             // Call the aggregations endpoint
             var response = experimentResourceClient.findGroupsAggregations(
                     groups,
                     Set.of(ExperimentType.REGULAR),
-                    withFilter ? List.of(filterFunction.apply(allExperiments.getFirst())) : null,
+                    withFilter ? List.of(filterFunction.apply(data.experiments().getFirst())) : null,
                     null,
-                    apiKey,
-                    workspaceName,
+                    data.apiKey(),
+                    data.workspaceName(),
                     200);
 
             var expectedExperiments = withFilter
-                    ? allExperiments.stream()
-                            .filter(predicateFunction.apply(allExperiments.getFirst()))
+                    ? data.experiments().stream()
+                            .filter(predicateFunction.apply(data.experiments().getFirst()))
                             .toList()
-                    : allExperiments;
-
-            var projectMap = projects.stream()
-                    .collect(Collectors.toMap(Project::id, Function.identity()));
+                    : data.experiments();
 
             // Build expected response
             var expectedResponse = ExperimentsTestUtils.buildExpectedGroupAggregationsResponse(
                     groups,
                     expectedExperiments,
-                    experimentToItems,
-                    traceToSpans,
-                    tracesAll,
-                    projectMap);
+                    data.experimentToItems(),
+                    data.traceToSpans(),
+                    data.traces(),
+                    data.projects());
 
             assertThat(response)
                     .usingRecursiveComparison(RecursiveComparisonConfiguration.builder()
@@ -3841,9 +3889,14 @@ class ExperimentsResourceTest {
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class GroupExperiments {
 
-        @ParameterizedTest
-        @MethodSource
-        void groupExperiments(List<GroupBy> groups) {
+        /** Created once: the grouping cases only read it. */
+        private final Supplier<GroupsData> groupsData = Suppliers.memoize(this::createGroupsData);
+
+        private record GroupsData(String workspaceName, String apiKey, List<Experiment> experiments,
+                Map<UUID, Project> projects) {
+        }
+
+        private GroupsData createGroupsData() {
             var workspaceName = UUID.randomUUID().toString();
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
@@ -3927,24 +3980,36 @@ class ExperimentsResourceTest {
                                 .build());
             }).toList();
 
-            var response = experimentResourceClient.findGroups(
-                    groups,
-                    Set.of(ExperimentType.REGULAR), null, null, apiKey, workspaceName, 200);
-
             var projectMap = projects.stream()
                     .collect(Collectors.toMap(Project::id, Function.identity()));
 
-            var expectedResponse = ExperimentsTestUtils.buildExpectedGroupResponse(
-                    groups,
-                    allExperiments,
-                    projectMap);
-            assertThat(response).isEqualTo(expectedResponse);
+            return new GroupsData(workspaceName, apiKey, allExperiments, projectMap);
         }
 
         @ParameterizedTest
         @MethodSource
-        void groupExperimentsWithFilter(List<GroupBy> groups, Function<Experiment, ExperimentFilter> filterFunction,
-                Function<Experiment, Predicate<Experiment>> predicateFunction) {
+        void groupExperiments(List<GroupBy> groups) {
+            var data = groupsData.get();
+
+            var response = experimentResourceClient.findGroups(
+                    groups,
+                    Set.of(ExperimentType.REGULAR), null, null, data.apiKey(), data.workspaceName(), 200);
+
+            var expectedResponse = ExperimentsTestUtils.buildExpectedGroupResponse(
+                    groups,
+                    data.experiments(),
+                    data.projects());
+            assertThat(response).isEqualTo(expectedResponse);
+        }
+
+        /** Created once: the filtered grouping cases only read it. */
+        private final Supplier<FilteredGroupsData> filteredGroupsData = Suppliers
+                .memoize(this::createFilteredGroupsData);
+
+        private record FilteredGroupsData(String workspaceName, String apiKey, List<Experiment> experiments) {
+        }
+
+        private FilteredGroupsData createFilteredGroupsData() {
             var workspaceName = UUID.randomUUID().toString();
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
@@ -3987,13 +4052,22 @@ class ExperimentsResourceTest {
                 return experiments.stream();
             }).toList();
 
+            return new FilteredGroupsData(workspaceName, apiKey, allExperiments);
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void groupExperimentsWithFilter(List<GroupBy> groups, Function<Experiment, ExperimentFilter> filterFunction,
+                Function<Experiment, Predicate<Experiment>> predicateFunction) {
+            var data = filteredGroupsData.get();
+
             var response = experimentResourceClient.findGroups(
                     groups,
-                    Set.of(ExperimentType.REGULAR), List.of(filterFunction.apply(allExperiments.getFirst())), null,
-                    apiKey, workspaceName, 200);
+                    Set.of(ExperimentType.REGULAR), List.of(filterFunction.apply(data.experiments().getFirst())), null,
+                    data.apiKey(), data.workspaceName(), 200);
 
-            var expectedExperiments = allExperiments.stream()
-                    .filter(predicateFunction.apply(allExperiments.getFirst()))
+            var expectedExperiments = data.experiments().stream()
+                    .filter(predicateFunction.apply(data.experiments().getFirst()))
                     .toList();
 
             var expectedResponse = ExperimentsTestUtils.buildExpectedGroupResponse(

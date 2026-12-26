@@ -61,7 +61,7 @@
     "@radix-ui/react-tooltip": "1.2.16",
     "@sentry/react": "^11.0.0",
     "@tanstack/react-query": "^5.105.0",
-    "@tanstack/react-router": "^1.36.3",
+    "@tanstack/react-router": "~1.36.3",
     "@tanstack/react-table": "^8.17.3",
     "@tanstack/react-virtual": "^3.13.4",
     "@types/diff": "^8.0.0",
@@ -136,7 +136,7 @@
   "devDependencies": {
     "@tailwindcss/typography": "^0.5.16",
     "@tanstack/react-query-devtools": "^5.105.0",
-    "@tanstack/router-devtools": "^1.36.3",
+    "@tanstack/router-devtools": "~1.36.3",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",

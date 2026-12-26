@@ -73,7 +73,6 @@ const list = (overrides: Partial<ModelPriceList> = {}): ModelPriceList => ({
   rows: [ROW],
   fields: [WEB_SEARCH],
   built_in_fields: [AUDIO],
-  custom_rates_enabled: true,
   ...overrides,
 });
 
@@ -631,6 +630,15 @@ describe("known usage keys", () => {
     expect(findKnownUsageKey("server_tool_use.web_fetch_requests")).toBe(
       undefined,
     );
+  });
+
+  it("knows the web search count the OpenAI integrations log under original_usage.", () => {
+    expect(findKnownUsageKey("original_usage.web_search_requests")).toEqual({
+      label: "Web searches",
+      key: "web_search_requests",
+      unit: "request",
+      per: 1000,
+    });
   });
 
   it("defines a known key's field with its label, unit and per amount", () => {

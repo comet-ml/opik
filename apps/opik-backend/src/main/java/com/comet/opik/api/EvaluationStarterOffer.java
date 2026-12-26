@@ -29,8 +29,6 @@ public record EvaluationStarterOffer(
         /** Too few traces to build from: cases come from the code. */
         FEW_TRACES("few_traces"),
         STARTERS("starters"),
-        /** Enough traces, but builds from traces are off on this deployment: cases come from the code. */
-        UNAVAILABLE("unavailable"),
         /** The user asked not to be offered starters for this project; they are built only on request. */
         DISMISSED("dismissed");
 
