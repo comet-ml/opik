@@ -156,3 +156,76 @@ def test_dspy_offline__cached_call__cache_hit_true_and_no_usage(fake_backend):
     assert first_lm_span.metadata["cache_hit"] is False
     assert cached_lm_span.usage is None
     assert cached_lm_span.metadata["cache_hit"] is True
+
+
+def _stub_lm_v35(reply: str = "<answer>\n4\n</answer>", fail: bool = False) -> dspy.LM:
+    from dspy import lm15
+
+    class StubEngine:
+        def complete(self, request):
+            if fail:
+                raise RuntimeError("provider returned 429")
+            return lm15.Response(
+                id="resp_stub",
+                model="gpt-5-nano",
+                message=lm15.Message.assistant(reply),
+                finish_reason="stop",
+                usage=lm15.Usage(input_tokens=11, output_tokens=7, total_tokens=18),
+            )
+
+    return dspy.LM("openai/gpt-5-nano", engine=StubEngine(), cache=False)
+
+
+def test_dspy_offline__top_level_module__trace_has_module_output(fake_backend):
+    opik_callback = OpikCallback()
+    with dspy.context(lm=_stub_lm(cache=False), callbacks=[opik_callback]):
+        dspy.Predict("question -> answer")(question="What is 2+2?")
+    opik_callback.flush()
+
+    assert len(fake_backend.trace_trees) == 1
+    trace_tree = fake_backend.trace_trees[0]
+    assert trace_tree.output == {"output": ANY_BUT_NONE}
+    assert "answer='4'" in str(trace_tree.output["output"])
+    assert trace_tree.error_info is None
+
+
+@pytest.mark.skipif(
+    Version(dspy.__version__) < Version("3.5.0"),
+    reason="the failing stub engine needs the dspy>=3.5 lm15 call path",
+)
+def test_dspy_offline__top_level_module_fails__trace_has_error_info(fake_backend):
+    opik_callback = OpikCallback()
+    with dspy.context(lm=_stub_lm_v35(fail=True), callbacks=[opik_callback]):
+        with pytest.raises(Exception):
+            dspy.Predict("question -> answer")(question="What is 2+2?")
+    opik_callback.flush()
+
+    assert len(fake_backend.trace_trees) == 1
+    trace_tree = fake_backend.trace_trees[0]
+    lm_span = _lm_spans(trace_tree)[0]
+    assert lm_span.error_info is not None
+    assert trace_tree.error_info is not None
+    assert trace_tree.error_info["exception_type"] == ANY_BUT_NONE
+    assert trace_tree.end_time is not None
+
+
+@pytest.mark.skipif(
+    Version(dspy.__version__) < Version("3.5.0"),
+    reason="the stub engine reply uses the dspy>=3.5 XML adapter format",
+)
+def test_dspy_offline__docs_example_chain_of_thought__trace_has_output(fake_backend):
+    # Same setup as the DSPy integration docs example.
+    opik_callback = OpikCallback(project_name="DSPY", log_graph=True)
+    lm = _stub_lm_v35(
+        reply="<plan>\nAnswer briefly.\n</plan>\n\n<answer>\n42\n</answer>"
+    )
+    with dspy.context(lm=lm, callbacks=[opik_callback]):
+        cot = dspy.ChainOfThought("question -> answer")
+        cot(question="What is the meaning of life?")
+    opik_callback.flush()
+
+    assert len(fake_backend.trace_trees) == 1
+    trace_tree = fake_backend.trace_trees[0]
+    assert trace_tree.name == "ChainOfThought"
+    assert trace_tree.output == {"output": ANY_BUT_NONE}
+    assert "answer='42'" in str(trace_tree.output["output"])
