@@ -249,6 +249,41 @@ describe("EvaluationEngine routes scores to the right batch queue", () => {
     expect(getScoreBatchOfTracesSpy()).not.toHaveBeenCalled();
   });
 
+  test("evaluateTestSuite: an assertion the judge could not score is not uploaded", async () => {
+    const judge = new (LLMJudge as unknown as new () => LLMJudge)();
+    judge.score = vi.fn().mockResolvedValue([
+      { name: "Response is helpful", value: 1, reason: "Pass" },
+      {
+        name: "No hallucinations",
+        value: 0,
+        reason: "LLM scoring failed: rate limit",
+        scoringFailed: true,
+      },
+    ]);
+    vi.mocked(LLMJudge.fromConfig).mockReturnValueOnce(judge);
+
+    const result = await evaluateTestSuite({
+      dataset: testDataset,
+      task: mockTask,
+      experimentName: "suite-experiment",
+      client: opikClient,
+    });
+
+    await opikClient.flush({ silent: true });
+
+    expect(result.testResults[0].scoreResults).toHaveLength(2);
+    expect(buildSuiteResult(result).allItemsPassed).toBe(false);
+
+    const storeAssertionsBatch = getStoreAssertionsBatchSpy();
+    expect(storeAssertionsBatch).toHaveBeenCalledTimes(1);
+    const { assertionResults } = storeAssertionsBatch.mock.calls[0][0];
+    expect(assertionResults).toHaveLength(1);
+    expect(assertionResults[0]).toMatchObject({
+      name: "Response is helpful",
+      status: "passed",
+    });
+  });
+
   test("evaluate (non-suite): regular metric scores still go to feedback-scores, not assertion-results", async () => {
     await evaluate({
       dataset: testDataset,
@@ -267,5 +302,29 @@ describe("EvaluationEngine routes scores to the right batch queue", () => {
     expect(scores[0]).toMatchObject({ name: "contains_word", value: 0.75 });
 
     expect(getStoreAssertionsBatchSpy()).not.toHaveBeenCalled();
+  });
+
+  test("evaluate (non-suite): a score a metric returns as failed is kept in the results but not uploaded", async () => {
+    const failedScore = {
+      name: "contains_word",
+      value: 0,
+      reason: "judge unavailable",
+      scoringFailed: true,
+    };
+    const metric = new MockHeuristic();
+    vi.spyOn(metric, "score").mockReturnValue(failedScore);
+
+    const result = await evaluate({
+      dataset: testDataset,
+      task: mockTask,
+      scoringMetrics: [metric],
+      experimentName: "regular-experiment",
+      client: opikClient,
+    });
+
+    await opikClient.flush({ silent: true });
+
+    expect(result.testResults[0].scoreResults).toEqual([failedScore]);
+    expect(getScoreBatchOfTracesSpy()).not.toHaveBeenCalled();
   });
 });
