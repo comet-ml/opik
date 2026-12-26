@@ -63,8 +63,6 @@ const wrapMethod = <T extends GenericMethod>(
     args[0] as unknown as Record<string, unknown>
   );
 
-  const requestedChoices = Number(modelParameters.n ?? 1);
-
   const finalMetadata = {
     ...configMetadata,
     ...modelParameters,
@@ -91,6 +89,13 @@ const wrapMethod = <T extends GenericMethod>(
     rootTracer = config.client.trace(observationData);
   }
 
+  const streamContext: StreamContext = {
+    rootTracer,
+    hasUserProvidedParent,
+    observationData,
+    requestedChoices: Number(modelParameters.n ?? 1),
+  };
+
   try {
     const res = tracedMethod(...args);
 
@@ -99,39 +104,19 @@ const wrapMethod = <T extends GenericMethod>(
       return traceEventStream(
         res as EventStream,
         chunkEvent,
-        createStreamTracer(
-          rootTracer,
-          hasUserProvidedParent,
-          observationData,
-          requestedChoices
-        )
+        createStreamTracer(streamContext)
       ) as ReturnType<T>;
     }
 
     if (isAsyncIterable(res)) {
-      return wrapAsyncIterable(
-        res,
-        rootTracer,
-        hasUserProvidedParent,
-        observationData,
-        requestedChoices
-      );
+      return wrapAsyncIterable(res, streamContext);
     }
 
     if (res instanceof Promise) {
       const wrappedPromise = res
         .then((result) => {
           if (isAsyncIterable(result)) {
-            return keepStream(
-              result,
-              wrapAsyncIterable(
-                result,
-                rootTracer,
-                hasUserProvidedParent,
-                observationData,
-                requestedChoices
-              )
-            );
+            return keepStream(result, wrapAsyncIterable(result, streamContext));
           }
 
           const output = parseCompletionOutput(result);
@@ -288,6 +273,13 @@ const processResponseChunk = (
   };
 };
 
+type StreamContext = {
+  rootTracer: OpikParent;
+  hasUserProvidedParent: boolean;
+  observationData: ObservationData;
+  requestedChoices: number;
+};
+
 type StreamTracer = {
   addChunk: (rawChunk: unknown) => void;
   fail: (error: Error) => void;
@@ -295,12 +287,12 @@ type StreamTracer = {
 };
 
 // Builds the span of a streamed call from its chunks.
-const createStreamTracer = (
-  rootTracer: OpikParent,
-  hasUserProvidedParent: boolean | undefined,
-  initialObservationData: ObservationData,
-  requestedChoices: number
-): StreamTracer => {
+const createStreamTracer = ({
+  rootTracer,
+  hasUserProvidedParent,
+  observationData: initialObservationData,
+  requestedChoices,
+}: StreamContext): StreamTracer => {
   const streamedChoices: StreamedChoices = new Map();
   let usageSource: UsageSource | undefined = undefined;
   let outputFromChunks: Record<string, unknown> | null = null;
@@ -348,22 +340,14 @@ const createStreamTracer = (
 
 function wrapAsyncIterable<T>(
   iterable: AsyncIterable<unknown>,
-  rootTracer: OpikParent,
-  hasUserProvidedParent: boolean | undefined,
-  initialObservationData: ObservationData,
-  requestedChoices: number
+  context: StreamContext
 ): AsyncIterable<T> {
   async function* tracedOutputGenerator(): AsyncGenerator<
     unknown,
     void,
     unknown
   > {
-    const tracer = createStreamTracer(
-      rootTracer,
-      hasUserProvidedParent,
-      initialObservationData,
-      requestedChoices
-    );
+    const tracer = createStreamTracer(context);
     let failed = false;
 
     try {
