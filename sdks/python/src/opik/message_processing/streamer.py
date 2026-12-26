@@ -189,47 +189,48 @@ class Streamer:
     def flush(self, timeout: Optional[float], upload_sleep_time: int = 5) -> bool:
         end_time = time.time() + timeout if timeout is not None else None
 
+        def remaining_time() -> Optional[float]:
+            return None if end_time is None else max(0.0, end_time - time.time())
+
         # wait for current pending messages processing to be completed
         # this should be done before flushing batch preprocessor because some
         # batch messages may be added to the queue during processing
         with self._lock:
             synchronization.wait_for_done(
                 check_function=lambda: self._idle,
-                timeout=None if end_time is None else max(0.0, end_time - time.time()),
+                timeout=remaining_time(),
                 sleep_time=0.1,
             )
 
         self._batch_preprocessor.flush()
 
-        self._fallback_replay_manager.refresh_server_connection(
-            None if end_time is None else max(0.0, end_time - time.time())
-        )
+        self._fallback_replay_manager.refresh_server_connection(remaining_time())
         replayed = True
         if self._fallback_replay_manager.has_server_connection:
             # do replay only if we have a connection to the server
-            replayed = self._fallback_replay_manager.flush(
-                None if end_time is None else max(0.0, end_time - time.time())
-            )
+            replayed = self._fallback_replay_manager.flush(remaining_time())
 
         synchronization.wait_for_done(
             check_function=lambda: self._all_done(),
-            timeout=None if end_time is None else max(0.0, end_time - time.time()),
+            timeout=remaining_time(),
             sleep_time=0.1,
             progress_callback=self._batch_preprocessor.flush,
         )
 
         # flushing upload manager is blocking operation
         upload_flushed = self._file_upload_manager.flush(
-            timeout=None if end_time is None else max(0.0, end_time - time.time()),
+            timeout=remaining_time(),
             sleep_time=upload_sleep_time,
         )
 
-        # Queue processing can park messages again after replay.
+        # A replay moves parked messages into the queue, and a queued message is
+        # parked again if sending it fails. Both places are checked while replay
+        # is blocked, so a message on its way between them is not missed.
         flushed = (
             upload_flushed
             and self._all_done()
             and self._fallback_replay_manager.has_no_failed_messages(
-                timeout=None if end_time is None else max(0.0, end_time - time.time())
+                timeout=remaining_time(), queue_drained=self._all_done
             )
             and replayed
         )
