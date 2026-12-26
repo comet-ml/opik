@@ -1,12 +1,13 @@
 import type OpenAI from "openai";
 
 import {
-  buildStreamOutput,
-  parseChunk,
+  addChunkToChoices,
+  buildChoicesOutput,
   parseCompletionOutput,
   parseInputArgs,
   parseUsage,
   parseModelDataFromResponse,
+  type StreamedChoices,
 } from "./parsers";
 import {
   GenericMethod,
@@ -88,6 +89,13 @@ const wrapMethod = <T extends GenericMethod>(
     rootTracer = config.client.trace(observationData);
   }
 
+  const streamContext: StreamContext = {
+    rootTracer,
+    hasUserProvidedParent,
+    observationData,
+    requestedChoices: Number(modelParameters.n ?? 1),
+  };
+
   try {
     const res = tracedMethod(...args);
 
@@ -96,32 +104,19 @@ const wrapMethod = <T extends GenericMethod>(
       return traceEventStream(
         res as EventStream,
         chunkEvent,
-        createStreamTracer(rootTracer, hasUserProvidedParent, observationData)
+        createStreamTracer(streamContext)
       ) as ReturnType<T>;
     }
 
     if (isAsyncIterable(res)) {
-      return wrapAsyncIterable(
-        res,
-        rootTracer,
-        hasUserProvidedParent,
-        observationData
-      );
+      return wrapAsyncIterable(res, streamContext);
     }
 
     if (res instanceof Promise) {
       const wrappedPromise = res
         .then((result) => {
           if (isAsyncIterable(result)) {
-            return keepStream(
-              result,
-              wrapAsyncIterable(
-                result,
-                rootTracer,
-                hasUserProvidedParent,
-                observationData
-              )
-            );
+            return keepStream(result, wrapAsyncIterable(result, streamContext));
           }
 
           const output = parseCompletionOutput(result);
@@ -239,7 +234,6 @@ const processResponseChunk = (
 ): {
   output?: Record<string, unknown>;
   usageSource?: UsageSource;
-  chunkData: ReturnType<typeof parseChunk>;
   updatedObservationData: ObservationData;
 } => {
   let output;
@@ -272,14 +266,18 @@ const processResponseChunk = (
     usageSource = rawChunk as UsageSource;
   }
 
-  const chunkData = parseChunk(rawChunk);
-
   return {
     output,
     usageSource,
-    chunkData,
     updatedObservationData,
   };
+};
+
+type StreamContext = {
+  rootTracer: OpikParent;
+  hasUserProvidedParent: boolean;
+  observationData: ObservationData;
+  requestedChoices: number;
 };
 
 type StreamTracer = {
@@ -289,14 +287,13 @@ type StreamTracer = {
 };
 
 // Builds the span of a streamed call from its chunks.
-const createStreamTracer = (
-  rootTracer: OpikParent,
-  hasUserProvidedParent: boolean | undefined,
-  initialObservationData: ObservationData
-): StreamTracer => {
-  let textChunks: string[] = [];
-  let toolCallChunks: OpenAI.Chat.Completions.ChatCompletionChunk.Choice.Delta.ToolCall[] =
-    [];
+const createStreamTracer = ({
+  rootTracer,
+  hasUserProvidedParent,
+  observationData: initialObservationData,
+  requestedChoices,
+}: StreamContext): StreamTracer => {
+  const streamedChoices: StreamedChoices = new Map();
   let usageSource: UsageSource | undefined = undefined;
   let outputFromChunks: Record<string, unknown> | null = null;
   let observationData = { ...initialObservationData };
@@ -306,7 +303,6 @@ const createStreamTracer = (
       const {
         output,
         usageSource: chunkUsageSource,
-        chunkData,
         updatedObservationData,
       } = processResponseChunk(rawChunk, observationData);
 
@@ -314,12 +310,7 @@ const createStreamTracer = (
       if (chunkUsageSource?.usage) usageSource = chunkUsageSource;
       observationData = updatedObservationData;
 
-      if (chunkData.isToolCall) {
-        toolCallChunks = [...toolCallChunks, ...chunkData.data];
-        if (chunkData.text) textChunks = [...textChunks, chunkData.text];
-      } else {
-        textChunks = [...textChunks, chunkData.data as string];
-      }
+      addChunkToChoices(streamedChoices, rawChunk);
     },
     fail: (error) =>
       handleError(error, rootTracer, observationData, {
@@ -327,7 +318,8 @@ const createStreamTracer = (
       }),
     finish: () => {
       const finalOutput =
-        outputFromChunks ?? buildStreamOutput(textChunks, toolCallChunks);
+        outputFromChunks ??
+        buildChoicesOutput(streamedChoices, requestedChoices);
 
       const usageData = parseUsage(usageSource);
 
@@ -348,20 +340,14 @@ const createStreamTracer = (
 
 function wrapAsyncIterable<T>(
   iterable: AsyncIterable<unknown>,
-  rootTracer: OpikParent,
-  hasUserProvidedParent: boolean | undefined,
-  initialObservationData: ObservationData
+  context: StreamContext
 ): AsyncIterable<T> {
   async function* tracedOutputGenerator(): AsyncGenerator<
     unknown,
     void,
     unknown
   > {
-    const tracer = createStreamTracer(
-      rootTracer,
-      hasUserProvidedParent,
-      initialObservationData
-    );
+    const tracer = createStreamTracer(context);
     let failed = false;
 
     try {

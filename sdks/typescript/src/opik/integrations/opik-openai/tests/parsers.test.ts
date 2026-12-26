@@ -199,6 +199,16 @@ describe("OpenAI Parsers", () => {
         expect(result).toHaveProperty("content", "Hello, how can I help you?");
       });
 
+      it("should keep every choice when there are several", () => {
+        const choices = ["Hello", "Hi"].map((content, index) => ({
+          index,
+          message: { role: "assistant", content },
+          finish_reason: "stop",
+        }));
+
+        expect(parseCompletionOutput({ choices })).toEqual({ choices });
+      });
+
       it("should parse output_text format", () => {
         const responseApiResponse = {
           output_text: "This is the response text",
