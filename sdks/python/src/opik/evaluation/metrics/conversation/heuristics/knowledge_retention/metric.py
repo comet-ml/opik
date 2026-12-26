@@ -166,8 +166,8 @@ class KnowledgeRetentionMetric(ConversationThreadMetric):
     """
     Measure how many user-provided facts resurface in the closing assistant reply.
 
-    The metric extracts salient, non-stopword terms from earlier user turns,
-    excluding explicit requests (for example, questions or pleas for help). When the
+    The metric extracts salient, non-stopword terms from the user turns before that
+    reply, excluding explicit requests (for example, questions or pleas for help). When the
     final assistant response omits those key terms, the score drops, signalling the
     assistant may have forgotten essential context. Scores range from `0.0`
     (nothing retained) to `1.0` (all extracted facts referenced).
@@ -220,6 +220,9 @@ class KnowledgeRetentionMetric(ConversationThreadMetric):
     ) -> ScoreResult:
         user_turns: List[str] = []
         assistant_turns: List[str] = []
+        # User turns stated before the latest assistant reply: the reply cannot
+        # retain what the user only said after it.
+        turns_before_reply = 0
         for message in conversation:
             content = message.get("content")
             role = message.get("role")
@@ -234,13 +237,16 @@ class KnowledgeRetentionMetric(ConversationThreadMetric):
                 user_turns.append(statements)
             elif role == "assistant":
                 assistant_turns.append(content)
+                turns_before_reply = len(user_turns)
 
         if not assistant_turns:
             return ScoreResult(
                 value=0.0, name=self.name, reason="No assistant turns", metadata={}
             )
 
-        reference_facts = self._extract_terms(user_turns[: self._turns_to_consider])
+        reference_facts = self._extract_terms(
+            user_turns[:turns_before_reply][: self._turns_to_consider]
+        )
         if not reference_facts:
             return ScoreResult(
                 value=1.0, name=self.name, reason="No facts to retain", metadata={}

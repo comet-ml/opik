@@ -483,6 +483,37 @@ def test_only_final_assistant_turn_is_scored():
     )
 
 
+def test_knowledge_retention__user_turn_after_the_final_reply__not_a_fact_to_retain():
+    metric = KnowledgeRetentionMetric(track=False)
+    conversation = [
+        {"role": "user", "content": "My router is a Netgear Nighthawk."},
+        {"role": "assistant", "content": "Your Netgear Nighthawk router is ready."},
+        {"role": "user", "content": "My laptop runs Fedora Linux."},
+    ]
+
+    result = metric.score(conversation=conversation)
+
+    assert result.value == 1.0
+    assert result.metadata == {
+        "reference_terms": ["netgear", "nighthawk", "router"],
+        "retained_terms": ["netgear", "nighthawk", "router"],
+    }
+
+
+def test_knowledge_retention__user_turns_only_after_the_final_reply__no_facts():
+    metric = KnowledgeRetentionMetric(track=False)
+    conversation = [
+        {"role": "assistant", "content": "Hello, what are you working on?"},
+        {"role": "user", "content": "My laptop runs Fedora Linux."},
+    ]
+
+    result = metric.score(conversation=conversation)
+
+    assert result == ScoreResult(
+        name=metric.name, value=1.0, reason="No facts to retain", metadata={}
+    )
+
+
 # ---------------------------------------------------------------------------
 # F. Retention-ratio boundary values: a score of 1.0 from full retention
 # reads differently (reason, metadata) than a score of 1.0 from having no
