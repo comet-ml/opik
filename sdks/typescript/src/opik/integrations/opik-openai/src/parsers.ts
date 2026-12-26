@@ -631,7 +631,8 @@ export const buildChoicesOutput = (
     );
   }
 
-  // The same shape as the `choices` of a call that is not streamed.
+  // Like the `choices` of a call that is not streamed, but without fields such
+  // as `logprobs` and `refusal`.
   return {
     choices: [...streamedChoices.entries()]
       .sort(([left], [right]) => left - right)
