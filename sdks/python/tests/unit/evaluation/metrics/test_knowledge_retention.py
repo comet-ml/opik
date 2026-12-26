@@ -500,6 +500,25 @@ def test_knowledge_retention__user_turn_after_the_final_reply__not_a_fact_to_ret
     }
 
 
+def test_knowledge_retention__turns_to_consider_with_later_user_turn__both_limits_apply():
+    metric = KnowledgeRetentionMetric(track=False, turns_to_consider=2)
+    conversation = [
+        {"role": "user", "content": "My router is a Netgear."},
+        {"role": "user", "content": "My printer is a Brother."},
+        {"role": "user", "content": "My camera is a Canon."},
+        {"role": "assistant", "content": "The Netgear router works."},
+        {"role": "user", "content": "My laptop runs Fedora."},
+    ]
+
+    result = metric.score(conversation=conversation)
+
+    assert result.value == 0.5
+    assert result.metadata == {
+        "reference_terms": ["brother", "netgear", "printer", "router"],
+        "retained_terms": ["netgear", "router"],
+    }
+
+
 def test_knowledge_retention__user_turns_only_after_the_final_reply__no_facts():
     metric = KnowledgeRetentionMetric(track=False)
     conversation = [
