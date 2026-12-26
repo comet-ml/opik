@@ -36,10 +36,14 @@ FilterBy = Mapping[str, Any]
 
 
 def _normalize_filter_value(value: Any) -> Any:
-    if isinstance(value, (set, frozenset, tuple)):
-        return [str(item) for item in sorted(value, key=str)]
-    if isinstance(value, list):
-        return [str(item) for item in value]
+    if isinstance(value, (list, tuple, set, frozenset)):
+        # Membership compares the original values, not just their text. Tag
+        # every item so existing string-only keys cannot reuse mixed-type data.
+        items = [
+            (type(item).__module__, type(item).__qualname__, str(item))
+            for item in value
+        ]
+        return items if isinstance(value, list) else sorted(items)
     if callable(value):
         return getattr(value, "__qualname__", getattr(value, "__name__", "callable"))
     return value
