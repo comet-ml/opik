@@ -101,6 +101,10 @@ def restart_population(
     ):
         ind.fitness.values = fit
 
+    # Crossover and mutation can replace these individuals before the generation
+    # updates the hall of fame, so record them now or the best one can be lost.
+    hof.update(new_pop)
+
     optimizer._gens_since_pop_improvement = 0
     return new_pop
 
