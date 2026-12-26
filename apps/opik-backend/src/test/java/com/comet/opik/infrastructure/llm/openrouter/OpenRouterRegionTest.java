@@ -165,7 +165,7 @@ class OpenRouterRegionTest {
         @MethodSource("invalidRefusals")
         void rejectsInvalidRefusals(String model, OpenRouterRegion region) {
             assertThatThrownBy(() -> OpenRouterDecisionModel.refusalIn(model, region))
-                    .isInstanceOf(IllegalArgumentException.class);
+                    .isExactlyInstanceOf(IllegalArgumentException.class);
         }
     }
 }
