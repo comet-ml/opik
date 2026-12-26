@@ -176,6 +176,19 @@ describe("getCodeArguments", () => {
       parsingError: false,
     });
   });
+
+  it("ignores comments in the signature", () => {
+    expect(
+      getCodeArguments(
+        "class M:\n    def score(\n        self,\n        input,  # user question (raw)\n        output,  # model answer\n        **kw,\n    ):\n        pass",
+        EVALUATORS_RULE_SCOPE.trace,
+      ),
+    ).toEqual({
+      arguments: { input: "input", output: "output" },
+      unknownArguments: [],
+      parsingError: false,
+    });
+  });
 });
 
 describe("hasInstructionsOnlyInData", () => {
