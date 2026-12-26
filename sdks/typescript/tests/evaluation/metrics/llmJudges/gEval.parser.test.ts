@@ -5,7 +5,10 @@ import {
   parseProviderResponse,
 } from "@/evaluation/metrics/llmJudges/gEval/parser";
 import { MetricComputationError } from "@/evaluation/metrics/errors";
-import { openAILogprobResponse } from "./gEval.fixtures";
+import {
+  openAILogprobResponse,
+  openAITokenStreamResponse,
+} from "./gEval.fixtures";
 
 describe("GEval Parser", () => {
   const metricName = "g_eval_metric";
@@ -719,6 +722,216 @@ describe("GEval Parser", () => {
         const result = parseProviderResponse(response, metricName);
 
         expect(result.value).toBe(0.8);
+      });
+    });
+
+    describe("Score token position", () => {
+      const eightOrSeven = [
+        ["8", 0.9],
+        ["7", 0.1],
+      ] as const;
+      const misleadingDigit = ["3", [["3", 1]]] as const;
+
+      it.each([
+        {
+          layout: "a space in its own token before the digit",
+          tokens: ['{"', "score", '":', " ", ["8", eightOrSeven], "}"],
+        },
+        {
+          layout: "the space folded into the score token",
+          tokens: [
+            '{"',
+            "score",
+            '":',
+            [
+              " 8",
+              [
+                [" 8", 0.9],
+                [" 7", 0.1],
+              ],
+            ],
+            "}",
+          ],
+        },
+        {
+          layout: "the reason first, with a digit at the old fixed position",
+          tokens: [
+            '{"',
+            "reason",
+            '":"',
+            misleadingDigit,
+            ' facts wrong","',
+            "score",
+            '":',
+            ["8", eightOrSeven],
+            "}",
+          ],
+        },
+        {
+          layout: "a code fence around the JSON",
+          tokens: [
+            "```",
+            "json",
+            "\n",
+            '{"',
+            "score",
+            '":',
+            ["8", eightOrSeven],
+            "}\n```",
+          ],
+        },
+        {
+          layout: "a nested score before the top-level one",
+          tokens: [
+            '{"details":{"',
+            "score",
+            '":',
+            misleadingDigit,
+            '},"score":',
+            ["8", eightOrSeven],
+            "}",
+          ],
+        },
+        {
+          layout: "a nested score after the top-level one",
+          tokens: [
+            '{"',
+            "score",
+            '":',
+            ["8", eightOrSeven],
+            ',"details":{"score":',
+            misleadingDigit,
+            "}}",
+          ],
+        },
+        {
+          layout: "a score and braces quoted inside the reason",
+          tokens: [
+            '{"reason":"',
+            '} {\\"score\\":',
+            misleadingDigit,
+            '","score":',
+            ["8", eightOrSeven],
+            "}",
+          ],
+        },
+        {
+          layout: "a repeated score key, where the last one counts",
+          tokens: [
+            '{"',
+            "score",
+            '":',
+            misleadingDigit,
+            ',"score":',
+            ["8", eightOrSeven],
+            "}",
+          ],
+        },
+        {
+          layout: "an empty token before the digit",
+          tokens: ['{"', "score", '":', "", ["8", eightOrSeven], "}"],
+        },
+      ] as const)("should weight the score token with $layout", ({ tokens }) => {
+        const result = parseProviderResponse(
+          openAITokenStreamResponse(tokens),
+          metricName
+        );
+
+        expect(result.value).toBeCloseTo(0.79, 10);
+      });
+
+      it("should read a 10 split over two tokens as 10", () => {
+        const response = openAITokenStreamResponse([
+          '{"',
+          "score",
+          '":',
+          [
+            "1",
+            [
+              ["1", 0.99],
+              ["9", 0.01],
+            ],
+          ],
+          ["0", [["0", 1]]],
+          "}",
+        ]);
+
+        const result = parseProviderResponse(response, metricName);
+
+        expect(result.value).toBe(1);
+      });
+
+      it("should count a single-token 10 among the candidates of a split 10", () => {
+        const response = openAITokenStreamResponse([
+          '{"',
+          "score",
+          '":',
+          [
+            "1",
+            [
+              ["1", 0.5],
+              ["10", 0.3],
+              ["0", 0.2],
+            ],
+          ],
+          [
+            "0",
+            [
+              ["0", 0.9],
+              ["5", 0.1],
+            ],
+          ],
+          "}",
+        ]);
+
+        const result = parseProviderResponse(response, metricName);
+
+        // "10": 0.5 * 0.9 + 0.3, "00": 0.2 * 0.9, "05": 0.2 * 0.1.
+        // "15" and the three-digit combinations are off the 0-10 scale.
+        const expected = (10 * 0.75 + 5 * 0.02) / (0.75 + 0.18 + 0.02) / 10;
+        expect(result.value).toBeCloseTo(expected, 10);
+      });
+
+      it("should use the text score when the score token also carries punctuation", () => {
+        const response = openAITokenStreamResponse([
+          '{"reason":"',
+          "r",
+          '","',
+          "score",
+          ['":8}', [['":8}', 1]]],
+        ]);
+
+        const result = parseProviderResponse(response, metricName);
+
+        expect(result.value).toBe(0.8);
+        expect(result.reason).toBe("r");
+      });
+
+      it("should use the text score when the score is not a whole number", () => {
+        const response = openAITokenStreamResponse([
+          '{"',
+          "score",
+          '":',
+          ["3", [["3", 1]]],
+          ".",
+          ["5", [["5", 1]]],
+          "}",
+        ]);
+
+        const result = parseProviderResponse(response, metricName);
+
+        expect(result.value).toBe(0.35);
+      });
+
+      it("should keep the fixed position when the tokens do not contain the key", () => {
+        const response = {
+          ...openAITokenStreamResponse(["a", "b", "c", ["8", eightOrSeven]]),
+          text: JSON.stringify({ score: 8, reason: "Good" }),
+        };
+
+        const result = parseProviderResponse(response, metricName);
+
+        expect(result.value).toBeCloseTo(0.79, 10);
       });
     });
 
