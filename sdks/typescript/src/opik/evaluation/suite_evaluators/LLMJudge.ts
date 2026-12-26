@@ -70,7 +70,7 @@ export class LLMJudge extends BaseSuiteEvaluator {
   toConfig(): LLMJudgeConfig {
     const userContent = USER_PROMPT_TEMPLATE.replace(
       "{assertions}",
-      this.responseSchema.formatAssertions()
+      () => this.responseSchema.formatAssertions()
     );
 
     return {
@@ -200,9 +200,16 @@ export class LLMJudge extends BaseSuiteEvaluator {
         ? input.output
         : JSON.stringify(input.output ?? "");
 
-    const userContent = USER_PROMPT_TEMPLATE.replace("{input}", inputStr)
-      .replace("{output}", outputStr)
-      .replace("{assertions}", this.responseSchema.formatAssertions());
+    const values: Record<string, string> = {
+      "{input}": inputStr,
+      "{output}": outputStr,
+      "{assertions}": this.responseSchema.formatAssertions(),
+    };
+    // One pass, so placeholders and "$" sequences inside the values stay as they are.
+    const userContent = USER_PROMPT_TEMPLATE.replace(
+      /\{(?:input|output|assertions)\}/g,
+      (placeholder) => values[placeholder]
+    );
 
     try {
       const providerResponse = await this.model.generateProviderResponse(

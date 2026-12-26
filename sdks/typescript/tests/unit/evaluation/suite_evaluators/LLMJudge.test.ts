@@ -236,6 +236,18 @@ describe("LLMJudge", () => {
       expect(userContent).toContain("`assertion_2`: Output is concise");
     });
 
+    it("should keep $ sequences in user prompt assertions", () => {
+      const judge = new LLMJudge({
+        assertions: ["Price is in US$$"],
+        track: false,
+      });
+
+      const config = judge.toConfig();
+      const messages = config.messages as Array<{ content: string }>;
+
+      expect(messages[1].content).toContain("`assertion_1`: Price is in US$$");
+    });
+
     it("should include BEGIN/END delimiters in user prompt", () => {
       const judge = new LLMJudge({
         assertions: ["Is correct"],
@@ -473,6 +485,37 @@ describe("LLMJudge", () => {
         value: 0,
         reason: "Too long",
       });
+    });
+
+    it("should send values with placeholder and $ sequences to the model unchanged", async () => {
+      const mockModel = new MockModel(
+        JSON.stringify({
+          assertion_1: { score: true, reason: "ok", confidence: 0.9 },
+        })
+      );
+
+      const modelsFactory = await import("@/evaluation/models/modelsFactory");
+      vi.mocked(modelsFactory.resolveModel).mockReturnValue(mockModel);
+
+      const judge = new LLMJudge({
+        assertions: ["Keeps the $$ signs"],
+        track: false,
+      });
+
+      await judge.score({
+        input: "Fill in {output} and {assertions}",
+        output: "Use $$x$$ and $& here",
+      });
+
+      const messages = mockModel.lastMessages as Array<{ content: string }>;
+      const userContent = messages[1].content;
+      expect(userContent).toContain(
+        "---BEGIN INPUT---\nFill in {output} and {assertions}\n---END INPUT---"
+      );
+      expect(userContent).toContain(
+        "---BEGIN OUTPUT---\nUse $$x$$ and $& here\n---END OUTPUT---"
+      );
+      expect(userContent).toContain("`assertion_1`: Keeps the $$ signs");
     });
 
     it("should return scoringFailed: true on LLM error", async () => {
