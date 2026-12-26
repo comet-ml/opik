@@ -1,13 +1,63 @@
 ## LiteLLM Is Now Optional in the Python SDK
 
-Starting with `opik` 2.5.0, `pip install opik` no longer installs LiteLLM. Tracing and the heuristic metrics are unaffected, but the LLM-as-a-judge metrics, `evaluate_prompt`, the simulated user and test suites with assertions — including creating or reading one — reach their model through LiteLLM and now need `pip install "opik[evaluation]"`.
+Starting with `opik` 2.5.0, `pip install opik` no longer installs LiteLLM. Tracing and the heuristic metrics work as before. The LLM-as-a-judge metrics, `evaluate_prompt`, the simulated user and test suites with assertions (including creating or reading one) reach their model through LiteLLM, so they now need `pip install "opik[evaluation]"`.
 
-Most Opik users only trace, and LiteLLM pulled in a large dependency tree that those installs never used. Install the extra when you upgrade to 2.5.0 or later if you use any of those features; without it they raise an `ImportError` that names the command.
+Most Opik users only trace, and LiteLLM pulled in a large dependency tree that those installs never used. If you use any of those features, install the extra when you upgrade to 2.5.0 or later. Without it, they raise an `ImportError` that names the command.
 
-## Python SDK Encodes with meteorjson Instead of orjson
+## Opik's MCP Server in Open-Source Opik
 
-The Python SDK's optional JSON accelerator is now [meteorjson](https://github.com/trailofbits/meteorjson) rather than `orjson`. Installing or upgrading `opik` pulls in `meteorjson` on the platforms that have a wheel; nothing in your code changes, and uploads keep the same speed.
+Open-source Opik now serves [Opik's MCP server](/mcp-server) next to the UI, at `<your Opik URL>/api/v1/mcp`. Coding agents such as Claude Code, Cursor or VS Code connect to that URL to read your traces, score them and manage prompts, with nothing to install on their machine.
 
-`orjson` writes past the end of its output buffer when it serializes deeply nested JSON arrays. Every release from 3.10.6 through 3.13.0 is affected and there is no fixed release upstream. The SDK encodes dataset items and experiment records whose nesting comes from your data, so it moved to the maintained fork that carries the fix. The fork keeps `orjson`'s 3.13 API, so the bytes on the wire and the content hashes used for dataset deduplication are unchanged.
+- **Docker Compose:** `./opik.sh` starts the MCP server with the full suite and prints its URL, for example `http://localhost:5173/api/v1/mcp`. Start with `./opik.sh --no-mcp` to run Opik without it.
+- **Kubernetes:** the Helm chart leaves the server off. Turn it on with `opik-mcp.enabled`.
+- **`opik mcp configure`:** for an open-source Opik, the command finds the server at `/api/v1/mcp` and registers it over HTTP, with no sign-in. On every deployment, it asks for an API key only when one is needed.
+- **Dashboards from your agent:** the MCP server docs show how to build [dashboards](/tracing/dashboards/dashboards) with a coding agent.
 
-If you install `opik` with `orjson` already present for your own reasons, the SDK no longer uses it — it imports `meteorjson` by name. Installs on a platform with no `meteorjson` wheel keep falling back to the standard library's `json`, as before.
+Like the rest of open-source Opik, the server has no sign-in. Anyone who can open your Opik UI can connect an agent to it.
+
+[Learn more in the self-hosting docs](/self-host/configure/mcp-server).
+
+## Bug Fixes & Improvements
+
+- **LLM-as-a-Judge rules** - The judge prompt keeps the judge's instructions apart from the data it scores. The **Instructions** section holds the templates, and the **Data to judge** section holds the item fields. They are sent as the system message and the user message. Every judge template follows this split, and decision model rules use the same layout. Opik's output-format text goes in the system message, so LLM gateways that screen user messages no longer block judge calls. Custom LLM judge calls use their read timeout. See [Online evaluation rules](/production/online-evaluation/rules).
+- **Messages view** - Anthropic, Gemini and Bedrock Converse calls show as chat turns. Thinking sections start collapsed, with a copy button when you open them, and redacted thinking shows as **Thinking (redacted)**.
+- **OpenTelemetry GenAI spans**
+  - `gen_ai.system_instructions` shows as the first **System** message, and **Open in Playground** uses it as the system message.
+  - GenAI span events become feedback scores, messages and error info. Evaluation scores are stored when the caller has permission to annotate.
+  - MCP, JSON-RPC, A2A and provider-specific attributes go to metadata, and an MCP `tools/call` span is a tool span. The provider names `moonshot_ai` and `ibm.watsonx.ai` map to `moonshot` and `watsonx`, and audio and image tokens are priced at their own rates.
+  - The `opik.thread_tags` attribute sets the tags of a thread.
+  - Each span keeps its OpenTelemetry ids under `otel.trace_id` and `otel.span_id` in metadata, so you can search for them, and span links are kept in metadata.
+- **New Python SDK metrics and scorers**
+  - [`JsonSchemaMatch`](/evaluation/metrics/heuristic_metrics#jsonschemamatch) checks an output against a JSON Schema with no model call, and reports each violation with its JSON path.
+  - [`JudgeHumanAgreement`](/evaluation/metrics/heuristic_metrics#judge-human-agreement) compares a judge's labels with two or more human labels, and scores the judge against how often the humans agree with each other.
+  - `consistency.flakiness()` gives the share of items whose trials both pass and fail in `evaluate(trial_count=N)`. See [Evaluate reliability across trials](/evaluation/evaluate_reliability_across_trials).
+  - `comparison.versus_baseline()` pairs each item with its score in an earlier run, and returns the mean change and a p-value.
+- **Python SDK JSON encoding** - The optional JSON accelerator is now [meteorjson](https://github.com/trailofbits/meteorjson), a maintained fork of `orjson`. Installing or upgrading `opik` pulls it in on platforms that have a wheel. Nothing in your code changes, and the bytes sent and the content hashes used for dataset deduplication stay the same. If `orjson` is installed for other reasons, the SDK does not use it. Platforms with no `meteorjson` wheel use the standard library's `json`, as before.
+- **Traces, spans and datasets** - A trace or span update keeps the attachments of the fields it does not replace. Dataset item updates are kept when the next dataset version is created.
+- **Python SDK**
+  - `@track` traces generators that a decorated wrapper returns, and `start_as_current_span` keeps its metadata and tags when the block adds more.
+  - `track_openai` keeps `logprobs` and `service_tier` in streamed chat completions, keeps each streamed choice apart, and ends the span of a stream read with `next()`. Streamed Gemini traces keep function calls and all text, and LiteLLM streams keep `reasoning_content`.
+  - LangChain and LlamaIndex Ollama runs log the model, provider and usage. LangChain logs every prompt of a synchronous batch and the exception type of errors, and Haystack logs any tool result or message.
+  - Anthropic spans show the requested model from the start. Cohere and Ollama streams that are never read end their spans.
+  - G-Eval states its 0 to 10 range in the prompt, and judge parsers reject boolean scores. `Tone` and `PromptInjection` catch phrases where an invisible character replaces a space.
+  - `opik export` writes every item of an experiment and exports empty datasets as CSV. The `--filter` option matches tags, letter case and dates like the backend.
+  - The config file is read as UTF-8, and traces keep uploading when one has a non-string `thread_id` or tag.
+- **TypeScript SDK**
+  - One `track()` return value that cannot be serialized no longer drops the whole batch.
+  - `trackOpenAI` keeps the `chat.completions.stream()` and `responses.stream()` helpers.
+  - The LangChain handler logs cached and reasoning tokens.
+- **Self-hosting on Windows** - `opik.ps1` and `scripts/dev-runner.ps1` run on Windows PowerShell 5.1.
+- **Documentation** - A new guide covers how to [evaluate reliability across trials](/evaluation/evaluate_reliability_across_trials).
+
+## Performance Improvements
+
+- **OpenTelemetry ingestion** - New traces in an export go in one batch insert, and traces and spans are written at the same time.
+- **Trace and span writes** - Small payloads are serialized once, and each model is priced once per batch.
+- **Queries** - Trace, thread and annotation queue reads use less memory and CPU on ClickHouse.
+- **Test suites** - Batches with no test suite traces skip the provider key lookups.
+
+---
+
+And much more! 👉 [See full commit log on GitHub](https://github.com/comet-ml/opik/compare/2.4.19...2.5.7)
+
+_Releases_: `2.4.20`, `2.4.21`, `2.4.22`, `2.4.23`, `2.4.24`, `2.4.25`, `2.4.26`, `2.5.0`, `2.5.1`, `2.5.2`, `2.5.3`, `2.5.4`, `2.5.5`, `2.5.6`, `2.5.7`
