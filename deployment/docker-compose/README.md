@@ -96,6 +96,21 @@ docker compose --profile opik pull
 docker compose -f docker-compose.yaml --profile opik up -d
 ```
 
+## ClickHouse system-table hardening (existing deployments)
+
+The compose ClickHouse config removes unused system log tables
+(`trace_log`, `text_log`, etc.) and applies 30-day TTLs to the rest,
+mirroring the Helm chart. `remove="1"` prevents recreation but does not
+drop tables that already exist on an existing volume, so to reclaim disk
+on an upgraded deployment run once:
+
+```sql
+DROP TABLE system.trace_log SYNC;
+DROP TABLE system.text_log SYNC;
+-- similarly: asynchronous_metric_log, processors_profile_log,
+-- opentelemetry_span_log, blob_storage_log
+```
+
 ## Run the MCP server
 
 `opik.sh` starts the [Opik MCP server](https://www.comet.com/docs/opik/self-host/configure/mcp-server) at `/api/v1/mcp`. With `docker compose`, add the `mcp` profile:
