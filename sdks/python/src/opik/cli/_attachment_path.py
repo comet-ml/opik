@@ -13,10 +13,29 @@ def _is_safe_relative_path(value: str) -> bool:
     another entity's files, or files elsewhere in the project directory.
     Backslashes are rejected regardless of platform: an export written on
     one OS may be imported on another, where ``\\`` is a separator too.
+    The same applies to Windows drive components: a drive-relative
+    ``"C:foo"`` (or drive-absolute ``"C:/foo"``) joined onto a base path
+    escapes the tree on Windows, so any component starting with a
+    single letter and a colon is rejected, wherever it appears.  Other
+    colons (e.g. in timestamp-shaped ids) are unaffected, and UNC-style
+    ``"//server/share"`` is already excluded by the empty-component rule.
     """
     if not value or "\\" in value or "\x00" in value:
         return False
-    return all(part not in ("", ".", "..") for part in value.split("/"))
+    return all(
+        part not in ("", ".", "..") and not _is_drive_component(part)
+        for part in value.split("/")
+    )
+
+
+def _is_drive_component(part: str) -> bool:
+    """True for a Windows drive component such as ``"C:"`` or ``"C:foo"``."""
+    return (
+        len(part) >= 2
+        and part[1] == ":"
+        and part[0].isascii()
+        and part[0].isalpha()
+    )
 
 
 def safe_attachment_path(

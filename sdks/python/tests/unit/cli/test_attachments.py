@@ -5,6 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 
 from opik.cli.exports.project import (
     _download_attachment_file,
@@ -1106,6 +1108,39 @@ class TestSafeAttachmentPathEntityTraversal:
         assert safe_attachment_path(tmp_path, "trace", "/abs", "img.png") is None
         assert safe_attachment_path(tmp_path, "trace", "a\\..\\b", "img.png") is None
         assert safe_attachment_path(tmp_path, "trace", "", "img.png") is None
+
+    @pytest.mark.parametrize(
+        "entity_id",
+        [
+            "C:foo",  # Windows drive-relative: Path(base) / "C:foo" escapes on Windows
+            "c:foo",
+            "C:",
+            "C:/foo",  # drive-absolute (forward-slash form)
+            "a/C:foo",  # drive component nested in an otherwise normal id
+            "//server/share",  # UNC-style prefix
+        ],
+    )
+    def test_entity_id_with_windows_drive_component__returns_none(
+        self, tmp_path, entity_id
+    ):
+        from opik.cli._attachment_path import safe_attachment_path
+
+        assert safe_attachment_path(tmp_path, "trace", entity_id, "img.png") is None
+
+    def test_entity_type_with_windows_drive_component__returns_none(self, tmp_path):
+        from opik.cli._attachment_path import safe_attachment_path
+
+        assert safe_attachment_path(tmp_path, "C:trace", "abc", "img.png") is None
+
+    def test_entity_id_with_colon_not_drive_like__still_supported(self, tmp_path):
+        from opik.cli._attachment_path import safe_attachment_path
+
+        # Only a leading single-letter "X:" component is drive-like; other
+        # colons (e.g. in timestamp-shaped ids) stay valid.
+        entity_id = "2026-01-01T00:00:00"
+        assert safe_attachment_path(tmp_path, "trace", entity_id, "img.png") == (
+            tmp_path / "attachments" / "trace" / entity_id / "img.png"
+        )
 
     def test_nested_entity_id__still_supported(self, tmp_path):
         from opik.cli._attachment_path import safe_attachment_path
