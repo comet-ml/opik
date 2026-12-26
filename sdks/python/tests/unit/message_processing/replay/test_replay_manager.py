@@ -354,6 +354,7 @@ class TestFlush:
             _create_trace_message(message_id=1),
             status=db_manager.MessageStatus.failed,
         )
+        manager.set_replay_callback(mock.Mock())
         started = threading.Event()
         release = threading.Event()
 
@@ -378,6 +379,25 @@ class TestFlush:
             release.set()
             replay.join(timeout=5)
         assert manager.flush(timeout=1) is True
+
+    def test_has_no_failed_messages__message_parked_while_queue_drains__returns_false(
+        self, manager: replay_manager.ReplayManager
+    ):
+        def queue_drained():
+            # The last queued message fails to send and is parked again.
+            manager.database_manager.register_message(
+                _create_trace_message(message_id=1),
+                status=db_manager.MessageStatus.failed,
+            )
+            return True
+
+        assert manager.has_no_failed_messages(queue_drained=queue_drained) is False
+
+    def test_has_no_failed_messages__queue_not_drained__returns_false(
+        self, manager: replay_manager.ReplayManager
+    ):
+        assert manager.has_no_failed_messages(queue_drained=lambda: False) is False
+        assert manager.has_no_failed_messages(queue_drained=lambda: True) is True
 
     def test_flush__callback_failure__re_marks_message_as_failed(
         self, manager: replay_manager.ReplayManager
