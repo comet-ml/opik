@@ -134,19 +134,37 @@ describe("DecisionModelSelect on a regional OpenRouter setup", () => {
 });
 
 describe("DecisionModelSelect with no model picked", () => {
-  it("says why when Jev can't run, and offers to connect OpenAI for GPT 6 Luna", () => {
+  it("explains why all OpenRouter models are blocked, and offers to connect OpenAI for GPT 6 Luna", () => {
     providerKeys.content = [{ provider: PROVIDER_TYPE.OPEN_ROUTER }];
     renderSelect("", openRouterModelsUnavailableIn("eu"));
 
     expect(screen.getByRole("combobox")).toHaveTextContent("Select a model");
     expect(
       screen.getByText(
-        "TypeSafe Jev is not available in OpenRouter's EU region",
+        "OpenRouter decision models are not available in OpenRouter's EU region",
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Connect OpenAI" }),
     ).toBeInTheDocument();
+  });
+
+  it("keeps OpenRouter as the provider when Gemini is available", () => {
+    providerKeys.content = [{ provider: PROVIDER_TYPE.OPEN_ROUTER }];
+    renderSelect("", {
+      region: "eu",
+      unavailable_decision_models: [
+        { model: JEV_LATEST, region: "eu" },
+        { model: JEV_1_13, region: "eu" },
+      ],
+    });
+
+    expect(screen.queryByText(/not available/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Connect OpenAI" })).toBeNull();
+    openSelect();
+    expect(
+      screen.getByRole("option", { name: GEMINI_MODEL }),
+    ).not.toHaveAttribute("data-disabled");
   });
 
   it.each<OpenRouterRegionInfo | undefined>([
@@ -155,6 +173,8 @@ describe("DecisionModelSelect with no model picked", () => {
   ])("adds no reason for %j", (regionInfo) => {
     renderSelect("", regionInfo);
 
-    expect(screen.queryByText(/TypeSafe Jev is not available/)).toBeNull();
+    expect(
+      screen.queryByText(/OpenRouter decision models are not available/),
+    ).toBeNull();
   });
 });

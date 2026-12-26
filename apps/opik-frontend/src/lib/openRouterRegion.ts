@@ -71,17 +71,28 @@ export const getDecisionModelUnavailableReason = (
     : `Not available in OpenRouter's ${refusal.shortName} region`;
 };
 
-export const getJevUnavailableReason = (
+export const getOpenRouterDecisionModelsUnavailableReason = (
   regionInfo?: OpenRouterRegionInfo,
 ): string | undefined => {
-  const refusal = findDecisionModelRefusal(
-    DECISION_MODELS[0].value,
-    regionInfo,
+  const refusals = DECISION_MODELS.map(({ value }) =>
+    findDecisionModelRefusal(value, regionInfo),
   );
-  if (!refusal) {
+  const [first] = refusals;
+  if (!first || refusals.some((refusal) => !refusal)) {
     return undefined;
   }
-  return refusal.byDecisionsEndpoint
-    ? `TypeSafe Jev is not available: this server's OpenRouter Decisions endpoint is in the ${refusal.shortName} region`
-    : `TypeSafe Jev is not available in OpenRouter's ${refusal.shortName} region`;
+
+  const reason = "OpenRouter decision models are not available";
+  if (
+    refusals.some(
+      (refusal) =>
+        refusal?.shortName !== first.shortName ||
+        refusal?.byDecisionsEndpoint !== first.byDecisionsEndpoint,
+    )
+  ) {
+    return reason;
+  }
+  return first.byDecisionsEndpoint
+    ? `${reason}: this server's OpenRouter Decisions endpoint is in the ${first.shortName} region`
+    : `${reason} in OpenRouter's ${first.shortName} region`;
 };

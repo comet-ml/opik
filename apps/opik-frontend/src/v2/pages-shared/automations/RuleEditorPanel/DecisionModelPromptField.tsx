@@ -25,7 +25,7 @@ import SelectBox from "@/shared/SelectBox/SelectBox";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import {
   getDecisionModelUnavailableReason,
-  getJevUnavailableReason,
+  getOpenRouterDecisionModelsUnavailableReason,
 } from "@/lib/openRouterRegion";
 import { cn } from "@/lib/utils";
 import ManageAIProviderDialog from "@/v2/pages-shared/llm/ManageAIProviderDialog/ManageAIProviderDialog";
@@ -68,9 +68,7 @@ export const DecisionModelSelect: React.FC<{
   const model = form.watch("llmJudgeDetails.model");
   const noModelReason = model
     ? undefined
-    : getJevUnavailableReason(openRouterRegionInfo);
-  // DECISION_MODELS (Jev) are all OpenRouter's. With no model picked because Jev can't run here, connecting a
-  // Decisions API model's provider is what helps.
+    : getOpenRouterDecisionModelsUnavailableReason(openRouterRegionInfo);
   const provider =
     DECISIONS_API_MODELS.find((decisionModel) => decisionModel.value === model)
       ?.provider ??
