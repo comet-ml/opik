@@ -3,7 +3,7 @@ from unittest import mock
 import httpx
 import pytest
 
-from opik.rest_api.core.api_error import ApiError
+from opik.rest_api.core import api_error
 from opik.rest_client_configurator import public_methods_patcher, retry_decorator
 
 
@@ -67,7 +67,7 @@ def client():
 
 def test_stream__transient_open_failure__retries_lazily(client):
     client._open.side_effect = [
-        ApiError(status_code=503, body="unavailable"),
+        api_error.ApiError(status_code=503, body="unavailable"),
         httpx.ConnectError("transient"),
         [b"first", b"second"],
     ]
