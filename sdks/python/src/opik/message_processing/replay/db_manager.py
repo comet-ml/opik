@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 from enum import unique, IntEnum
-from typing import List, NamedTuple, Optional, Iterator
+from typing import Callable, List, NamedTuple, Optional, Iterator
 
 from opik.message_processing import messages
 from opik.message_processing.replay import message_serialization
@@ -698,7 +698,11 @@ class DBManager:
             last_seen_id = batch[-1].id
             yield batch
 
-    def has_no_failed_messages(self, timeout: Optional[float] = None) -> bool:
+    def has_no_failed_messages(
+        self,
+        timeout: Optional[float] = None,
+        queue_drained: Optional[Callable[[], bool]] = None,
+    ) -> bool:
         """Return True only if no failed messages remain, checked under the replay mutex.
 
         Holding the mutex while counting closes the race where a concurrent
@@ -706,6 +710,11 @@ class DBManager:
         such messages are invisible to a plain count, so the check waits for
         the replay to finish instead of reporting success early. Returns
         False if the mutex cannot be acquired within ``timeout`` seconds.
+
+        ``queue_drained`` reports whether every message handed over for sending
+        has been handled. It is called before counting, because a queued message
+        can still fail and be parked. With replay blocked, nothing moves the
+        other way, so True from both means no message is left in either place.
         """
         if timeout is None:
             acquired = self._replay_mutex.acquire()
@@ -714,6 +723,8 @@ class DBManager:
         if not acquired:
             return False
         try:
+            if queue_drained is not None and not queue_drained():
+                return False
             return self.failed_messages_count() == 0
         finally:
             self._replay_mutex.release()
