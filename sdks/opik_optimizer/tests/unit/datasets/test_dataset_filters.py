@@ -124,3 +124,18 @@ def test_membership_fingerprint_changes_legacy_key_and_sorts_unordered_values() 
     assert dataset.filter_by_fingerprint({"x": {1, "1"}}) == (
         dataset.filter_by_fingerprint({"x": frozenset({"1", 1})})
     )
+
+
+def test_membership_fingerprint_accepts_types_without_module() -> None:
+    anonymous_int = type("AnonymousInt", (int,), {"__module__": None})
+    unusual = anonymous_int(1)
+    first = dataset.filter_by_fingerprint({"x": (unusual, "2")})
+    assert first == dataset.filter_by_fingerprint({"x": ("2", unusual)})
+    assert first == dataset.filter_by_fingerprint({"x": {unusual, "2"}})
+
+
+def test_membership_fingerprint_ignores_container_order() -> None:
+    first = dataset.filter_by_fingerprint({"x": [1, "2"]})
+    assert first == dataset.filter_by_fingerprint({"x": ["2", 1]})
+    assert first == dataset.filter_by_fingerprint({"x": ("2", 1)})
+    assert first == dataset.filter_by_fingerprint({"x": {1, "2"}})

@@ -43,7 +43,11 @@ def _normalize_filter_value(value: Any) -> Any:
             (type(item).__module__, type(item).__qualname__, str(item))
             for item in value
         ]
-        return items if isinstance(value, list) else sorted(items)
+        # Sort by the serialized tag: custom classes can have a non-string
+        # module, and membership does not depend on container order.
+        return sorted(
+            items, key=lambda item: json.dumps(item, sort_keys=True, default=str)
+        )
     if callable(value):
         return getattr(value, "__qualname__", getattr(value, "__name__", "callable"))
     return value
