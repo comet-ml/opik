@@ -144,9 +144,9 @@ public class DatabaseAnalyticsModule extends DropwizardAwareModule<OpikConfigura
 
     @Provides
     @Singleton
-    public ZeroRowsRetryPolicy getZeroRowsRetryPolicy(OpikConfiguration configuration) {
+    public IncompleteRowsRetryPolicy getIncompleteRowsRetryPolicy(OpikConfiguration configuration) {
         var retry = configuration.getDatasetVersioning().zeroRowsRetry();
-        return new ZeroRowsRetryPolicy(retry.maxAttempts(),
+        return new IncompleteRowsRetryPolicy(retry.maxAttempts(),
                 retry.minBackoff().toJavaDuration(), retry.maxBackoff().toJavaDuration());
     }
 
