@@ -26,3 +26,36 @@ export const openAILogprobResponse = (
     }
   }
 });
+
+type TokenWithCandidates = readonly [
+  token: string,
+  candidates: ReadonlyArray<readonly [token: string, probability: number]>
+];
+
+// A provider response built from its whole token stream, so the score can sit
+// at any position. A plain string is a token without candidates.
+export const openAITokenStreamResponse = (
+  tokens: ReadonlyArray<string | TokenWithCandidates>
+) => ({
+  text: tokens
+    .map((token) => (typeof token === "string" ? token : token[0]))
+    .join(""),
+  providerMetadata: {
+    openai: {
+      logprobs: [
+        tokens.map((entry) => {
+          const [token, candidates] =
+            typeof entry === "string" ? [entry, []] : entry;
+          return {
+            token,
+            logprob: -0.01,
+            top_logprobs: candidates.map(([candidate, probability]) => ({
+              token: candidate,
+              logprob: Math.log(probability)
+            }))
+          };
+        })
+      ]
+    }
+  }
+});

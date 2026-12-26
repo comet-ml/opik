@@ -89,7 +89,110 @@ function extractTextFromResponse(response: unknown): string {
   throw new Error("LLM response is missing textual content");
 }
 
-const SCORE_TOKEN_POSITION = 3;
+// Used only when the score key cannot be found in the token stream.
+const LEGACY_SCORE_TOKEN_POSITION = 3;
+
+const SCORE_KEY_PATTERN = /"score"\s*:\s*(\d+)/y;
+
+// A whole JSON string (an unterminated tail is tolerated) or a brace.
+const JSON_STRUCTURE_PATTERN = /"(?:[^"\\]|\\[\s\S])*"?|[{}]/g;
+
+/**
+ * Finds the digits of the top-level `score` value, as a [start, end) range.
+ *
+ * Whole strings are stepped over and the key is read only at depth 1, so a
+ * nested `score`, or one quoted inside the reason, is not picked up. A repeated
+ * key resolves to the last one, as in JSON.parse.
+ */
+function findTopLevelScoreRange(text: string): [number, number] | undefined {
+  let range: [number, number] | undefined;
+  let depth = 0;
+
+  for (const match of text.matchAll(JSON_STRUCTURE_PATTERN)) {
+    if (match[0] === "{") {
+      depth += 1;
+    } else if (match[0] === "}") {
+      depth -= 1;
+      if (depth === 0) break;
+    } else if (depth === 1) {
+      SCORE_KEY_PATTERN.lastIndex = match.index;
+      const key = SCORE_KEY_PATTERN.exec(text);
+      if (key) {
+        const end = match.index + key[0].length;
+        range = [end - key[1].length, end];
+      }
+    }
+  }
+
+  return range;
+}
+
+/**
+ * Returns the one or two entries whose tokens carry the score digits, or
+ * undefined when they cannot be located.
+ *
+ * Tokenizers differ on where the whitespace after `"score":` lands, and a score
+ * of 10 can be split into two tokens, so the position is not fixed.
+ */
+function locateScoreEntries(
+  entries: LogprobEntry[]
+): LogprobEntry[] | undefined {
+  const tokens = entries.map((entry) => String(entry.token ?? ""));
+  const range = findTopLevelScoreRange(tokens.join(""));
+  if (!range) return undefined;
+
+  const [scoreStart, scoreEnd] = range;
+  let position = 0;
+  const located = entries.filter((_, index) => {
+    const start = position;
+    position += tokens[index].length;
+    return position > start && start < scoreEnd && position > scoreStart;
+  });
+
+  return located.length === 1 || located.length === 2 ? located : undefined;
+}
+
+interface ScoreCandidate {
+  digits: string;
+  linearProb: number;
+}
+
+function getDigitCandidates(entry: LogprobEntry): ScoreCandidate[] {
+  const candidates: ScoreCandidate[] = [];
+
+  for (const { token, logprob } of entry.top_logprobs ?? []) {
+    const digits = String(token ?? "").trim();
+    if (!/^\d+$/.test(digits) || logprob == null) continue;
+    candidates.push({ digits, linearProb: Math.exp(logprob) });
+  }
+
+  return candidates;
+}
+
+/**
+ * Lists the scores the judge could have given. For a score split over two
+ * tokens, the candidates of both are combined ("1" + "0"), and a first
+ * candidate that already covers the whole score ("10") counts on its own.
+ */
+function getScoreCandidates(scoreEntries: LogprobEntry[]): ScoreCandidate[] {
+  const [first, second] = scoreEntries;
+  const firstCandidates = getDigitCandidates(first);
+  let candidates = firstCandidates;
+
+  if (second) {
+    const scoreDigits = `${first.token ?? ""}${second.token ?? ""}`.trim();
+    const secondCandidates = getDigitCandidates(second);
+    candidates = firstCandidates.flatMap((a) => [
+      ...(a.digits === scoreDigits ? [a] : []),
+      ...secondCandidates.map((b) => ({
+        digits: a.digits + b.digits,
+        linearProb: a.linearProb * b.linearProb,
+      })),
+    ]);
+  }
+
+  return candidates.filter(({ digits }) => parseInt(digits, 10) <= 10);
+}
 
 // With all the candidate mass on 10, the weighted mean can round to just
 // above 10 (10.000000000000002), so the score lands just above 1.0.
@@ -123,30 +226,27 @@ export function parseProviderResponse(
     const logprobs = extractLogprobs(response);
     const entries = logprobs?.[0];
 
-    if (!entries || entries.length <= SCORE_TOKEN_POSITION) {
+    if (!entries || entries.length <= LEGACY_SCORE_TOKEN_POSITION) {
       logger.debug("No logprobs found, falling back to text-based parsing");
       return textResult;
     }
 
-    const entry = entries[SCORE_TOKEN_POSITION];
-    const topLogprobs = entry.top_logprobs ?? [];
-    const tokenCandidate = String(entry.token ?? "");
+    const locatedEntries = locateScoreEntries(entries);
+    if (!locatedEntries) {
+      logger.debug(
+        "GEval score key not found in the logprob tokens, falling back to the fixed token position"
+      );
+    }
+    const scoreEntries = locatedEntries ?? [
+      entries[LEGACY_SCORE_TOKEN_POSITION],
+    ];
 
     let linearProbsSum = 0.0;
     let weightedScoreSum = 0.0;
 
-    for (const candidate of topLogprobs) {
-      const tokenStr = String(candidate.token ?? "");
-      if (!/^\d+$/.test(tokenStr)) continue;
-
-      const score = parseInt(tokenStr, 10);
-      if (score < 0 || score > 10) continue;
-
-      if (candidate.logprob == null) continue;
-
-      const linearProb = Math.exp(candidate.logprob);
+    for (const { digits, linearProb } of getScoreCandidates(scoreEntries)) {
       linearProbsSum += linearProb;
-      weightedScoreSum += linearProb * score;
+      weightedScoreSum += linearProb * parseInt(digits, 10);
     }
 
     // A logprob of Infinity or NaN, or one large enough for Math.exp to
@@ -156,7 +256,8 @@ export function parseProviderResponse(
       !Number.isFinite(linearProbsSum) ||
       !Number.isFinite(weightedScoreSum)
     ) {
-      const candidates = topLogprobs
+      const candidates = scoreEntries
+        .flatMap((entry) => entry.top_logprobs ?? [])
         .map((candidate) => `${candidate.token}: ${candidate.logprob}`)
         .join(", ");
       throw new Error(
@@ -168,7 +269,13 @@ export function parseProviderResponse(
 
     if (linearProbsSum !== 0.0) {
       finalScore = weightedScoreSum / linearProbsSum / 10;
+    } else if (locatedEntries) {
+      logger.debug(
+        "GEval score token has no usable logprobs, falling back to text-based parsing"
+      );
+      return textResult;
     } else {
+      const tokenCandidate = String(scoreEntries[0].token ?? "");
       if (!/^\d+$/.test(tokenCandidate)) {
         throw new MetricComputationError(GEVAL_SCORE_CALC_FAILED);
       }
