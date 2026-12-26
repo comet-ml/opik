@@ -3253,6 +3253,8 @@ def test_evaluate_on_dict_items__happyflow(fake_backend):
             min=1.0,
             values=[1.0, 1.0],
             std=0.0,
+            ci_low=None,
+            ci_high=None,
         )
     }
 
@@ -3544,6 +3546,8 @@ def test_evaluate_on_dict_items__with_scoring_functions(fake_backend):
             min=1.0,
             values=[1.0, 1.0],
             std=0.0,
+            ci_low=None,
+            ci_high=None,
         )
     }
 

@@ -13,7 +13,9 @@ crashed metric read as one that deliberately scored zero.
 
 import io
 import logging
+import math
 import re
+import statistics
 from typing import List
 from unittest import mock
 
@@ -336,6 +338,214 @@ def test_a_metric_whose_every_score_is_nan_has_no_average_in_any_view(
     level, message = logger.log.call_args[0]
     assert level == logging.WARNING
     assert message == score_statistics.FAILED_SCORES_MESSAGE
+
+
+def _trials(values_by_item) -> List[test_result.TestResult]:
+    return [
+        _result(item_id, trial_id, [_score("accuracy", value)])
+        for item_id, values in values_by_item.items()
+        for trial_id, value in enumerate(values)
+    ]
+
+
+def test_calculate_aggregated_statistics__several_trials_per_item__ci_counts_items_not_trials():
+    # Three items, three trials each. Trials of one item agree with each other,
+    # so the 9 scores carry about as much information as 3 item means.
+    results = _trials({"a": [1, 1, 1], "b": [0, 0, 0], "c": [1, 1, 0]})
+
+    stats = score_statistics.calculate_aggregated_statistics(results)["accuracy"]
+
+    # The t interval over the item means 1, 0 and 2/3, with 2 degrees of freedom.
+    item_means = [1.0, 0.0, 2 / 3]
+    mean = sum(item_means) / 3
+    sd = np.std(item_means, ddof=1)
+    half_width = 4.3027 * sd / np.sqrt(3)
+    assert stats.mean == pytest.approx(mean)
+    assert stats.ci_low == pytest.approx(mean - half_width)
+    assert stats.ci_high == pytest.approx(mean + half_width)
+    # Treating the 9 scores as independent would claim a much narrower interval.
+    naive_half_width = 2.3060 * stats.std / np.sqrt(9)
+    assert stats.ci_high - stats.ci_low > 2 * naive_half_width
+
+
+def test_calculate_aggregated_statistics__one_trial_per_item__ci_is_usual_t_interval():
+    values = [0.2, 0.9, 0.4, 0.7, 0.5]
+    results = _trials({f"item-{i}": [value] for i, value in enumerate(values)})
+
+    stats = score_statistics.calculate_aggregated_statistics(results)["accuracy"]
+
+    half_width = 2.7764 * np.std(values, ddof=1) / np.sqrt(5)
+    assert stats.ci_low == pytest.approx(np.mean(values) - half_width)
+    assert stats.ci_high == pytest.approx(np.mean(values) + half_width)
+
+
+def test_calculate_aggregated_statistics__unequal_trials__ci_centered_on_reported_mean():
+    # A failed trial leaves item "b" with fewer scores; the interval stays
+    # centered on the pooled mean that is reported.
+    results = _trials({"a": [1, 1, 0], "b": [0], "c": [1, 0, 1], "d": [1, 1, 1]})
+
+    stats = score_statistics.calculate_aggregated_statistics(results)["accuracy"]
+
+    assert stats.ci_low is not None and stats.ci_high is not None
+    assert (stats.ci_low + stats.ci_high) / 2 == pytest.approx(stats.mean)
+
+    # Width: cluster-robust standard error of the pooled mean, with a k / (k - 1)
+    # correction and t on k - 1 = 3 degrees of freedom:
+    # SE^2 = k / (k - 1) * sum_i (sum_j (y_ij - mean))^2 / N^2
+    items = [[1, 1, 0], [0], [1, 0, 1], [1, 1, 1]]
+    k, n = len(items), sum(len(values) for values in items)
+    mean = sum(sum(values) for values in items) / n
+    residual_sums = [sum(value - mean for value in values) for values in items]
+    standard_error = math.sqrt(k / (k - 1) * sum(r * r for r in residual_sums)) / n
+    assert stats.mean == pytest.approx(0.7)
+    assert stats.ci_low == pytest.approx(mean - 3.1824 * standard_error, abs=1e-4)
+    assert stats.ci_high == pytest.approx(mean + 3.1824 * standard_error, abs=1e-4)
+    # With unequal trials this is not the t interval over the item means,
+    # whose center would be (2/3 + 0 + 2/3 + 1) / 4 = 0.583.
+    item_means_center = sum(sum(values) / len(values) for values in items) / k
+    assert item_means_center == pytest.approx(7 / 12)
+    assert abs(item_means_center - stats.mean) > 0.1
+
+
+def test_item_clustered_ci__scores_near_float_max__no_overflow_and_scales_exactly():
+    # Summing two of these overflows a float. The interval of the same scores
+    # at an ordinary size, scaled by a power of two, is the exact answer.
+    small = {"a": [1.0, 1.0], "b": [1.0, 0.5], "c": [0.25, 1.0]}
+    scale = 2.0**1023
+    large = {
+        item: [value * scale for value in values] for item, values in small.items()
+    }
+
+    small_stats = score_statistics.calculate_aggregated_statistics(_trials(small))
+    large_stats = score_statistics.calculate_aggregated_statistics(_trials(large))
+
+    assert large_stats["accuracy"].ci_low == small_stats["accuracy"].ci_low * scale
+    assert large_stats["accuracy"].ci_high == small_stats["accuracy"].ci_high * scale
+    assert math.isfinite(large_stats["accuracy"].ci_low)
+    assert math.isfinite(large_stats["accuracy"].ci_high)
+
+
+def test_item_clustered_ci__item_totals_overflow__finite_interval():
+    # Each item's total, 2e308 and 1.9e308, overflows a float.
+    ci_low, ci_high = score_statistics.item_clustered_ci(
+        [[1e308, 1e308], [1e308, 9e307]]
+    )
+
+    assert math.isfinite(ci_low) and math.isfinite(ci_high)
+    assert ci_low / 2 + ci_high / 2 == pytest.approx(9.75e307)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param([[1.0, 1.0, 1.0]] * 5, id="every-trial-equal"),
+        pytest.param(
+            [[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]], id="trials-vary-item-means-equal"
+        ),
+        pytest.param([[0.5], [0.0, 1.0], [1.0, 0.0, 0.5]], id="different-trial-counts"),
+    ],
+)
+def test_item_clustered_ci__every_item_has_the_same_mean__no_interval(values):
+    # Agreement between a few items is not evidence of no uncertainty: with 5
+    # items that each pass with probability 0.9, all 5 pass 59% of the time,
+    # and a zero-width interval would then claim certainty about 1.0.
+    assert score_statistics.item_clustered_ci(values) is None
+
+
+def test_item_clustered_ci__cancellation_leaves_small_mean__small_terms_kept():
+    values = [[1e308, -1e308, 1e-20], [0.0]]
+
+    ci_low, ci_high = score_statistics.item_clustered_ci(values)
+
+    # Exact: mean 2.5e-21, item deviations +-6.25e-22, standard error
+    # sqrt(2) * 8.8388e-22 = 1.25e-21, t(1) = 12.7062, half-width 1.5883e-20.
+    assert (ci_low + ci_high) / 2 == pytest.approx(
+        statistics.mean([1e308, -1e308, 1e-20, 0.0])
+    )
+    assert ci_low == pytest.approx(2.5e-21 - 12.7062 * 1.25e-21)
+    assert ci_high == pytest.approx(2.5e-21 + 12.7062 * 1.25e-21)
+
+
+def test_item_clustered_ci__true_bounds_beyond_float_range__infinite_bounds():
+    # Mean 6.67e307 and standard error 4.44e307 on 1 degree of freedom: the
+    # half-width 12.7062 * 4.44e307 = 5.6e308 exceeds the largest float.
+    assert score_statistics.item_clustered_ci([[1e308, 1e308], [1.0]]) == (
+        -math.inf,
+        math.inf,
+    )
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [[math.inf], [1.0]],
+        [[1.0, math.nan], [0.5]],
+        [[math.nan], [1.0]],
+        [[0.5], [1.0, -math.inf]],
+    ],
+)
+def test_item_clustered_ci__non_finite_value_anywhere__no_interval(values):
+    assert score_statistics.item_clustered_ci(values) is None
+
+
+def test_calculate_aggregated_statistics__one_item__no_ci():
+    results = _trials({"a": [1, 0, 1]})
+
+    stats = score_statistics.calculate_aggregated_statistics(results)["accuracy"]
+
+    assert stats.ci_low is None
+    assert stats.ci_high is None
+
+
+@pytest.mark.parametrize(
+    "degrees_of_freedom, expected",
+    # scipy.stats.t.ppf(0.975, df)
+    [
+        (1, 12.7062),
+        (5, 2.5706),
+        (30, 2.0423),
+        (31, 2.0395),
+        (60, 2.0003),
+        (1000, 1.9623),
+    ],
+)
+def test_t_quantile_975__known_degrees_of_freedom__matches_scipy(
+    degrees_of_freedom, expected
+):
+    assert score_statistics.t_quantile_975(degrees_of_freedom) == pytest.approx(
+        expected, abs=1e-4
+    )
+
+
+@pytest.mark.parametrize("degrees_of_freedom", [0, -1])
+def test_t_quantile_975__degrees_of_freedom_below_one__raises_value_error(
+    degrees_of_freedom,
+):
+    with pytest.raises(ValueError, match="at least 1"):
+        score_statistics.t_quantile_975(degrees_of_freedom)
+
+
+def test_display_evaluation_scores_statistics__ci_present__table_shows_ci(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    eval_result = evaluation_result.EvaluationResult(
+        experiment_id="exp1",
+        dataset_id="dataset1",
+        experiment_name="experiment",
+        test_results=_trials({"a": [1, 1], "b": [0, 0], "c": [1, 0]}),
+        experiment_url="http://test.comet.com",
+        trial_count=2,
+    )
+    output = io.StringIO()
+    console = report.console.Console(file=output, width=200)
+    monkeypatch.setattr(report.console, "Console", lambda: console)
+
+    report.display_evaluation_scores_statistics("dataset", eval_result)
+
+    rendered = output.getvalue()
+    assert "95% CI" in rendered
+    stats = eval_result.aggregate_evaluation_scores().aggregated_scores["accuracy"]
+    assert f"[{stats.ci_low:.4f}, {stats.ci_high:.4f}]" in rendered
 
 
 def test_calculate_aggregated_statistics__incomplete_failed_count__flags_statistics_and_warns_once(
