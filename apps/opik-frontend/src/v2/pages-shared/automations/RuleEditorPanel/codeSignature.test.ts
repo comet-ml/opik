@@ -103,4 +103,30 @@ describe("convertToStandardSignature", () => {
       ].join("\n"),
     );
   });
+
+  it("drops signature comments when it puts the parameters on one line", () => {
+    const code = [
+      "class M(base_metric.BaseMetric):",
+      "    def score(",
+      "        self,",
+      "        question,  # 1) the user's question",
+      "        threshold: float = 0.5,  # pass mark",
+      "        **ignored_kwargs,",
+      "    ):",
+      "        return score_result.ScoreResult(value=1, name=self.name)",
+    ].join("\n");
+
+    expect(
+      convertToStandardSignature(code, EVALUATORS_RULE_SCOPE.trace, {
+        question: "input",
+      }),
+    ).toBe(
+      [
+        "class M(base_metric.BaseMetric):",
+        "    def score(self, input, threshold: float = 0.5, **ignored_kwargs):",
+        "        question = input",
+        "        return score_result.ScoreResult(value=1, name=self.name)",
+      ].join("\n"),
+    );
+  });
 });
