@@ -27,9 +27,9 @@ import com.comet.opik.infrastructure.FilterUtils;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.cache.Cacheable;
+import com.comet.opik.infrastructure.db.IncompleteRowsRetryPolicy;
 import com.comet.opik.infrastructure.db.JsonEachRowBulkInsert;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
-import com.comet.opik.infrastructure.db.ZeroRowsRetryPolicy;
 import com.comet.opik.utils.AsyncUtils;
 import com.comet.opik.utils.ErrorUtils;
 import com.comet.opik.utils.template.TemplateUtils;
@@ -3962,7 +3962,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
      * {@code ClickHouse/clickhouse-java#2860}.
      */
     private final @NonNull Client clickHouseClient;
-    private final @NonNull ZeroRowsRetryPolicy zeroRowsRetryPolicy;
+    private final @NonNull IncompleteRowsRetryPolicy incompleteRowsRetryPolicy;
 
     @Override
     @WithSpan
@@ -4683,7 +4683,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
      * authoritative {@code written_rows} from the server, not an interim progress reading
      * (see OPIK-6674 and {@code ClickHouse/clickhouse-java#2860}).
      *
-     * <p>The result is wrapped in {@link ZeroRowsRetryPolicy} so that a 0-row outcome with a
+     * <p>The result is wrapped in {@link IncompleteRowsRetryPolicy} so that a 0-row outcome with a
      * non-empty input set is retried with backoff before being surfaced as an error.
      */
     @Override
@@ -4706,7 +4706,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                 ? FilterUtils.expectedRowsFromPool(uuids)
                 : 0L;
 
-        return zeroRowsRetryPolicy.retryOnZeroRows(
+        return incompleteRowsRetryPolicy.retryOnZeroRows(
                 executeCopyVersionItems(sourceDatasetId, sourceVersionId, targetDatasetId, targetVersionId, uuids,
                         null /* excludedIds */, excludeFilters),
                 expectedRows, "copyVersionItems");
@@ -4838,7 +4838,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
      * Edits a batch of dataset items by INSERTing a new row per item via {@code INSERT ... SELECT}.
      *
      * <p>Each item runs against the v2 ClickHouse client (OPIK-6674) so {@code getWrittenRows()}
-     * reflects the authoritative server count. The actual sum is fed to {@link ZeroRowsRetryPolicy};
+     * reflects the authoritative server count. The actual sum is fed to {@link IncompleteRowsRetryPolicy};
      * on success we still report {@code itemCount} to preserve the original API contract.
      *
      * <p>Retries re-insert the same rows with the same {@code newRowIds}; ReplacingMergeTree
@@ -4856,7 +4856,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
 
         long itemCount = editedItems.size();
 
-        return zeroRowsRetryPolicy.retryOnZeroRows(
+        return incompleteRowsRetryPolicy.retryOnZeroRows(
                 executeEditItemsViaSelectInsert(sourceDatasetId, sourceVersionId, targetDatasetId, newVersionId,
                         editedItems, newRowIds),
                 itemCount, "editItemsViaSelectInsert")
@@ -4971,7 +4971,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                         .put(RequestContext.WORKSPACE_ID, workspaceId)
                         .put(RequestContext.USER_NAME, userName));
 
-        return zeroRowsRetryPolicy.retryOnZeroRows(copy, FilterUtils.expectedRowsFromPool(uuids),
+        return incompleteRowsRetryPolicy.retryOnZeroRows(copy, FilterUtils.expectedRowsFromPool(uuids),
                 "copyUnchangedItems");
     }
 

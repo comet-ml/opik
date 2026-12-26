@@ -16,20 +16,20 @@ import java.util.List;
  * <p>This is intentionally a high-level, reactor-based policy rather than the v2 client's
  * built-in retry: {@code Client.Builder#setMaxRetries} / {@code retryOnFailures} only cover
  * transport-level {@code ClientFaultCause}s (connection errors, 503s). They have no concept
- * of "the INSERT succeeded at the HTTP layer but wrote 0 rows", which is the business-level
- * condition we need to detect and retry here.
+ * of a successful INSERT reporting zero rows or a replica returning too few rows.
+ * This policy checks those row counts at the application layer.
  *
  * <p>Reusable across operations that issue {@code INSERT ... SELECT} on replicated tables; it is
  * decoupled from any specific config class — callers pass the resolved retry parameters.
  */
 @Slf4j
-public class ZeroRowsRetryPolicy {
+public class IncompleteRowsRetryPolicy {
 
     private final int maxAttempts;
     private final Duration minBackoff;
     private final Duration maxBackoff;
 
-    public ZeroRowsRetryPolicy(int maxAttempts, @NonNull Duration minBackoff, @NonNull Duration maxBackoff) {
+    public IncompleteRowsRetryPolicy(int maxAttempts, @NonNull Duration minBackoff, @NonNull Duration maxBackoff) {
         this.maxAttempts = maxAttempts;
         this.minBackoff = minBackoff;
         this.maxBackoff = maxBackoff;

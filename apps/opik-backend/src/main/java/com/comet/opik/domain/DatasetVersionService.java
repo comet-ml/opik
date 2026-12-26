@@ -12,7 +12,7 @@ import com.comet.opik.api.error.EntityAlreadyExistsException;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
-import com.comet.opik.infrastructure.db.ZeroRowsRetryPolicy;
+import com.comet.opik.infrastructure.db.IncompleteRowsRetryPolicy;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.google.common.base.Preconditions;
 import com.google.inject.ImplementedBy;
@@ -267,7 +267,7 @@ class DatasetVersionServiceImpl implements DatasetVersionService {
     private final @NonNull DatasetItemVersionDAO datasetItemVersionDAO;
     private final @NonNull LockService lockService;
     private final @NonNull @Config OpikConfiguration config;
-    private final @NonNull ZeroRowsRetryPolicy retryPolicy;
+    private final @NonNull IncompleteRowsRetryPolicy retryPolicy;
 
     @Override
     public DatasetVersionPage getVersions(@NonNull UUID datasetId, int page, int size) {
@@ -628,7 +628,7 @@ class DatasetVersionServiceImpl implements DatasetVersionService {
     }
 
     static DatasetVersionDiffStats calculateDeltaDiff(List<DatasetItemIdAndHash> fromItems,
-            Mono<List<DatasetItemIdAndHash>> read, int expected, ZeroRowsRetryPolicy retry,
+            Mono<List<DatasetItemIdAndHash>> read, int expected, IncompleteRowsRetryPolicy retry,
             Duration lockLease) {
         var toItems = retry.retryOnShortRead(read, expected, "dataset version diff", lockLease.dividedBy(2))
                 .block();

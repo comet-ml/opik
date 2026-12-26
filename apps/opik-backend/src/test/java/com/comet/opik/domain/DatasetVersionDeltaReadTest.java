@@ -1,6 +1,6 @@
 package com.comet.opik.domain;
 
-import com.comet.opik.infrastructure.db.ZeroRowsRetryPolicy;
+import com.comet.opik.infrastructure.db.IncompleteRowsRetryPolicy;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 
@@ -16,7 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class DatasetVersionDeltaReadTest {
-    private final ZeroRowsRetryPolicy retry = new ZeroRowsRetryPolicy(2, Duration.ofMillis(1), Duration.ofMillis(2));
+    private final IncompleteRowsRetryPolicy retry = new IncompleteRowsRetryPolicy(2, Duration.ofMillis(1),
+            Duration.ofMillis(2));
 
     @Test
     void waitsForCopiedRowsAfterTheEditedRowBecomesVisible() {
@@ -99,7 +100,7 @@ class DatasetVersionDeltaReadTest {
 
     @Test
     void stopsWaitingBeforeTheLeaseExpires() {
-        var slow = new ZeroRowsRetryPolicy(3, Duration.ofSeconds(5), Duration.ofSeconds(5));
+        var slow = new IncompleteRowsRetryPolicy(3, Duration.ofSeconds(5), Duration.ofSeconds(5));
         var reads = new AtomicInteger();
         var source = Mono.fromSupplier(() -> {
             reads.incrementAndGet();
