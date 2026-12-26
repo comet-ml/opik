@@ -20,6 +20,7 @@ import dev.langchain4j.data.message.UserMessage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import reactor.core.publisher.Mono;
 
@@ -93,14 +94,16 @@ class DecisionScoringServiceTest {
                 DecisionScoringService.estimateTokens(overLimit, CHARS_PER_TOKEN))).isTrue();
     }
 
-    @Test
-    void appliesGeminiDecision1ContextLimit() {
-        assertThat(DecisionScoringService.exceedsContext("google/gemini-decision-1",
-                DecisionModels.JEV_MAX_CONTEXT_TOKENS + 1)).isFalse();
-        assertThat(DecisionScoringService.exceedsContext("google/gemini-decision-1",
-                DecisionModels.GEMINI_DECISION_1_MAX_CONTEXT_TOKENS)).isFalse();
-        assertThat(DecisionScoringService.exceedsContext("google/gemini-decision-1",
-                DecisionModels.GEMINI_DECISION_1_MAX_CONTEXT_TOKENS + 1)).isTrue();
+    static List<DecisionModels.DecisionModel> decisionModels() {
+        return DecisionModels.ALL;
+    }
+
+    @ParameterizedTest
+    @MethodSource("decisionModels")
+    void checksContextBoundary(DecisionModels.DecisionModel model) {
+        int limit = model.maxContextTokens();
+        assertThat(DecisionScoringService.exceedsContext(model.name(), limit)).isFalse();
+        assertThat(DecisionScoringService.exceedsContext(model.name(), limit + 1)).isTrue();
     }
 
     @Test
@@ -174,14 +177,6 @@ class DecisionScoringServiceTest {
                 .build(), List.of(score("forged\nINFO line", "?"), score("unanswered", "?")));
 
         assertThat(summary).isEqualTo("forged?INFO line=0.93, unanswered=null");
-    }
-
-    @Test
-    void gpt6LunaHasItsOwnContextLength() {
-        assertThat(DecisionScoringService.exceedsContext("gpt-6-luna",
-                DecisionModels.JEV_MAX_CONTEXT_TOKENS + 1)).isFalse();
-        assertThat(DecisionScoringService.exceedsContext("gpt-6-luna",
-                DecisionModels.GPT_6_LUNA_MAX_CONTEXT_TOKENS + 1)).isTrue();
     }
 
     @ParameterizedTest(name = "{0} → {1}")

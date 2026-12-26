@@ -27,13 +27,10 @@ import java.util.stream.Stream;
 public class DecisionModels {
 
     /** OpenRouter's context length for Jev, covering the text and the questions together. */
-    public static final int JEV_MAX_CONTEXT_TOKENS = 32_000;
+    public static final int JEV_MAX_CONTEXT_TOKENS = OpenRouterDecisionModel.TYPESAFE_JEV_LATEST.maxContextTokens();
 
     /** OpenAI's input limit for gpt-6-luna, from the price table. */
     public static final int GPT_6_LUNA_MAX_CONTEXT_TOKENS = 922_000;
-
-    /** OpenRouter's context length for Gemini Decision 1, covering the text and the questions together. */
-    public static final int GEMINI_DECISION_1_MAX_CONTEXT_TOKENS = 262_144;
 
     @Builder(toBuilder = true)
     public record DecisionModel(@NonNull String name, @NonNull LlmProvider provider, boolean decisionsOnly,
@@ -45,10 +42,7 @@ public class DecisionModels {
                     .name(model.toString())
                     .provider(LlmProvider.OPEN_ROUTER)
                     .decisionsOnly(true)
-                    .maxContextTokens(switch (model) {
-                        case TYPESAFE_JEV_LATEST, TYPESAFE_JEV_1_13 -> JEV_MAX_CONTEXT_TOKENS;
-                        case GEMINI_DECISION_1 -> GEMINI_DECISION_1_MAX_CONTEXT_TOKENS;
-                    })
+                    .maxContextTokens(model.maxContextTokens())
                     .build()),
             Stream.of(DecisionModel.builder()
                     .name(OpenaiModelName.GPT_6_LUNA.toString())

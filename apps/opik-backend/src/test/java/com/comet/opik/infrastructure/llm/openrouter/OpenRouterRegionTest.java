@@ -1,6 +1,6 @@
 package com.comet.opik.infrastructure.llm.openrouter;
 
-import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException;
+import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException.Reason;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -136,19 +136,36 @@ class OpenRouterRegionTest {
                     .isEqualTo(Optional.ofNullable(expected));
         }
 
-        @Test
-        void namesTheRegionInTheRefusal() {
-            assertThat(OpenRouterDecisionModel.refusalIn("typesafe/jev-1.13", OpenRouterRegion.EU))
-                    .isEqualTo(ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_EU);
-            assertThat(OpenRouterDecisionModel.refusalIn("typesafe/jev-1.13", OpenRouterRegion.US))
-                    .isEqualTo(ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_US);
-            assertThatThrownBy(() -> OpenRouterDecisionModel.refusalIn("typesafe/jev-1.13", OpenRouterRegion.GLOBAL))
-                    .isInstanceOf(IllegalArgumentException.class);
+        static Stream<Arguments> regionalRefusals() {
+            return Stream.of(
+                    arguments("~typesafe/jev-latest", OpenRouterRegion.EU, Reason.JEV_NOT_IN_OPEN_ROUTER_EU),
+                    arguments("~typesafe/jev-latest", OpenRouterRegion.US, Reason.JEV_NOT_IN_OPEN_ROUTER_US),
+                    arguments("typesafe/jev-1.13", OpenRouterRegion.EU, Reason.JEV_NOT_IN_OPEN_ROUTER_EU),
+                    arguments("typesafe/jev-1.13", OpenRouterRegion.US, Reason.JEV_NOT_IN_OPEN_ROUTER_US),
+                    arguments("google/gemini-decision-1", OpenRouterRegion.EU,
+                            Reason.GEMINI_DECISION_1_NOT_IN_OPEN_ROUTER_EU),
+                    arguments("google/gemini-decision-1", OpenRouterRegion.US,
+                            Reason.GEMINI_DECISION_1_NOT_IN_OPEN_ROUTER_US));
+        }
 
-            assertThat(OpenRouterDecisionModel.refusalIn("google/gemini-decision-1", OpenRouterRegion.EU))
-                    .isEqualTo(ProviderRequestRefusedException.Reason.GEMINI_DECISION_1_NOT_IN_OPEN_ROUTER_EU);
-            assertThat(OpenRouterDecisionModel.refusalIn("google/gemini-decision-1", OpenRouterRegion.US))
-                    .isEqualTo(ProviderRequestRefusedException.Reason.GEMINI_DECISION_1_NOT_IN_OPEN_ROUTER_US);
+        @ParameterizedTest
+        @MethodSource("regionalRefusals")
+        void namesTheRegionInTheRefusal(String model, OpenRouterRegion region, Reason expectedReason) {
+            assertThat(OpenRouterDecisionModel.refusalIn(model, region)).isEqualTo(expectedReason);
+        }
+
+        static Stream<Arguments> invalidRefusals() {
+            return Stream.of(
+                    arguments("typesafe/jev-1.13", OpenRouterRegion.GLOBAL),
+                    arguments("typesafe/jev-1.13", OpenRouterRegion.UNKNOWN),
+                    arguments("unknown-model", OpenRouterRegion.EU));
+        }
+
+        @ParameterizedTest
+        @MethodSource("invalidRefusals")
+        void rejectsInvalidRefusals(String model, OpenRouterRegion region) {
+            assertThatThrownBy(() -> OpenRouterDecisionModel.refusalIn(model, region))
+                    .isInstanceOf(IllegalArgumentException.class);
         }
     }
 }
