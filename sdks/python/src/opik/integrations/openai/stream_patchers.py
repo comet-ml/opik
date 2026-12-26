@@ -1,5 +1,14 @@
 import logging
-from typing import Any, Iterator, AsyncIterator, List, Optional, Callable, TypeVar
+from typing import (
+    Any,
+    Iterator,
+    AsyncIterator,
+    List,
+    Optional,
+    Callable,
+    TypeVar,
+    Union,
+)
 
 from opik.types import ErrorInfoDict
 from opik.api_objects import trace, span
@@ -233,7 +242,10 @@ def patch_async_stream(
 
 
 def _finish_failed_stream_manager(
-    manager: Any,
+    manager: Union[
+        openai.lib.streaming.chat.ChatCompletionStreamManager,
+        openai.lib.streaming.chat.AsyncChatCompletionStreamManager,
+    ],
     exception: BaseException,
 ) -> None:
     # The request is sent when the manager is entered. If that fails there is no
