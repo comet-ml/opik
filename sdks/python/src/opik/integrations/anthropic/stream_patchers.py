@@ -38,6 +38,47 @@ def _accumulate_event(
     return _messages.accumulate_event(event=event, current_snapshot=current_snapshot)
 
 
+def _finalize_stream_manager_enter_error(
+    manager: Any,
+    exception: BaseException,
+    fallback_callback: generator_wrappers.FinishGeneratorCallback,
+    manager_name: str,
+) -> None:
+    if not hasattr(manager, "opik_tracked_instance"):
+        return
+    delattr(manager, "opik_tracked_instance")
+    LOGGER.debug(
+        "Exception raised entering %s: %s",
+        manager_name,
+        str(exception),
+        exc_info=True,
+    )
+    try:
+        callback = getattr(manager, "_opik_finally_callback", fallback_callback)
+        callback(
+            output=None,
+            error_info=error_info_collector.collect(exception),
+            capture_output=True,
+            generators_span_to_end=manager.span_to_end,
+            generators_trace_to_end=manager.trace_to_end,
+        )
+    except Exception:
+        LOGGER.debug(
+            "Failed to finalize Opik span after %s entry error",
+            manager_name,
+            exc_info=True,
+        )
+
+
+def _transfer_stream_manager_tracking(manager: Any, stream: Any) -> None:
+    if not hasattr(manager, "opik_tracked_instance"):
+        return
+    delattr(manager, "opik_tracked_instance")
+    stream.opik_tracked_instance = True
+    stream.span_to_end = manager.span_to_end
+    stream.trace_to_end = manager.trace_to_end
+
+
 original_stream_iter_method = anthropic.Stream.__iter__
 original_async_stream_aiter_method = anthropic.AsyncStream.__aiter__
 
@@ -275,12 +316,18 @@ def patch_sync_message_stream_manager(
     def MessageStreamManager__enter__decorator(dunder_enter_func: Callable) -> Callable:
         @functools.wraps(dunder_enter_func)
         def wrapper(self: anthropic.MessageStreamManager) -> anthropic.MessageStream:
-            result: anthropic.MessageStream = dunder_enter_func(self)
+            try:
+                result: anthropic.MessageStream = dunder_enter_func(self)
+            except BaseException as exception:
+                _finalize_stream_manager_enter_error(
+                    self,
+                    exception,
+                    finally_callback,
+                    "anthropic.MessageStreamManager",
+                )
+                raise
 
-            if hasattr(self, "opik_tracked_instance"):
-                result.opik_tracked_instance = True
-                result.span_to_end = self.span_to_end
-                result.trace_to_end = self.trace_to_end
+            _transfer_stream_manager_tracking(self, result)
 
             return result
 
@@ -299,6 +346,7 @@ def patch_sync_message_stream_manager(
     message_stream_manager.opik_tracked_instance = True
     message_stream_manager.span_to_end = span_to_end
     message_stream_manager.trace_to_end = trace_to_end
+    message_stream_manager._opik_finally_callback = finally_callback
 
     return message_stream_manager
 
@@ -369,12 +417,18 @@ def patch_async_message_stream_manager(
         async def wrapper(
             self: anthropic.AsyncMessageStreamManager,
         ) -> anthropic.AsyncMessageStream:
-            result: anthropic.AsyncMessageStream = await dunder_aenter_func(self)
+            try:
+                result: anthropic.AsyncMessageStream = await dunder_aenter_func(self)
+            except BaseException as exception:
+                _finalize_stream_manager_enter_error(
+                    self,
+                    exception,
+                    finally_callback,
+                    "anthropic.AsyncMessageStreamManager",
+                )
+                raise
 
-            if hasattr(self, "opik_tracked_instance"):
-                result.opik_tracked_instance = True
-                result.span_to_end = self.span_to_end
-                result.trace_to_end = self.trace_to_end
+            _transfer_stream_manager_tracking(self, result)
 
             return result
 
@@ -395,6 +449,7 @@ def patch_async_message_stream_manager(
     async_message_stream_manager.opik_tracked_instance = True
     async_message_stream_manager.span_to_end = span_to_end
     async_message_stream_manager.trace_to_end = trace_to_end
+    async_message_stream_manager._opik_finally_callback = finally_callback
 
     return async_message_stream_manager
 
@@ -456,12 +511,18 @@ def patch_sync_beta_message_stream_manager(
     ) -> Callable:
         @functools.wraps(dunder_enter_func)
         def wrapper(self: BetaMessageStreamManager) -> BetaMessageStream:
-            result: BetaMessageStream = dunder_enter_func(self)
+            try:
+                result: BetaMessageStream = dunder_enter_func(self)
+            except BaseException as exception:
+                _finalize_stream_manager_enter_error(
+                    self,
+                    exception,
+                    finally_callback,
+                    "anthropic.BetaMessageStreamManager",
+                )
+                raise
 
-            if hasattr(self, "opik_tracked_instance"):
-                result.opik_tracked_instance = True
-                result.span_to_end = self.span_to_end
-                result.trace_to_end = self.trace_to_end
+            _transfer_stream_manager_tracking(self, result)
 
             return result
 
@@ -477,6 +538,7 @@ def patch_sync_beta_message_stream_manager(
     message_stream_manager.opik_tracked_instance = True
     message_stream_manager.span_to_end = span_to_end
     message_stream_manager.trace_to_end = trace_to_end
+    message_stream_manager._opik_finally_callback = finally_callback
 
     return message_stream_manager
 
@@ -542,12 +604,18 @@ def patch_async_beta_message_stream_manager(
         async def wrapper(
             self: BetaAsyncMessageStreamManager,
         ) -> BetaAsyncMessageStream:
-            result: BetaAsyncMessageStream = await dunder_aenter_func(self)
+            try:
+                result: BetaAsyncMessageStream = await dunder_aenter_func(self)
+            except BaseException as exception:
+                _finalize_stream_manager_enter_error(
+                    self,
+                    exception,
+                    finally_callback,
+                    "anthropic.BetaAsyncMessageStreamManager",
+                )
+                raise
 
-            if hasattr(self, "opik_tracked_instance"):
-                result.opik_tracked_instance = True
-                result.span_to_end = self.span_to_end
-                result.trace_to_end = self.trace_to_end
+            _transfer_stream_manager_tracking(self, result)
 
             return result
 
@@ -565,5 +633,6 @@ def patch_async_beta_message_stream_manager(
     async_message_stream_manager.opik_tracked_instance = True
     async_message_stream_manager.span_to_end = span_to_end
     async_message_stream_manager.trace_to_end = trace_to_end
+    async_message_stream_manager._opik_finally_callback = finally_callback
 
     return async_message_stream_manager
