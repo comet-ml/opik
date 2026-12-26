@@ -1061,3 +1061,55 @@ class TestNoAttachmentsCliFlag:
         assert mock_import.called
         _, kwargs = mock_import.call_args
         assert kwargs.get("include_attachments") is True
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Tests: safe_attachment_path() entity traversal
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestSafeAttachmentPathEntityTraversal:
+    """entity_type/entity_id come from server data (export) or exported JSON
+    (import), so they must not be able to leave the attachments tree."""
+
+    def test_normal_entity__returns_canonical_path(self, tmp_path):
+        from opik.cli._attachment_path import safe_attachment_path
+
+        assert safe_attachment_path(tmp_path, "trace", "abc-123", "img.png") == (
+            tmp_path / "attachments" / "trace" / "abc-123" / "img.png"
+        )
+
+    def test_entity_id_with_parent_segments__returns_none(self, tmp_path):
+        from opik.cli._attachment_path import safe_attachment_path
+
+        # Would otherwise resolve to tmp_path / "traces.json" and let an
+        # export overwrite it (or an import read and upload it).
+        assert safe_attachment_path(tmp_path, "trace", "../..", "traces.json") is None
+        assert safe_attachment_path(tmp_path, "trace", "..", "img.png") is None
+        assert safe_attachment_path(tmp_path, "trace", ".", "img.png") is None
+
+    def test_entity_type_with_parent_segments__returns_none(self, tmp_path):
+        from opik.cli._attachment_path import safe_attachment_path
+
+        assert safe_attachment_path(tmp_path, "..", "abc", "img.png") is None
+        assert safe_attachment_path(tmp_path, "../span", "abc", "img.png") is None
+
+    def test_entity_with_traversal_components__returns_none(self, tmp_path):
+        from opik.cli._attachment_path import safe_attachment_path
+
+        # Nested ids are supported, but ".." anywhere in them is not: it
+        # would climb into another entity's directory.
+        assert safe_attachment_path(tmp_path, "trace", "a/../b", "img.png") is None
+        assert (
+            safe_attachment_path(tmp_path, "trace", "../span/other", "img.png") is None
+        )
+        assert safe_attachment_path(tmp_path, "trace", "/abs", "img.png") is None
+        assert safe_attachment_path(tmp_path, "trace", "a\\..\\b", "img.png") is None
+        assert safe_attachment_path(tmp_path, "trace", "", "img.png") is None
+
+    def test_nested_entity_id__still_supported(self, tmp_path):
+        from opik.cli._attachment_path import safe_attachment_path
+
+        assert safe_attachment_path(tmp_path, "trace", "a/b/c", "img.png") == (
+            tmp_path / "attachments" / "trace" / "a" / "b" / "c" / "img.png"
+        )
