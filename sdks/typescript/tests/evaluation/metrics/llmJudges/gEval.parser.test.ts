@@ -907,6 +907,22 @@ describe("GEval Parser", () => {
         expect(result.reason).toBe("r");
       });
 
+      it("should use the text score when the score is not a whole number", () => {
+        const response = openAITokenStreamResponse([
+          '{"',
+          "score",
+          '":',
+          ["3", [["3", 1]]],
+          ".",
+          ["5", [["5", 1]]],
+          "}",
+        ]);
+
+        const result = parseProviderResponse(response, metricName);
+
+        expect(result.value).toBe(0.35);
+      });
+
       it("should keep the fixed position when the tokens do not contain the key", () => {
         const response = {
           ...openAITokenStreamResponse(["a", "b", "c", ["8", eightOrSeven]]),

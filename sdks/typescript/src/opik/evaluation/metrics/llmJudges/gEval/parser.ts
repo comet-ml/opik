@@ -97,13 +97,9 @@ const SCORE_KEY_PATTERN = /"score"\s*:\s*(\d+)/y;
 // A whole JSON string (an unterminated tail is tolerated) or a brace.
 const JSON_STRUCTURE_PATTERN = /"(?:[^"\\]|\\[\s\S])*"?|[{}]/g;
 
-/**
- * Finds the digits of the top-level `score` value, as a [start, end) range.
- *
- * Whole strings are stepped over and the key is read only at depth 1, so a
- * nested `score`, or one quoted inside the reason, is not picked up. A repeated
- * key resolves to the last one, as in JSON.parse.
- */
+// Returns the digits of the top-level `score` value as a [start, end) range.
+// A nested `score`, or one quoted inside the reason, is not picked up. A
+// repeated key resolves to the last one, as in JSON.parse.
 function findTopLevelScoreRange(text: string): [number, number] | undefined {
   let range: [number, number] | undefined;
   let depth = 0;
@@ -127,13 +123,8 @@ function findTopLevelScoreRange(text: string): [number, number] | undefined {
   return range;
 }
 
-/**
- * Returns the one or two entries whose tokens carry the score digits, or
- * undefined when they cannot be located.
- *
- * Tokenizers differ on where the whitespace after `"score":` lands, and a score
- * of 10 can be split into two tokens, so the position is not fixed.
- */
+// The position is not fixed: tokenizers differ on where the whitespace after
+// `"score":` lands, and a score of 10 can be split into two tokens.
 function locateScoreEntries(
   entries: LogprobEntry[]
 ): LogprobEntry[] | undefined {
@@ -169,11 +160,9 @@ function getDigitCandidates(entry: LogprobEntry): ScoreCandidate[] {
   return candidates;
 }
 
-/**
- * Lists the scores the judge could have given. For a score split over two
- * tokens, the candidates of both are combined ("1" + "0"), and a first
- * candidate that already covers the whole score ("10") counts on its own.
- */
+// For a score split over two tokens, the candidates of both are combined
+// ("1" + "0"), and a first candidate that already covers the whole score ("10")
+// counts on its own.
 function getScoreCandidates(scoreEntries: LogprobEntry[]): ScoreCandidate[] {
   const [first, second] = scoreEntries;
   const firstCandidates = getDigitCandidates(first);
@@ -228,6 +217,14 @@ export function parseProviderResponse(
 
     if (!entries || entries.length <= LEGACY_SCORE_TOKEN_POSITION) {
       logger.debug("No logprobs found, falling back to text-based parsing");
+      return textResult;
+    }
+
+    // The candidates are whole numbers, so they cannot weight a score like 3.5.
+    if (!Number.isInteger(textResult.value * 10)) {
+      logger.debug(
+        "GEval score is not a whole number, falling back to text-based parsing"
+      );
       return textResult;
     }
 
