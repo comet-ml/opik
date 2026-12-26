@@ -1,7 +1,7 @@
 import logging
 import threading
 import time
-from typing import Iterator, Optional
+from typing import Callable, Iterator, Optional
 
 from opik.healthcheck import connection_monitor
 from . import db_manager, types
@@ -179,22 +179,28 @@ class ReplayManager(threading.Thread):
         deadline = None if timeout is None else time.monotonic() + timeout
         if not self._replay_failed_messages(timeout, wait_for_replay=True):
             return False
-        remaining = (
-            None if deadline is None else max(0.0, deadline - time.monotonic())
-        )
+        remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
         return self.has_no_failed_messages(timeout=remaining)
 
-    def has_no_failed_messages(self, timeout: Optional[float] = None) -> bool:
+    def has_no_failed_messages(
+        self,
+        timeout: Optional[float] = None,
+        queue_drained: Optional[Callable[[], bool]] = None,
+    ) -> bool:
         """True when no failed messages remain, checked under the replay mutex.
 
         The mutex-guarded check also waits out a concurrent replay that has
         claimed the last failed messages, instead of seeing an empty DB and
         reporting success while that replay may still fail. ``timeout``
         bounds how long to wait for the mutex; expiry returns False.
+        ``queue_drained`` is checked under the same mutex, see
+        ``DBManager.has_no_failed_messages``.
         """
         if self._db_manager is None:
-            return True
-        return self._db_manager.has_no_failed_messages(timeout=timeout)
+            return queue_drained is None or queue_drained()
+        return self._db_manager.has_no_failed_messages(
+            timeout=timeout, queue_drained=queue_drained
+        )
 
     def _loop(self) -> None:
         sleep_time = self._next_tick_time - time.time()
