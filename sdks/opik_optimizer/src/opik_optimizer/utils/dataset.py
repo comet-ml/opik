@@ -643,12 +643,16 @@ def load_hf_dataset_slice(
             raise RuntimeError(message) from exc
         raise
 
-    slice_size = len(records)
-    expected_items = effective_test_count if test_mode else slice_size
     if records_transform is not None:
         records = records_transform(records)
-        slice_size = len(records)
-        expected_items = effective_test_count if test_mode else slice_size
+    slice_size = len(records)
+    # In test mode the slice may hold fewer rows than the requested limit
+    # (e.g. a filter matched only part of it); the stored dataset then has
+    # slice_size items, so the reuse check must expect that many, not the
+    # limit, or an identical reload is rejected as a size mismatch.
+    expected_items = (
+        min(effective_test_count, slice_size) if test_mode else slice_size
+    )
     logger.info(
         "Dataset fetch complete: %s (split=%s fetched=%s expected=%s test_mode=%s)",
         resolved_dataset_name,
