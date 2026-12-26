@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   formatDuration,
   formatLocalTimeAsUtc,
   formatUtcTimeAsLocal,
   formatMillisecondsAsSeconds,
+  formatRelativeDateTime,
 } from "./date";
 
 describe("formatMillisecondsAsSeconds", () => {
@@ -79,5 +80,35 @@ describe("formatDuration", () => {
   it("should keep sub-second precision", () => {
     expect(formatDuration(5, false)).toBe("0.005s");
     expect(formatDuration(50, false)).toBe("0.05s");
+  });
+});
+
+describe("formatRelativeDateTime", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 23, 10, 0));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["today", new Date(2026, 11, 23, 9, 0), "Today, 9:00 AM"],
+    ["yesterday", new Date(2026, 11, 22, 23, 0), "Yesterday, 11:00 PM"],
+    [
+      "two days ago, under 48 hours",
+      new Date(2026, 11, 21, 23, 0),
+      "2 days ago, 11:00 PM",
+    ],
+    [
+      "two days ago, over 48 hours",
+      new Date(2026, 11, 21, 9, 0),
+      "2 days ago, 9:00 AM",
+    ],
+    ["seven days ago", new Date(2026, 11, 16, 23, 0), "7 days ago, 11:00 PM"],
+    ["eight days ago", new Date(2026, 11, 15, 23, 0), "15 Dec 2026, 11:00 PM"],
+  ])("should count calendar days for %s", (_, date, expected) => {
+    expect(formatRelativeDateTime(date.toISOString())).toBe(expected);
   });
 });

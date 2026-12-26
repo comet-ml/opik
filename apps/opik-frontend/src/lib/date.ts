@@ -100,7 +100,8 @@ export const formatRelativeDateTime = (
   if (date.isSame(now, "day")) return `Today${time}`;
   if (date.isSame(now.subtract(1, "day"), "day")) return `Yesterday${time}`;
 
-  const diffDays = now.diff(date, "day");
+  // Calendar days, like Today and Yesterday above, not elapsed 24-hour periods
+  const diffDays = now.startOf("day").diff(date.startOf("day"), "day");
   if (diffDays <= 7) return `${diffDays} days ago${time}`;
 
   return fallback;
