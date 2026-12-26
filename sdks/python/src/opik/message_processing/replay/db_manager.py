@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 from enum import unique, IntEnum
-from typing import List, NamedTuple, Optional, Iterator
+from typing import Callable, List, NamedTuple, Optional, Iterator
 
 from opik.message_processing import messages
 from opik.message_processing.replay import message_serialization
@@ -413,8 +413,12 @@ class DBManager:
                 raise
 
     def replay_failed_messages(
-        self, replay_callback: ReplayCallback, timeout: Optional[float] = None
-    ) -> int:
+        self,
+        replay_callback: ReplayCallback,
+        timeout: Optional[float] = None,
+        *,
+        wait_for_replay: bool = False,
+    ) -> Optional[int]:
         """
         Replays previously failed messages by fetching them in batches, marking them as
         "in progress," and invoking the provided callback for processing.
@@ -430,18 +434,18 @@ class DBManager:
         calling the replay callback and before sleeping between batches so that
         producers (register_message / update_message) are never blocked during replay.
 
-        Concurrent calls are serialized by a non-blocking mutex: if a replay is
-        already in progress, the second caller returns 0 immediately, preventing
-        duplicate re-fetching of the same failed messages.
+        Concurrent calls return 0 immediately by default. Explicit flushes can
+        wait for an active replay to finish handing off its current messages.
 
         Args:
             replay_callback: A callback function that processes the
                 replayed messages.
             timeout: If set, stop between batches once this many seconds have
                 passed. Messages not replayed yet stay marked as failed.
+            wait_for_replay: Wait for the replay mutex within the same timeout.
 
         Returns:
-            int: The total count of successfully replayed messages.
+            The number replayed, or None if waiting for the mutex timed out.
         """
         if self.closed:
             LOGGER.debug("DBManager already closed")
@@ -456,11 +460,17 @@ class DBManager:
         # self.__lock__, so without this guard two simultaneous callers could
         # both see the same rows before either has had a chance to mark them
         # as in-progress.
-        if not self._replay_mutex.acquire(blocking=False):
+        deadline = None if timeout is None else time.monotonic() + timeout
+        if wait_for_replay:
+            remaining = (
+                -1 if deadline is None else max(0.0, deadline - time.monotonic())
+            )
+            if not self._replay_mutex.acquire(timeout=remaining):
+                return None
+        elif not self._replay_mutex.acquire(blocking=False):
             LOGGER.debug("Replay already in progress - skipping concurrent call")
             return 0
 
-        deadline = None if timeout is None else time.monotonic() + timeout
         try:
             return self._replay_failed_messages_impl(replay_callback, deadline)
         finally:
@@ -687,6 +697,37 @@ class DBManager:
 
             last_seen_id = batch[-1].id
             yield batch
+
+    def has_no_failed_messages(
+        self,
+        timeout: Optional[float] = None,
+        queue_drained: Optional[Callable[[], bool]] = None,
+    ) -> bool:
+        """Return True only if no failed messages remain, checked under the replay mutex.
+
+        Holding the mutex while counting closes the race where a concurrent
+        replay has claimed (but not yet resolved) the last failed messages:
+        such messages are invisible to a plain count, so the check waits for
+        the replay to finish instead of reporting success early. Returns
+        False if the mutex cannot be acquired within ``timeout`` seconds.
+
+        ``queue_drained`` reports whether every message handed over for sending
+        has been handled. It is called before counting, because a queued message
+        can still fail and be parked. With replay blocked, nothing moves the
+        other way, so True from both means no message is left in either place.
+        """
+        if timeout is None:
+            acquired = self._replay_mutex.acquire()
+        else:
+            acquired = self._replay_mutex.acquire(timeout=max(0.0, timeout))
+        if not acquired:
+            return False
+        try:
+            if queue_drained is not None and not queue_drained():
+                return False
+            return self.failed_messages_count() == 0
+        finally:
+            self._replay_mutex.release()
 
     def failed_messages_count(self) -> int:
         """Returns the number of failed messages in the DB or -1 if not initialized, closed, or failed."""
