@@ -143,7 +143,7 @@ Field variables are not available on thread scope, where the prompt uses only `{
 A decision model answers yes or no questions about a text and returns a probability for each answer. This makes it a fast, low-cost judge for pass or fail checks. Decision model evaluators run on one of these models:
 
 - [Jev](/integrations/typesafe), TypeSafe AI's classifier, through OpenRouter: `~typesafe/jev-latest` or a pinned version such as `typesafe/jev-1.13`.
-- **Gemini Decision 1 (OpenRouter)** (`google/gemini-decision-1`) uses an OpenRouter key and the global OpenRouter endpoint.
+- Gemini Decision 1, Google's decision model, through OpenRouter: `google/gemini-decision-1`.
 - GPT 6 Luna, through OpenAI's Decisions API.
 
 <Frame>
@@ -159,7 +159,7 @@ The form has two parts:
 
 Opik stores `1` when the probability is `0.5` or higher and `0` below it. The reason shows the probability, for example `Probability: 0.93`. All questions are answered in a single call, so extra questions barely change latency or cost.
 
-Jev needs the OpenRouter provider, and GPT 6 Luna needs the OpenAI provider. If the provider of the selected model is not connected, click **Connect OpenRouter** or **Connect OpenAI** next to the model picker. You can also add it under **Configuration** > **AI Providers**.
+Jev and Gemini Decision 1 require the OpenRouter provider with the global endpoint (`openrouter.ai`). GPT 6 Luna requires the OpenAI provider. If the provider of the selected model is not connected, click **Connect OpenRouter** or **Connect OpenAI** next to the model picker. You can also add it under **Configuration** > **AI Providers**.
 
 Compared with LLM-as-a-Judge, decision models do not support:
 

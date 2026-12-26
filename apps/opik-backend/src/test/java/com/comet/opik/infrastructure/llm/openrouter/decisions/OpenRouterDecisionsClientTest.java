@@ -231,13 +231,10 @@ class OpenRouterDecisionsClientTest {
             var client = new OpenRouterDecisionsClient(httpClient, config(decisionsUrl, serverUrl));
             var modelRequest = request().toBuilder().model(model).build();
 
-            // Expect a refusal if either the decisions endpoint or the workspace region excludes the model.
             assertThatThrownBy(() -> client.decide(modelRequest, apiConfig(workspaceBaseUrl)).block())
                     .isExactlyInstanceOf(ProviderRequestRefusedException.class)
-                    // Verify the message identifies the selected model and the blocking region.
                     .hasMessageStartingWith(
                             "%s is not available in OpenRouter's %s region".formatted(displayName, region));
-            // Verify the client sent no HTTP request to OpenRouter.
             verifyNoInteractions(httpClient);
         }
 

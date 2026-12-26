@@ -21,6 +21,8 @@ import java.util.stream.Stream;
  */
 @RequiredArgsConstructor
 public enum OpenRouterDecisionModel {
+    // OpenRouter lists endpoints only on openrouter.ai for Gemini Decision 1
+    // (GET /api/v1/models/google/gemini-decision-1/endpoints, checked December 2026).
     GEMINI_DECISION_1("google/gemini-decision-1", Set.of(OpenRouterRegion.GLOBAL)),
     // OpenRouter lists no endpoints for Jev on eu.openrouter.ai or us.openrouter.ai
     // (GET /api/v1/models/typesafe/jev-1.13/endpoints, checked November 2026), only on openrouter.ai.
