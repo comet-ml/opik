@@ -53,14 +53,21 @@ def _finalize_stream_manager_enter_error(
         str(exception),
         exc_info=True,
     )
-    callback = getattr(manager, "_opik_finally_callback", fallback_callback)
-    callback(
-        output=None,
-        error_info=error_info_collector.collect(exception),
-        capture_output=True,
-        generators_span_to_end=manager.span_to_end,
-        generators_trace_to_end=manager.trace_to_end,
-    )
+    try:
+        callback = getattr(manager, "_opik_finally_callback", fallback_callback)
+        callback(
+            output=None,
+            error_info=error_info_collector.collect(exception),
+            capture_output=True,
+            generators_span_to_end=manager.span_to_end,
+            generators_trace_to_end=manager.trace_to_end,
+        )
+    except Exception:
+        LOGGER.debug(
+            "Failed to finalize Opik span after %s entry error",
+            manager_name,
+            exc_info=True,
+        )
 
 
 def _transfer_stream_manager_tracking(manager: Any, stream: Any) -> None:
