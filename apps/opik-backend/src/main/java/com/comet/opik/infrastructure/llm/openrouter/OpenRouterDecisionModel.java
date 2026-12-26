@@ -1,6 +1,6 @@
 package com.comet.opik.infrastructure.llm.openrouter;
 
-import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException;
+import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException.Reason;
 import lombok.Getter;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -21,14 +21,32 @@ import java.util.stream.Stream;
  */
 @RequiredArgsConstructor
 public enum OpenRouterDecisionModel {
+    // OpenRouter lists endpoints only on openrouter.ai for Gemini Decision 1
+    // (GET /api/v1/models/google/gemini-decision-1/endpoints, checked December 2026).
+    GEMINI_DECISION_1("google/gemini-decision-1", Set.of(OpenRouterRegion.GLOBAL), ContextLimits.GEMINI_DECISION_1,
+            Reason.GEMINI_DECISION_1_NOT_IN_OPEN_ROUTER_EU, Reason.GEMINI_DECISION_1_NOT_IN_OPEN_ROUTER_US),
     // OpenRouter lists no endpoints for Jev on eu.openrouter.ai or us.openrouter.ai
     // (GET /api/v1/models/typesafe/jev-1.13/endpoints, checked November 2026), only on openrouter.ai.
-    TYPESAFE_JEV_LATEST("~typesafe/jev-latest", Set.of(OpenRouterRegion.GLOBAL)),
-    TYPESAFE_JEV_1_13("typesafe/jev-1.13", Set.of(OpenRouterRegion.GLOBAL));
+    TYPESAFE_JEV_LATEST("~typesafe/jev-latest", Set.of(OpenRouterRegion.GLOBAL), ContextLimits.JEV,
+            Reason.JEV_NOT_IN_OPEN_ROUTER_EU, Reason.JEV_NOT_IN_OPEN_ROUTER_US),
+    TYPESAFE_JEV_1_13("typesafe/jev-1.13", Set.of(OpenRouterRegion.GLOBAL), ContextLimits.JEV,
+            Reason.JEV_NOT_IN_OPEN_ROUTER_EU, Reason.JEV_NOT_IN_OPEN_ROUTER_US);
+
+    private static final class ContextLimits {
+        static final int JEV = 32_000;
+        static final int GEMINI_DECISION_1 = 262_144;
+    }
 
     @Getter
     private final String value;
     private final Set<OpenRouterRegion> servedIn;
+    private final int maxContextTokens;
+    private final Reason euReason;
+    private final Reason usReason;
+
+    public int maxContextTokens() {
+        return maxContextTokens;
+    }
 
     public static boolean isDecisionModel(String model) {
         return find(model).isPresent();
@@ -52,10 +70,12 @@ public enum OpenRouterDecisionModel {
                 .findFirst();
     }
 
-    public static ProviderRequestRefusedException.Reason refusalIn(@NonNull OpenRouterRegion region) {
+    public static Reason refusalIn(@NonNull String model, @NonNull OpenRouterRegion region) {
+        var decisionModel = find(model).orElseThrow(
+                () -> new IllegalArgumentException("Unknown OpenRouter decision model '%s'".formatted(model)));
         return switch (region) {
-            case EU -> ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_EU;
-            case US -> ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_US;
+            case EU -> decisionModel.euReason;
+            case US -> decisionModel.usReason;
             case GLOBAL, UNKNOWN -> throw new IllegalArgumentException(
                     "Decision models are only refused in a regional OpenRouter, region '%s'".formatted(region));
         };
