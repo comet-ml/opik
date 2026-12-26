@@ -176,6 +176,15 @@ def test_read_and_parse_full_stream__shrink_floor_reached__reraises(
         )
 
 
+def _patch_with_retry_without_sleep(instance):
+    public_methods_patcher.patch(
+       instance,
+       lambda method: retry_decorator.opik_rest_retry(method).retry_with(
+           sleep=lambda _: None
+       ),
+    )
+
+
 @pytest.mark.parametrize("materialise", [True, False])
 def test_read_and_parse_full_stream__stopped_backend__each_page_size_tried_once(
     materialise,
@@ -193,12 +202,7 @@ def test_read_and_parse_full_stream__stopped_backend__each_page_size_tried_once(
             yield  # pragma: no cover - makes this a generator function
 
     client = Client()
-    public_methods_patcher.patch(
-        client,
-        lambda method: retry_decorator.opik_rest_retry(method).retry_with(
-            sleep=lambda _: None
-        ),
-    )
+    _patch_with_retry_without_sleep(client)
 
     with pytest.raises(httpx.ConnectError):
         rest_stream_parser.read_and_parse_full_stream(
@@ -231,12 +235,7 @@ def test_read_and_parse_full_stream__server_error__still_retried_by_decorator(
             yield from spans_stream_source
 
     client = Client()
-    public_methods_patcher.patch(
-        client,
-        lambda method: retry_decorator.opik_rest_retry(method).retry_with(
-            sleep=lambda _: None
-        ),
-    )
+    _patch_with_retry_without_sleep(client)
 
     spans = rest_stream_parser.read_and_parse_full_stream(
         read_source=lambda size, cursor: list(client.search_spans(limit=size)),
