@@ -56,6 +56,18 @@ describe("Dataset Deduplication", () => {
       .mockResolvedValue(undefined);
   });
 
+  it("should insert distinct items whose 32-bit hashes collide", async () => {
+    // xxh32 gives both of these items the same hash
+    const items = [{ input: "question 66986" }, { input: "question 134399" }];
+
+    await dataset.insert(items);
+
+    const sentItems = createOrUpdateDatasetItemsSpy.mock.calls.flatMap(
+      ([request]) => request.items,
+    );
+    expect(sentItems.map((item) => item.data)).toEqual(items);
+  });
+
   it("should not deduplicate items with same data but different evaluators", async () => {
     const items = [
       {
