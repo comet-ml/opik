@@ -98,8 +98,13 @@ def _create_sentinel_master_client(
     )
 
 
+def create_redis_client() -> redis.Redis:
+    """New binary-mode client with its own connection pool, for callers that can't use the shared one."""
+    return _create_redis_client_from_env(decode_responses=False)
+
+
 def get_redis_client() -> redis.Redis:
     global _redis_client
     if _redis_client is None:
-        _redis_client = _create_redis_client_from_env(decode_responses=False)
+        _redis_client = create_redis_client()
     return _redis_client
