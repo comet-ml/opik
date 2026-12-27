@@ -453,6 +453,29 @@ repos:
         # and composite `action.yml`/`action.yaml` files (zizmor audits both).
         files: (^\.github/workflows/.+\.(yml|yaml)$)|((^|/)action\.(yml|yaml)$)
 
+  # ---------------------------------------------------------------------------
+  # GitHub Actions workflows — job timeouts, with arbitre (an actionlint fork).
+  # Only two rules: `missing-timeout` (a job with `runs-on:` and no
+  # `timeout-minutes`, which gets GitHub's 360-minute default) and
+  # `timeout-too-long` (above the `max: 60` in .github/arbitre.yaml, which
+  # arbitre finds on its own). Reusable-workflow call jobs (`uses:`) can't set a
+  # timeout and aren't flagged; expression timeouts (`${{ matrix.timeout }}`)
+  # aren't checked. Offline: no `--online`, so no GitHub API calls.
+  #
+  # `--select` must stay: without it arbitre also runs its default profile,
+  # which overlaps actionlint and zizmor. arbitre publishes no
+  # .pre-commit-hooks.yaml since v3, hence the local hook on the pinned PyPI
+  # package. Bump the pin by hand. See OPIK-10054.
+  # ---------------------------------------------------------------------------
+  - repo: local
+    hooks:
+      - id: arbitre-timeouts
+        name: ⏱️ arbitre — github workflows timeouts
+        entry: arbitre --select missing-timeout,timeout-too-long
+        language: python
+        additional_dependencies: ["arbitre==3.2.0"]
+        files: ^\.github/workflows/.+\.(yml|yaml)$
+
   - repo: local
     hooks:
       - id: report-secret-check-tests

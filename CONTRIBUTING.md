@@ -76,6 +76,13 @@ Workflows are also scanned for **security** issues with [zizmor](https://github.
 - **Suppressing a finding** must be explicit and justified — never silent. Use an inline `# zizmor: ignore[<audit-id>]` comment with a short rationale (see the `pull_request_target` exemption in [`.github/workflows/labeler.yml`](.github/workflows/labeler.yml) for the pattern), or a scoped entry in `.github/zizmor.yml`.
 - **Fixing `template-injection`.** Don't interpolate `${{ … }}` directly into a `run:` shell body; hoist the expression into the step's `env:` block and reference it as a shell variable (`"${MY_VAR}"`, quoted). This keeps attacker-influenceable values (branch names, PR titles, usernames) out of the shell's parse phase.
 
+Every workflow job that has `runs-on:` must set `timeout-minutes`, at most 60. Without it a job gets GitHub's 360-minute default, so one hung step can hold a runner for 6 hours. The `⏱️ arbitre` hook checks this with two rules of [arbitre](https://github.com/jdx/arbitre), `missing-timeout` and `timeout-too-long`, in the same `🐙 Code Quality` workflow and locally via pre-commit. The pre-commit framework installs the pinned arbitre itself, and it runs offline.
+
+- **Sizing a timeout.** Use about twice the job's P95 run time from recent runs, and at least 5 minutes.
+- **The cap** is `max` in [`.github/arbitre.yaml`](.github/arbitre.yaml). Jobs that call a reusable workflow (`uses:` at job level) can't set a timeout and aren't checked. Timeouts set by an expression aren't checked either: keep their values at most 60 where they're defined.
+- **A job that really needs more than 60 minutes** gets a comment line with the reason, then `# arbitre ignore=timeout-too-long` on the line right above its `timeout-minutes`. That directive must be the whole comment: any text after it, such as the reason, makes arbitre ignore it.
+- **To run it yourself**, use `pre-commit run arbitre-timeouts --files <workflow>`, or `--all-files` for every workflow.
+
 ### E2E tests on pull requests from forks
 
 E2E workflows are skipped on pull requests opened from a fork, and their checks will show as **skipped** rather than passed or failed. This is expected and is not something your PR can fix.
