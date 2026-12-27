@@ -99,6 +99,23 @@ def test_allowed_to_retry__remote_protocol_error__returns_true():
     assert s3_httpx_client._allowed_to_retry(error) is True
 
 
+@pytest.mark.parametrize(
+    "error_class, expected",
+    [
+        (httpx.ConnectError, True),
+        (httpx.ReadError, True),
+        (httpx.WriteError, True),
+        (httpx.UnsupportedProtocol, False),
+    ],
+)
+def test_allowed_to_retry__request_error__only_connection_problems_retried(
+    error_class, expected
+):
+    error = error_class("connection failed")
+
+    assert s3_httpx_client._allowed_to_retry(error) is expected
+
+
 @pytest.mark.parametrize("status_code", [500, 502, 503, 504])
 def test_allowed_to_retry__transient_status__returns_true(status_code):
     request = httpx.Request("PUT", "https://s3.amazonaws.com/bucket/1")

@@ -1,6 +1,7 @@
 import datetime
 import email.utils
 
+import httpx
 import pytest
 
 from opik.rest_api.core.api_error import ApiError
@@ -59,6 +60,29 @@ def test_opik_rest_retry__429_without_usable_short_retry_after__backs_off_expone
 
     assert len(waits) == 2
     assert all(5 <= wait <= 15 for wait in waits)
+
+
+@pytest.mark.parametrize(
+    "error_class, expected_retries",
+    [
+        (httpx.ConnectError, 2),
+        (httpx.ReadError, 2),
+        (httpx.WriteError, 2),
+        (httpx.UnsupportedProtocol, 0),
+    ],
+)
+def test_opik_rest_retry__request_error__only_connection_problems_retried(
+    error_class, expected_retries
+):
+    @retry_decorator.opik_rest_retry
+    def send():
+        raise error_class("connection failed")
+
+    waits = []
+    with pytest.raises(error_class):
+        send.retry_with(sleep=waits.append)()
+
+    assert len(waits) == expected_retries
 
 
 def _waits_inside_caller_handled_block(status_code):

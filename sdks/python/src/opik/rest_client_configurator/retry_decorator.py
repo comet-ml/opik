@@ -33,7 +33,7 @@ def _allowed_to_retry(exception: Exception) -> bool:
         exception,
         (
             httpx.RemoteProtocolError,  # handle retries for expired connections
-            httpx.ConnectError,
+            httpx.NetworkError,  # refused, reset or broken connections
             httpx.TimeoutException,
         ),
     ):
