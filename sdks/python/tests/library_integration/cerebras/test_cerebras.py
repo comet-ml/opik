@@ -249,24 +249,28 @@ def _sse(*chunks: dict) -> bytes:
     return (body + "data: [DONE]\n\n").encode()
 
 
+def _sse_chunk(delta: dict, finish_reason=None, usage=None) -> dict:
+    chunk = {
+        "id": "c1",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": MODEL,
+        "system_fingerprint": "fp_test",
+        "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+    }
+    if usage is not None:
+        chunk["usage"] = usage
+    return chunk
+
+
 def test_cerebras_chat_completions_create__stream_with_tool_call__tool_call_in_span_output(
     fake_backend,
 ):
     """A streamed tool call goes through the real SSE parser and into the span output."""
 
-    def chunk(delta: dict, finish_reason=None) -> dict:
-        return {
-            "id": "c1",
-            "object": "chat.completion.chunk",
-            "created": 0,
-            "model": MODEL,
-            "system_fingerprint": "fp_test",
-            "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
-        }
-
     sse_body = _sse(
-        chunk({"role": "assistant"}),
-        chunk(
+        _sse_chunk({"role": "assistant"}),
+        _sse_chunk(
             {
                 "tool_calls": [
                     {
@@ -281,7 +285,7 @@ def test_cerebras_chat_completions_create__stream_with_tool_call__tool_call_in_s
                 ]
             }
         ),
-        chunk(
+        _sse_chunk(
             {
                 "tool_calls": [
                     {
@@ -292,7 +296,7 @@ def test_cerebras_chat_completions_create__stream_with_tool_call__tool_call_in_s
                 ]
             }
         ),
-        chunk({}, finish_reason="tool_calls"),
+        _sse_chunk({}, finish_reason="tool_calls"),
     )
     requests = []
 
@@ -341,6 +345,87 @@ def test_cerebras_chat_completions_create__stream_with_tool_call__tool_call_in_s
             ],
         },
     }
+
+
+def _content_transport(content: str) -> httpx.MockTransport:
+    sse_body = _sse(
+        _sse_chunk({"role": "assistant"}),
+        _sse_chunk({"content": content}),
+        _sse_chunk(
+            {},
+            finish_reason="stop",
+            usage={"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
+        ),
+    )
+    return httpx.MockTransport(
+        lambda request: httpx.Response(
+            200, headers={"Content-Type": "text/event-stream"}, content=sse_body
+        )
+    )
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_cerebras_chat_completions_create__stream__two_clients__each_span_finalized_by_its_own_client(
+    fake_backend, is_async
+):
+    # Different content per client, so a swapped output is caught as well.
+    contents = {"provider-one": "Blue.", "provider-two": "Red."}
+
+    def tracked_client(provider):
+        transport = _content_transport(contents[provider])
+        if is_async:
+            client = cerebras.AsyncCerebras(
+                api_key="fake-api-key",
+                http_client=cerebras.DefaultAsyncHttpxClient(transport=transport),
+            )
+        else:
+            client = cerebras.Cerebras(
+                api_key="fake-api-key",
+                http_client=cerebras.DefaultHttpxClient(transport=transport),
+            )
+        return track_cerebras(client, provider=provider)
+
+    first = tracked_client("provider-one")
+    second = tracked_client("provider-two")
+    kwargs = {
+        "model": MODEL,
+        "messages": [{"role": "user", "content": "Why is the sky blue?"}],
+        "stream": True,
+    }
+
+    # Both streams are created before either is consumed, and the first one is
+    # consumed last, so a class-level callback would finalize it as provider-two.
+    if is_async:
+
+        async def consume() -> None:
+            first_stream = await first.chat.completions.create(**kwargs)
+            second_stream = await second.chat.completions.create(**kwargs)
+            async for _ in second_stream:
+                pass
+            async for _ in first_stream:
+                pass
+
+        asyncio.run(consume())
+    else:
+        first_stream = first.chat.completions.create(**kwargs)
+        second_stream = second.chat.completions.create(**kwargs)
+        list(second_stream)
+        list(first_stream)
+    opik.flush_tracker()
+
+    spans = sorted(
+        (trace.spans[0] for trace in fake_backend.trace_trees),
+        key=lambda span: span.provider,
+    )
+    assert [span.provider for span in spans] == ["provider-one", "provider-two"]
+    for span in spans:
+        assert span.model == MODEL
+        assert span.error_info is None
+        assert span.output["choices"][0]["message"] == {
+            "role": "assistant",
+            "content": contents[span.provider],
+        }
+        assert span.usage["total_tokens"] == 5
 
 
 @pytest.mark.parametrize(
