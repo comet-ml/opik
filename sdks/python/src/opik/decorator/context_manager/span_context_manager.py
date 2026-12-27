@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import contextmanager
 from typing import Optional, Dict, Any, List, Generator
@@ -93,7 +94,8 @@ def start_as_current_span(
         end_arguments.provider = span_creation_result.span_data.provider or provider
         end_arguments.model = span_creation_result.span_data.model or model
         end_arguments.attachments = span_creation_result.span_data.attachments
-    except Exception as exception:
+    except (Exception, asyncio.CancelledError) as exception:
+        # CancelledError (e.g. from asyncio.wait_for) is not an Exception subclass.
         LOGGER.error(
             "Error in user's script while executing span context manager: %s",
             str(exception),

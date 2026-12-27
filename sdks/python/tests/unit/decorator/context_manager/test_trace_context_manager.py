@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 import opik
@@ -258,3 +260,37 @@ def test_start_as_current_trace__pop_end_candidates_preserves_trace(fake_backend
         do_child_work()
 
     assert opik_context.get_current_trace_data() is None
+
+
+@pytest.mark.asyncio
+async def test_start_as_current_trace__timeout__error_logged_and_context_cleared(
+    fake_backend,
+):
+    async def slow_call():
+        with opik.start_as_current_trace("test-trace", flush=True):
+            await asyncio.sleep(10)
+
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(slow_call(), timeout=0.01)
+
+    assert opik_context.get_current_span_data() is None
+    assert opik_context.get_current_trace_data() is None
+
+    (trace,) = fake_backend.trace_trees
+    assert trace.end_time is not None
+    assert trace.error_info["exception_type"] == "CancelledError"
+
+
+def test_start_as_current_trace__generator_closed_early__no_error_logged(fake_backend):
+    def generate():
+        with opik.start_as_current_trace("test-trace", flush=True):
+            yield 1
+            yield 2
+
+    generator = generate()
+    next(generator)
+    generator.close()
+
+    (trace,) = fake_backend.trace_trees
+    assert trace.end_time is not None
+    assert trace.error_info is None
