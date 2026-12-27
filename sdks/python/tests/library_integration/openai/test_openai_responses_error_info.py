@@ -401,10 +401,10 @@ async def test_async_responses_create_parse_and_raw_stream__failed_response__log
 
     opik.flush_tracker()
     assert len(fake_backend.trace_trees) == 4
-    expected_sync_error = _expected_error_info("model_error: Async model failure")
+    expected_non_stream_error = _expected_error_info("model_error: Async model failure")
     assert_equal(
         _expected_responses_trace_tree(
-            name="responses_create", error_info=expected_sync_error
+            name="responses_create", error_info=expected_non_stream_error
         ),
         fake_backend.trace_trees[0],
     )
@@ -412,13 +412,13 @@ async def test_async_responses_create_parse_and_raw_stream__failed_response__log
         _expected_responses_trace_tree(
             name="responses_parse",
             expected_input=ANY_DICT,
-            error_info=expected_sync_error,
+            error_info=expected_non_stream_error,
         ),
         fake_backend.trace_trees[1],
     )
     assert_equal(
         _expected_responses_trace_tree(
-            name="responses_create", error_info=expected_sync_error
+            name="responses_create", error_info=expected_non_stream_error
         ),
         fake_backend.trace_trees[2],
     )
