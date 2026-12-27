@@ -138,6 +138,9 @@ export async function evaluatePrompt(
     client: options.client,
     nbSamples: options.nbSamples,
     scoringKeyMapping: options.scoringKeyMapping,
+    tags: options.tags,
+    taskThreads: options.taskThreads,
+    blueprintId: options.blueprintId,
   });
 }
 
