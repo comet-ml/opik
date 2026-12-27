@@ -1,6 +1,7 @@
 import asyncio
 from typing import Any, List
 
+import pydantic
 import pytest
 from langchain_core.language_models import chat_models
 from langchain_core.messages import AIMessage, BaseMessage
@@ -84,3 +85,10 @@ def test_ragas_metric_wrapper__required_field_missing__error_raised():
 
     with pytest.raises(exceptions.ScoreMethodMissingArguments):
         wrapper.score(output="sentinel-output")
+
+
+def test_ragas_metric_wrapper__optional_field_wrong_type__validation_error_raised():
+    wrapper = _aspect_critic_wrapper(_RecordingChatModel())
+
+    with pytest.raises(pydantic.ValidationError):
+        wrapper.score(output="sentinel-output", reference=["a"])
