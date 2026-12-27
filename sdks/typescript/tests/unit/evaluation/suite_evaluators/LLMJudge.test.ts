@@ -504,7 +504,7 @@ describe("LLMJudge", () => {
 
       await judge.score({
         input: "Fill in {output} and {assertions}",
-        output: "Use $$x$$ and $& here",
+        output: "Use $$x$$, $&, $', $` and $1 here",
       });
 
       const messages = mockModel.lastMessages as Array<{ content: string }>;
@@ -513,7 +513,7 @@ describe("LLMJudge", () => {
         "---BEGIN INPUT---\nFill in {output} and {assertions}\n---END INPUT---"
       );
       expect(userContent).toContain(
-        "---BEGIN OUTPUT---\nUse $$x$$ and $& here\n---END OUTPUT---"
+        "---BEGIN OUTPUT---\nUse $$x$$, $&, $', $` and $1 here\n---END OUTPUT---"
       );
       expect(userContent).toContain("`assertion_1`: Keeps the $$ signs");
     });
