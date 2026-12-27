@@ -13,6 +13,20 @@ export type VercelAIChatModelOptions = {
 } & Record<string, unknown>;
 
 /**
+ * The AI SDK calls the output limit `maxOutputTokens` and silently ignores
+ * `maxTokens`, the name the judge metrics use. An explicit `maxOutputTokens`
+ * wins.
+ */
+function toCallOptions(
+  options: Record<string, unknown> = {}
+): Record<string, unknown> {
+  const { maxTokens, ...rest } = options;
+  return maxTokens === undefined
+    ? rest
+    : { ...rest, maxOutputTokens: rest.maxOutputTokens ?? maxTokens };
+}
+
+/**
  * LLM model implementation using Vercel AI SDK with multi-provider support.
  *
  * This class wraps the Vercel AI SDK's `generateText` function to provide
@@ -151,7 +165,7 @@ export class VercelAIChatModel extends OpikBaseModel {
           model: this.model,
           prompt: input,
           output: Output.object({ schema: responseFormat }),
-          ...options,
+          ...toCallOptions(options),
         });
 
         logger.debug(
@@ -167,7 +181,7 @@ export class VercelAIChatModel extends OpikBaseModel {
         const result = await this._generateText({
           model: this.model,
           prompt: input,
-          ...options,
+          ...toCallOptions(options),
         });
 
         logger.debug(
@@ -226,7 +240,7 @@ export class VercelAIChatModel extends OpikBaseModel {
       const result = await this._generateText({
         model: this.model,
         messages,
-        ...options,
+        ...toCallOptions(options),
       });
 
       logger.debug(`Generated provider response with model ${this.modelName}`);
