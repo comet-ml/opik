@@ -832,7 +832,8 @@
                                 <arg>-XDcompilePolicy=simple</arg>
                                 <arg>--should-stop=ifError=FLOW</arg>
                                 <!-- StringConcatToTextBlock (a warning) crashes on the message literal Lombok's @NonNull generates,
-                                     which has no source position -->
+                                     which has no source position. OPIK-10059 re-tests it and turns it back on or reports it
+                                     upstream. -->
                                 <arg>-Xplugin:ErrorProne -XepDisableWarningsInGeneratedCode -XepExcludedPaths:.*/generated-(test-)?sources/.* -Xep:StringConcatToTextBlock:OFF</arg>
                                 <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED</arg>
                                 <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED</arg>
