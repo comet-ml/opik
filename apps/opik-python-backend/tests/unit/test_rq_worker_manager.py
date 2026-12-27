@@ -1,5 +1,8 @@
+import os
+import socket
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 import redis
@@ -8,7 +11,7 @@ fakeredis = pytest.importorskip("fakeredis")
 
 from opik_backend import rq_worker_manager
 from opik_backend.rq_worker import MetricsWorker
-from opik_backend.rq_worker_manager import RqWorkerManager
+from opik_backend.rq_worker_manager import RqWorkerManager, WorkerThread
 from opik_backend.utils import redis_utils
 
 WAIT_SECONDS = 10
@@ -89,7 +92,7 @@ def test_worker_restarts_when_its_death_could_not_be_registered(start_manager, m
     failures = [redis.exceptions.ConnectionError("Connection refused")]
 
     def fail_once(self):
-        if failures:
+        if failures and self.birth_date:
             raise failures.pop()
         register_death(self)
 
@@ -142,3 +145,79 @@ def test_stop_interrupts_restart_backoff(start_manager, monkeypatch):
     assert not worker_thread.is_alive()
     assert time.monotonic() - started_at < 5
     assert len(script.connections) == 1
+
+
+def test_worker_replaces_stale_registration(start_manager, redis_server):
+    name = f"{socket.gethostname()}-{os.getpid()}-0"
+    key = f"rq:worker:{name}"
+    client = fakeredis.FakeRedis(server=redis_server)
+    client.hset(key, mapping={"birth": "2020-01-01T00:00:00.000000Z", "stale": "1"})
+    client.sadd("rq:workers", key)
+
+    manager, script = start_manager([])
+    assert script.blocked.wait(WAIT_SECONDS)
+    assert len(script.connections) == 1
+    assert not client.hexists(key, "stale")
+    assert client.smembers("rq:workers") == {key.encode()}
+
+    script.release.set()
+    manager.stop()
+    assert client.smembers("rq:workers") == set()
+
+
+def test_worker_does_not_start_when_stop_is_requested_during_setup(monkeypatch, redis_server):
+    manager = RqWorkerManager()
+    worked = []
+    monkeypatch.setattr(MetricsWorker, "register_death", lambda self: manager.should_stop.set())
+    monkeypatch.setattr(MetricsWorker, "work", lambda self, **kw: worked.append(1))
+    worker_thread = WorkerThread(index=0)
+
+    manager._run_worker(worker_thread)
+
+    assert not worked
+    assert worker_thread.worker is None
+
+
+@pytest.fixture
+def restart_delays(monkeypatch, redis_server):
+    """Runs a worker with a fake clock and returns the delays before each restart."""
+
+    def run(setup_seconds, work_seconds):
+        clock = SimpleNamespace(now=0.0)
+        monkeypatch.setattr(rq_worker_manager, "time", SimpleNamespace(monotonic=lambda: clock.now))
+        manager = RqWorkerManager()
+        delays = []
+        runs = iter(work_seconds)
+
+        def create_client():
+            clock.now += setup_seconds
+            return fakeredis.FakeRedis(server=redis_server)
+
+        def work(self, **kwargs):
+            clock.now += next(runs)
+            raise redis.exceptions.ConnectionError("Connection refused")
+
+        def wait(delay):
+            delays.append(delay)
+            if len(delays) == len(work_seconds):
+                manager.should_stop.set()
+
+        monkeypatch.setattr(redis_utils, "create_redis_client", create_client)
+        monkeypatch.setattr(MetricsWorker, "work", work)
+        monkeypatch.setattr(manager.should_stop, "wait", wait)
+        manager._run_worker(WorkerThread(index=0))
+        return delays
+
+    return run
+
+
+def test_restart_delay_doubles_up_to_the_maximum(restart_delays):
+    assert restart_delays(setup_seconds=0, work_seconds=[0] * 7) == [1, 2, 4, 8, 16, 30, 30]
+
+
+def test_restart_delay_resets_after_a_long_run(restart_delays):
+    assert restart_delays(setup_seconds=0, work_seconds=[0, 0, 0, 31, 0]) == [1, 2, 4, 1, 2]
+
+
+def test_slow_setup_does_not_reset_the_restart_delay(restart_delays):
+    assert restart_delays(setup_seconds=40, work_seconds=[0] * 4) == [1, 2, 4, 8]
