@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import httpx
 import openai
@@ -11,7 +11,19 @@ import pydantic
 import pytest
 
 import opik
+from opik.config import OPIK_PROJECT_DEFAULT_NAME
 from opik.integrations.openai import track_openai
+
+from ...testlib import (
+    ANY_BUT_NONE,
+    ANY_DICT,
+    SpanModel,
+    TraceModel,
+    assert_equal,
+)
+from .constants import EXPECTED_OPENAI_USAGE_LOGGED_FORMAT, MODEL_FOR_TESTS
+
+MockHandler = Callable[[httpx.Request], httpx.Response]
 
 
 def _base_response_payload(
@@ -22,7 +34,7 @@ def _base_response_payload(
     output: Optional[List[Dict[str, Any]]] = None,
     incomplete_details: Optional[Dict[str, Any]] = None,
     response_id: str = "resp_test_1",
-    model: str = "gpt-4.1",
+    model: str = MODEL_FOR_TESTS,
 ) -> Dict[str, Any]:
     return {
         "id": response_id,
@@ -71,12 +83,12 @@ def _failed_sse_events(
     ]
 
 
-def _make_sync_client(handler: Any) -> openai.OpenAI:
+def _make_sync_client(handler: MockHandler) -> openai.OpenAI:
     http_client = httpx.Client(transport=httpx.MockTransport(handler))
     return track_openai(openai.OpenAI(api_key="test-key", http_client=http_client))
 
 
-def _make_async_client(handler: Any) -> openai.AsyncOpenAI:
+def _make_async_client(handler: MockHandler) -> openai.AsyncOpenAI:
     http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     return track_openai(openai.AsyncOpenAI(api_key="test-key", http_client=http_client))
 
@@ -93,26 +105,97 @@ def _sse_response(events: List[Dict[str, Any]]) -> httpx.Response:
     )
 
 
+def _expected_error_info(message: str) -> Dict[str, str]:
+    return {
+        "exception_type": "ResponseError",
+        "message": message,
+        "traceback": message,
+    }
+
+
+def _expected_responses_span(
+    *,
+    name: str = "responses_create",
+    expected_input: Optional[Dict[str, Any]] = None,
+    error_info: Optional[Dict[str, Any]] = None,
+    usage: Optional[Dict[str, Any]] = None,
+) -> SpanModel:
+    return SpanModel(
+        id=ANY_BUT_NONE,
+        type="llm",
+        name=name,
+        input={"input": "Hello"} if expected_input is None else expected_input,
+        output=ANY_DICT,
+        tags=["openai"],
+        metadata=ANY_DICT,
+        usage=usage,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        project_name=OPIK_PROJECT_DEFAULT_NAME,
+        spans=[],
+        model=MODEL_FOR_TESTS,
+        provider="openai",
+        error_info=error_info,
+        source="sdk",
+    )
+
+
+def _expected_responses_trace_tree(
+    *,
+    name: str = "responses_create",
+    expected_input: Optional[Dict[str, Any]] = None,
+    error_info: Optional[Dict[str, Any]] = None,
+    usage: Optional[Dict[str, Any]] = None,
+) -> TraceModel:
+    return TraceModel(
+        id=ANY_BUT_NONE,
+        name=name,
+        input={"input": "Hello"} if expected_input is None else expected_input,
+        output=ANY_DICT,
+        tags=["openai"],
+        metadata=ANY_DICT,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        project_name=OPIK_PROJECT_DEFAULT_NAME,
+        spans=[
+            _expected_responses_span(
+                name=name,
+                expected_input=expected_input,
+                error_info=error_info,
+                usage=usage,
+            )
+        ],
+        error_info=error_info,
+        source="sdk",
+    )
+
+
 class _ParsedAnswer(pydantic.BaseModel):
     answer: str
 
 
 @pytest.mark.parametrize(
-    "usage",
+    ("usage", "expected_usage"),
     [
-        None,
-        {
-            "input_tokens": 15,
-            "input_tokens_details": {"cached_tokens": 0},
-            "output_tokens": 8,
-            "output_tokens_details": {"reasoning_tokens": 0},
-            "total_tokens": 23,
-        },
+        (None, None),
+        (
+            {
+                "input_tokens": 15,
+                "input_tokens_details": {"cached_tokens": 0},
+                "output_tokens": 8,
+                "output_tokens_details": {"reasoning_tokens": 0},
+                "total_tokens": 23,
+            },
+            EXPECTED_OPENAI_USAGE_LOGGED_FORMAT,
+        ),
     ],
     ids=["no_usage_official_shape", "with_usage"],
 )
 def test_sync_responses_create_stream__response_failed__logs_error_info(
-    fake_backend: Any, usage: Optional[Dict[str, Any]]
+    fake_backend: Any,
+    usage: Optional[Dict[str, Any]],
+    expected_usage: Optional[Dict[str, Any]],
 ) -> None:
     events = _failed_sse_events(
         error={"code": "server_error", "message": "Backend failed mid-stream"},
@@ -121,22 +204,20 @@ def test_sync_responses_create_stream__response_failed__logs_error_info(
     )
     client = _make_sync_client(lambda request: _sse_response(events))
 
-    stream = client.responses.create(model="gpt-4.1", input="Hello", stream=True)
+    stream = client.responses.create(model=MODEL_FOR_TESTS, input="Hello", stream=True)
     received = list(stream)
     assert received[-1].type == "response.failed"
 
     opik.flush_tracker()
-    trace = fake_backend.trace_trees[0]
-    span = trace.spans[0]
-
-    expected = {
-        "exception_type": "ResponseError",
-        "message": "server_error: Backend failed mid-stream",
-        "traceback": "server_error: Backend failed mid-stream",
-    }
-    assert span.error_info == expected
-    assert trace.error_info == expected
-    assert span.metadata["status"] == "failed"
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_responses_trace_tree(
+            error_info=_expected_error_info("server_error: Backend failed mid-stream"),
+            usage=expected_usage,
+        ),
+        fake_backend.trace_trees[0],
+    )
+    assert fake_backend.trace_trees[0].spans[0].metadata["status"] == "failed"
 
 
 @pytest.mark.asyncio
@@ -150,21 +231,20 @@ async def test_async_responses_create_stream__response_failed__logs_error_info(
     )
     client = _make_async_client(lambda request: _sse_response(events))
 
-    stream = await client.responses.create(model="gpt-4.1", input="Hello", stream=True)
+    stream = await client.responses.create(
+        model=MODEL_FOR_TESTS, input="Hello", stream=True
+    )
     received = [event async for event in stream]
     assert received[-1].type == "response.failed"
 
     opik.flush_tracker()
-    trace = fake_backend.trace_trees[0]
-    span = trace.spans[0]
-
-    expected = {
-        "exception_type": "ResponseError",
-        "message": "server_is_overloaded: Service overloaded",
-        "traceback": "server_is_overloaded: Service overloaded",
-    }
-    assert span.error_info == expected
-    assert trace.error_info == expected
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_responses_trace_tree(
+            error_info=_expected_error_info("server_is_overloaded: Service overloaded"),
+        ),
+        fake_backend.trace_trees[0],
+    )
 
 
 def test_sync_responses_stream_manager__response_failed__logs_error_info(
@@ -177,23 +257,20 @@ def test_sync_responses_stream_manager__response_failed__logs_error_info(
     )
     client = _make_sync_client(lambda request: _sse_response(events))
 
-    with client.responses.stream(model="gpt-4.1", input="Hello") as stream:
+    with client.responses.stream(model=MODEL_FOR_TESTS, input="Hello") as stream:
         received = list(stream)
         assert received[-1].type == "response.failed"
         with pytest.raises(RuntimeError):
             stream.get_final_response()
 
     opik.flush_tracker()
-    trace = fake_backend.trace_trees[0]
-    span = trace.spans[0]
-
-    expected = {
-        "exception_type": "ResponseError",
-        "message": "server_error: Stream manager failure",
-        "traceback": "server_error: Stream manager failure",
-    }
-    assert span.error_info == expected
-    assert trace.error_info == expected
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_responses_trace_tree(
+            error_info=_expected_error_info("server_error: Stream manager failure"),
+        ),
+        fake_backend.trace_trees[0],
+    )
 
 
 @pytest.mark.asyncio
@@ -207,23 +284,22 @@ async def test_async_responses_stream_manager__response_failed__logs_error_info(
     )
     client = _make_async_client(lambda request: _sse_response(events))
 
-    async with client.responses.stream(model="gpt-4.1", input="Hello") as stream:
+    async with client.responses.stream(model=MODEL_FOR_TESTS, input="Hello") as stream:
         received = [event async for event in stream]
         assert received[-1].type == "response.failed"
         with pytest.raises(RuntimeError):
             await stream.get_final_response()
 
     opik.flush_tracker()
-    trace = fake_backend.trace_trees[0]
-    span = trace.spans[0]
-
-    expected = {
-        "exception_type": "ResponseError",
-        "message": "server_error: Async stream manager failure",
-        "traceback": "server_error: Async stream manager failure",
-    }
-    assert span.error_info == expected
-    assert trace.error_info == expected
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_responses_trace_tree(
+            error_info=_expected_error_info(
+                "server_error: Async stream manager failure"
+            ),
+        ),
+        fake_backend.trace_trees[0],
+    )
 
 
 def test_sync_responses_create_parse_and_raw__failed_response__logs_error_info(
@@ -235,22 +311,39 @@ def test_sync_responses_create_parse_and_raw__failed_response__logs_error_info(
     )
     client = _make_sync_client(lambda request: _json_response(payload))
 
-    client.responses.create(model="gpt-4.1", input="Hello")
-    client.responses.parse(model="gpt-4.1", input="Hello", text_format=_ParsedAnswer)
-    raw = client.responses.with_raw_response.create(model="gpt-4.1", input="Hello")
+    client.responses.create(model=MODEL_FOR_TESTS, input="Hello")
+    client.responses.parse(
+        model=MODEL_FOR_TESTS, input="Hello", text_format=_ParsedAnswer
+    )
+    raw = client.responses.with_raw_response.create(
+        model=MODEL_FOR_TESTS, input="Hello"
+    )
     assert raw.parse().status == "failed"
 
     opik.flush_tracker()
     assert len(fake_backend.trace_trees) == 3
 
-    expected = {
-        "exception_type": "ResponseError",
-        "message": "model_error: Model execution failed",
-        "traceback": "model_error: Model execution failed",
-    }
-    for trace in fake_backend.trace_trees:
-        assert trace.error_info == expected
-        assert trace.spans[0].error_info == expected
+    expected_error = _expected_error_info("model_error: Model execution failed")
+    assert_equal(
+        _expected_responses_trace_tree(
+            name="responses_create", error_info=expected_error
+        ),
+        fake_backend.trace_trees[0],
+    )
+    assert_equal(
+        _expected_responses_trace_tree(
+            name="responses_parse",
+            expected_input=ANY_DICT,
+            error_info=expected_error,
+        ),
+        fake_backend.trace_trees[1],
+    )
+    assert_equal(
+        _expected_responses_trace_tree(
+            name="responses_create", error_info=expected_error
+        ),
+        fake_backend.trace_trees[2],
+    )
 
 
 def test_sync_responses_with_raw_response_stream__response_failed__logs_error_info(
@@ -262,21 +355,19 @@ def test_sync_responses_with_raw_response_stream__response_failed__logs_error_in
     client = _make_sync_client(lambda request: _sse_response(events))
 
     raw = client.responses.with_raw_response.create(
-        model="gpt-4.1", input="Hello", stream=True
+        model=MODEL_FOR_TESTS, input="Hello", stream=True
     )
     received = list(raw.parse())
     assert received[-1].type == "response.failed"
 
     opik.flush_tracker()
-    trace = fake_backend.trace_trees[0]
-    span = trace.spans[0]
-    expected = {
-        "exception_type": "ResponseError",
-        "message": "server_error: Raw stream failure",
-        "traceback": "server_error: Raw stream failure",
-    }
-    assert span.error_info == expected
-    assert trace.error_info == expected
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_responses_trace_tree(
+            error_info=_expected_error_info("server_error: Raw stream failure"),
+        ),
+        fake_backend.trace_trees[0],
+    )
 
 
 @pytest.mark.asyncio
@@ -289,12 +380,12 @@ async def test_async_responses_create_parse_and_raw_stream__failed_response__log
     )
     client = _make_async_client(lambda request: _json_response(payload))
 
-    await client.responses.create(model="gpt-4.1", input="Hello")
+    await client.responses.create(model=MODEL_FOR_TESTS, input="Hello")
     await client.responses.parse(
-        model="gpt-4.1", input="Hello", text_format=_ParsedAnswer
+        model=MODEL_FOR_TESTS, input="Hello", text_format=_ParsedAnswer
     )
     raw = await client.responses.with_raw_response.create(
-        model="gpt-4.1", input="Hello"
+        model=MODEL_FOR_TESTS, input="Hello"
     )
     assert raw.parse().status == "failed"
 
@@ -303,24 +394,41 @@ async def test_async_responses_create_parse_and_raw_stream__failed_response__log
     )
     stream_client = _make_async_client(lambda request: _sse_response(events))
     raw_stream = await stream_client.responses.with_raw_response.create(
-        model="gpt-4.1", input="Hello", stream=True
+        model=MODEL_FOR_TESTS, input="Hello", stream=True
     )
     received = [event async for event in raw_stream.parse()]
     assert received[-1].type == "response.failed"
 
     opik.flush_tracker()
     assert len(fake_backend.trace_trees) == 4
-    for trace in fake_backend.trace_trees[:3]:
-        assert trace.spans[0].error_info == {
-            "exception_type": "ResponseError",
-            "message": "model_error: Async model failure",
-            "traceback": "model_error: Async model failure",
-        }
-    assert fake_backend.trace_trees[3].spans[0].error_info == {
-        "exception_type": "ResponseError",
-        "message": "model_error: Async raw stream failure",
-        "traceback": "model_error: Async raw stream failure",
-    }
+    expected_sync_error = _expected_error_info("model_error: Async model failure")
+    assert_equal(
+        _expected_responses_trace_tree(
+            name="responses_create", error_info=expected_sync_error
+        ),
+        fake_backend.trace_trees[0],
+    )
+    assert_equal(
+        _expected_responses_trace_tree(
+            name="responses_parse",
+            expected_input=ANY_DICT,
+            error_info=expected_sync_error,
+        ),
+        fake_backend.trace_trees[1],
+    )
+    assert_equal(
+        _expected_responses_trace_tree(
+            name="responses_create", error_info=expected_sync_error
+        ),
+        fake_backend.trace_trees[2],
+    )
+    assert_equal(
+        _expected_responses_trace_tree(
+            name="responses_create",
+            error_info=_expected_error_info("model_error: Async raw stream failure"),
+        ),
+        fake_backend.trace_trees[3],
+    )
 
 
 def test_failed_response_nested_under_tracked_parent__only_child_span_marked(
@@ -334,23 +442,45 @@ def test_failed_response_nested_under_tracked_parent__only_child_span_marked(
 
     @opik.track
     def parent_workflow() -> str:
-        resp = client.responses.create(model="gpt-4.1", input="Hello")
+        resp = client.responses.create(model=MODEL_FOR_TESTS, input="Hello")
         return f"handled:{resp.status}"
 
     assert parent_workflow() == "handled:failed"
 
     opik.flush_tracker()
-    trace = fake_backend.trace_trees[0]
-    parent_span = trace.spans[0]
-    llm_span = parent_span.spans[0]
-
-    assert trace.error_info is None
-    assert parent_span.error_info is None
-    assert llm_span.error_info == {
-        "exception_type": "ResponseError",
-        "message": "server_error: Subcall failed",
-        "traceback": "server_error: Subcall failed",
-    }
+    assert len(fake_backend.trace_trees) == 1
+    expected_nested_trace = TraceModel(
+        id=ANY_BUT_NONE,
+        name="parent_workflow",
+        input={},
+        output={"output": "handled:failed"},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        project_name=OPIK_PROJECT_DEFAULT_NAME,
+        error_info=None,
+        source="sdk",
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                type="general",
+                name="parent_workflow",
+                input={},
+                output={"output": "handled:failed"},
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                project_name=OPIK_PROJECT_DEFAULT_NAME,
+                error_info=None,
+                source="sdk",
+                spans=[
+                    _expected_responses_span(
+                        error_info=_expected_error_info("server_error: Subcall failed"),
+                    )
+                ],
+            )
+        ],
+    )
+    assert_equal(expected_nested_trace, fake_backend.trace_trees[0])
 
 
 @pytest.mark.parametrize(
@@ -384,12 +514,14 @@ def test_non_failed_statuses__do_not_set_error_info(
         incomplete_details=incomplete_details,
     )
     client = _make_sync_client(lambda request: _json_response(payload))
-    client.responses.create(model="gpt-4.1", input="Hello")
+    client.responses.create(model=MODEL_FOR_TESTS, input="Hello")
 
     opik.flush_tracker()
-    trace = fake_backend.trace_trees[0]
-    assert trace.error_info is None
-    assert trace.spans[0].error_info is None
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_responses_trace_tree(error_info=None),
+        fake_backend.trace_trees[0],
+    )
 
 
 _OMIT_ERROR_KEY = object()
@@ -462,17 +594,14 @@ def test_sync_responses_create__failed_response_error_payload_edge_cases__logs_e
         payload["error"] = error_payload
 
     client = _make_sync_client(lambda request: httpx.Response(200, json=payload))
-    response = client.responses.create(model="gpt-4.1", input="Hello")
+    response = client.responses.create(model=MODEL_FOR_TESTS, input="Hello")
     assert response.status == "failed"
 
     opik.flush_tracker()
-    trace = fake_backend.trace_trees[0]
-    span = trace.spans[0]
-
-    expected = {
-        "exception_type": "ResponseError",
-        "message": expected_message,
-        "traceback": expected_message,
-    }
-    assert span.error_info == expected
-    assert trace.error_info == expected
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_responses_trace_tree(
+            error_info=_expected_error_info(expected_message),
+        ),
+        fake_backend.trace_trees[0],
+    )
