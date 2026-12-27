@@ -496,7 +496,14 @@ const traceToolRunner = (
     });
 
     lastOutput = output;
-    startTime = new Date();
+  });
+
+  // The next model call starts once the last tool result is in, so the time
+  // a tool takes is not counted as model latency.
+  runner.on("message", (message) => {
+    if ((message as { role?: string }).role === "tool") {
+      startTime = new Date();
+    }
   });
 
   runner.on("end", () => {
@@ -504,9 +511,16 @@ const traceToolRunner = (
     // surfaces when the caller has no error handler.
     if (runner.errored && !runner.aborted) {
       runner.done().catch((error) =>
-        handleError(error as Error, rootTracer, observationData, {
-          hasUserProvidedParent,
-        })
+        handleError(
+          error as Error,
+          rootTracer,
+          {
+            ...observationData,
+            input: { ...observationData.input, messages: [...runner.messages] },
+            startTime,
+          },
+          { hasUserProvidedParent }
+        )
       );
       return;
     }

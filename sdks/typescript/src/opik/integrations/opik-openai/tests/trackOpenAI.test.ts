@@ -940,6 +940,43 @@ describe("trackOpenAI runTools", () => {
     });
   });
 
+  it("starts the next model span after the tool has run", async () => {
+    const { tracked, trace } = runToolsClient([
+      json(completion(toolCallMessage, usage)),
+      json(
+        completion(
+          { role: "assistant", content: answer, refusal: null },
+          secondUsage
+        )
+      ),
+    ]);
+    let toolDoneAt = 0;
+    const slowTools = [
+      {
+        ...tools[0],
+        function: {
+          ...tools[0].function,
+          function: async ({ city }: { city: string }) => {
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            toolDoneAt = Date.now();
+            return `sunny in ${city}`;
+          },
+        },
+      },
+    ];
+
+    const runner = tracked.chat.completions.runTools({
+      model: "gpt-5.5",
+      messages,
+      tools: slowTools,
+    });
+    await runner.finalContent();
+    await vi.waitFor(() => expect(trace.update).toHaveBeenCalledTimes(1));
+
+    const secondStart = trace.span.mock.calls[1][0].startTime as Date;
+    expect(secondStart.getTime()).toBeGreaterThanOrEqual(toolDoneAt);
+  });
+
   it("logs one span per model call of a streamed run", async () => {
     const sse = (chunks: unknown[]) =>
       new Response(
