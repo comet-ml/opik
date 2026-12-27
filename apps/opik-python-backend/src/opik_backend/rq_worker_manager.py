@@ -78,8 +78,9 @@ class WorkerThread:
 
     def request_stop(self) -> None:
         """Request the RQ worker to stop processing new jobs."""
-        if self.worker and hasattr(self.worker, "request_stop"):
-            self.worker.request_stop()
+        worker = self.worker
+        if worker is not None:
+            worker.stop_after_current_job()
 
     def join(self, timeout: float) -> None:
         """Wait for the thread to finish.

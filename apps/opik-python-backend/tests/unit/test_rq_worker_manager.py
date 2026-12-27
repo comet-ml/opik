@@ -9,10 +9,12 @@ import redis
 
 fakeredis = pytest.importorskip("fakeredis")
 
-from opik_backend import rq_worker_manager
+from opik_backend import create_app, rq_worker_manager
 from opik_backend.rq_worker import MetricsWorker
 from opik_backend.rq_worker_manager import RqWorkerManager, WorkerThread
 from opik_backend.utils import redis_utils
+from rq import Queue
+from rq.serializers import JSONSerializer
 
 WAIT_SECONDS = 10
 
@@ -221,3 +223,80 @@ def test_restart_delay_resets_after_a_long_run(restart_delays):
 
 def test_slow_setup_does_not_reset_the_restart_delay(restart_delays):
     assert restart_delays(setup_seconds=40, work_seconds=[0] * 4) == [1, 2, 4, 8]
+
+
+def wait_until(condition):
+    deadline = time.monotonic() + WAIT_SECONDS
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert condition()
+
+
+@pytest.fixture
+def running_manager(monkeypatch, redis_server):
+    monkeypatch.setenv("OPTSTUDIO_MAX_CONCURRENT_JOBS", "1")
+    manager = RqWorkerManager()
+    client = fakeredis.FakeRedis(server=redis_server)
+    manager.start()
+    wait_until(lambda: client.hget(f"rq:worker:{socket.gethostname()}-{os.getpid()}-0", "state") == b"idle")
+    yield manager, Queue("opik:optimizer-cloud", connection=client, serializer=JSONSerializer)
+    manager.should_stop.set()
+
+
+def test_idle_worker_stops_promptly(running_manager):
+    manager, _ = running_manager
+    thread = manager.worker_threads[0].thread
+
+    started_at = time.monotonic()
+    manager.stop()
+
+    assert not thread.is_alive()
+    assert time.monotonic() - started_at < 5
+
+
+def test_idle_worker_still_takes_jobs_after_several_empty_polls(running_manager, monkeypatch):
+    executed = []
+    monkeypatch.setattr(MetricsWorker, "execute_job", lambda self, job, queue: executed.append(job.id))
+    _, queue = running_manager
+    time.sleep(3)
+
+    job = queue.enqueue("builtins.print")
+
+    wait_until(lambda: executed == [job.id])
+
+
+def test_busy_worker_finishes_its_job_and_takes_no_other(running_manager, monkeypatch):
+    executing, finish, finished = threading.Event(), threading.Event(), []
+
+    def execute_job(self, job, queue):
+        executing.set()
+        finish.wait(WAIT_SECONDS)
+        finished.append(job.id)
+
+    monkeypatch.setattr(MetricsWorker, "execute_job", execute_job)
+    manager, queue = running_manager
+    thread = manager.worker_threads[0].thread
+    first = queue.enqueue("builtins.print")
+    assert executing.wait(WAIT_SECONDS)
+    second = queue.enqueue("builtins.print")
+
+    threading.Timer(0.5, finish.set).start()
+    manager.stop()
+
+    assert not thread.is_alive()
+    assert finished == [first.id]
+    assert queue.job_ids == [second.id]
+
+
+def test_app_starts_workers_when_redis_is_down(monkeypatch):
+    def ping_fails():
+        raise redis.exceptions.ConnectionError("Connection refused")
+
+    started = []
+    monkeypatch.setenv("RQ_WORKER_ENABLED", "true")
+    monkeypatch.setattr(redis_utils, "get_redis_client", lambda: SimpleNamespace(ping=ping_fails, close=lambda: None))
+    monkeypatch.setattr(rq_worker_manager, "init_rq_worker", started.append)
+
+    app = create_app(should_init_executor=False)
+
+    assert started == [app]

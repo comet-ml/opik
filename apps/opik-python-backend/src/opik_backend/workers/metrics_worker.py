@@ -3,6 +3,7 @@ import re
 from typing import Mapping
 
 from rq import Worker
+from rq.exceptions import StopRequested
 from rq.job import Job
 from rq.queue import Queue
 from opentelemetry import metrics
@@ -17,6 +18,8 @@ logger = logging.getLogger(__name__)
 # Configurable via RQ_WORKER_TTL_FAILURE environment variable
 DEFAULT_FAILURE_TTL = 86400
 RQ_FAILURE_TTL = get_env_int("RQ_WORKER_TTL_FAILURE", DEFAULT_FAILURE_TTL)
+
+STOP_CHECK_INTERVAL_SECONDS = 2
 
 meter = get_meter(__name__)
 
@@ -105,6 +108,28 @@ class MetricsWorker(Worker):
         super().__init__(*args, **kwargs)
         self._failure_ttl = RQ_FAILURE_TTL
         logger.info(f"MetricsWorker initialized with failure_ttl={self._failure_ttl}s")
+
+    def stop_after_current_job(self) -> None:
+        """Ask the worker to stop, from any thread.
+
+        RQ's own `request_stop` is a signal handler: it installs signal handlers
+        and raises `StopRequested` in the calling thread, so it can't stop a
+        worker that runs in another thread.
+        """
+        self._stop_requested = True
+
+    def dequeue_job_and_maintain_ttl(self, timeout, max_idle_time=None):
+        """Wait for a job in short intervals, so an idle worker notices a stop request."""
+        if timeout is None or max_idle_time is not None:
+            return super().dequeue_job_and_maintain_ttl(timeout, max_idle_time)
+
+        while not self._stop_requested:
+            result = super().dequeue_job_and_maintain_ttl(
+                timeout, STOP_CHECK_INTERVAL_SECONDS
+            )
+            if result is not None:
+                return result
+        raise StopRequested()
 
     def handle_job_failure(self, job: Job, queue: Queue, started_job_registry=None, exc_string=''):
         """Handle job failure with custom failure TTL.
