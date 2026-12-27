@@ -727,6 +727,13 @@ class ParameterOptimizer(BaseOptimizer):
         else:
             local_trials = 0
 
+        # A trial records only the optimizer's own settings and the sampled values, so
+        # read the complete settings from the winning prompts.
+        best_model_kwargs = {
+            name: copy.deepcopy(p.model_kwargs or {})
+            for name, p in best_state["prompts"].items()
+        }
+
         importance = compute_parameter_importance(
             study=study,
             completed_trials=completed_trials,

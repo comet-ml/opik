@@ -69,8 +69,9 @@ def build_optuna_objective(
         stage_ref: Dictionary containing stage metadata (name, type, search scales, etc.).
         stage_counts: Dictionary tracking trial counts per stage (mutated during execution).
         best_state: Dictionary tracking the best score and prompts found (mutated during execution).
-        base_prompts: Base prompts to apply parameter variations to.
-        base_model_kwargs: Base model keyword arguments to use.
+        base_prompts: Base prompts to apply parameter variations to. Settings that are
+            not in the search space keep the values they have here.
+        base_model_kwargs: The optimizer's own model settings, recorded with each trial.
         evaluation_dataset: Dataset to evaluate prompts against.
         metric: Metric function to score prompt performance.
         agent: Optional agent to use for evaluation.
@@ -85,13 +86,27 @@ def build_optuna_objective(
         data, and returns the evaluation score.
     """
 
+    # Settings that only the prompt has are left out: they were not in the experiment config before.
+    # An overriding value that isn't a number shows as None (a dict: under each key), as it may be
+    # private. Without the key, prepare_experiment_config would merge the unused default back in.
+    prompts_to_record = {name: prompt.copy() for name, prompt in base_prompts.items()}
+    for prompt in prompts_to_record.values():
+        used = prompt.model_kwargs
+        prompt.model_kwargs = {
+            key: used[key]
+            if used[key] == default or isinstance(used[key], (int, float))
+            else (dict.fromkeys(default) if isinstance(default, dict) else None)
+            for key, default in base_model_kwargs.items()
+        }
+
     def objective(trial: Trial) -> float:
         sampled_values = current_space_ref["space"].suggest(trial)
 
         tuned_prompts = current_space_ref["space"].apply_to_prompts(
-            base_prompts,
-            sampled_values,
-            base_model_kwargs=base_model_kwargs,
+            base_prompts, sampled_values
+        )
+        recorded_prompts = current_space_ref["space"].apply_to_prompts(
+            prompts_to_record, sampled_values
         )
 
         with reporting.display_trial_evaluation(
@@ -125,9 +140,9 @@ def build_optuna_objective(
                 scope="parameter_trial",
                 candidate_id=str(trial.number),
             )
-            # Extract trial-specific model_kwargs to override optimizer_metadata.model_parameters
-            # For single prompt, use its model_kwargs directly; for multi-prompt, use first prompt's
-            first_prompt = next(iter(tuned_prompts.values()))
+            # Override optimizer_metadata.model_parameters with the recorded settings of this trial
+            # (the optimizer's own and the sampled ones); the first prompt's if several.
+            first_prompt = next(iter(recorded_prompts.values()))
             trial_model_kwargs = copy.deepcopy(first_prompt.model_kwargs or {})
             # Create experiment_config override with trial-specific model_parameters
             trial_experiment_config = (
@@ -168,7 +183,7 @@ def build_optuna_objective(
         trial.set_user_attr("parameters", sampled_values)
         raw_model_kwargs = {
             name: copy.deepcopy(prompt.model_kwargs or {})
-            for name, prompt in tuned_prompts.items()
+            for name, prompt in recorded_prompts.items()
         }
         model_kwargs_for_trial = {}
         for name, kwargs in raw_model_kwargs.items():
