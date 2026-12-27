@@ -97,7 +97,7 @@ class FreeFormSqlQueryServiceTest {
         analytics.setDatabaseName(DATABASE);
         service = new FreeFormSqlQueryService(dao, enricher, queryLogReader,
                 postRunCheck(mode), analytics, account(STANDARD_USER),
-                account(EXTENDED_USER));
+                account(EXTENDED_USER), account("cost_intelligence_user"));
     }
 
     private void givenPlanReadsTracesWithoutFilter() {

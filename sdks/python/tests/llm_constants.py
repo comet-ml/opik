@@ -104,11 +104,25 @@ MISTRAL_SMALL = "mistral-small-latest"
 OLLAMA_LLAMA = "llama3.2"
 
 # ---------------------------------------------------------------------------
+# Groq
+# ---------------------------------------------------------------------------
+# The stream-next tests mock the transport and never reach Groq, but this is
+# still the id the client is called with and the value asserted on the span.
+GROQ_LLAMA = "llama-3.1-8b-instant"
+
+# ---------------------------------------------------------------------------
 # Together AI
 # ---------------------------------------------------------------------------
 # The integration tests mock the transport and never reach Together, but this
 # is still the id the client is called with and the value asserted on the span.
 TOGETHER_LLAMA = "meta-llama/Llama-3.3-70B-Instruct-Turbo"
+
+# ---------------------------------------------------------------------------
+# Cerebras
+# ---------------------------------------------------------------------------
+# The stream-next tests mock the transport and never reach Cerebras, but this
+# is still the id the client is called with and the value asserted on the span.
+CEREBRAS_LLAMA = "llama-3.3-70b"
 
 # ---------------------------------------------------------------------------
 # Cohere

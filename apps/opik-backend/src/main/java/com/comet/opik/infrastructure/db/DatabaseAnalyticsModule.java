@@ -22,6 +22,7 @@ public class DatabaseAnalyticsModule extends DropwizardAwareModule<OpikConfigura
 
     public static final String READ_ONLY_FREE_FORM_SQL_CLICKHOUSE_CLIENT = "readOnlyFreeFormSqlClickHouseClient";
     public static final String READ_ONLY_FREE_FORM_EXTENDED_SQL_CLICKHOUSE_CLIENT = "readOnlyFreeFormExtendedSqlClickHouseClient";
+    public static final String READ_ONLY_COST_INTELLIGENCE_SQL_CLICKHOUSE_CLIENT = "readOnlyCostIntelligenceSqlClickHouseClient";
     public static final String CLICKHOUSE_HEALTH_CHECK_TIMEOUT = "clickhouse_health_check_timeout";
 
     private transient DatabaseAnalyticsFactory databaseAnalyticsFactory;
@@ -29,6 +30,7 @@ public class DatabaseAnalyticsModule extends DropwizardAwareModule<OpikConfigura
     private transient Client clickHouseClient;
     private transient Client readOnlyFreeFormSqlClickHouseClient;
     private transient Client readOnlyFreeFormExtendedSqlClickHouseClient;
+    private transient Client readOnlyCostIntelligenceSqlClickHouseClient;
 
     @Override
     protected void configure() {
@@ -65,6 +67,16 @@ public class DatabaseAnalyticsModule extends DropwizardAwareModule<OpikConfigura
             @Override
             public void stop() {
                 readOnlyFreeFormExtendedSqlClickHouseClient.close();
+            }
+        });
+
+        // Cost Intelligence account (skill reviews). Built unconditionally, like the accounts above.
+        readOnlyCostIntelligenceSqlClickHouseClient = buildReadOnlyClient(
+                configuration().getDatabaseAnalyticsReadOnlyCostIntelligenceSql());
+        environment().lifecycle().manage(new Managed() {
+            @Override
+            public void stop() {
+                readOnlyCostIntelligenceSqlClickHouseClient.close();
             }
         });
 
@@ -121,6 +133,13 @@ public class DatabaseAnalyticsModule extends DropwizardAwareModule<OpikConfigura
     @Named(READ_ONLY_FREE_FORM_EXTENDED_SQL_CLICKHOUSE_CLIENT)
     public Client getReadOnlyFreeFormExtendedSqlClickHouseClient() {
         return readOnlyFreeFormExtendedSqlClickHouseClient;
+    }
+
+    @Provides
+    @Singleton
+    @Named(READ_ONLY_COST_INTELLIGENCE_SQL_CLICKHOUSE_CLIENT)
+    public Client getReadOnlyCostIntelligenceSqlClickHouseClient() {
+        return readOnlyCostIntelligenceSqlClickHouseClient;
     }
 
     @Provides

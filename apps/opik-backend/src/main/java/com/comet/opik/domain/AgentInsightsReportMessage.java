@@ -6,6 +6,7 @@ import lombok.Builder;
 import lombok.NonNull;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -17,6 +18,7 @@ import java.util.UUID;
  *                      crossing the trace threshold), carried through to the Ollie trigger. Nullable (not
  *                      {@code @NonNull}) so a message queued before this field existed still deserializes on
  *                      a rolling upgrade; the subscriber defaults a null to "scheduled".
+ * @param reportType what the run does; a message queued before this field existed is a Diagnostics run.
  * @param guidance the project guidance read at enqueue; null when there is none or the guidance toggle is off.
  * @param guidanceVersion the guidance version the run carries; null when the guidance toggle is off.
  */
@@ -29,6 +31,11 @@ public record AgentInsightsReportMessage(
         @NonNull Instant periodStart,
         @NonNull Instant periodEnd,
         String triggerSource,
+        AgentInsightsReportType reportType,
         String guidance,
         Integer guidanceVersion) implements RedisSubscriberMessage {
+
+    public AgentInsightsReportMessage {
+        reportType = Objects.requireNonNullElse(reportType, AgentInsightsReportType.AGENT_INSIGHTS);
+    }
 }

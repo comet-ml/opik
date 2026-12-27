@@ -103,6 +103,7 @@ export class OpikExporter implements SpanExporter {
   private readonly spanIds = new Map<string, string>();
   // Wall-clock of the last export that touched each otelTraceId, for TTL pruning.
   private readonly lastSeenByTrace = new Map<string, number>();
+  private receivedAISDKSpans = false;
 
   private readonly client: Opik;
   private readonly tags: string[];
@@ -211,6 +212,13 @@ export class OpikExporter implements SpanExporter {
   };
 
   shutdown = async (): Promise<void> => {
+    if (!this.receivedAISDKSpans) {
+      logger.warn(
+        "OpikExporter received no AI SDK spans, so no traces were sent to Opik. " +
+          "If you use AI SDK 7, install @ai-sdk/otel and call registerTelemetry(new OpenTelemetry()) at startup."
+      );
+    }
+
     await this.client.flush();
   };
 
@@ -237,6 +245,7 @@ export class OpikExporter implements SpanExporter {
       return;
     }
 
+    this.receivedAISDKSpans = true;
     logger.debug("Exporting spans", aiSDKOtelSpans);
 
     const affectedTraceIds = new Set<string>();
@@ -408,6 +417,14 @@ function getInstrumentationScopeName(span: ReadableSpan): string | undefined {
   );
 }
 
+// OTel v1 spans carry the parent's id in `parentSpanId`, OTel v2 spans in
+// `parentSpanContext`.
+function getParentSpanId(
+  span: ReadableSpan & { parentSpanId?: string }
+): string | undefined {
+  return span.parentSpanContext?.spanId ?? span.parentSpanId;
+}
+
 // Convert hrTime ([seconds, nanoseconds]) to milliseconds.
 function hrTimeToMilliseconds(hrTime: [number, number]): number {
   return hrTime[0] * 1e3 + hrTime[1] / 1e6;
@@ -533,7 +550,7 @@ function resolveParents(
 
   for (const otelSpan of otelSpans) {
     const spanId = otelSpan.spanContext().spanId;
-    const realParentId = otelSpan.parentSpanContext?.spanId;
+    const realParentId = getParentSpanId(otelSpan);
 
     parentOf.set(
       spanId,

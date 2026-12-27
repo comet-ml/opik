@@ -5,6 +5,7 @@ import functools
 import json
 import logging
 import threading
+import uuid
 import warnings
 import weakref
 from typing import (
@@ -101,9 +102,57 @@ from .. import analytics, context_storage
 
 LOGGER = logging.getLogger(__name__)
 
+_WORKSPACE_LOOKUP_TIMEOUT_SECONDS = 5
+
 T = TypeVar("T")
 _ConfigT = TypeVar("_ConfigT", bound=Config)
 QueueT = TypeVar("QueueT", TracesAnnotationQueue, ThreadsAnnotationQueue)
+
+
+class _CacheWorkspace:
+    """Workspace name the process-wide prompt and config caches key a client by.
+
+    With an API key, "default" stands for the key's own workspace, so it is
+    resolved once, on first use. If that fails, the client gets a name no other
+    client or workspace can have (a header cannot carry "\\0"): it keeps its own
+    entries and never reads another workspace's.
+    """
+
+    def __init__(self, workspace: str, api_key: Optional[str]) -> None:
+        self._workspace = workspace
+        self._api_key = api_key
+        self._resolved: Optional[str] = None
+        self._lock = threading.Lock()
+
+    def resolve(
+        self,
+        rest_client_: rest_api_client.OpikApi,
+        timeout_in_seconds: Optional[int] = None,
+    ) -> str:
+        if (
+            self._workspace != opik_config.OPIK_WORKSPACE_DEFAULT_NAME
+            or not self._api_key
+        ):
+            return self._workspace
+        lookup_timeout = _WORKSPACE_LOOKUP_TIMEOUT_SECONDS
+        if timeout_in_seconds is not None:
+            lookup_timeout = min(lookup_timeout, timeout_in_seconds)
+        with self._lock:
+            if self._resolved is None:
+                try:
+                    self._resolved = rest_client_.check.get_workspace_name(
+                        request_options={
+                            "timeout_in_seconds": lookup_timeout,
+                            "max_retries": 0,
+                        }
+                    ).workspace_name
+                except Exception as exception:
+                    LOGGER.debug(
+                        "Workspace name lookup failed: %s", type(exception).__name__
+                    )
+                if not self._resolved:
+                    self._resolved = f"\0unresolved-{uuid.uuid4()}"
+            return self._resolved
 
 
 class Opik:
@@ -149,6 +198,10 @@ class Opik:
         self._config = config_
 
         self._workspace: str = config_.workspace
+        # Process-wide prompt and config caches key their entries by server and
+        # workspace; one server written with and without a trailing "/" is one entry.
+        self._cache_server_url: str = config_.url_override.rstrip("/")
+        self._cache_workspace = _CacheWorkspace(config_.workspace, config_.api_key)
         self._project_name: str = config_.project_name
         self._flush_timeout: Optional[int] = config_.default_flush_timeout
         self._project_name_most_recent_trace: Optional[str] = None
@@ -2517,6 +2570,15 @@ class Opik:
 
         return self._workspace
 
+    def _workspace_for_caches(
+        self, timeout_in_seconds: Optional[int] = None
+    ) -> Callable[[], str]:
+        # Holds the REST client and the lookup state, not this client: the caches keep
+        # it in their refresh callbacks, and a dropped client must still be freed at once.
+        return functools.partial(
+            self._cache_workspace.resolve, self._rest_client, timeout_in_seconds
+        )
+
     def get_threads_client(self) -> threads_client.ThreadsClient:
         """
         Creates and provides an instance of the ``ThreadsClient`` tied to the current context.
@@ -2737,7 +2799,11 @@ class Opik:
             See https://www.comet.com/docs/opik/mcp-server
         """
         analytics.track_event("client", "get_prompt")
-        return prompt_client.PromptClient(self._rest_client).get_prompt_with_cache(
+        return prompt_client.PromptClient(
+            self._rest_client,
+            server_url=self._cache_server_url,
+            get_workspace=self._workspace_for_caches(),
+        ).get_prompt_with_cache(
             name=name,
             commit=commit,
             project_name=self._resolve_project_name(project_name),
@@ -2789,7 +2855,11 @@ class Opik:
             See https://www.comet.com/docs/opik/mcp-server
         """
         analytics.track_event("client", "get_chat_prompt")
-        return prompt_client.PromptClient(self._rest_client).get_prompt_with_cache(
+        return prompt_client.PromptClient(
+            self._rest_client,
+            server_url=self._cache_server_url,
+            get_workspace=self._workspace_for_caches(),
+        ).get_prompt_with_cache(
             name=name,
             commit=commit,
             project_name=self._resolve_project_name(project_name),
@@ -3253,7 +3323,11 @@ class Opik:
                     tags=["production", "v2"]
                 )
         """
-        return prompt_client.PromptClient(self._rest_client)
+        return prompt_client.PromptClient(
+            self._rest_client,
+            server_url=self._cache_server_url,
+            get_workspace=self._workspace_for_caches(),
+        )
 
     def _create_annotation_queue(
         self,
@@ -3578,6 +3652,8 @@ class Opik:
         manager = ConfigManager(
             project_name=resolved_project,
             rest_client_=self._rest_client,
+            server_url=self._cache_server_url,
+            get_workspace=self._workspace_for_caches(timeout_in_seconds),
         )
         resolved_cls = type(fallback) if fallback is not None else Config
         return resolved_cls._get_or_create_from_backend(
@@ -3620,6 +3696,8 @@ class Opik:
         manager = ConfigManager(
             project_name=self._resolve_project_name(project_name),
             rest_client_=self._rest_client,
+            server_url=self._cache_server_url,
+            get_workspace=self._workspace_for_caches(),
         )
         return config._create_from_instance(manager, description)
 
@@ -3645,6 +3723,8 @@ class Opik:
         manager = ConfigManager(
             project_name=resolved_project,
             rest_client_=self._rest_client,
+            server_url=self._cache_server_url,
+            get_workspace=self._workspace_for_caches(),
         )
         manager.set_env(version=version, env=env)
 

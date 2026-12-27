@@ -47,6 +47,14 @@ export interface OpikCallbackHandlerOptions {
 
 const DEFAULT_TRACE_TTL_MS = 60 * 60 * 1000;
 
+const OPIK_PROVIDER_BY_LS_PROVIDER: Record<string, string> = {
+  google_genai: "google_ai",
+  amazon_bedrock: "bedrock",
+};
+
+const toOpikProvider = (lsProvider?: string) =>
+  lsProvider && (OPIK_PROVIDER_BY_LS_PROVIDER[lsProvider] ?? lsProvider);
+
 type StartTracingArgs = {
   runId: string;
   parentRunId?: string;
@@ -100,10 +108,6 @@ export class OpikCallbackHandler
         threadId: options.threadId,
       };
     }
-
-    if (options?.projectName) {
-      this.client.config.projectName = options?.projectName;
-    }
   }
 
   private dropRoot(rootRunId: string) {
@@ -141,7 +145,7 @@ export class OpikCallbackHandler
     metadata,
     type,
   }: StartTracingArgs) {
-    const provider = metadata?.ls_provider;
+    const provider = toOpikProvider(metadata?.ls_provider);
     const model = metadata?.ls_model_name;
 
     if (!parentRunId && this.rootTraces.has(runId)) {
@@ -166,12 +170,17 @@ export class OpikCallbackHandler
       const now = Date.now();
       this.pruneStaleRoots(now);
 
+      // The project goes on each trace (and so its spans) rather than on the
+      // client, which the caller may share with other handlers or code.
       const trace = this.client.trace({
         name,
         input,
         tags: this.options.tags,
         metadata: { ...metadata, ...this.options.metadata },
         threadId: this.options.metadata?.threadId as string | undefined,
+        ...(this.options.projectName
+          ? { projectName: this.options.projectName }
+          : {}),
       });
 
       this.rootTraces.set(runId, trace);

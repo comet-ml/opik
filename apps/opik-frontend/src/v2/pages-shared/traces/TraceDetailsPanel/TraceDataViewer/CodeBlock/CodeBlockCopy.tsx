@@ -29,6 +29,7 @@ const CodeBlockCopy: React.FC<CodeBlockCopyProps> = ({ text }) => {
       <button
         type="button"
         onClick={handleClick}
+        aria-label="Copy"
         tabIndex={-1}
         className="flex size-3.5 shrink-0 items-center justify-center text-muted-slate transition-colors hover:text-foreground"
       >

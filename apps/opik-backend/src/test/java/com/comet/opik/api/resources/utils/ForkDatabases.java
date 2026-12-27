@@ -54,7 +54,8 @@ public class ForkDatabases {
     /** The read-only accounts of a ClickHouse server are granted on the databases of this many forks. */
     static final int MAX_FORKS = 8;
     private static final Pattern READ_ONLY_GRANT = Pattern.compile(
-            "^( *<query>GRANT SELECT ON )%s(\\.\\w+</query>\\R)".formatted(BASE_NAME), Pattern.MULTILINE);
+            "^( *<query>GRANT SELECT(?:\\([^)]*\\))? ON )%s(\\.\\w+</query>\\R)".formatted(BASE_NAME),
+            Pattern.MULTILINE);
     private static final Pattern READ_ONLY_ROW_POLICIES = Pattern.compile(
             "^( *<)%1$s(>\\R.*?^ *</)%1$s(>\\R)".formatted(BASE_NAME), Pattern.MULTILINE | Pattern.DOTALL);
     private static final Path LOCK_DIRECTORY = Path.of(System.getProperty("java.io.tmpdir"));

@@ -91,19 +91,21 @@ class TestSuiteResult:
         return self._item_results
 
     @property
+    def items_with_assertions(self) -> List[ItemResult]:
+        """Results of the items that had assertions, the ones pass_rate is based on."""
+        return [r for r in self._item_results.values() if r.has_assertions]
+
+    @property
     def pass_rate(self) -> Optional[float]:
         """Pass rate among items that had assertions.
 
         Items without any assertions are excluded from the calculation.
         Returns None if no items had assertions.
         """
-        items_with_assertions = [
-            r for r in self._item_results.values() if r.has_assertions
-        ]
-        if not items_with_assertions:
+        checked = self.items_with_assertions
+        if not checked:
             return None
-        passed = sum(1 for r in items_with_assertions if r.passed)
-        return passed / len(items_with_assertions)
+        return sum(1 for r in checked if r.passed) / len(checked)
 
     @property
     def suite_name(self) -> Optional[str]:

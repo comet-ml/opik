@@ -124,10 +124,11 @@ export class PromptCache {
    * stale version.
    */
   invalidateForPrompt(name: string, projectName: string | undefined): void {
-    const scope = projectName ?? "";
+    // Entries of every server and workspace go: one that did not need it only fetches once more.
+    const project = projectName ?? "";
     for (const key of this.entries.keys()) {
-      const [keyName, , keyProject] = JSON.parse(key) as string[];
-      if (keyName === name && keyProject === scope) {
+      const [, , keyName, , keyProject] = JSON.parse(key) as string[];
+      if (keyName === name && keyProject === project) {
         this.entries.delete(key);
       }
     }
@@ -225,11 +226,13 @@ export function buildCacheKey(
   maskId?: string | null,
   version?: string,
   environment?: string,
+  serverUrl?: string,
+  workspaceName?: string,
 ): string {
   // version and commit can never collide (commits are 8 hex chars, versions are "v<N>")
   // so we reuse the same slot in the key.
   const pin = version ?? commit ?? "";
-  return JSON.stringify([name, pin, projectName ?? "", templateStructure, environment ?? "", maskId ?? ""]);
+  return JSON.stringify([serverUrl ?? "", workspaceName ?? "", name, pin, projectName ?? "", templateStructure, environment ?? "", maskId ?? ""]);
 }
 
 export async function getOrFetch<T extends BasePrompt>(
@@ -242,13 +245,15 @@ export async function getOrFetch<T extends BasePrompt>(
   maskId?: string | null,
   version?: string,
   environment?: string,
+  serverUrl?: string,
+  workspaceName?: string,
 ): Promise<T | null> {
   // Only commit pins indefinitely. A sequential version like "v3" can be
   // reassigned by the backend if the underlying version is deleted and
   // recreated, so it follows the normal TTL refresh.
   const resolvedTtl = commit != null ? null : (ttlSeconds ?? DEFAULT_TTL_SECONDS);
   const refreshCallback = resolvedTtl !== null && !maskId ? fetchFn : undefined;
-  const key = buildCacheKey(name, commit, projectName, templateStructure, maskId, version, environment);
+  const key = buildCacheKey(name, commit, projectName, templateStructure, maskId, version, environment, serverUrl, workspaceName);
   const result = await globalCache.getOrFetch(key, fetchFn, resolvedTtl, refreshCallback);
   return result as T | null;
 }

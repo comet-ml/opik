@@ -232,3 +232,39 @@ def test_get_project_url_by_workspace__project_name_with_special_characters__ful
     )
     query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
     assert query == {"name": [project_name]}
+
+
+@pytest.mark.parametrize(
+    "url, base_url",
+    [
+        ("http://localhost:5173/api/v1/x?a=1", "http://localhost:5173/api"),
+        ("HTTP://LocalHost:5173/x", "http://localhost:5173/api/"),
+        ("http://example.com:80/x", "http://example.com/opik/api"),
+        ("https://example.com/x", "https://example.com:443/opik/api"),
+        ("https://example.com./x", "https://example.com/opik/api"),
+        ("http://[::1]:5173/x", "http://[::1]:5173/api"),
+        ("http://user@localhost:5173/x", "http://localhost:5173/api"),
+    ],
+)
+def test_is_same_origin__same_scheme_host_and_port__true(url, base_url):
+    assert url_helpers.is_same_origin(url, base_url)
+
+
+@pytest.mark.parametrize(
+    "url, base_url",
+    [
+        ("http://other.example.com/x", "http://example.com/api"),
+        ("https://example.com/x", "http://example.com/api"),
+        ("http://example.com:8080/x", "http://example.com/api"),
+        ("http://127.0.0.1:5173/x", "http://localhost:5173/api"),
+        ("http://localhost:5173@other.example.com/x", "http://localhost:5173/api"),
+        ("http://example.com.other.example.com/x", "http://example.com/api"),
+        ("//example.com/x", "http://example.com/api"),
+        ("/api/v1/x", "http://example.com/api"),
+        ("ftp://example.com/x", "ftp://example.com/api"),
+        ("http://example.com/x", ""),
+        ("http://example.com/x", "not a url"),
+    ],
+)
+def test_is_same_origin__different_or_invalid_origin__false(url, base_url):
+    assert not url_helpers.is_same_origin(url, base_url)

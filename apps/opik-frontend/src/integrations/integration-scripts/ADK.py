@@ -61,15 +61,15 @@ basic_tracer = OpikTracer(  # HIGHLIGHTED_LINE
     tags=["basic", "weather", "time", "single-agent"],  # HIGHLIGHTED_LINE
     metadata={  # HIGHLIGHTED_LINE
         "environment": "development",  # HIGHLIGHTED_LINE
-        "model": "gpt-4o",  # HIGHLIGHTED_LINE
+        "model": "gpt-6-luna",  # HIGHLIGHTED_LINE
         "framework": "google-adk",  # HIGHLIGHTED_LINE
         "example": "basic",  # HIGHLIGHTED_LINE
     },  # HIGHLIGHTED_LINE
     project_name="adk-basic-demo",  # HIGHLIGHTED_LINE
 )  # HIGHLIGHTED_LINE
 
-# Initialize LiteLLM with OpenAI gpt-4o
-llm = LiteLlm(model="openai/gpt-4o")
+# Initialize LiteLLM with OpenAI gpt-6-luna
+llm = LiteLlm(model="openai/gpt-6-luna", reasoning_effort="none")
 
 # Create the basic agent with Opik callbacks
 basic_agent = LlmAgent(

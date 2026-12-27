@@ -54,7 +54,7 @@ setup(
         #   that fixes a published advisory.
         # - A library without a cap always gets its newest release.
         "boto3-stubs[bedrock-runtime]>=1.34.110",
-        "boto3-stubs<=1.45.5",
+        "boto3-stubs<=1.45.6",
         "click",
         "click<=8.5.1",
         "httpx",  # some older version of openai/litellm are broken with httpx>=0.28.0
@@ -62,7 +62,7 @@ setup(
         "rapidfuzz>=3.0.0,<4.0.0",
         "rapidfuzz<=4.0.1",
         "openai",
-        "openai<=3.74.1",
+        "openai<=3.75.0",
         "pydantic-settings>=2.0.0,<3.0.0,!=2.9.0",
         "pydantic-settings<=2.16.4",
         "pydantic>=2.0.0,<3.0.0",

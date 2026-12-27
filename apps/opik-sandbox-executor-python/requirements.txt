@@ -35,7 +35,7 @@ mdurl==0.1.2
 multidict==7.3.0
 mypy-boto3-bedrock-runtime==1.45.0
 openai==2.54.0
-opik==1.11.14
+opik==2.5.12
 packaging==26.4
 pluggy==1.7.0
 propcache==0.5.4
