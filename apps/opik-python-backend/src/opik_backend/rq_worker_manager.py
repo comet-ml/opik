@@ -62,6 +62,7 @@ class WorkerThread:
         index: Unique identifier for this worker thread
         thread: The Python thread running the RQ worker
         worker: The RQ Worker instance (set after thread starts)
+        work_started_at: When the current work loop started (None during setup)
     """
 
     def __init__(self, index: int) -> None:
@@ -69,6 +70,7 @@ class WorkerThread:
         self.index: int = index
         self.thread: Optional[threading.Thread] = None
         self.worker: Optional[Worker] = None
+        self.work_started_at: Optional[float] = None
 
     def is_alive(self) -> bool:
         """Check if the thread is still running."""
@@ -207,7 +209,7 @@ class RqWorkerManager:
 
         backoff = RESTART_BACKOFF_INITIAL_SECONDS
         while not self.should_stop.is_set():
-            started_at = time.monotonic()
+            worker_thread.work_started_at = None
             try:
                 self._run_worker_once(worker_thread, thread_name)
             except Exception as e:
@@ -218,7 +220,11 @@ class RqWorkerManager:
             if self.should_stop.is_set():
                 break
 
-            if time.monotonic() - started_at > RESTART_BACKOFF_MAX_SECONDS:
+            started_at = worker_thread.work_started_at
+            if (
+                started_at is not None
+                and time.monotonic() - started_at > RESTART_BACKOFF_MAX_SECONDS
+            ):
                 backoff = RESTART_BACKOFF_INITIAL_SECONDS
             logger.warning(
                 f"[{thread_name}] RQ worker exited unexpectedly, restarting in {backoff:.0f}s"
@@ -237,6 +243,10 @@ class RqWorkerManager:
         The worker gets its own Redis client: RQ raises the socket timeout above
         its blocking dequeue only for connections opened after the worker is
         created, so a connection already open in the shared client would time out.
+
+        A worker that loses Redis cannot register its death, and RQ refuses to start
+        another one with the same name until that registration expires, so any
+        registration left by a previous run is ended first.
 
         Args:
             worker_thread: The WorkerThread instance to populate with the RQ worker
@@ -274,13 +284,17 @@ class RqWorkerManager:
             # Monkey-patch _install_signal_handlers to do nothing
             worker._install_signal_handlers = lambda: None
 
-            self._remove_stale_registration(worker)
+            worker.register_death()
+
+            if self.should_stop.is_set():
+                return
 
             logger.info(
                 f"[{thread_name}] RQ worker starting (hostname: {socket.gethostname()}, PID: {os.getpid()})"
             )
 
             # Run worker (blocks until stop requested or error)
+            worker_thread.work_started_at = time.monotonic()
             running_workers_counter.add(1)
             try:
                 worker.work(logging_level=logging.INFO, with_scheduler=False)
@@ -291,15 +305,6 @@ class RqWorkerManager:
             if worker is not None and worker.pubsub_thread:
                 worker.pubsub_thread.stop()
             redis_client.connection_pool.disconnect()
-
-    @staticmethod
-    def _remove_stale_registration(worker: Worker) -> None:
-        """Remove the registration left by a previous run of this same worker.
-
-        A worker that loses Redis cannot register its death, and RQ refuses to
-        start another one with the same name until that registration expires.
-        """
-        worker.connection.delete(worker.key)
 
     def start(self) -> None:
         """Start multiple RQ worker threads for parallel job processing.
