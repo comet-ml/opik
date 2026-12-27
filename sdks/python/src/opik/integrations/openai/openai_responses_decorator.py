@@ -12,7 +12,7 @@ from typing_extensions import override
 import openai
 from openai import _types as _openai_types
 
-from opik.types import LLMProvider
+from opik.types import ErrorInfoDict, LLMProvider
 import opik.dict_utils as dict_utils
 import opik.llm_usage as llm_usage
 from opik.api_objects import span
@@ -125,6 +125,7 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
             )
 
         model = result_dict.get("model", None)
+        error_info = _extract_response_error_info(result_dict)
 
         result = arguments_helpers.EndSpanParameters(
             output=output_data,
@@ -132,6 +133,7 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
             metadata=metadata,
             model=model,
             provider=self.provider,
+            error_info=error_info,
         )
 
         return result
@@ -187,3 +189,33 @@ def _remove_not_given_sentinel_values(dict_: Dict[str, Any]) -> Dict[str, Any]:
         for key, value in dict_.items()
         if not isinstance(value, (_openai_types.NotGiven, _openai_types.Omit))
     }
+
+
+def _extract_response_error_info(
+    result_dict: Dict[str, Any],
+) -> Optional[ErrorInfoDict]:
+    """Build an Opik ErrorInfoDict when an OpenAI Response ended with status='failed'."""
+    if result_dict.get("status") != "failed":
+        return None
+
+    error = result_dict.get("error")
+    code = ""
+    raw_message = ""
+    if isinstance(error, dict):
+        raw_code = error.get("code")
+        if isinstance(raw_code, str):
+            code = raw_code.strip()
+        msg = error.get("message")
+        if isinstance(msg, str):
+            raw_message = msg.strip()
+
+    if code and raw_message:
+        message = raw_message if code == raw_message else f"{code}: {raw_message}"
+    else:
+        message = raw_message or code or "OpenAI response failed"
+
+    return ErrorInfoDict(
+        exception_type="ResponseError",
+        message=message,
+        traceback=message,
+    )
