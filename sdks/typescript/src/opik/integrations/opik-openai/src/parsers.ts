@@ -6,15 +6,20 @@ type ModelParameter =
   | "frequency_penalty"
   | "logit_bias"
   | "logprobs"
+  | "max_completion_tokens"
   | "max_tokens"
   | "n"
+  | "parallel_tool_calls"
   | "presence_penalty"
+  | "reasoning_effort"
   | "seed"
+  | "service_tier"
   | "stop"
   | "stream"
   | "temperature"
   | "top_p"
   | "user"
+  | "verbosity"
   | "response_format"
   | "top_logprobs";
 
@@ -78,15 +83,20 @@ const extractModelParameters = (
     "frequency_penalty",
     "logit_bias",
     "logprobs",
+    "max_completion_tokens",
     "max_tokens",
     "n",
+    "parallel_tool_calls",
     "presence_penalty",
+    "reasoning_effort",
     "seed",
+    "service_tier",
     "stop",
     "stream",
     "temperature",
     "top_p",
     "user",
+    "verbosity",
     "response_format",
     "top_logprobs",
   ] as const;
