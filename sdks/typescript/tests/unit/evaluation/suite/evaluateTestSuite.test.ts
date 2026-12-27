@@ -33,6 +33,7 @@ vi.mock("@/evaluation/suite_evaluators/LLMJudge", () => {
 });
 
 import { evaluateTestSuite } from "@/evaluation/suite/evaluateTestSuite";
+import { buildSuiteResult } from "@/evaluation/suite/suiteResultConstructor";
 import { OpikClient } from "@/client/Client";
 import { Dataset } from "@/dataset/Dataset";
 import { EvaluationTask, TASK_ERROR_SCORE_NAME } from "@/evaluation/types";
@@ -727,6 +728,52 @@ describe("evaluateTestSuite", () => {
 
     // Both items were attempted
     expect(callCount).toBe(2);
+  });
+
+  test("an item that could not be saved to the experiment fails the suite", async () => {
+    vi.spyOn(
+      opikClient.api.experiments,
+      "createExperimentItems"
+    ).mockRejectedValue(new Error("insert failed"));
+
+    const result = await evaluateTestSuite({
+      dataset: testDataset,
+      task: mockTask,
+      experimentName: "suite-experiment",
+      client: opikClient,
+    });
+
+    expect(result.errors).toEqual([
+      expect.objectContaining({
+        datasetItemId: "item-1",
+        runIndex: 0,
+        message: "insert failed",
+      }),
+    ]);
+    expect(result.testResults).toEqual([
+      {
+        testCase: expect.objectContaining({
+          datasetItemId: "item-1",
+          traceId: expect.any(String),
+          taskOutput: { output: "generated output" },
+        }),
+        scoreResults: [
+          {
+            name: TASK_ERROR_SCORE_NAME,
+            value: 0,
+            reason: "insert failed",
+            scoringFailed: true,
+          },
+        ],
+        trialId: 0,
+        resolvedExecutionPolicy: { runsPerItem: 1, passThreshold: 1 },
+      },
+    ]);
+
+    // With no test result at all the suite had zero items and counted as passed.
+    const suiteResult = buildSuiteResult(result);
+    expect(suiteResult.itemsTotal).toBe(1);
+    expect(suiteResult.allItemsPassed).toBe(false);
   });
 
   test("nbSamples limits the number of dataset items fetched and evaluated", async () => {

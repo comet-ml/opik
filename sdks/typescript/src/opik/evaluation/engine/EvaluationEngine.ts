@@ -385,16 +385,34 @@ export class EvaluationEngine<T = Record<string, unknown>> {
       endTime: new Date(),
     });
 
-    // Commit experiment item to DB.
-    await this.experiment.insert([
-      new ExperimentItemReferences({
-        datasetItemId: datasetItem.id,
-        traceId: trace.data.id,
-        projectName: trace.data.projectName,
-      }),
-    ]);
+    let testResult: EvaluationTestResult;
+    try {
+      // Commit experiment item to DB.
+      await this.experiment.insert([
+        new ExperimentItemReferences({
+          datasetItemId: datasetItem.id,
+          traceId: trace.data.id,
+          projectName: trace.data.projectName,
+        }),
+      ]);
 
-    const testResult = await this.scoreTestCase(testCase, metrics, trace);
+      testResult = await this.scoreTestCase(testCase, metrics, trace);
+    } catch (error) {
+      // Keep the item in the results: without a test result, a test suite
+      // counts it as neither passed nor failed and can report a full pass.
+      const err = error instanceof Error ? error : new Error(String(error));
+      return {
+        kind: "failure",
+        testResult: this.createFailedTestResult(
+          datasetItem,
+          trace,
+          runIndex,
+          err.message,
+          taskOutput,
+        ),
+        error: err,
+      };
+    }
 
     if (this.suiteMode) {
       testResult.trialId = runIndex;
@@ -412,13 +430,14 @@ export class EvaluationEngine<T = Record<string, unknown>> {
     trace: Trace,
     runIndex: number,
     errorMessage: string,
+    taskOutput: Record<string, unknown> = {},
   ): EvaluationTestResult {
     const failedResult: EvaluationTestResult = {
       testCase: {
         traceId: trace.data.id,
         datasetItemId: datasetItem.id,
-        scoringInputs: this.prepareScoringInputs(datasetItem, {}),
-        taskOutput: {},
+        scoringInputs: this.prepareScoringInputs(datasetItem, taskOutput),
+        taskOutput,
       },
       scoreResults: [failedScoreResult(TASK_ERROR_SCORE_NAME, errorMessage)],
     };
