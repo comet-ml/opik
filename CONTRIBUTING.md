@@ -116,6 +116,10 @@ Production Java under `apps/opik-backend/src/main/java/` is scanned with [semgre
 
 Changes to the backend's main sources, resources or `pom.xml` run `swagger:resolve` (via `mvn compile`) as a hook in the unified `🐙 Code Quality` workflow, so a change that breaks OpenAPI spec generation fails the PR. It needs a full backend compile, so it is a CI-only hook (`stages: [manual]`) and does not run on `git commit`. To run it locally (needs the backend toolchain: JDK 25 and Maven, as for building the backend): `pre-commit run swagger-resolve --hook-stage manual --all-files`.
 
+## Static analysis (Java backend)
+
+Changes to the backend's sources or `pom.xml` are analyzed with [Error Prone](https://errorprone.info/), which runs as a hook in the unified `🐙 Code Quality` workflow on main and test sources, so a known bug pattern (an ignored return value, a broken `equals`, a format-string mismatch) fails the PR. Only Error Prone's ERROR-level checks fail it; warnings are printed. The analysis is in the backend `pom.xml`'s opt-in `errorprone` profile, so other builds don't run it. It needs a full backend compile, so it is a CI-only hook (`stages: [manual]`). To run it locally (JDK 25 and Maven): `pre-commit run errorprone --hook-stage manual --all-files`, or `mvn test-compile -Perrorprone` in `apps/opik-backend`. A deliberate exception is a `@SuppressWarnings("<CheckName>")` on the narrowest element, with a comment giving the reason.
+
 ## Generated files (do not edit manually)
 
 - `apps/opik-backend/src/main/resources/model_prices_and_context_window.json`

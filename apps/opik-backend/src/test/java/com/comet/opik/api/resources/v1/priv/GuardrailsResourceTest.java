@@ -327,12 +327,12 @@ public class GuardrailsResourceTest {
     private void assertGuardrailValidations(List<GuardrailsValidation> expected, List<GuardrailsValidation> actual) {
         assertThat(actual).hasSize(expected.size());
         expected.forEach(expectedValidation -> {
-            actual.stream()
+            var actualValidation = actual.stream()
                     .filter(validation -> validation.spanId().equals(expectedValidation.spanId()))
                     .findFirst()
                     .orElseThrow(() -> new AssertionError("expected validation not found: " +
                             expectedValidation.spanId()));
-            assertThat(expectedValidation.checks()).containsExactlyInAnyOrder(expectedValidation.checks()
+            assertThat(actualValidation.checks()).containsExactlyInAnyOrder(expectedValidation.checks()
                     .toArray(new GuardrailsValidation.Check[0]));
         });
     }

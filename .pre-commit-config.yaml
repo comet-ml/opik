@@ -216,6 +216,22 @@ repos:
         stages: [manual]
 
   # ---------------------------------------------------------------------------
+  # Backend (Java) — Error Prone static analysis on main and test sources. It
+  # needs a full test-compile, so it is CI-only like swagger-resolve. The
+  # analysis lives in the pom's opt-in "errorprone" profile, so every other
+  # build (tests, swagger:resolve, the image) compiles without it.
+  # ---------------------------------------------------------------------------
+  - repo: local
+    hooks:
+      - id: errorprone
+        name: ☕ errorprone — java backend static analysis
+        entry: mvn -B -ntp -q -f apps/opik-backend/pom.xml test-compile -Perrorprone -Dspotless.skip=true -Dresolve.skip=true
+        language: system
+        files: ^apps/opik-backend/(src/|pom\.xml$)
+        pass_filenames: false
+        stages: [manual]
+
+  # ---------------------------------------------------------------------------
   # Self-check: smoke-test the pre-commit wrapper scripts when any of them change,
   # so a broken wrapper (regex/routing/flags) is caught before it ships.
   # ---------------------------------------------------------------------------
