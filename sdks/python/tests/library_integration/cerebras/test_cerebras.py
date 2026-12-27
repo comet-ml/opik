@@ -21,7 +21,11 @@ except ImportError:
 
 import opik
 from opik.config import OPIK_PROJECT_DEFAULT_NAME
-from opik.integrations.cerebras import chat_completion_chunks_aggregator, track_cerebras
+from opik.integrations.cerebras import (
+    chat_completion_chunks_aggregator,
+    opik_tracker,
+    track_cerebras,
+)
 
 from ...testlib import (
     ANY_BUT_NONE,
@@ -337,6 +341,29 @@ def test_cerebras_chat_completions_create__stream_with_tool_call__tool_call_in_s
             ],
         },
     }
+
+
+@pytest.mark.parametrize(
+    "base_url, expected",
+    [
+        (
+            "https://user:secret@proxy.internal:8443/openai/v1?token=abc#frag",
+            "https://proxy.internal:8443/openai/v1",
+        ),
+        ("https://sk-token@proxy.internal/v1", "https://proxy.internal/v1/"),
+        # %3F must stay encoded, or it reads back as a query delimiter.
+        ("https://h/a%20b/%3Fx", "https://h/a%20b/%3Fx/"),
+        ("https://[::1]:8443/v1", "https://[::1]:8443/v1/"),
+    ],
+)
+def test_extract_metadata_from_client__base_url__userinfo_query_and_fragment_stripped(
+    base_url, expected
+):
+    client = cerebras.Cerebras(api_key="fake-api-key", base_url=base_url)
+
+    metadata = opik_tracker._extract_metadata_from_client(client)
+
+    assert metadata == {"base_url": expected}
 
 
 def test_aggregate__delta_without_tool_calls_attribute__content_kept():
