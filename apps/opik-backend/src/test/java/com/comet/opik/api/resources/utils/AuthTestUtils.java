@@ -13,6 +13,7 @@ import java.util.Map;
 import static com.comet.opik.infrastructure.auth.RequestContext.SESSION_COOKIE;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.forbidden;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
@@ -127,6 +128,19 @@ public class AuthTestUtils {
                         .withRequestBody(matchingJsonPath("$.path", matching("/v1/private/.*")))
                         .willReturn(okJson(AuthTestUtils.newWorkspaceAuthResponse(user, workspaceId, "",
                                 quotas))));
+    }
+
+    /** Makes the react service list the given workspaces, by id and name, for the given session. */
+    public static void mockSessionWorkspaces(WireMockServer server, String sessionToken,
+            Map<String, String> workspaceNamesById) {
+        var workspaces = workspaceNamesById.entrySet().stream()
+                .map(entry -> Map.of("workspaceId", entry.getKey(), "workspaceName", entry.getValue(),
+                        "default", false))
+                .toList();
+        server.stubFor(get(urlPathEqualTo("/workspaces"))
+                .atPriority(1)
+                .withCookie(SESSION_COOKIE, equalTo(sessionToken))
+                .willReturn(okJson(JsonUtils.writeValueAsString(workspaces))));
     }
 
     /** The platform's answer on whether the workspace's organization has a feature, guardrails for the guardrails tests. */

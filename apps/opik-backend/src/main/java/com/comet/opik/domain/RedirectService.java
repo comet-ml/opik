@@ -1,41 +1,46 @@
 package com.comet.opik.domain;
 
 import com.comet.opik.api.TraceDetails;
-import com.comet.opik.infrastructure.AuthenticationConfig;
+import com.comet.opik.infrastructure.auth.WorkspaceInfo;
 import com.google.common.net.UrlEscapers;
 import com.google.inject.ImplementedBy;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
-import jakarta.validation.constraints.NotNull;
 import jakarta.ws.rs.BadRequestException;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.StringUtils;
-import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Builds the frontend location an SDK link points to. Each method returns a path relative to the host the link was
  * opened on: the browser resolves it against the same origin, so the response never names a host.
+ * <p>
+ * An SDK link carries an id but not its workspace, so the id is resolved in the workspaces of the signed-in user, and
+ * the workspace segment of the location comes from that same list.
  */
 @ImplementedBy(RedirectServiceImpl.class)
 public interface RedirectService {
 
-    String projectRedirectUrl(UUID traceId, String workspaceName, String opikBEPath);
+    String projectRedirectUrl(UUID traceId, List<WorkspaceInfo> workspaces, String opikBEPath);
 
-    String datasetRedirectUrl(UUID datasetId, String workspaceName, String opikBEPath);
+    String datasetRedirectUrl(UUID datasetId, List<WorkspaceInfo> workspaces, String opikBEPath);
 
-    String experimentsRedirectUrl(UUID datasetId, UUID experimentId, String workspaceName, String opikBEPath);
+    String experimentsRedirectUrl(UUID datasetId, UUID experimentId, List<WorkspaceInfo> workspaces,
+            String opikBEPath);
 
-    String optimizationsRedirectUrl(UUID datasetId, UUID optimizationId, String workspaceName, String opikBEPath);
+    String optimizationsRedirectUrl(UUID datasetId, UUID optimizationId, List<WorkspaceInfo> workspaces,
+            String opikBEPath);
 }
 
 @Slf4j
@@ -54,60 +59,55 @@ class RedirectServiceImpl implements RedirectService {
     private static final Pattern FRONTEND_BASE_PATH = Pattern
             .compile("(/(?!\\.{1,2}(?:/|$))(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})+)*");
 
-    private final @NonNull WorkspaceNameService workspaceNameService;
     private final @NonNull TraceService traceService;
     private final @NonNull DatasetService datasetService;
-    private final @NonNull @Config("authentication") AuthenticationConfig authentication;
 
     @Override
-    public String projectRedirectUrl(@NotNull UUID traceId, String workspaceName, @NotNull String opikBEPath) {
+    public String projectRedirectUrl(@NonNull UUID traceId, @NonNull List<WorkspaceInfo> workspaces,
+            @NonNull String opikBEPath) {
+        var workspaceNames = workspaceNamesById(workspaces);
+        TraceDetails traceDetails = traceService.getTraceDetailsById(traceId, workspaceNames.keySet()).block();
 
-        TraceDetails traceDetails = traceService.getTraceDetailsById(traceId).block();
-        String resolvedWorkspaceName = Optional.ofNullable(workspaceName).filter(StringUtils::isNotBlank)
-                .orElseGet(() -> workspaceNameService.getWorkspaceName(
-                        traceDetails.workspaceId(), authentication.getReactService().url()));
-
-        return TRACE_REDIRECT_URL.formatted(frontendBasePath(opikBEPath), pathSegment(resolvedWorkspaceName),
-                traceDetails.projectId(), traceId);
+        return TRACE_REDIRECT_URL.formatted(frontendBasePath(opikBEPath),
+                pathSegment(workspaceNames.get(traceDetails.workspaceId())), traceDetails.projectId(), traceId);
     }
 
     @Override
-    public String datasetRedirectUrl(@NotNull UUID datasetId, String workspaceName, @NotNull String OpikBEBaseUrl) {
+    public String datasetRedirectUrl(@NonNull UUID datasetId, @NonNull List<WorkspaceInfo> workspaces,
+            @NonNull String opikBEPath) {
+        String workspaceName = datasetWorkspaceName(datasetId, workspaces);
 
-        String resolvedWorkspaceName = resolveWorkspaceNameByDatasetId(workspaceName, datasetId);
-
-        return DATASET_REDIRECT_URL.formatted(frontendBasePath(OpikBEBaseUrl), pathSegment(resolvedWorkspaceName),
-                datasetId);
+        return DATASET_REDIRECT_URL.formatted(frontendBasePath(opikBEPath), pathSegment(workspaceName), datasetId);
     }
 
     @Override
-    public String experimentsRedirectUrl(@NotNull UUID datasetId, @NotNull UUID experimentId, String workspaceName,
-            @NotNull String OpikBEBaseUrl) {
-
-        String resolvedWorkspaceName = resolveWorkspaceNameByDatasetId(workspaceName, datasetId);
+    public String experimentsRedirectUrl(@NonNull UUID datasetId, @NonNull UUID experimentId,
+            @NonNull List<WorkspaceInfo> workspaces, @NonNull String opikBEPath) {
+        String workspaceName = datasetWorkspaceName(datasetId, workspaces);
 
         var experimentIdEncoded = URLEncoder.encode("[\"%s\"]".formatted(experimentId), StandardCharsets.UTF_8);
-        return EXPERIMENT_REDIRECT_URL.formatted(frontendBasePath(OpikBEBaseUrl), pathSegment(resolvedWorkspaceName),
+        return EXPERIMENT_REDIRECT_URL.formatted(frontendBasePath(opikBEPath), pathSegment(workspaceName),
                 datasetId, experimentIdEncoded);
     }
 
     @Override
-    public String optimizationsRedirectUrl(UUID datasetId, UUID optimizationId, String workspaceName,
-            String OpikBEBaseUrl) {
-        String resolvedWorkspaceName = resolveWorkspaceNameByDatasetId(workspaceName, datasetId);
+    public String optimizationsRedirectUrl(@NonNull UUID datasetId, @NonNull UUID optimizationId,
+            @NonNull List<WorkspaceInfo> workspaces, @NonNull String opikBEPath) {
+        String workspaceName = datasetWorkspaceName(datasetId, workspaces);
 
         var optimizationIdEncoded = URLEncoder.encode("[\"%s\"]".formatted(optimizationId), StandardCharsets.UTF_8);
-        return OPTIMIZATION_REDIRECT_URL.formatted(frontendBasePath(OpikBEBaseUrl), pathSegment(resolvedWorkspaceName),
+        return OPTIMIZATION_REDIRECT_URL.formatted(frontendBasePath(opikBEPath), pathSegment(workspaceName),
                 datasetId, optimizationIdEncoded);
     }
 
-    private String resolveWorkspaceNameByDatasetId(String workspaceName, UUID datasetId) {
-        return Optional.ofNullable(workspaceName).filter(StringUtils::isNotBlank)
-                .orElseGet(() -> {
-                    String workspaceId = datasetService.findWorkspaceIdByDatasetId(datasetId);
-                    return workspaceNameService.getWorkspaceName(workspaceId,
-                            authentication.getReactService().url());
-                });
+    private String datasetWorkspaceName(UUID datasetId, List<WorkspaceInfo> workspaces) {
+        var workspaceNames = workspaceNamesById(workspaces);
+        return workspaceNames.get(datasetService.findWorkspaceIdByDatasetId(datasetId, workspaceNames.keySet()));
+    }
+
+    private static Map<String, String> workspaceNamesById(List<WorkspaceInfo> workspaces) {
+        return workspaces.stream()
+                .collect(Collectors.toUnmodifiableMap(WorkspaceInfo::id, WorkspaceInfo::name, (first, _) -> first));
     }
 
     /**
