@@ -36,6 +36,15 @@ def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def copy_model_kwargs(
+    prompts: dict[str, chat_prompt.ChatPrompt],
+) -> dict[str, dict[str, Any]]:
+    return {
+        name: copy.deepcopy(prompt.model_kwargs or {})
+        for name, prompt in prompts.items()
+    }
+
+
 def build_optuna_objective(
     *,
     optimizer: ParameterOptimizer,
@@ -181,10 +190,7 @@ def build_optuna_objective(
             )
 
         trial.set_user_attr("parameters", sampled_values)
-        raw_model_kwargs = {
-            name: copy.deepcopy(prompt.model_kwargs or {})
-            for name, prompt in recorded_prompts.items()
-        }
+        raw_model_kwargs = copy_model_kwargs(recorded_prompts)
         model_kwargs_for_trial = {}
         for name, kwargs in raw_model_kwargs.items():
             sanitized = _sanitize_debug_value(kwargs)

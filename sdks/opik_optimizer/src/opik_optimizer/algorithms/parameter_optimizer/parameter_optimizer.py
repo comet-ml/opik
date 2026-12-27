@@ -29,6 +29,7 @@ from .ops.optuna_ops import (
     completed_trials as get_completed_trials,
     select_best_trial,
     compute_parameter_importance,
+    copy_model_kwargs,
 )
 from .ops.search_ops import ParameterSearchSpace
 from . import prompts as param_prompts
@@ -644,10 +645,7 @@ class ParameterOptimizer(BaseOptimizer):
 
         best_score = baseline_score
         best_parameters: dict[str, Any] = {}
-        best_model_kwargs: dict[str, Any] = {
-            name: copy.deepcopy(p.model_kwargs or {})
-            for name, p in base_prompts.items()
-        }
+        best_model_kwargs: dict[str, Any] = copy_model_kwargs(base_prompts)
         best_model: dict[str, str] = {name: p.model for name, p in base_prompts.items()}
 
         completed_trials = get_completed_trials(study)
@@ -729,10 +727,7 @@ class ParameterOptimizer(BaseOptimizer):
 
         # A trial records only the optimizer's own settings and the sampled values, so
         # read the complete settings from the winning prompts.
-        best_model_kwargs = {
-            name: copy.deepcopy(p.model_kwargs or {})
-            for name, p in best_state["prompts"].items()
-        }
+        best_model_kwargs = copy_model_kwargs(best_state["prompts"])
 
         importance = compute_parameter_importance(
             study=study,

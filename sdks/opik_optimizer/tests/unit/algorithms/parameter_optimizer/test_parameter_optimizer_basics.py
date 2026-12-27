@@ -75,8 +75,6 @@ class TestParameterOptimizerEarlyStop:
 
 
 class TestPromptSettings:
-    """Settings outside the search space stay as the prompt defines them."""
-
     def _optimize(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -85,7 +83,7 @@ class TestPromptSettings:
         parameter: Any,
         **optimizer_kwargs: Any,
     ) -> tuple[Any, list[dict[str, dict[str, Any]]], list[dict[str, Any]]]:
-        """Return the result, and each trial's settings and experiment config."""
+        # Returns the result, and each trial's settings and experiment config.
         optimizer = ParameterOptimizer(model="gpt-4o", verbose=0, **optimizer_kwargs)
         scored: list[dict[str, dict[str, Any]]] = []
         configs: list[dict[str, Any]] = []
