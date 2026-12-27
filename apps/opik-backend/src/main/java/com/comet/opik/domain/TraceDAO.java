@@ -117,7 +117,7 @@ public interface TraceDAO {
 
     Flux<Trace> findByIds(List<UUID> ids, Connection connection);
 
-    Mono<TraceDetails> getTraceDetailsById(UUID id, Connection connection);
+    Mono<TraceDetails> getTraceDetailsById(UUID id, Set<String> workspaceIds, Connection connection);
 
     Mono<TracePage> find(int size, int page, TraceSearchCriteria traceSearchCriteria, Connection connection);
 
@@ -979,7 +979,8 @@ class TraceDAOImpl implements TraceDAO {
                 workspace_id,
                 project_id
             FROM traces
-            WHERE id = :id
+            WHERE workspace_id IN :workspace_ids
+            AND id = :id
             <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
             ORDER BY workspace_id DESC, project_id DESC
             LIMIT 1
@@ -4229,13 +4230,14 @@ class TraceDAOImpl implements TraceDAO {
         return template;
     }
 
-    private Flux<? extends Result> getDetailsById(UUID id, Connection connection) {
+    private Flux<? extends Result> getDetailsById(UUID id, Set<String> workspaceIds, Connection connection) {
         var template = getSTWithLogComment(SELECT_DETAILS_BY_ID, "get_trace_details_by_id", "", "", "");
 
         var idWeeks = idWeeks(List.of(id));
         idWeeks.ifPresent(_ -> template.add("id_weeks", true));
 
         var statement = connection.createStatement(template.render())
+                .bind("workspace_ids", workspaceIds.toArray(String[]::new))
                 .bind("id", id);
         idWeeks.ifPresent(weeks -> statement.bind("id_weeks", weeks));
 
@@ -4444,8 +4446,10 @@ class TraceDAOImpl implements TraceDAO {
     }
 
     @Override
-    public Mono<TraceDetails> getTraceDetailsById(@NonNull UUID id, @NonNull Connection connection) {
-        return getDetailsById(id, connection)
+    public Mono<TraceDetails> getTraceDetailsById(@NonNull UUID id, @NonNull Set<String> workspaceIds,
+            @NonNull Connection connection) {
+        Preconditions.checkArgument(!workspaceIds.isEmpty(), "Argument 'workspaceIds' must not be empty");
+        return getDetailsById(id, workspaceIds, connection)
                 .flatMap(this::mapToTraceDetails)
                 .singleOrEmpty();
     }
