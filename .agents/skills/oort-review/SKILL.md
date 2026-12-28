@@ -16,7 +16,7 @@ Checks the lines a change adds to `apps/opik-frontend` against `.agents/skills/o
 Make a folder for this review and use its path wherever `<dir>` appears below, so two reviews running at once don't overwrite each other's files:
 
 ```bash
-mktemp -d -t oort-review
+mktemp -d -t oort-review.XXXXXX
 ```
 
 Get the diff. For a PR, check that `gh` is authenticated first, and stop if it is not.

@@ -33,11 +33,11 @@ For each request, run 3 times **with** the skill and 3 times **without** it. Sta
 
    ```bash
    mkdir -p ../runs
-   git diff > ../runs/<id>-with-1.diff
+   git add -A && git diff --cached > ../runs/<id>-with-1.diff
    # and the last message as ../runs/<id>-with-1.md
    ```
 
-   Then reset the worktree with `git checkout . && git clean -fd`.
+   Stage first: a plain `git diff` leaves out new files, so a new component would go unnoticed. Then reset the worktree with `git reset --hard && git clean -fd`.
 4. Score each run against `expected_behavior`. Run `/oort-review` on the diff first to catch rule breaks, then read the message for the items about what the agent said. A run passes when every item marked `must` passes.
 
 Score without knowing which runs had the skill: name the files by number, and keep the list of which is which until scoring is done.
