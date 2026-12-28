@@ -106,13 +106,11 @@ const NewQuickstart: React.FC = () => {
 
   const isManualActive =
     variant === "manual" && !showDemoLoading && !manualOnboardingDone;
-  const { hasTraces, firstTraceProjectId, pollExpired } = useFirstTraceReceived(
-    {
-      workspaceName,
-      enabled: isManualActive,
-      poll: isManualActive,
-    },
-  );
+  const { hasTraces, firstTraceProjectId } = useFirstTraceReceived({
+    workspaceName,
+    enabled: isManualActive,
+    poll: isManualActive,
+  });
 
   useEffect(() => {
     // Set the #manual step hash for the standard (legacy) manual flow. This
@@ -173,12 +171,10 @@ const NewQuickstart: React.FC = () => {
         IntegrationExplorer={IntegrationExplorer}
         source="get-started"
         banner={
-          !pollExpired || hasTraces ? (
-            <LoggedDataStatus
-              status={hasTraces ? "logged" : "waiting"}
-              onExplore={handleExplore}
-            />
-          ) : undefined
+          <LoggedDataStatus
+            status={hasTraces ? "logged" : "waiting"}
+            onExplore={handleExplore}
+          />
         }
         onSkip={handleSkip}
       />
