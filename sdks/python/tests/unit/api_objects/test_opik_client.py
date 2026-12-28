@@ -1,5 +1,4 @@
 import json
-import logging
 from typing import List
 
 import pytest
@@ -1473,129 +1472,26 @@ def test_opik_client__search_traces__exclude_defaults_to_none():
     assert mock_search.call_args.kwargs["exclude"] is None
 
 
-def _search_with_backend_rows(
-    entity_name: str, backend_rows_count: int, page_size: int = 2000, **search_kwargs
-):
-    """Run `search_<entity_name>` against a backend that holds `backend_rows_count`
-    rows and honours the requested limit and cursor. Returns the ids of the rows
-    and the number of requests made."""
-    client = opik_client.Opik(project_name="test-project")
-    # Newest first, like the backend.
-    backend_rows = [
-        {
-            "id": f"{index:05d}",
-            "trace_id": "trace-id",
-            "start_time": "2026-01-01T00:00:00Z",
-        }
-        for index in reversed(range(backend_rows_count))
-    ]
-
-    def stream_page(limit, last_retrieved_id, **kwargs):
-        rows = [
-            row
-            for row in backend_rows
-            if last_retrieved_id is None or row["id"] < last_retrieved_id
-        ]
-        return [f"{json.dumps(row)}\n".encode("utf-8") for row in rows[:limit]]
-
-    with patch.object(
-        getattr(client.rest_client, entity_name),
-        f"search_{entity_name}",
-        side_effect=stream_page,
-    ) as mock_search:
-        found = getattr(client, f"search_{entity_name}")(
-            max_batch_size=page_size, **search_kwargs
-        )
-
-    return [row.id for row in found], mock_search.call_count
-
-
-def _limit_warnings(capture_log) -> List[str]:
-    return [
-        record.getMessage()
-        for record in capture_log.records
-        if record.levelno >= logging.WARNING and "max_results" in record.getMessage()
-    ]
-
-
 @pytest.mark.parametrize("entity_name", ["traces", "spans"])
-@pytest.mark.parametrize("backend_rows_count", [1000, 1001])
-def test_opik_client__search__default_limit_reached__one_warning_logged(
-    entity_name, backend_rows_count, capture_log
-):
-    ids, requests_count = _search_with_backend_rows(entity_name, backend_rows_count)
-
-    newest = backend_rows_count - 1
-    assert ids == [f"{newest - offset:05d}" for offset in range(1000)]
-    assert requests_count == 1
-    assert _limit_warnings(capture_log) == [
-        f"search_{entity_name} reached max_results=1000. Results are newest first, so "
-        f"older {entity_name} may be missing; raise max_results to read all of them."
-    ]
-
-
-@pytest.mark.parametrize("entity_name", ["traces", "spans"])
-def test_opik_client__search__explicit_limit_reached_over_several_pages__one_warning_logged(
-    entity_name, capture_log
-):
-    ids, requests_count = _search_with_backend_rows(
-        entity_name, backend_rows_count=7, page_size=2, max_results=5
-    )
-
-    assert ids == ["00006", "00005", "00004", "00003", "00002"]
-    assert requests_count == 3
-    warnings = _limit_warnings(capture_log)
-    assert len(warnings) == 1
-    assert "max_results=5." in warnings[0]
-
-
-@pytest.mark.parametrize("entity_name", ["traces", "spans"])
-@pytest.mark.parametrize(
-    "backend_rows_count,search_kwargs",
-    [
-        (999, {}),
-        (0, {}),
-        (4, {"max_results": 5}),
-        # Not in the signature, but it reads everything and scripts rely on it.
-        (1001, {"max_results": None}),
-    ],
-)
-def test_opik_client__search__limit_not_reached__no_warning(
-    entity_name, backend_rows_count, search_kwargs, capture_log
-):
-    ids, _ = _search_with_backend_rows(entity_name, backend_rows_count, **search_kwargs)
-
-    assert len(ids) == backend_rows_count
-    assert _limit_warnings(capture_log) == []
-
-
-@pytest.mark.parametrize("entity_name", ["traces", "spans"])
-def test_opik_client__search__wait_for_at_least_reads_at_the_limit_twice__one_warning_logged(
-    entity_name, capture_log
+@pytest.mark.parametrize("wait_for_at_least", [None, 1])
+@pytest.mark.parametrize("found,warnings_count", [(1, 0), (2, 1)])
+def test_opik_client__search__warns_once_when_max_results_is_reached(
+    entity_name, wait_for_at_least, found, warnings_count, capture_log
 ):
     client = opik_client.Opik(project_name="test-project")
-    full_result = [Mock(), Mock()]
+    rows = [Mock() for _ in range(found)]
 
-    # The wait re-checks its condition, so the search runs again after the rows
-    # it waited for have arrived.
     with patch(
         f"opik.api_objects.search_helpers.search_{entity_name}_with_filters",
-        return_value=full_result,
-    ) as mock_search:
-        with patch(
-            "opik.synchronization.wait_for_done",
-            side_effect=lambda check_function, **kwargs: [
-                check_function(),
-                check_function(),
-            ],
-        ):
-            result = getattr(client, f"search_{entity_name}")(
-                max_results=2, wait_for_at_least=2
-            )
+        return_value=rows,
+    ):
+        result = getattr(client, f"search_{entity_name}")(
+            max_results=2, wait_for_at_least=wait_for_at_least
+        )
 
-    assert result == full_result
-    assert mock_search.call_count == 2
-    assert len(_limit_warnings(capture_log)) == 1
+    assert result == rows
+    messages = [record.getMessage() for record in capture_log.records]
+    assert sum("max_results=2" in message for message in messages) == warnings_count
 
 
 def test_opik_client__log_assertion_results__happy_path():

@@ -119,7 +119,7 @@ class TestThreadsEvaluationEngine(unittest.TestCase):
     def test_evaluate_threads__with_empty_traces__warning_logged(self):
         """Test evaluate_threads when no traces are found."""
         # Mock an empty traces list
-        self.mock_opik_client.__internal_api__search_traces__.return_value = []
+        self.mock_opik_client.search_traces.return_value = []
 
         # Mock threads
         mock_threads = [

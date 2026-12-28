@@ -47,8 +47,7 @@ def load_conversation_thread(
         Callable[[TracePublic], Optional[List[str]]]
     ] = None,
 ) -> conversation_thread.ConversationThread:
-    # The public search_traces would add its own max_results warning to the one below.
-    traces = client.__internal_api__search_traces__(
+    traces = client.search_traces(
         project_name=project_name,
         # A thread id is a free-form string, so a value containing a double
         # quote would otherwise terminate the literal early and make the
