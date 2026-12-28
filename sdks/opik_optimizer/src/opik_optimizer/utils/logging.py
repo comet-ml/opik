@@ -192,7 +192,6 @@ _SECRET_KEY_MARKERS = {
 
 
 def is_secret_key(key: Any) -> bool:
-    """Return whether a setting's name suggests that its value is a credential."""
     key_lower = str(key).lower()
     return any(marker in key_lower for marker in _SECRET_KEY_MARKERS)
 
