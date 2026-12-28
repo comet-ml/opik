@@ -5,17 +5,13 @@ import os
 import pydantic
 import pytest
 
-
-try:
-    from mistralai.client import Mistral
-    from mistralai.client.errors import SDKError
-except ImportError:  # mistralai 1.x
-    from mistralai import Mistral  # type: ignore[no-redef]
-    from mistralai.models import SDKError  # type: ignore[no-redef]
-
 import opik
 from opik.config import OPIK_PROJECT_DEFAULT_NAME
 from opik.integrations.mistral import track_mistral
+from opik.integrations.mistral.mistralai_imports import (
+    IS_MISTRALAI_2_OR_LATER,
+    Mistral,
+)
 from opik.types import LLMProvider
 from ... import llm_constants
 from ...testlib import (
@@ -25,6 +21,11 @@ from ...testlib import (
     TraceModel,
     assert_equal,
 )
+
+if IS_MISTRALAI_2_OR_LATER:
+    from mistralai.client.errors import SDKError
+else:
+    from mistralai.models import SDKError
 
 pytestmark = pytest.mark.usefixtures("ensure_mistral_configured")
 

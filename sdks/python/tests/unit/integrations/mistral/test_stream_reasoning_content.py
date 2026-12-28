@@ -3,13 +3,9 @@ import json
 import httpx
 import pytest
 
-try:
-    from mistralai.client import Mistral
-except ImportError:  # mistralai 1.x
-    from mistralai import Mistral  # type: ignore[no-redef]
-
 import opik
 from opik.integrations.mistral import track_mistral
+from opik.integrations.mistral.mistralai_imports import Mistral
 
 MODEL = "magistral-medium-latest"
 ANSWER = "Paris."

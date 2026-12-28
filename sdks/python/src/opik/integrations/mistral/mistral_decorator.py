@@ -3,11 +3,6 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from typing_extensions import override
 
-try:
-    from mistralai.client.models import ChatCompletionResponse
-except ImportError:  # mistralai 1.x
-    from mistralai.models import ChatCompletionResponse  # type: ignore[no-redef]
-
 import opik.dict_utils as dict_utils
 import opik.llm_usage as llm_usage
 from opik.api_objects import span
@@ -16,6 +11,7 @@ from opik.types import LLMProvider
 from opik.integrations import _credential_arguments
 
 from . import chat_completion_chunks_aggregator, stream_patchers
+from .mistralai_imports import models
 
 LOGGER = logging.getLogger(__name__)
 
@@ -83,7 +79,7 @@ class MistralTrackDecorator(base_track_decorator.BaseTrackDecorator):
         assert isinstance(
             output,
             (
-                ChatCompletionResponse,
+                models.ChatCompletionResponse,
                 chat_completion_chunks_aggregator.MistralChatCompletionChunksAggregated,
             ),
         )

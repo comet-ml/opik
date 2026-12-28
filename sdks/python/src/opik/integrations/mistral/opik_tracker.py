@@ -1,16 +1,11 @@
 import importlib.metadata
 from typing import Optional, Union
 
-try:
-    # mistralai 2.0 moved the client from the top-level package to mistralai.client.
-    from mistralai.client import Mistral
-except ImportError:  # mistralai 1.x
-    from mistralai import Mistral  # type: ignore[no-redef]
-
 import opik.semantic_version as semantic_version
 from opik.types import LLMProvider
 
 from . import chat_completion_chunks_aggregator, mistral_decorator
+from .mistralai_imports import Mistral
 from ... import analytics
 
 # First mistralai release whose public API this integration targets: the
