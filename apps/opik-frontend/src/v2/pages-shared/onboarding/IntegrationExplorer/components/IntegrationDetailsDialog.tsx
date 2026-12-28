@@ -195,6 +195,7 @@ const IntegrationDetailsDialog: React.FunctionComponent<
                   integration={selectedIntegration.id}
                 />
                 <ApiKeyCopyButton
+                  id="copy-api-key-button-integration"
                   size="xs"
                   onCopy={() =>
                     trackOnboardingEvent(OpikEvent.ONBOARDING_API_KEY_COPIED, {

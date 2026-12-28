@@ -6,12 +6,14 @@ import { useToast } from "@/ui/use-toast";
 import { useUserApiKey } from "@/store/AppStore";
 
 export type ApiKeyCopyButtonProps = {
+  id?: string;
   className?: string;
   label?: string;
   onCopy?: () => void;
 } & Pick<ButtonProps, "variant" | "size" | "disabled">;
 
 const ApiKeyCopyButton: React.FunctionComponent<ApiKeyCopyButtonProps> = ({
+  id = "copy-api-key-button",
   className,
   label = "Copy API key",
   variant = "outline",
@@ -42,7 +44,7 @@ const ApiKeyCopyButton: React.FunctionComponent<ApiKeyCopyButtonProps> = ({
       onClick={handleCopy}
       className={className}
       disabled={disabled}
-      id="copy-api-key-button"
+      id={id}
       data-fs-element="CopyApiKeyButton"
     >
       <Copy className="mr-1.5 size-3.5" />
