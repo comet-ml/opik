@@ -151,28 +151,28 @@ class LlamaIndexCallbackHandler(base_handler.BaseCallbackHandler):
             return
 
         if not trace_map:
-            self._release_event_outputs(root.id)
-            return
-
-        last_event = _get_last_event(trace_map)
-
-        # Check if the output for the last event is already available.
-        # For streaming calls, LlamaIndex calls end_trace() BEFORE event_end(),
-        # so the output won't be stored yet.
-        if last_event in self._map_event_id_to_output:
-            last_event_output = self._map_event_id_to_output.get(last_event)
-            root.init_end_time().update(output=last_event_output)
-
-            # Send the trace/span with output
+            root.init_end_time()
             self._send_root_to_backend(root)
         else:
-            # Output not available yet (streaming scenario).
-            # Store the root so we can update it when event_end is called.
-            # Don't send the trace/span yet - it will be sent in on_event_end
-            # with the output and correct end_time to avoid race conditions.
-            # Note: We don't set end_time here because the actual end is when
-            # the last event ends, not when LlamaIndex calls end_trace().
-            self._pending_root_output_updates[last_event] = root
+            last_event = _get_last_event(trace_map)
+
+            # Check if the output for the last event is already available.
+            # For streaming calls, LlamaIndex calls end_trace() BEFORE event_end(),
+            # so the output won't be stored yet.
+            if last_event in self._map_event_id_to_output:
+                last_event_output = self._map_event_id_to_output.get(last_event)
+                root.init_end_time().update(output=last_event_output)
+
+                # Send the trace/span with output
+                self._send_root_to_backend(root)
+            else:
+                # Output not available yet (streaming scenario).
+                # Store the root so we can update it when event_end is called.
+                # Don't send the trace/span yet - it will be sent in on_event_end
+                # with the output and correct end_time to avoid race conditions.
+                # Note: We don't set end_time here because the actual end is when
+                # the last event ends, not when LlamaIndex calls end_trace().
+                self._pending_root_output_updates[last_event] = root
 
         self._release_event_outputs(root.id)
 

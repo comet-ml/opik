@@ -1440,6 +1440,128 @@ def test_llama_index__trace_without_events__root_is_released(fake_backend, monke
     _assert_event_outputs_released(opik_callback_handler)
 
 
+def _create_existing_vector_store():
+    from llama_index.core.vector_stores.types import BasePydanticVectorStore
+
+    class _ExistingStore(BasePydanticVectorStore):
+        stores_text: bool = True
+
+        @property
+        def client(self):
+            return None
+
+        def add(self, nodes, **kwargs):
+            return []
+
+        def delete(self, ref_doc_id, **kwargs):
+            pass
+
+        def query(self, query, **kwargs):
+            raise NotImplementedError
+
+    return _ExistingStore()
+
+
+@pytest.mark.parametrize("trace_map", [{}, None])
+def test_llama_index__end_trace_with_empty_trace_map_without_active_root__is_noop(
+    fake_backend, trace_map
+):
+    opik_callback_handler = LlamaIndexCallbackHandler()
+    opik_callback_handler.end_trace(trace_id="index_construction", trace_map=trace_map)
+    opik_callback_handler.flush()
+
+    assert fake_backend.trace_trees == []
+    _assert_event_outputs_released(opik_callback_handler)
+
+
+def test_llama_index__from_vector_store__ends_trace_and_subsequent_track_starts_fresh(
+    fake_backend, monkeypatch
+):
+    import opik
+    from opik import opik_context
+    from llama_index.core import MockEmbedding, VectorStoreIndex
+    from opik.integrations.llama_index import callback as llama_index_callback
+
+    opik_callback_handler = LlamaIndexCallbackHandler()
+    _patch_llama_settings(monkeypatch, opik_callback_handler)
+
+    VectorStoreIndex.from_vector_store(
+        _create_existing_vector_store(), embed_model=MockEmbedding(embed_dim=4)
+    )
+
+    assert llama_index_callback._llama_root.get() is None
+    assert opik_context.get_current_trace_data() is None
+    assert opik_context.get_current_span_data() is None
+
+    @opik.track
+    def answer(question):
+        trace = opik_context.get_current_trace_data()
+        return trace.name, trace.id
+
+    first_name, first_id = answer("q1")
+    second_name, second_id = answer("q2")
+
+    opik.flush_tracker()
+
+    assert first_name == "answer"
+    assert second_name == "answer"
+    assert first_id != second_id
+
+    assert [t.name for t in fake_backend.trace_trees] == [
+        "index_construction",
+        "answer",
+        "answer",
+    ]
+    index_trace = fake_backend.trace_trees[0]
+    assert index_trace.end_time is not None
+    assert index_trace.spans == []
+    _assert_event_outputs_released(opik_callback_handler)
+
+
+def test_llama_index__from_vector_store_inside_tracked_function__ends_span_and_restores_parent(
+    fake_backend, monkeypatch
+):
+    import opik
+    from opik import opik_context
+    from llama_index.core import MockEmbedding, VectorStoreIndex
+    from opik.integrations.llama_index import callback as llama_index_callback
+
+    opik_callback_handler = LlamaIndexCallbackHandler()
+    _patch_llama_settings(monkeypatch, opik_callback_handler)
+
+    @opik.track
+    def answer(question):
+        span = opik_context.get_current_span_data()
+        return span.name
+
+    @opik.track
+    def outer():
+        VectorStoreIndex.from_vector_store(
+            _create_existing_vector_store(), embed_model=MockEmbedding(embed_dim=4)
+        )
+        assert llama_index_callback._llama_root.get() is None
+        span_after_load = opik_context.get_current_span_data()
+        answer_name = answer("q1")
+        return span_after_load.name, answer_name
+
+    span_name_after_load, answer_name = outer()
+    opik.flush_tracker()
+
+    assert span_name_after_load == "outer"
+    assert answer_name == "answer"
+
+    assert len(fake_backend.trace_trees) == 1
+    outer_trace = fake_backend.trace_trees[0]
+    assert outer_trace.name == "outer"
+    assert len(outer_trace.spans) == 1
+    outer_span = outer_trace.spans[0]
+    assert [s.name for s in outer_span.spans] == ["index_construction", "answer"]
+    index_span = outer_span.spans[0]
+    assert index_span.end_time is not None
+    assert index_span.spans == []
+    _assert_event_outputs_released(opik_callback_handler)
+
+
 def test_llama_index__stream_chat__event_outputs_are_released(
     fake_backend, monkeypatch
 ):
