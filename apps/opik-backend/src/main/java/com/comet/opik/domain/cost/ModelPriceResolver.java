@@ -377,11 +377,10 @@ class ModelPriceResolver {
         return Suppliers.memoize(() -> customProviderPlainSpellings(modelName, spellings));
     }
 
-    // The playground and experiments log a custom provider's model by the id Opik routes it with,
-    // custom-llm/<provider name>/<model>, while the online evaluation judge logs the <model> the provider answers with.
-    // So the id is also looked up by the key that <model> has, after every other lookup, so a row named as the span
-    // wins. Without a provider name (custom-llm/<model>) one more segment is dropped, which is how a row named <model>
-    // is keyed anyway.
+    // The playground, experiments and the online evaluation judge log a custom provider's model by the id Opik routes it
+    // with, custom-llm/<provider name>/<model>, while an app calling the same server logs its plain <model>. So the id is
+    // also looked up by the key that <model> has, after every other lookup, so a row named as the span wins. Without a
+    // provider name (custom-llm/<model>) one more segment is dropped, which is how a row named <model> is keyed anyway.
     private Map<String, NameForm> customProviderPlainSpellings(String modelName, Map<String, NameForm> spellings) {
         if (!CustomLlmModelNameChecker.isCustomLlmModel(modelName)) {
             return Map.of();

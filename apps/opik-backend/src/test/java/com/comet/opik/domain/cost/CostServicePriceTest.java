@@ -125,6 +125,41 @@ class CostServicePriceTest {
         assertThat(priced.source()).isEqualTo(CostSource.ORGANIZATION);
     }
 
+    private static Stream<Arguments> pricedModelNames() {
+        String plainName = customName();
+        String routedName = "custom-llm/local/" + plainName;
+        return Stream.of(
+                Arguments.of("both have a built-in price", "gemini-3.5-flash", "gemini-3.6-flash", "gemini",
+                        PriceLayers.BUILT_IN_ONLY, "gemini-3.5-flash"),
+                Arguments.of("the organization prices only the reported name", "gpt-4o", "gpt-4o-2024-08-06", "openai",
+                        layers(fixed("gpt-4o-2024-08-06", "openai", "1.00", "10.00")), "gpt-4o"),
+                Arguments.of("vertex name", "vertex_ai/gemini-2.5-flash", "gemini-2.5-flash", "vertex-ai",
+                        PriceLayers.BUILT_IN_ONLY, "vertex_ai/gemini-2.5-flash"),
+                Arguments.of("router without a price", "openrouter/auto", "openai/gpt-4o-mini", "openrouter",
+                        PriceLayers.BUILT_IN_ONLY, "openai/gpt-4o-mini"),
+                Arguments.of("model listed without rates", "gemini-exp-1114", "gemini-2.5-pro", "gemini",
+                        PriceLayers.BUILT_IN_ONLY, "gemini-2.5-pro"),
+                Arguments.of("router with the organization's price", "openrouter/auto", "openai/gpt-4o-mini",
+                        "openrouter", layers(fixed("openrouter/auto", "openrouter", "1.00", "10.00")),
+                        "openrouter/auto"),
+                Arguments.of("model the organization made free", routedName, "openai/gpt-4o", "custom-llm",
+                        layers(fixed(routedName, "custom-llm", "0", "0")), routedName),
+                Arguments.of("custom provider's row with the plain name", routedName, plainName, "custom-llm",
+                        layers(fixed(plainName, CustomModelPrice.ANY_PROVIDER, "1.00", "10.00")), routedName),
+                Arguments.of("custom provider's own alias", routedName, "openai/gpt-4o", "custom-llm",
+                        PriceLayers.BUILT_IN_ONLY, "openai/gpt-4o"),
+                Arguments.of("neither has a price", routedName, plainName, "custom-llm", PriceLayers.BUILT_IN_ONLY,
+                        routedName));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("pricedModelNames")
+    void pricedModelNameIsTheRequestedOneUnlessOnlyTheReportedOneHasAPrice(String description, String requestedModel,
+            String reportedModel, String provider, PriceLayers layers, String expectedName) {
+        assertThat(CostService.pricedModelName(requestedModel, reportedModel, provider, layers))
+                .isEqualTo(expectedName);
+    }
+
     private record PricingInput(String modelName, String provider, Map<String, Integer> usage, JsonNode metadata) {
     }
 
