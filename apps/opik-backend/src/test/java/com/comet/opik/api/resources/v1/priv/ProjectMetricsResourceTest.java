@@ -1014,6 +1014,104 @@ class ProjectMetricsResourceTest {
     }
 
     @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class ZeroFeedbackScoresTest {
+
+        Stream<Arguments> whenAverageIsZero_thenOnlyBucketsWithoutScoresAreNull() {
+            Map<MetricType, ScoreCreator> creators = Map.of(
+                    MetricType.FEEDBACK_SCORES, this::createScoredTrace,
+                    MetricType.SPAN_FEEDBACK_SCORES, this::createScoredSpan,
+                    MetricType.THREAD_FEEDBACK_SCORES, this::createScoredThread);
+
+            return creators.entrySet().stream()
+                    .flatMap(entry -> Stream.of(TimeInterval.HOURLY, TimeInterval.DAILY, TimeInterval.WEEKLY)
+                            .map(interval -> arguments(entry.getKey(), interval, entry.getValue())));
+        }
+
+        @ParameterizedTest(name = "{0} {1}")
+        @MethodSource
+        void whenAverageIsZero_thenOnlyBucketsWithoutScoresAreNull(MetricType metricType, TimeInterval interval,
+                ScoreCreator scoreCreator) {
+            mockTargetWorkspace();
+
+            Instant marker = getIntervalStart(interval);
+            String projectName = RandomStringUtils.secure().nextAlphabetic(10);
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+            String name = RandomStringUtils.secure().nextAlphabetic(10);
+            BigDecimal score = BigDecimal.valueOf(0.5);
+
+            scoreCreator.create(projectName, subtract(marker, TIME_BUCKET_3, interval), name, BigDecimal.ZERO);
+            scoreCreator.create(projectName, marker, name, score);
+
+            getMetricsAndAssert(projectId, ProjectMetricRequest.builder()
+                    .metricType(metricType)
+                    .interval(interval)
+                    .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
+                    .intervalEnd(Instant.now())
+                    .build(), marker, List.of(name), BigDecimal.class, Map.of(name, BigDecimal.ZERO), null,
+                    Map.of(name, score));
+        }
+
+        private void createScoredTrace(String projectName, Instant startTime, String name, BigDecimal value) {
+            var trace = createTrace(projectName, startTime);
+
+            var score = factory.manufacturePojo(FeedbackScoreBatchItem.class).toBuilder()
+                    .id(trace.id())
+                    .projectName(projectName)
+                    .name(name)
+                    .value(value)
+                    .build();
+            traceResourceClient.feedbackScores(List.of(score), API_KEY, WORKSPACE_NAME);
+        }
+
+        private void createScoredSpan(String projectName, Instant startTime, String name, BigDecimal value) {
+            var span = factory.manufacturePojo(Span.class).toBuilder()
+                    .id(idGenerator.generateId(startTime))
+                    .projectName(projectName)
+                    .startTime(startTime)
+                    .build();
+            spanResourceClient.createSpan(span, API_KEY, WORKSPACE_NAME);
+
+            var score = factory.manufacturePojo(FeedbackScoreBatchItem.class).toBuilder()
+                    .id(span.id())
+                    .projectName(projectName)
+                    .name(name)
+                    .value(value)
+                    .build();
+            spanResourceClient.feedbackScores(List.of(score), API_KEY, WORKSPACE_NAME);
+        }
+
+        private void createScoredThread(String projectName, Instant startTime, String name, BigDecimal value) {
+            var threadId = createTrace(projectName, startTime).threadId();
+            traceResourceClient.closeTraceThread(threadId, null, projectName, API_KEY, WORKSPACE_NAME);
+
+            var score = factory.manufacturePojo(FeedbackScoreBatchItemThread.class).toBuilder()
+                    .threadId(threadId)
+                    .projectName(projectName)
+                    .name(name)
+                    .value(value)
+                    .build();
+            traceResourceClient.threadFeedbackScores(List.of(score), API_KEY, WORKSPACE_NAME);
+        }
+
+        private Trace createTrace(String projectName, Instant startTime) {
+            var trace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .id(idGenerator.generateId(startTime))
+                    .projectName(projectName)
+                    .threadId(UUID.randomUUID().toString())
+                    .startTime(startTime)
+                    .build();
+            traceResourceClient.createTrace(trace, API_KEY, WORKSPACE_NAME);
+            return trace;
+        }
+
+        @FunctionalInterface
+        interface ScoreCreator {
+            void create(String projectName, Instant startTime, String name, BigDecimal value);
+        }
+    }
+
+    @Nested
     @DisplayName("Token usage")
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class TokenUsageTest {

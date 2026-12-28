@@ -95,6 +95,10 @@ export const isCostMetricType = (
   metricName === METRIC_NAME_TYPE.THREAD_COST ||
   metricName === METRIC_NAME_TYPE.SPAN_COST;
 
+export const isFeedbackScoreMetricType = (
+  metricName: METRIC_NAME_TYPE,
+): boolean => FEEDBACK_SCORE_METRIC_TYPES.includes(metricName);
+
 export const widgetHelpers = {
   getDefaultConfig: () => ({
     chartType: CHART_TYPE.line,

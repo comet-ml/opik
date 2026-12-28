@@ -7,6 +7,7 @@ import com.comet.opik.api.ScoreSource;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.TimeInterval;
 import com.comet.opik.api.Trace;
+import com.comet.opik.api.TraceThreadUpdate;
 import com.comet.opik.api.metrics.BreakdownConfig;
 import com.comet.opik.api.metrics.BreakdownField;
 import com.comet.opik.api.metrics.MetricType;
@@ -18,6 +19,7 @@ import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
+import com.comet.opik.api.resources.utils.StatsUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.resources.GuardrailsGenerator;
@@ -1603,6 +1605,87 @@ class ProjectMetricsWithBreakdownResourceTest {
         }
     }
 
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class ZeroFeedbackScoresWithBreakdownTest {
+
+        Stream<Arguments> whenGroupAverageIsZero_thenReturnsZero() {
+            Map<MetricType, ScoresCreator> creators = Map.of(
+                    MetricType.FEEDBACK_SCORES,
+                    ProjectMetricsWithBreakdownResourceTest.this::createTracesWithFeedbackScores,
+                    MetricType.SPAN_FEEDBACK_SCORES,
+                    ProjectMetricsWithBreakdownResourceTest.this::createSpansWithFeedbackScores,
+                    MetricType.THREAD_FEEDBACK_SCORES,
+                    ProjectMetricsWithBreakdownResourceTest.this::createThreadsWithFeedbackScores);
+
+            return creators.entrySet().stream()
+                    .flatMap(entry -> Stream.of(TimeInterval.HOURLY, TimeInterval.DAILY)
+                            .map(interval -> Arguments.of(entry.getKey(), interval, entry.getValue())));
+        }
+
+        @ParameterizedTest(name = "{0} {1}")
+        @MethodSource
+        void whenGroupAverageIsZero_thenReturnsZero(MetricType metricType, TimeInterval interval,
+                ScoresCreator scoresCreator) {
+            mockTargetWorkspace();
+            Instant marker = getIntervalStart(interval);
+            Instant bucket1 = subtract(marker, 3, interval);
+            Instant bucket2 = subtract(marker, 1, interval);
+            String projectName = RandomStringUtils.secure().nextAlphabetic(10);
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+            String scoreName = RandomStringUtils.secure().nextAlphabetic(10);
+            BigDecimal score = BigDecimal.valueOf(0.5);
+
+            scoresCreator.create(projectName, bucket1, BreakdownField.TAGS, "group-a", 2, scoreName, BigDecimal.ZERO);
+            scoresCreator.create(projectName, bucket2, BreakdownField.TAGS, "group-a", 2, scoreName, score);
+            scoresCreator.create(projectName, bucket1, BreakdownField.TAGS, "group-b", 2, scoreName, BigDecimal.ZERO);
+
+            var request = ProjectMetricRequest.builder()
+                    .metricType(metricType)
+                    .interval(interval)
+                    .intervalStart(subtract(marker, 4, interval))
+                    .intervalEnd(Instant.now())
+                    .breakdown(BreakdownConfig.builder()
+                            .field(BreakdownField.TAGS)
+                            .subMetric(scoreName)
+                            .build())
+                    .build();
+
+            var actualResponse = projectMetricsResourceClient.getProjectMetrics(projectId, request, BigDecimal.class,
+                    API_KEY, WORKSPACE_NAME);
+
+            var expectedResponse = ProjectMetricResponse.<BigDecimal>builder()
+                    .projectId(projectId)
+                    .metricType(metricType)
+                    .interval(interval)
+                    .results(List.of(
+                            ProjectMetricResponse.Results.<BigDecimal>builder()
+                                    .name("group-a")
+                                    .data(List.of(scorePoint(bucket1, BigDecimal.ZERO),
+                                            scorePoint(bucket2, score)))
+                                    .build(),
+                            ProjectMetricResponse.Results.<BigDecimal>builder()
+                                    .name("group-b")
+                                    .data(List.of(scorePoint(bucket1, BigDecimal.ZERO)))
+                                    .build()))
+                    .build();
+            assertThat(actualResponse)
+                    .usingRecursiveComparison()
+                    .withComparatorForType(StatsUtils::bigDecimalComparator, BigDecimal.class)
+                    .isEqualTo(expectedResponse);
+        }
+
+        private DataPoint<BigDecimal> scorePoint(Instant time, BigDecimal value) {
+            return DataPoint.<BigDecimal>builder().time(time).value(value).build();
+        }
+
+        @FunctionalInterface
+        interface ScoresCreator {
+            void create(String projectName, Instant marker, BreakdownField breakdownField, String groupValue,
+                    int count, String scoreName, BigDecimal value);
+        }
+    }
+
     // ==================== HELPER METHODS ====================
 
     private static Instant subtract(Instant instant, int count, TimeInterval interval) {
@@ -1715,6 +1798,12 @@ class ProjectMetricsWithBreakdownResourceTest {
 
     private void createTracesWithFeedbackScores(String projectName, Instant marker, BreakdownField breakdownField,
             String groupValue, int count, String scoreName) {
+        createTracesWithFeedbackScores(projectName, marker, breakdownField, groupValue, count, scoreName,
+                BigDecimal.valueOf(RANDOM.nextDouble()));
+    }
+
+    private void createTracesWithFeedbackScores(String projectName, Instant marker, BreakdownField breakdownField,
+            String groupValue, int count, String scoreName, BigDecimal value) {
         for (int i = 0; i < count; i++) {
             Instant traceStartTime = marker.plus(i, ChronoUnit.SECONDS);
             var traceBuilder = factory.manufacturePojo(Trace.class).toBuilder()
@@ -1730,7 +1819,7 @@ class ProjectMetricsWithBreakdownResourceTest {
                     .id(trace.id())
                     .projectName(projectName)
                     .name(scoreName)
-                    .value(BigDecimal.valueOf(RANDOM.nextDouble()))
+                    .value(value)
                     .source(ScoreSource.SDK)
                     .build());
             traceResourceClient.feedbackScores(scores, API_KEY, WORKSPACE_NAME);
@@ -1840,6 +1929,13 @@ class ProjectMetricsWithBreakdownResourceTest {
 
     private void createThreadsWithFeedbackScores(String projectName, Instant marker, BreakdownField breakdownField,
             String groupValue, int count, String scoreName) {
+        createThreadsWithFeedbackScores(projectName, marker, breakdownField, groupValue, count, scoreName,
+                BigDecimal.valueOf(RANDOM.nextDouble()));
+    }
+
+    private void createThreadsWithFeedbackScores(String projectName, Instant marker, BreakdownField breakdownField,
+            String groupValue, int count, String scoreName, BigDecimal value) {
+        UUID projectId = projectResourceClient.getByName(projectName, API_KEY, WORKSPACE_NAME).id();
         for (int i = 0; i < count; i++) {
             String threadId = RandomStringUtils.secure().nextAlphabetic(10);
             Instant traceStartTime = marker.plus(i, ChronoUnit.SECONDS);
@@ -1857,11 +1953,17 @@ class ProjectMetricsWithBreakdownResourceTest {
             Mono.delay(Duration.ofMillis(100)).block();
             traceResourceClient.closeTraceThreads(Set.of(threadId), null, projectName, API_KEY, WORKSPACE_NAME);
 
+            // Thread metrics group by the thread's own tags, not by the tags of its traces
+            var threadModelId = traceResourceClient.getTraceThread(threadId, projectId, API_KEY, WORKSPACE_NAME)
+                    .threadModelId();
+            traceResourceClient.updateThread(TraceThreadUpdate.builder().tags(Set.of(groupValue)).build(),
+                    threadModelId, API_KEY, WORKSPACE_NAME, HttpStatus.SC_NO_CONTENT);
+
             List<FeedbackScoreBatchItemThread> scores = List.of(FeedbackScoreBatchItemThread.builder()
                     .threadId(threadId)
                     .projectName(projectName)
                     .name(scoreName)
-                    .value(BigDecimal.valueOf(RANDOM.nextDouble()))
+                    .value(value)
                     .source(ScoreSource.SDK)
                     .build());
             traceResourceClient.threadFeedbackScores(scores, API_KEY, WORKSPACE_NAME);
@@ -1942,6 +2044,12 @@ class ProjectMetricsWithBreakdownResourceTest {
 
     private void createSpansWithFeedbackScores(String projectName, Instant marker, BreakdownField breakdownField,
             String groupValue, int count, String scoreName) {
+        createSpansWithFeedbackScores(projectName, marker, breakdownField, groupValue, count, scoreName,
+                BigDecimal.valueOf(RANDOM.nextDouble()));
+    }
+
+    private void createSpansWithFeedbackScores(String projectName, Instant marker, BreakdownField breakdownField,
+            String groupValue, int count, String scoreName, BigDecimal value) {
         for (int i = 0; i < count; i++) {
             Instant spanStartTime = marker.plus(i, ChronoUnit.SECONDS);
             var spanBuilder = factory.manufacturePojo(Span.class).toBuilder()
@@ -1957,7 +2065,7 @@ class ProjectMetricsWithBreakdownResourceTest {
                     .id(span.id())
                     .projectName(projectName)
                     .name(scoreName)
-                    .value(BigDecimal.valueOf(RANDOM.nextDouble()))
+                    .value(value)
                     .source(ScoreSource.SDK)
                     .build());
             spanResourceClient.feedbackScores(scores, API_KEY, WORKSPACE_NAME);

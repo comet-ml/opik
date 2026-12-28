@@ -775,6 +775,10 @@ class ProjectMetricsDAOImpl implements ProjectMetricsDAO {
             """
             .formatted(TRACE_FILTERED_PREFIX);
 
+    /**
+     * {@code avgOrNull} makes the column nullable, so {@code WITH FILL} leaves a bucket without scores null while an
+     * average of 0 stays 0. The breakdown queries have no fill, so every row they return has a score.
+     */
     private static final String GET_FEEDBACK_SCORES = """
             %s, feedback_scores_deduplication AS (
                 SELECT t.trace_time,
@@ -785,7 +789,7 @@ class ProjectMetricsDAOImpl implements ProjectMetricsDAO {
             )
             SELECT <bucket> AS bucket,
                     name,
-                    nullIf(avg(value), 0) AS value
+                    avgOrNull(value) AS value
             FROM feedback_scores_deduplication
             GROUP BY name, bucket
             ORDER BY name, bucket
@@ -809,7 +813,7 @@ class ProjectMetricsDAOImpl implements ProjectMetricsDAO {
             )
             SELECT <bucket> AS bucket,
                     group_name,
-                    nullIf(avg(value), 0) AS value
+                    avg(value) AS value
             FROM feedback_scores_deduplication
             GROUP BY group_name, bucket
             ORDER BY group_name, bucket
@@ -858,7 +862,7 @@ class ProjectMetricsDAOImpl implements ProjectMetricsDAO {
             )
             SELECT <bucket> AS bucket,
                     name,
-                    nullIf(avg(value), 0) AS value
+                    avgOrNull(value) AS value
             FROM span_feedback_scores
             GROUP BY name, bucket
             ORDER BY name, bucket
@@ -881,7 +885,7 @@ class ProjectMetricsDAOImpl implements ProjectMetricsDAO {
             )
             SELECT <bucket> AS bucket,
                     group_name,
-                    nullIf(avg(value), 0) AS value
+                    avg(value) AS value
             FROM span_feedback_scores
             GROUP BY group_name, bucket
             ORDER BY group_name, bucket
@@ -1018,7 +1022,7 @@ class ProjectMetricsDAOImpl implements ProjectMetricsDAO {
             )
             SELECT <bucket> AS bucket,
                     name,
-                    nullIf(avg(value), 0) AS value
+                    avgOrNull(value) AS value
             FROM thread_feedback_scores
             GROUP BY name, bucket
             ORDER BY name, bucket
@@ -1048,7 +1052,7 @@ class ProjectMetricsDAOImpl implements ProjectMetricsDAO {
             )
             SELECT <bucket> AS bucket,
                     group_name,
-                    nullIf(avg(value), 0) AS value
+                    avg(value) AS value
             FROM thread_feedback_scores
             GROUP BY bucket, group_name
             ORDER BY bucket, group_name
