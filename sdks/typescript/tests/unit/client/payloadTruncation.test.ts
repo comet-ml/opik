@@ -193,6 +193,22 @@ describe("truncatePayloadIfNeeded", () => {
     expect(result).toBe(span);
   });
 
+  it("still replaces a metadata that can't be serialized when the limit is disabled", () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const output = bigValue(21);
+    const span = { id: "s1", output, metadata: { rowId: BigInt(12) } };
+
+    for (const limit of [0, -1]) {
+      const result = truncatePayloadIfNeeded(span, limit, "span", "s1");
+
+      expect(asMarker(result.metadata).opik_truncated).toBe(true);
+      expect(result.output).toBe(output); // no size truncation
+      expect(span.metadata).toEqual({ rowId: BigInt(12) }); // original untouched
+    }
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+  });
+
   it("truncates when a field is over the limit", () => {
     const span = { id: "s1", output: bigValue(21) };
 

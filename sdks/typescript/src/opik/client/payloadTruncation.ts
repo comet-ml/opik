@@ -68,6 +68,15 @@ const fieldSizeMb = (value: unknown): number => {
   }
 };
 
+// Metadata is never truncated for size, but one that can't be serialized can't be sent: the whole
+// batch request it is part of would throw, losing every other span/trace in it.
+const unserializableMetadataOverride = (
+  payload: PayloadLike,
+): Partial<Record<ReplacedField, TruncationMarker>> =>
+  payload.metadata != null && !Number.isFinite(fieldSizeMb(payload.metadata))
+    ? { metadata: truncationMarker(Infinity) }
+    : {};
+
 /**
  * Return a shallow copy of `payload` with oversized fields replaced by a truncation
  * marker (or `payload` unchanged), plus the list of fields that were truncated.
@@ -76,16 +85,7 @@ export const truncatePayloadFields = <T extends PayloadLike>(
   payload: T,
   maxSizeMb: number,
 ): { result: T; truncated: ReplacedField[] } => {
-  const overrides: Partial<Record<ReplacedField, TruncationMarker>> = {};
-
-  // Metadata is never truncated for size, but one that can't be serialized can't be sent: the
-  // whole batch request it is part of would throw, losing every other span/trace in it.
-  if (
-    payload.metadata != null &&
-    !Number.isFinite(fieldSizeMb(payload.metadata))
-  ) {
-    overrides.metadata = truncationMarker(Infinity);
-  }
+  const overrides = unserializableMetadataOverride(payload);
 
   const sizes = {} as Record<TruncatableField, number>;
   for (const field of TRUNCATABLE_FIELDS) {
@@ -129,8 +129,9 @@ export const truncatePayloadFields = <T extends PayloadLike>(
 /**
  * Truncate a span/trace payload (create or update) if its fields exceed the
  * per-object limit, logging a warning. Returns a shallow copy (or the input
- * unchanged). A `maxSizeMb <= 0` disables the check. `kind`/`id` are used only
- * for the log message.
+ * unchanged). A `maxSizeMb <= 0` disables the size check, but a metadata that
+ * can't be serialized is still replaced. `kind`/`id` are used only for the log
+ * message.
  */
 export const truncatePayloadIfNeeded = <T extends PayloadLike>(
   payload: T,
@@ -138,16 +139,24 @@ export const truncatePayloadIfNeeded = <T extends PayloadLike>(
   kind: PayloadKind = "span",
   id?: string,
 ): T => {
-  if (!maxSizeMb || maxSizeMb <= 0) {
-    return payload;
-  }
-  const { result, truncated } = truncatePayloadFields(payload, maxSizeMb);
   const label = kind.charAt(0).toUpperCase() + kind.slice(1);
-  if (truncated.includes("metadata")) {
+  const warnUnserializableMetadata = () =>
     logger.warn(
       `${label} '${id ?? "unknown"}' metadata can't be serialized to JSON ` +
         `(e.g. a BigInt or a circular reference) and was replaced with a marker.`,
     );
+
+  if (!maxSizeMb || maxSizeMb <= 0) {
+    const overrides = unserializableMetadataOverride(payload);
+    if (!overrides.metadata) {
+      return payload;
+    }
+    warnUnserializableMetadata();
+    return { ...payload, ...overrides };
+  }
+  const { result, truncated } = truncatePayloadFields(payload, maxSizeMb);
+  if (truncated.includes("metadata")) {
+    warnUnserializableMetadata();
   }
   const truncatedForSize = truncated.filter((field) => field !== "metadata");
   if (truncatedForSize.length > 0) {
