@@ -73,27 +73,17 @@ For timer-driven text (typewriter/counter), also avoid per-tick `setState` — w
 
 ## Layer Architecture
 
-### Shared layers (used by all versions)
-
-`ui → shared` (one-way only)
-
-### Per-version layers
-
-`ui → shared → v1/pages-shared → v1/pages` (one-way only)
-`ui → shared → v2/pages-shared → v2/pages` (one-way only)
+`ui → shared → v2/pages-shared → v2/pages` (one-way only). `v1/` no longer exists.
 
 ### Module boundaries
 
-- v1/ CANNOT import from v2/
-- v2/ CANNOT import from v1/
 - `src/components/` is BLOCKED (old structure, no longer exists)
 - After modifying imports: `npm run deps:validate`
 
 ### Shared component rules
 
 - Backward-compatible changes only
-- Must not be version-aware (use `showProjectSelector={true}` not `isV2={true}`)
-- If behavior needs to change, create a new component instead
+- If behavior needs to change, follow `behavior-changes.md` in the `oort` skill. Don't copy the component to get a variant
 
 ### Page-owned layout extras
 

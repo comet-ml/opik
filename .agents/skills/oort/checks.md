@@ -5,12 +5,13 @@ What a reviewer, person or agent, checks in a change to Opik's UI. `/oort-review
 - **Check only what the change adds or alters.** Existing code the change did not touch is out of scope, even if it breaks a rule.
 - **Report a failed check as:** its name, file and line, what is wrong, and the fix from the file the check points to.
 - **Must** checks block the merge. **Should** checks need a reason in the PR description if they are not fixed.
+- **Don't report what a shared component does by itself,** such as `ConfirmDialog` having no pending state. That is fixed in the component.
 - **When unsure, ask.** Report a question instead of a failure, saying what you could not tell.
 - **Report failures only.** No list of passed checks, no praise, no summary of the PR.
 
 ## Automatic checks
 
-Run these as Perl-style searches (`perl -ne` or `rg -P`; macOS `grep` has no `-P`) on the added lines in `apps/opik-frontend/src`, leaving out `src/ui/`, tests and stories. Each one is a Must. Once a lint rule enforces a check, move it to "Enforced by lint" below and stop running it here.
+Run these as Perl-style searches (`perl -ne` or `rg -P`; macOS `grep` has no `-P`) on the added lines in `apps/opik-frontend/src`, leaving out `src/ui/`, `src/main.scss` (colors are defined there), tests and stories. Each one is a Must. Once a lint rule enforces a check, move it to "Enforced by lint" below and stop running it here.
 
 - **hex-color: hand-written color.** A hex value in a class or style. Pattern: `#[0-9a-fA-F]{3,8}\b`. Fix: a token from `tokens.md`.
 - **arbitrary-value: one-off Tailwind value.** Pattern: `\b(text|bg|border|fill|stroke|w|h|min-w|max-w|p[xytrbl]?|m[xytrbl]?|gap|rounded|leading)-\[(?!var\(|calc\(|min\()`. Values built from var(), calc() or min() are allowed, since Radix sizes need them. Fix: a token or a value from the scale, see `tokens.md`.
@@ -39,9 +40,9 @@ These need reading the changed screen and its PR description. Each is a yes or n
 
 ### Words
 
-- **unrequested-hint (Must)** Is there no new hint, info icon, tooltip, subtitle or helper text that the design does not show? (`principles.md` 1)
+- **unrequested-hint (Must)** Is there no new hint, info icon, tooltip, subtitle or helper text that the design does not show? Tooltips that icon-button-label or disabled-without-reason ask for do not count. (`principles.md` 1)
 - **said-twice (Must)** Is nothing said twice on one screen: label and placeholder, toast and link, title and body? (`principles.md` 1)
-- **tooltip-scope (Should)** Are tooltips used only on icon-only controls and cut-off values, in one sentence of 12 words or fewer? (`principles.md` 1)
+- **tooltip-scope (Should)** Are tooltips used only on icon-only controls, disabled controls and cut-off values, in one sentence of 12 words or fewer? (`principles.md` 1)
 - **glossary-terms (Must)** Do labels use the terms and verbs in `glossary.md`, in sentence case, with a verb and a noun on buttons?
 - **failure-message (Must)** Does every failure message name what failed and the next step? (`glossary.md`)
 
@@ -63,7 +64,7 @@ These need reading the changed screen and its PR description. Each is a yes or n
 
 ### States and look
 
-- **all-states (Must)** Are the empty, loading, failed and partial states all handled, with a skeleton for loading and a retry for failed? (`avoid.md`)
+- **all-states (Must)** Are the empty, loading, failed and partial states all handled, with a skeleton for loading and a retry for failed? Does a failed load look different from an empty or missing one? (`avoid.md`)
 - **empty-state (Should)** Does an empty state have one action, and does a tab with nothing in it stay enabled? (`avoid.md`)
 - **library-components (Must)** Are only components from `components.md` used, with no copied code, overridden classes or new variants?
 - **consistent-variants (Should)** Does the same element use the same variant everywhere on the screen? (`avoid.md`)
