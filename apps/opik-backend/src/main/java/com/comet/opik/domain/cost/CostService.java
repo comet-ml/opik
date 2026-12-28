@@ -90,7 +90,8 @@ public class CostService {
         try {
             Optional<String> resolvedProvider = pricer.resolveProvider(provider, modelName);
             Optional<ModelPriceResolver.PriceMatch> match = PRICE_LOOKUPS.resolveForProvider(modelName,
-                    resolvedProvider, pricer.layers(), pricer.caller(), pricer.matches());
+                    resolvedProvider, pricer.layers(), pricer.caller(), pricer.matches())
+                    .filter(found -> pricer.usesLastResort() || !found.lastResort());
             ModelPrice modelPrice = match.map(ModelPriceResolver.PriceMatch::price).orElse(DEFAULT_COST);
             SpanUsage spanUsage = SpanUsageFactory.create(resolvedProvider.orElse(null), usage);
             spanUsage.warnings().forEach(warning -> USAGE_WARNINGS.add(1,

@@ -446,11 +446,13 @@ class ModelPriceResolver {
     }
 
     // OpenRouter's meta-llama/llama-3.3-70b-instruct is filed under that whole name, while every lookup above drops the
-    // vendor. It runs after all of them, so it never changes a price a span already gets.
+    // vendor. It runs after all of them, so it never changes a price a span already gets. A row without a rate, like
+    // openrouter/auto, prices nothing, so its spans still count as unpriced.
     private Optional<PriceMatch> findUnderFullName(String modelName, Optional<String> resolvedProvider) {
         return resolvedProvider
                 .flatMap(provider -> findUnder(ProviderRegistry.priceLookupOrder(provider),
                         gatewaySpellings(modelName, spellings(ModelPriceTable.parseModelName(modelName)))))
+                .filter(match -> match.price().hasTokenPrices() || match.price().isPricedPerUnit())
                 .map(match -> match.toBuilder().lastResort(true).build());
     }
 

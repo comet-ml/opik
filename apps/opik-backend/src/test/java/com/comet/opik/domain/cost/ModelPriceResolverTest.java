@@ -116,13 +116,15 @@ class ModelPriceResolverTest {
                 .contains("openrouter", "groq", "fireworks_ai", "together_ai");
         assertThat(vendorPrefixed).allSatisfy(builtIn -> {
             String name = ModelPriceTable.parseModelName(builtIn.modelName());
+            var fullNameRow = ModelPriceTable.get(name, builtIn.provider());
             var priced = ModelPriceResolver.resolve(name, builtIn.provider());
             var span = resolveSpan(name, builtIn.provider(), PriceLayers.BUILT_IN_ONLY);
             if (priced.isPresent()) {
                 assertThat(span).isEqualTo(priced);
+            } else if (fullNameRow.price().hasTokenPrices() || fullNameRow.price().isPricedPerUnit()) {
+                assertThat(span).map(ModelPriceResolver.PriceMatch::builtIn).contains(fullNameRow);
             } else {
-                assertThat(span).map(ModelPriceResolver.PriceMatch::builtIn)
-                        .contains(ModelPriceTable.get(name, builtIn.provider()));
+                assertThat(span).isEmpty();
             }
         });
     }

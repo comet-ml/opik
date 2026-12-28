@@ -20,12 +20,26 @@ public final class BatchPricer {
 
     private final PriceLayers layers;
     private final PriceLookupCaller caller;
+    private final boolean usesLastResort;
     private final Map<ProviderKey, Optional<String>> providers = new HashMap<>();
     private final Map<List<Object>, Optional<ModelPriceResolver.PriceMatch>> matches = new HashMap<>();
 
     BatchPricer(@NonNull PriceLayers layers, @NonNull PriceLookupCaller caller) {
+        this(layers, caller, true);
+    }
+
+    private BatchPricer(PriceLayers layers, PriceLookupCaller caller, boolean usesLastResort) {
         this.layers = layers;
         this.caller = caller;
+        this.usesLastResort = usesLastResort;
+    }
+
+    /**
+     * A pricer that leaves a span without a cost where only {@link ModelPriceResolver.PriceMatch#lastResort} prices it,
+     * for a caller that can't tell yet whether the client sends a cost of its own.
+     */
+    public BatchPricer withoutLastResort() {
+        return new BatchPricer(layers, caller, false);
     }
 
     public PriceLayers layers() {
@@ -35,6 +49,10 @@ public final class BatchPricer {
     public PricedCost price(@Nullable String modelName, @Nullable String provider,
             @Nullable Map<String, Integer> usage, @Nullable JsonNode metadata) {
         return CostService.price(modelName, provider, usage, metadata, this);
+    }
+
+    boolean usesLastResort() {
+        return usesLastResort;
     }
 
     PriceLookupCaller caller() {
