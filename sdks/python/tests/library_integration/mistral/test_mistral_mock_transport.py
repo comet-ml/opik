@@ -4,8 +4,7 @@ import httpx
 
 import opik
 from opik.config import OPIK_PROJECT_DEFAULT_NAME
-from opik.integrations.mistral import track_mistral
-from opik.integrations.mistral.mistralai_imports import Mistral
+from opik.integrations.mistral import mistralai_imports, track_mistral
 from ... import llm_constants
 from ...testlib import (
     ANY_BUT_NONE,
@@ -99,7 +98,9 @@ def _expected_trace_tree() -> TraceModel:
 
 def test_mistral_chat_complete__mock_transport__happyflow(fake_backend):
     with httpx.Client(transport=httpx.MockTransport(_handler)) as http_client:
-        client = track_mistral(Mistral(api_key="fake-api-key", client=http_client))
+        client = track_mistral(
+            mistralai_imports.Mistral(api_key="fake-api-key", client=http_client)
+        )
         response = client.chat.complete(model=MODEL, messages=MESSAGES)
     assert response.choices[0].message.content == ANSWER
 
@@ -115,7 +116,9 @@ def test_mistral_chat_complete_async__mock_transport__happyflow(fake_backend):
             transport=httpx.MockTransport(_handler)
         ) as http_client:
             client = track_mistral(
-                Mistral(api_key="fake-api-key", async_client=http_client)
+                mistralai_imports.Mistral(
+                    api_key="fake-api-key", async_client=http_client
+                )
             )
             return await client.chat.complete_async(model=MODEL, messages=MESSAGES)
 

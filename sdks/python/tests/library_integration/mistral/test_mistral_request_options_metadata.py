@@ -3,8 +3,7 @@ import json
 import httpx
 
 import opik
-from opik.integrations.mistral import track_mistral
-from opik.integrations.mistral.mistralai_imports import Mistral
+from opik.integrations.mistral import mistralai_imports, track_mistral
 
 COMPLETION = {
     "id": "cmpl-1",
@@ -32,7 +31,7 @@ def test_mistral_chat_complete__http_headers__values_left_out_of_metadata(
         return httpx.Response(200, json=COMPLETION)
 
     client = track_mistral(
-        Mistral(
+        mistralai_imports.Mistral(
             api_key="fake-api-key",
             client=httpx.Client(transport=httpx.MockTransport(handler)),
         )

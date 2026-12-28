@@ -10,8 +10,7 @@ from opik.decorator import arguments_helpers, base_track_decorator
 from opik.types import LLMProvider
 from opik.integrations import _credential_arguments
 
-from . import chat_completion_chunks_aggregator, stream_patchers
-from .mistralai_imports import models
+from . import chat_completion_chunks_aggregator, mistralai_imports, stream_patchers
 
 LOGGER = logging.getLogger(__name__)
 
@@ -79,7 +78,7 @@ class MistralTrackDecorator(base_track_decorator.BaseTrackDecorator):
         assert isinstance(
             output,
             (
-                models.ChatCompletionResponse,
+                mistralai_imports.models.ChatCompletionResponse,
                 chat_completion_chunks_aggregator.MistralChatCompletionChunksAggregated,
             ),
         )
