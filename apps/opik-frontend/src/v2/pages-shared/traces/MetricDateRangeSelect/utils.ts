@@ -1,18 +1,17 @@
 import { INTERVAL_TYPE } from "@/api/projects/useProjectMetric";
 import {
   DateRangeValue,
+  getPresetDateRange,
   getRangePreset,
+  isDateRangePreset,
   DateRangePreset,
-  PRESET_DATE_RANGES,
   DateRangeSerializedValue,
 } from "@/shared/DateRangeSelect";
 import dayjs from "dayjs";
-import {
-  DATE_RANGE_PRESET_ALLTIME,
-  DEFAULT_DATE_PRESET,
-  MIN_METRICS_DATE,
-  MAX_METRICS_DATE,
-} from "./constants";
+import utc from "dayjs/plugin/utc";
+import { DATE_RANGE_PRESET_ALLTIME, DEFAULT_DATE_PRESET } from "./constants";
+
+dayjs.extend(utc);
 
 export const serializeDateForURL = (date: Date): string => {
   return dayjs(date).format("YYYY-MM-DD");
@@ -21,6 +20,15 @@ export const serializeDateForURL = (date: Date): string => {
 export const parseDateFromState = (dateString: string): Date => {
   return dayjs(dateString, "YYYY-MM-DD").toDate();
 };
+
+// The day it is now in UTC, as the calendar holds it: midnight in the browser's time zone.
+export const getUtcToday = (): Date =>
+  parseDateFromState(dayjs().utc().format("YYYY-MM-DD"));
+
+export const getMetricsDateLimits = (today: Date | number) => ({
+  minDate: dayjs(today).subtract(1, "year").toDate(),
+  maxDate: dayjs(today).toDate(),
+});
 
 export const serializeDateRange = (range: DateRangeValue): string => {
   const preset = getRangePreset(range);
@@ -37,15 +45,15 @@ export const parseDateRangeFromState = (
   defaultValue: DateRangePreset = DEFAULT_DATE_PRESET,
 ): DateRangeValue => {
   if (!value) {
-    return PRESET_DATE_RANGES[defaultValue];
+    return getPresetDateRange(defaultValue);
   }
 
-  if (value in PRESET_DATE_RANGES) {
-    return PRESET_DATE_RANGES[value as DateRangePreset];
+  if (isDateRangePreset(value)) {
+    return getPresetDateRange(value);
   }
 
   if (!value.includes(",")) {
-    return PRESET_DATE_RANGES[defaultValue];
+    return getPresetDateRange(defaultValue);
   }
 
   const [fromStr, toStr] = value.split(",");
@@ -54,18 +62,20 @@ export const parseDateRangeFromState = (
     const to = parseDateFromState(toStr);
 
     if (!dayjs(from).isValid() || !dayjs(to).isValid()) {
-      return PRESET_DATE_RANGES[defaultValue];
+      return getPresetDateRange(defaultValue);
     }
 
     const parsedRange = { from, to };
 
-    if (dayjs(from).isBefore(minDate) || dayjs(to).isAfter(maxDate)) {
-      return PRESET_DATE_RANGES[defaultValue];
+    // A link made ahead of UTC can name a day that has not begun in UTC yet.
+    const lastLinkDate = dayjs(maxDate).add(1, "day");
+    if (dayjs(from).isBefore(minDate) || dayjs(to).isAfter(lastLinkDate)) {
+      return getPresetDateRange(defaultValue);
     }
 
     return parsedRange;
   } catch {
-    return PRESET_DATE_RANGES[defaultValue];
+    return getPresetDateRange(defaultValue);
   }
 };
 
@@ -85,38 +95,36 @@ export const calculateIntervalType = (
   return INTERVAL_TYPE.WEEKLY;
 };
 
+const toUtcDay = (calendarDay: Date) =>
+  dayjs.utc(serializeDateForURL(calendarDay));
+
 export const calculateIntervalStartAndEnd = (
   dateRange: DateRangeValue,
 ): { intervalStart: string; intervalEnd: string | undefined } => {
-  const daysDiff = dayjs(dateRange.to).diff(dayjs(dateRange.from), "days");
-  const startOf = daysDiff <= 1 ? "hour" : "day";
-
-  const isEndDateToday = dayjs(dateRange.to).isSame(dayjs(), "day");
   const preset = getRangePreset(dateRange);
-  const isPresetRange = preset && preset !== DATE_RANGE_PRESET_ALLTIME;
 
-  let endTime: dayjs.Dayjs | undefined;
-  let startTime: dayjs.Dayjs;
+  if (preset && preset !== DATE_RANGE_PRESET_ALLTIME) {
+    const daysDiff = dayjs(dateRange.to).diff(dayjs(dateRange.from), "days");
+    const startTime = dayjs()
+      .utc()
+      .subtract(daysDiff || 1, "days")
+      .startOf(daysDiff <= 1 ? "hour" : "day");
 
-  if (isEndDateToday) {
-    if (isPresetRange) {
-      endTime = undefined;
-      startTime = dayjs()
-        .utc()
-        .subtract(daysDiff || 1, "days")
-        .startOf(startOf);
-    } else {
-      endTime = dayjs().utc();
-      startTime = endTime.subtract(daysDiff || 1, "days").startOf(startOf);
-    }
-  } else {
-    endTime = dayjs(dateRange.to).utc().endOf("day");
-    startTime = dayjs(dateRange.from).utc().startOf(startOf);
+    return { intervalStart: startTime.format(), intervalEnd: undefined };
   }
+
+  // A picked day is a UTC day, like the bars of a daily chart, so a link shows the same data in every time zone.
+  const startTime = toUtcDay(dateRange.from);
+  const endTime = toUtcDay(dateRange.to).endOf("day");
+  // A range that includes now has no end, so new data keeps coming in. One that has not begun needs its end: the
+  // backend rejects a start later than now without one.
+  const now = dayjs();
+  const isOpenEnded =
+    Boolean(preset) || (endTime.isAfter(now) && !startTime.isAfter(now));
 
   return {
     intervalStart: startTime.format(),
-    intervalEnd: endTime?.format(),
+    intervalEnd: isOpenEnded ? undefined : endTime.format(),
   };
 };
 
@@ -130,10 +138,11 @@ export const calculateIntervalConfig = (
   const safeRange =
     typeof dateRange === "string" ? dateRange : DEFAULT_DATE_PRESET;
 
+  const { minDate, maxDate } = getMetricsDateLimits(getUtcToday());
   const parsedDateRange = parseDateRangeFromState(
     safeRange,
-    MIN_METRICS_DATE,
-    MAX_METRICS_DATE,
+    minDate,
+    maxDate,
     DEFAULT_DATE_PRESET,
   );
 

@@ -9,6 +9,8 @@ export type DateRangePreset =
 export type DateRangeValue = {
   from: Date;
   to: Date;
+  // Set only on a ready-made range. Picked dates never carry it, even when they match one.
+  preset?: DateRangePreset;
 };
 
 export type DateRangeSerializedValue = DateRangePreset | string;

@@ -5,4 +5,4 @@ export type {
   DateRangeSerializedValue,
 } from "./types";
 export * from "./constants";
-export { getRangePreset } from "./utils";
+export { getPresetDateRange, getRangePreset, isDateRangePreset } from "./utils";

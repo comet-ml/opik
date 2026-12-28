@@ -3,16 +3,13 @@ import { DateRangeValue, getRangePreset } from "@/shared/DateRangeSelect";
 import {
   calculateIntervalType,
   calculateIntervalStartAndEnd,
+  getMetricsDateLimits,
+  getUtcToday,
   parseDateRangeFromState,
   serializeDateRange,
 } from "./utils";
 import { INTERVAL_TYPE } from "@/api/projects/useProjectMetric";
-import {
-  MIN_METRICS_DATE,
-  MAX_METRICS_DATE,
-  DATE_RANGE_PRESET_ALLTIME,
-  DEFAULT_DATE_PRESET,
-} from "./constants";
+import { DATE_RANGE_PRESET_ALLTIME, DEFAULT_DATE_PRESET } from "./constants";
 import { DateRangePreset } from "@/shared/DateRangeSelect";
 
 type UseMetricDateRangeCoreProps = {
@@ -32,9 +29,19 @@ export const useMetricDateRangeCore = ({
   value,
   setValue,
   defaultValue = DEFAULT_DATE_PRESET,
-  minDate = MIN_METRICS_DATE,
-  maxDate = MAX_METRICS_DATE,
+  minDate: customMinDate,
+  maxDate: customMaxDate,
 }: UseMetricDateRangeCoreProps) => {
+  // Changes once a day, so a page left open can also pick the new day.
+  const today = getUtcToday().getTime();
+  const { minDate, maxDate } = useMemo(() => {
+    const limits = getMetricsDateLimits(today);
+    return {
+      minDate: customMinDate ?? limits.minDate,
+      maxDate: customMaxDate ?? limits.maxDate,
+    };
+  }, [today, customMinDate, customMaxDate]);
+
   const dateRange = useMemo(
     () => parseDateRangeFromState(value, minDate, maxDate, defaultValue),
     [value, minDate, maxDate, defaultValue],
@@ -56,12 +63,10 @@ export const useMetricDateRangeCore = ({
     [dateRange],
   );
 
-  const { intervalStart, intervalEnd } = useMemo(() => {
-    if (isAllTime) {
-      return { intervalStart: undefined, intervalEnd: undefined };
-    }
-    return calculateIntervalStartAndEnd(dateRange);
-  }, [dateRange, isAllTime]);
+  // Not memoized: "Past 24 hours" moves with the clock while the page stays open.
+  const { intervalStart, intervalEnd } = isAllTime
+    ? { intervalStart: undefined, intervalEnd: undefined }
+    : calculateIntervalStartAndEnd(dateRange);
 
   return {
     dateRange,

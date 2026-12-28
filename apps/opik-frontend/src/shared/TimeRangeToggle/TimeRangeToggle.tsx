@@ -8,8 +8,8 @@ import { Separator } from "@/ui/separator";
 import {
   DateRangePreset,
   DateRangeValue,
+  getPresetDateRange,
   getRangePreset,
-  PRESET_DATE_RANGES,
 } from "@/shared/DateRangeSelect";
 import { getDisabledDates } from "@/shared/DateRangeSelect/utils";
 import { cn } from "@/lib/utils";
@@ -125,7 +125,9 @@ const TimeRangeToggle: React.FC<TimeRangeToggleProps> = ({
   maxDate,
 }) => {
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
-  const [pendingRange, setPendingRange] = useState<DateRange | undefined>();
+  const [pendingRange, setPendingRange] = useState<
+    (DateRange & Pick<DateRangeValue, "preset">) | undefined
+  >();
   const [pendingPresetLabel, setPendingPresetLabel] = useState<string | null>(
     null,
   );
@@ -136,7 +138,7 @@ const TimeRangeToggle: React.FC<TimeRangeToggleProps> = ({
   const handlePresetClick = useCallback(
     (preset: PresetConfig) => {
       if (preset.dateRangePreset) {
-        onChangeValue(PRESET_DATE_RANGES[preset.dateRangePreset]);
+        onChangeValue(getPresetDateRange(preset.dateRangePreset));
       } else if (preset.getRange) {
         onChangeValue(preset.getRange());
       }
@@ -157,7 +159,7 @@ const TimeRangeToggle: React.FC<TimeRangeToggleProps> = ({
   ) => {
     let range: DateRangeValue;
     if ("dateRangePreset" in preset && preset.dateRangePreset) {
-      range = PRESET_DATE_RANGES[preset.dateRangePreset];
+      range = getPresetDateRange(preset.dateRangePreset);
     } else if ("getRange" in preset && preset.getRange) {
       range = preset.getRange();
     } else {
@@ -191,6 +193,7 @@ const TimeRangeToggle: React.FC<TimeRangeToggleProps> = ({
       onChangeValue({
         from: pendingRange.from,
         to: pendingRange.to,
+        preset: pendingRange.preset,
       });
       setIsCalendarOpen(false);
     }
