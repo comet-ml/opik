@@ -2,6 +2,7 @@ package com.comet.opik.infrastructure.llm;
 
 import dev.langchain4j.model.anthropic.AnthropicTokenUsage;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicUsage;
+import dev.langchain4j.model.google.genai.GoogleGenAiTokenUsage;
 import dev.langchain4j.model.googleai.GoogleAiGeminiTokenUsage;
 import dev.langchain4j.model.openai.OpenAiTokenUsage;
 import dev.langchain4j.model.openai.internal.shared.CompletionTokensDetails;
@@ -51,11 +52,10 @@ public class ChatCompletionUsage {
                             completionDetails(official.outputTokensDetails().reasoningTokens()));
                 }
             }
-            case GoogleAiGeminiTokenUsage gemini -> {
-                if (gemini.cachedContentTokenCount() != null) {
-                    builder.promptTokensDetails(promptDetails(gemini.cachedContentTokenCount(), null));
-                }
-            }
+            case GoogleAiGeminiTokenUsage gemini -> addGeminiDetails(builder, gemini.outputTokenCount(),
+                    gemini.cachedContentTokenCount(), gemini.thoughtsTokenCount());
+            case GoogleGenAiTokenUsage vertexAi -> addGeminiDetails(builder, vertexAi.outputTokenCount(),
+                    vertexAi.cachedContentTokenCount(), vertexAi.thoughtsTokenCount());
             default -> {
             }
         }
@@ -83,6 +83,18 @@ public class ChatCompletionUsage {
             builder.promptTokensDetails(promptDetails(reads, writes));
         }
         return builder.build();
+    }
+
+    // Gemini counts its thinking tokens outside the output, while OpenAI's completion includes them.
+    private static void addGeminiDetails(Usage.Builder builder, Integer outputTokens, Integer cachedTokens,
+            Integer thinkingTokens) {
+        if (cachedTokens != null) {
+            builder.promptTokensDetails(promptDetails(cachedTokens, null));
+        }
+        if (thinkingTokens != null) {
+            builder.completionTokens(Objects.requireNonNullElse(outputTokens, 0) + thinkingTokens)
+                    .completionTokensDetails(completionDetails(thinkingTokens));
+        }
     }
 
     private static PromptTokensDetails promptDetails(Integer cachedTokens, Integer cacheWriteTokens) {

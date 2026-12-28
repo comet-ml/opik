@@ -17,6 +17,8 @@ import dev.langchain4j.model.googleai.GoogleAiGeminiStreamingChatModel;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionChoice;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
+import dev.langchain4j.model.openai.internal.shared.CompletionTokensDetails;
+import dev.langchain4j.model.openai.internal.shared.Usage;
 import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.model.output.TokenUsage;
 import io.dropwizard.jersey.errors.ErrorMessage;
@@ -45,6 +47,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @DisplayName("Gemini streaming")
@@ -64,6 +67,30 @@ class LlmProviderGeminiTest {
               "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 1, "totalTokenCount": 40}
             }
             """;
+
+    private static final String THINKING_ANSWER = """
+            {
+              "candidates": [
+                {
+                  "content": {"role": "model", "parts": [{"text": "4"}]},
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 8,
+                "candidatesTokenCount": 1,
+                "thoughtsTokenCount": 122,
+                "totalTokenCount": 131
+              }
+            }
+            """;
+
+    private static final Usage THINKING_USAGE = Usage.builder()
+            .promptTokens(8)
+            .completionTokens(123)
+            .totalTokens(131)
+            .completionTokensDetails(CompletionTokensDetails.builder().reasoningTokens(122).build())
+            .build();
 
     private final WireMockUtils.WireMockRuntime wireMock = WireMockUtils.startWireMock();
 
@@ -104,13 +131,7 @@ class LlmProviderGeminiTest {
         wireMock.server().stubFor(post(urlPathMatching(".*:generateContent"))
                 .willReturn(aResponse().withStatus(429).withHeader("Content-Type", "application/json")
                         .withBody(quotaErrorBody())));
-        var model = GoogleAiGeminiChatModel.builder()
-                .baseUrl("http://localhost:%d/v1beta".formatted(wireMock.server().port()))
-                .apiKey("test-api-key")
-                .httpClientBuilder(LlmTestClients.LLM_HTTP_CLIENT_BUILDERS.builder())
-                .modelName(MODEL)
-                .maxRetries(0)
-                .build();
+        var model = chatModel();
         var expectedError = new ErrorMessage(429, QUOTA_SUMMARY, "RESOURCE_EXHAUSTED");
 
         var failure = catchThrowable(() -> model.chat(List.of(UserMessage.from("hello"))));
@@ -155,6 +176,33 @@ class LlmProviderGeminiTest {
         assertThat(outcome.errors()).isEmpty();
         assertThat(outcome.content()).isEqualTo("Hello");
         assertThat(outcome.lastChoice().finishReason()).isEqualTo("stop");
+    }
+
+    @Test
+    @DisplayName("counts thinking in the completion, as Google bills it")
+    void countsThinkingInTheCompletion() {
+        wireMock.server().stubFor(post(urlPathMatching(".*:generateContent"))
+                .willReturn(aResponse().withHeader("Content-Type", "application/json").withBody(THINKING_ANSWER)));
+        var request = request(null, null, null);
+        var config = LlmProviderClientApiConfig.builder().apiKey("test-api-key").build();
+        var clientGenerator = mock(GeminiClientGenerator.class);
+        when(clientGenerator.mapMessages(request)).thenReturn(List.of(UserMessage.from("hello")));
+        when(clientGenerator.generate(config, request)).thenReturn(chatModel());
+
+        var response = new LlmProviderGemini(clientGenerator, config).generate(request, "workspace");
+
+        assertThat(response.usage()).isEqualTo(THINKING_USAGE);
+    }
+
+    @Test
+    @DisplayName("counts thinking in the completion of a stream too")
+    void countsThinkingInTheCompletionOfAStream() throws Exception {
+        stubStream("data: " + THINKING_ANSWER.replace("\n", " ") + "\n\n");
+
+        var outcome = stream(request(null, null, null));
+
+        assertThat(outcome.errors()).isEmpty();
+        assertThat(outcome.messages().getLast().usage()).isEqualTo(THINKING_USAGE);
     }
 
     private static Stream<Arguments> finishReasonCases() {
@@ -213,6 +261,16 @@ class LlmProviderGeminiTest {
                 .maxCompletionTokens(maxCompletionTokens)
                 .maxTokens(maxTokens)
                 .customParameters(customParameters)
+                .build();
+    }
+
+    private GoogleAiGeminiChatModel chatModel() {
+        return GoogleAiGeminiChatModel.builder()
+                .baseUrl("http://localhost:%d/v1beta".formatted(wireMock.server().port()))
+                .apiKey("test-api-key")
+                .httpClientBuilder(LlmTestClients.LLM_HTTP_CLIENT_BUILDERS.builder())
+                .modelName(MODEL)
+                .maxRetries(0)
                 .build();
     }
 
