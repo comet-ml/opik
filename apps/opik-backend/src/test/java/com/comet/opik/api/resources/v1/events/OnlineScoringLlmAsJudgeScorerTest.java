@@ -77,6 +77,7 @@ import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.ServerErrorException;
+import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
 import org.junit.jupiter.api.AfterEach;
@@ -1557,10 +1558,6 @@ class OnlineScoringLlmAsJudgeScorerTest {
         }
     }
 
-    /**
-     * What each default test suite judge is asked for, with the real provider factory and the shipped model catalog.
-     * Only the provider is replaced, right where the factory hands it the call.
-     */
     @Nested
     class DefaultTestSuiteJudgeTests {
 
@@ -1653,7 +1650,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
 
             var providerFactory = new LlmModule().createInstance(apiKeyService, config, registryService,
                     new CustomLlmModule().providerBaseUrlGuard(clientConfig));
-            providerFactory.register(provider, new RecordingProvider());
+            providerFactory.register(provider, new RecordingProvider(sentCalls));
             var chatCompletionService = new ChatCompletionService(clientConfig, providerFactory,
                     new ParamResolver(providerFactory, registryService),
                     new ProviderErrorMessageValidator(clientConfig));
@@ -1663,9 +1660,10 @@ class OnlineScoringLlmAsJudgeScorerTest {
             when(aiProxyService.scoreTrace(any(), any(), anyString())).thenAnswer(delegatesTo(chatCompletionService));
         }
 
-        /** Asks for a tool, then stops investigating, then answers in the schema: one whole tool loop. */
-        private class RecordingProvider implements LlmServiceProvider {
+        @RequiredArgsConstructor
+        private static class RecordingProvider implements LlmServiceProvider {
 
+            private final List<SentCall> sentCalls;
             private final Iterator<AiMessage> answers = List.of(
                     AiMessage.from(ToolExecutionRequest.builder()
                             .id("call-1").name(ReadTool.NAME).arguments("{}").build()),
