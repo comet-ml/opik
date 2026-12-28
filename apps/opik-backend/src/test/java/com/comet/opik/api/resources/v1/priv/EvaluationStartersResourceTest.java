@@ -391,6 +391,10 @@ class EvaluationStartersResourceTest {
         return Candidate.builder().traceId(trace.id()).signal(signal).build();
     }
 
+    private static Candidate conversation(Trace newestTurn) {
+        return candidate(newestTurn, Signal.LATER_TURN).toBuilder().threadId(newestTurn.threadId()).build();
+    }
+
     /** What a create left behind before the request's hash was kept. */
     private void storeWithoutARequestHash(UUID buildId) {
         jdbi.useHandle(handle -> handle
@@ -1682,8 +1686,9 @@ class EvaluationStartersResourceTest {
                     List.of(candidate(trace, Signal.RECENT))));
         }
 
-        @Test
-        void getGuideOfRightToolsListsFailedToolCallsFirst() {
+        @ParameterizedTest
+        @EnumSource(value = EvaluationStarter.class, names = {"RIGHT_TOOLS", "GROUNDED"})
+        void getGuideOfAStarterJudgedOnToolResultsListsFailedToolCallsFirst(EvaluationStarter starter) {
             var project = createProject();
             var traces = createTraces(project, 3);
             var failed = span(project, traces.get(0), SpanType.tool).toBuilder()
@@ -1696,17 +1701,18 @@ class EvaluationStartersResourceTest {
                     .build();
             spanResourceClient.batchCreateSpans(List.of(failed, called, llm), API_KEY, TEST_WORKSPACE);
 
-            var actualGuide = startersClient.getGuide(project.id(), EvaluationStarter.RIGHT_TOOLS, API_KEY,
+            var actualGuide = startersClient.getGuide(project.id(), starter, API_KEY,
                     TEST_WORKSPACE);
 
-            assertThat(actualGuide).isEqualTo(guide(EvaluationStarter.RIGHT_TOOLS, List.of(
+            assertThat(actualGuide).isEqualTo(guide(starter, List.of(
                     candidate(traces.get(0), Signal.FAILED_TOOL_CALL),
                     candidate(traces.get(1), Signal.TOOL_CALL),
                     candidate(traces.get(2), Signal.RECENT))));
         }
 
-        @Test
-        void getGuideOfRightToolsLeavesRoomForTracesWithoutAToolCall() {
+        @ParameterizedTest
+        @EnumSource(value = EvaluationStarter.class, names = {"RIGHT_TOOLS", "GROUNDED"})
+        void getGuideOfAStarterJudgedOnToolResultsLeavesRoomForTracesWithoutAToolCall(EvaluationStarter starter) {
             var project = createProject();
             var failing = createTraces(project, 11);
             var calling = createTraces(project, 11);
@@ -1719,7 +1725,7 @@ class EvaluationStartersResourceTest {
                     .toList();
             spanResourceClient.batchCreateSpans(spans, API_KEY, TEST_WORKSPACE);
 
-            var actualGuide = startersClient.getGuide(project.id(), EvaluationStarter.RIGHT_TOOLS, API_KEY,
+            var actualGuide = startersClient.getGuide(project.id(), starter, API_KEY,
                     TEST_WORKSPACE);
 
             var expectedCandidates = Stream.of(
@@ -1728,7 +1734,7 @@ class EvaluationStartersResourceTest {
                     newest(withoutCall, 10).map(trace -> candidate(trace, Signal.RECENT)))
                     .flatMap(candidates -> candidates)
                     .toList();
-            assertThat(actualGuide).isEqualTo(guide(EvaluationStarter.RIGHT_TOOLS, expectedCandidates));
+            assertThat(actualGuide).isEqualTo(guide(starter, expectedCandidates));
         }
 
         private Stream<Trace> newest(List<Trace> traces, int limit) {
@@ -1738,7 +1744,7 @@ class EvaluationStartersResourceTest {
         }
 
         @Test
-        void getGuideOfRemembersListsTheLastLaterTurnsOfEachThread() {
+        void getGuideOfRemembersListsEachConversationOnceWithItsThread() {
             var project = createProject();
             createTraces(project, 1);
             Instant base = Instant.now().minus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MILLIS);
@@ -1761,9 +1767,8 @@ class EvaluationStartersResourceTest {
                     TEST_WORKSPACE);
 
             assertThat(actualGuide.candidates()).containsExactlyInAnyOrder(
-                    candidate(threads.get(1).get(1), Signal.LATER_TURN),
-                    candidate(threads.get(2).get(2), Signal.LATER_TURN),
-                    candidate(threads.get(2).get(3), Signal.LATER_TURN));
+                    conversation(threads.get(1).getLast()),
+                    conversation(threads.get(2).getLast()));
         }
 
         @ParameterizedTest
