@@ -26,7 +26,7 @@ import { useFeatureFlagVariantKey } from "posthog-js/react";
 import CodeExecutor from "@/v2/pages-shared/onboarding/CodeExecutor/CodeExecutor";
 import CopyCodeButton from "@/v2/pages-shared/onboarding/CopyCodeButton";
 import OpenPromptButton from "@/v2/pages-shared/onboarding/OpenPromptButton";
-import { buildInstrumentPrompt } from "@/v2/pages-shared/onboarding/InstallWithAITab";
+import { buildInstrumentPrompt } from "@/v2/pages-shared/onboarding/helpers";
 import { useTrackOnboardingEvent } from "@/v2/pages-shared/onboarding/useOnboardingFlow";
 import ApiKeyCopyButton from "@/shared/ApiKeyCopyButton/ApiKeyCopyButton";
 import { OpikEvent } from "@/lib/analytics/tracking";
@@ -83,14 +83,6 @@ const IntegrationDetailsDialog: React.FunctionComponent<
     workspaceName,
     apiKey,
     shouldMaskApiKey: true,
-    withHighlight: true,
-    projectName,
-  });
-
-  const { code: codeWithConfigToCopy } = putConfigInCode({
-    code: selectedIntegration.code,
-    workspaceName,
-    apiKey,
     withHighlight: true,
     projectName,
   });
@@ -191,7 +183,7 @@ const IntegrationDetailsDialog: React.FunctionComponent<
             >
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 <CopyCodeButton
-                  code={codeWithConfigToCopy}
+                  code={codeWithConfig}
                   integration={selectedIntegration.id}
                 />
                 <ApiKeyCopyButton
