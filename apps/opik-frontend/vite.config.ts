@@ -85,7 +85,6 @@ export default defineConfig(({ mode }) => {
       globals: true,
       environment: "happy-dom",
       setupFiles: ".vitest/setup",
-      include: ["**/*.test.{ts,tsx}"],
       // Runs each test file in a fresh VM context inside a long-lived worker,
       // instead of a new worker and happy-dom per file: ~3.5x faster.
       pool: "vmThreads",
@@ -106,6 +105,7 @@ export default defineConfig(({ mode }) => {
           extends: true,
           test: {
             name: "unit",
+            include: ["**/*.test.{ts,tsx}"],
             exclude: [...configDefaults.exclude, TIME_ZONE_TESTS],
           },
         },
