@@ -1,5 +1,6 @@
 import contextvars
 import logging
+import sys
 import threading
 from typing import Optional, Dict, Any, List, Union
 import uuid
@@ -9,9 +10,12 @@ from llama_index.core.callbacks import base_handler
 
 import opik
 from opik import context_storage, tracing_runtime_config
-from opik.decorator import arguments_helpers, span_creation_handler
+from opik.decorator import (
+    arguments_helpers,
+    error_info_collector,
+    span_creation_handler,
+)
 from opik.api_objects import span, trace
-from opik.types import ErrorInfoDict
 
 from . import event_parsing_utils
 from ... import analytics
@@ -71,9 +75,9 @@ class LlamaIndexCallbackHandler(base_handler.BaseCallbackHandler):
         self._map_event_id_to_span_data: Dict[str, span.SpanData] = {}
         self._map_event_id_to_llm_class_name: Dict[str, str] = {}
         self._map_event_id_to_output: Dict[str, Any] = {}
-        # Error of each EXCEPTION event, read by end_trace when that event is the
-        # last one of its trace.
-        self._map_exception_event_id_to_error_info: Dict[str, ErrorInfoDict] = {}
+        # Exception of each EXCEPTION event, read by end_trace when that event is
+        # the last one of its trace.
+        self._map_exception_event_id_to_exception: Dict[str, BaseException] = {}
         # Events whose output is stored, per active root, so that end_trace can drop
         # them once it has read the output it needs. A root's entry exists from
         # start_trace to end_trace; events ending after that store nothing.
@@ -144,7 +148,7 @@ class LlamaIndexCallbackHandler(base_handler.BaseCallbackHandler):
         with self._event_outputs_lock:
             for event_id in self._map_root_id_to_event_ids.pop(root_id, []):
                 self._map_event_id_to_output.pop(event_id, None)
-                self._map_exception_event_id_to_error_info.pop(event_id, None)
+                self._map_exception_event_id_to_exception.pop(event_id, None)
 
     def end_trace(
         self,
@@ -164,10 +168,15 @@ class LlamaIndexCallbackHandler(base_handler.BaseCallbackHandler):
         # Check if the output for the last event is already available.
         # For streaming calls, LlamaIndex calls end_trace() BEFORE event_end(),
         # so the output won't be stored yet.
-        error_info = self._map_exception_event_id_to_error_info.pop(last_event, None)
-        if error_info is not None:
-            # The operation raised: no event will end after this point.
-            root.init_end_time().update(error_info=error_info)
+        exception = self._map_exception_event_id_to_exception.pop(last_event, None)
+        if exception is not None:
+            # An operation raised: no event will end after this point. LlamaIndex
+            # ends the trace in the `finally` of `as_trace`, so the exception is
+            # still active there only if it leaves the whole trace. If the caller
+            # caught it in an outer `as_trace`, the root ends without an error.
+            root.init_end_time()
+            if sys.exc_info()[1] is exception:
+                root.update(error_info=error_info_collector.collect(exception))
             self._send_root_to_backend(root)
         elif last_event in self._map_event_id_to_output:
             last_event_output = self._map_event_id_to_output.get(last_event)
@@ -222,19 +231,16 @@ class LlamaIndexCallbackHandler(base_handler.BaseCallbackHandler):
         if event_type == llama_index_schema.CBEventType.EXCEPTION:
             # LlamaIndex reports an exception leaving `as_trace` as a start event
             # that never ends, so it gets no span. An inner `as_trace` reports it
-            # too and the caller may recover, so it only marks the root as failed
-            # if it is still the last event when the trace ends.
-            error_info = event_parsing_utils.get_span_error_info(payload)
-            if error_info is not None:
+            # too and the caller may recover, so end_trace decides what it means.
+            exception = (payload or {}).get(llama_index_schema.EventPayload.EXCEPTION)
+            if exception is not None:
                 with self._event_outputs_lock:
                     root_event_ids = self._map_root_id_to_event_ids.get(
                         root_span_or_trace.id
                     )
                     if root_event_ids is not None:
                         root_event_ids.append(event_id)
-                        self._map_exception_event_id_to_error_info[event_id] = (
-                            error_info
-                        )
+                        self._map_exception_event_id_to_exception[event_id] = exception
             return event_id
 
         span_input = event_parsing_utils.get_span_input_from_events(event_type, payload)
