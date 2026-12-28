@@ -12,6 +12,7 @@ import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MinIOContainerUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -32,6 +33,7 @@ import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.google.inject.AbstractModule;
 import com.google.inject.Injector;
@@ -42,6 +44,7 @@ import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -74,6 +77,8 @@ import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.DIAGNOSTICS_CONFIGURE;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.DIAGNOSTICS_USE;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1367,5 +1372,49 @@ class AgentInsightsJobsResourceTest {
         });
 
         assertNoJob(projectId);
+    }
+
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    @DisplayName("Required permissions")
+    class RequiredPermissionsTest {
+
+        private String baseURI;
+        private ClientSupport client;
+
+        @BeforeAll
+        void setUpAll(ClientSupport client) {
+            this.baseURI = TestUtils.getBaseUrl(client);
+            this.client = client;
+        }
+
+        static Stream<ProtectedEndpoint> protectedEndpoints() {
+            var base = "/v1/private/agent-insights/jobs";
+            var id = UUID.randomUUID();
+            return Stream.of(
+                    ProtectedEndpoint.post(base + "/" + id, DIAGNOSTICS_USE),
+                    ProtectedEndpoint.post(base + "/" + id + "/trigger", DIAGNOSTICS_USE),
+                    ProtectedEndpoint.put(base + "/" + id + "/guidance", DIAGNOSTICS_USE),
+                    ProtectedEndpoint.patch(base + "/" + id, DIAGNOSTICS_CONFIGURE));
+        }
+
+        static Stream<Arguments> permissionDenials() {
+            return ProtectedEndpoint.permissionDenials(protectedEndpoints());
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("protectedEndpoints")
+        @DisplayName("Endpoint passes exactly its required permissions to the auth endpoint")
+        void endpointPassesExactlyItsRequiredPermissions(ProtectedEndpoint endpoint) {
+            endpoint.assertSendsRequiredPermissions(wireMock.server(), client, baseURI);
+        }
+
+        @ParameterizedTest(name = "{0} without {1}")
+        @MethodSource("permissionDenials")
+        @DisplayName("Endpoint returns 403 when a required permission is denied")
+        void endpointReturnsForbiddenWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
+                WorkspaceUserPermission deniedPermission) {
+            endpoint.assertForbiddenWhenDenied(wireMock.server(), client, baseURI, deniedPermission);
+        }
     }
 }

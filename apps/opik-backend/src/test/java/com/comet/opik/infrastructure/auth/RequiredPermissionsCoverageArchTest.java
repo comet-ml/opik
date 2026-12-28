@@ -14,13 +14,13 @@ import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.PATCH;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
-import jakarta.ws.rs.Path;
 
 import java.lang.annotation.Annotation;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 
@@ -30,16 +30,16 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
  * <b>An absent annotation is not a default-deny — it demands nothing.</b>
  * {@link RequiredPermissionsResolver#getRequiredPermissions} returns an empty list when the annotation is
  * missing, and {@code RemoteAuthService} drops the empty field from the auth request. The auth service is then
- * asked "is this caller in the workspace?" rather than "may this caller do this?", so every member — read-only
- * roles included — and every organization auditor, who reaches all workspaces of its organization, may call it.
+ * asked "is this caller in the workspace?" rather than "may this caller do this?", so every member, read-only
+ * roles included, may call it.
  * <p>
- * A permission read-only roles hold is no better on a write. Read-only roles and auditors hold every
- * {@code *_VIEW} permission and {@code ANNOTATION_QUEUE_RESULTS_EXPORT}, so a write gated only by those is open to
- * them all the same.
+ * A permission read-only roles hold is no better on a write. Read-only roles hold every {@code *_VIEW}
+ * permission and {@code ANNOTATION_QUEUE_RESULTS_EXPORT}, so a write gated only by those is open to them all the
+ * same.
  * <p>
  * The Read role also holds {@code ANNOTATION_QUEUE_ANNOTATE} and {@code AGENT_PLAYGROUND_USE}, and this check
- * leaves them out on purpose: they are Read's writes (annotating queue items, driving a local runner), and auditors
- * don't hold them. So a write gated by them passes this check and stays open to the Read role, by design.
+ * leaves them out on purpose: they are Read's writes (annotating queue items, driving a local runner). So a write
+ * gated by them passes this check and stays open to the Read role, by design.
  * <p>
  * Two rules follow, over every mutating endpoint the auth filter authenticates ({@code v1/private} and the
  * authenticated {@code v1/internal} resources):
@@ -49,13 +49,11 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
  * {@code POST} that only reads, carrying a body too large for a query string, or a write that is deliberately open
  * to read-only callers.</li>
  * </ul>
- * Both lists are meant to be awkward to extend: an entry is a decision that read-only roles and auditors may
- * call that endpoint, and it needs a comment saying why.
+ * Both lists are meant to be awkward to extend: an entry is a decision that read-only roles may call that
+ * endpoint, and it needs a comment saying why.
  */
 @AnalyzeClasses(packages = "com.comet.opik.api.resources.v1", importOptions = ImportOption.DoNotIncludeTests.class)
 class RequiredPermissionsCoverageArchTest {
-
-    private static final String PRIVATE_PACKAGE = "com.comet.opik.api.resources.v1.priv";
 
     private static final Set<Class<? extends Annotation>> MUTATING_VERBS = Set.of(POST.class, PUT.class,
             DELETE.class, PATCH.class);
@@ -76,7 +74,7 @@ class RequiredPermissionsCoverageArchTest {
             "ModelPricesResource.resolveBatch");
 
     /**
-     * Mutating endpoints gated only by permissions read-only roles hold, and so open to them and to auditors, as
+     * Mutating endpoints gated only by permissions read-only roles hold, and so open to them, as
      * {@code SimpleClassName.methodName}. Most only read; a few write, but nothing another user sees.
      */
     private static final Set<String> OPEN_TO_READ_ONLY_ROLES = Set.of(
@@ -125,7 +123,7 @@ class RequiredPermissionsCoverageArchTest {
             .because("""
                     a missing @RequiredPermissions is not a default-deny: the resolver returns an empty list, \
                     RemoteAuthService omits the field, and the write is gated on workspace membership alone, \
-                    which read-only roles and organization auditors pass. Annotate the endpoint. Use \
+                    which read-only roles pass. Annotate the endpoint. Use \
                     DELIBERATELY_UNGATED, with a reason, only when a workspace permission is genuinely the \
                     wrong question for this call
                     """);
@@ -135,7 +133,7 @@ class RequiredPermissionsCoverageArchTest {
             .that(new AuthenticatedMutatingEndpoint())
             .should(beOpenToReadOnlyRolesWhenGatedOnlyByTheirPermissions())
             .because("""
-                    read-only roles and organization auditors hold every *_VIEW permission and \
+                    read-only roles hold every *_VIEW permission and \
                     ANNOTATION_QUEUE_RESULTS_EXPORT, so a write gated only by those is open to them. Require the \
                     permission that matches the write. Add \
                     the endpoint to OPEN_TO_READ_ONLY_ROLES, with a reason, only when it reads or is meant to be \
@@ -251,8 +249,9 @@ class RequiredPermissionsCoverageArchTest {
     }
 
     /**
-     * Mutating endpoints of the resources the auth filter authenticates: everything in {@code v1/private}, and
-     * the {@code v1/internal} resources whose path the filter authenticates too.
+     * Mutating endpoints of the resources the auth filter authenticates: every resource but the
+     * {@link UnauthenticatedResources}. A sub-resource has no class {@code @Path} of its own and is authenticated
+     * through its parent's path.
      */
     private static class AuthenticatedMutatingEndpoint extends DescribedPredicate<JavaMethod> {
 
@@ -262,26 +261,12 @@ class RequiredPermissionsCoverageArchTest {
 
         @Override
         public boolean test(JavaMethod method) {
-            return MUTATING_VERBS.stream().anyMatch(method::isAnnotatedWith) && isAuthenticated(method);
+            return MUTATING_VERBS.stream().anyMatch(method::isAnnotatedWith) && isAuthenticated(method.getOwner());
         }
 
-        /**
-         * Resolves the endpoint's path from the class and method {@code @Path} together, as the auth filter does,
-         * so a path split between the two is still checked.
-         */
-        private static boolean isAuthenticated(JavaMethod method) {
-            JavaClass resource = method.getOwner();
-            if (resource.getPackageName().startsWith(PRIVATE_PACKAGE)) {
-                return true;
-            }
-            if (!resource.isAnnotatedWith(Path.class)) {
-                return false;
-            }
-            String path = resource.getAnnotationOfType(Path.class).value();
-            if (method.isAnnotatedWith(Path.class)) {
-                path += "/" + method.getAnnotationOfType(Path.class).value();
-            }
-            return AuthFilter.requiresAuthentication(path.replaceAll("/{2,}", "/"));
+        private static boolean isAuthenticated(JavaClass resource) {
+            return Stream.concat(UnauthenticatedResources.PUBLIC.stream(), UnauthenticatedResources.SESSION.stream())
+                    .noneMatch(resource::isEquivalentTo);
         }
     }
 }

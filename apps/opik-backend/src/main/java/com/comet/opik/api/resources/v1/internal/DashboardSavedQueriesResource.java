@@ -79,7 +79,7 @@ public class DashboardSavedQueriesResource {
             @ApiResponse(responseCode = "501", description = "Ollie or Custom Charts is not enabled for this workspace"),
             @ApiResponse(responseCode = "503", description = "The query could not be checked", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
     @RateLimited
-    @RequiredPermissions(WorkspaceUserPermission.GENERATIVE_UI_CREATE)
+    @RequiredPermissions({WorkspaceUserPermission.GENERATIVE_UI_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
     public Response create(
             @RequestBody(content = @Content(schema = @Schema(implementation = DashboardSavedQuery.class))) @NotNull @Valid DashboardSavedQuery query,
             @Context UriInfo uriInfo) {

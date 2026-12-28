@@ -2,7 +2,6 @@ package com.comet.opik.infrastructure.auth;
 
 import com.comet.opik.domain.mcpoauth.McpOAuthService;
 import com.comet.opik.infrastructure.OpikConfiguration;
-import com.google.common.annotations.VisibleForTesting;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.ws.rs.container.ContainerRequestContext;
@@ -68,8 +67,7 @@ public class AuthFilter implements ContainerRequestFilter {
         requestContext.get().setHeaders(context.getHeaders());
     }
 
-    @VisibleForTesting
-    static boolean requiresAuthentication(String templatePath) {
+    private static boolean requiresAuthentication(String templatePath) {
         return PRIVATE_PATH_PATTERN.matcher(templatePath).matches()
                 || AUTHENTICATED_INTERNAL_PATH_PATTERN.matcher(templatePath).matches();
     }

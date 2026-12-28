@@ -21,7 +21,7 @@ Every JAX-RS endpoint the auth filter authenticates (`v1/private`, and the authe
 
 5. **If no matching permission exists**, inform the user:
    - State which resource/operation has no matching permission
-   - Note that without one, any workspace member can call it, read-only roles and organization auditors included
+   - Note that without one, any workspace member can call it, read-only roles included
    - Ask whether a new permission should be added (see New Permissions below)
 
 ### Example
@@ -40,14 +40,14 @@ public Response getDatasetById(@PathParam("id") UUID id) { ... }
 - It declares a non-empty `@RequiredPermissions`, unless it is in `DELIBERATELY_UNGATED`.
 - If every permission it declares is one read-only roles hold (`*_VIEW`, `ANNOTATION_QUEUE_RESULTS_EXPORT`), it is in `OPEN_TO_READ_ONLY_ROLES`: a `POST` that only reads, or a write deliberately open to read-only callers.
 
-Each entry in either list is a decision that read-only roles and auditors may call that endpoint, and needs a comment saying why. The test also fails on entries that no longer match an endpoint.
+Each entry in either list is a decision that read-only roles may call that endpoint, and needs a comment saying why. The test also fails on entries that no longer match an endpoint.
 
-The arch test can't tell whether the permission is the right one. Pin it in a `protectedEndpoints()` table of `ProtectedEndpoint` rows (`api/resources/utils`), one per endpoint, in the resource's test class or in `RequiredPermissionsEndpointsTest`: it checks that the endpoint sends exactly those permissions to Comet, and gets 403 when any of them is denied.
+The arch test can't tell whether the permission is the right one. Pin it in a `protectedEndpoints()` table of `ProtectedEndpoint` rows (`api/resources/utils`), one per endpoint, in a nested `RequiredPermissionsTest` class of the resource's test class (see `DatasetsResourceTest`): it checks that the endpoint sends exactly those permissions to the auth service, and gets 403 when any of them is denied.
 
 ### New Permissions
 
-Comet drops permission names it doesn't know, so an Opik endpoint requiring a new name is open to every member until comet-backend knows it. Add the permission to comet-backend (enum, default roles, a migration for custom roles) and deploy it everywhere before the Opik release that requires it.
+A new permission must be available in the authorization service, with its default role grants, before an Opik release requires it. Coordinate the rollout so the authorization side ships first.
 
 ### Reference
 
-Full permissions spec: <https://www.notion.so/cometml/Workspace-permissions-and-user-roles-management-2b77124010a380f8b526e7ecb235c419>
+Roles and permissions: <https://www.comet.com/docs/opik/administration/roles_and_permissions>
