@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import ApiKeyCopyButton from "@/shared/ApiKeyCopyButton/ApiKeyCopyButton";
-import CodeSnippet from "@/shared/CodeSnippet/CodeSnippet";
+import CodeHighlighter from "@/shared/CodeHighlighter/CodeHighlighter";
+import { SUPPORTED_LANGUAGE } from "@/constants/codeLanguage";
 import { Popover, PopoverAnchor, PopoverContent } from "@/ui/popover";
 import { PIP_INSTALL_OPIK_COMMAND } from "@/constants/shared";
 import { OpikEvent } from "@/lib/analytics/tracking";
@@ -27,10 +28,10 @@ const IntegrationCopyApiKey: React.FunctionComponent = () => {
         </div>
       </PopoverAnchor>
       <PopoverContent align="start" className="flex w-80 flex-col gap-3">
-        <div className="comet-body-s-accented">1. Set up Opik</div>
-        <CodeSnippet
-          title="Terminal"
-          code={SETUP_COMMANDS}
+        <div className="comet-body-s-accented">1. Run in your terminal</div>
+        <CodeHighlighter
+          data={SETUP_COMMANDS}
+          language={SUPPORTED_LANGUAGE.bash}
           onCopy={() =>
             trackOnboardingEvent(OpikEvent.ONBOARDING_SETUP_COPIED, {
               location: source,

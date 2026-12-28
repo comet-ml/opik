@@ -14,6 +14,9 @@ import IntegrationCopyApiKey from "./IntegrationCopyApiKey";
 
 vi.mock("posthog-js/react", () => ({ useFeatureFlagVariantKey: () => null }));
 vi.mock("clipboard-copy", () => ({ default: vi.fn() }));
+vi.mock("@/shared/CodeMirrorEditor/CodeMirrorEditor", () => ({
+  default: ({ value }: { value: string }) => <pre>{value}</pre>,
+}));
 vi.mock("./IntegrationExplorerContext", () => ({
   useIntegrationExplorer: () => ({ source: "get-started" }),
 }));
