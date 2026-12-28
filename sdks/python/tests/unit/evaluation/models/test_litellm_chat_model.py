@@ -1177,6 +1177,71 @@ class TestParseAssistantMessage:
         with pytest.raises(exceptions.BaseLLMError):
             response_parser.parse_assistant_message(self._wrap({"content": None}))
 
+    def test_parse_assistant_message__refusal_field_set__refusal_error_not_empty_response(
+        self,
+    ):
+        from opik import exceptions
+
+        # OpenAI structured outputs: content is None, the refusal text is in
+        # ``refusal``. Retrying gets the same refusal, so it is not an empty
+        # response.
+        with pytest.raises(exceptions.BaseLLMError) as exc_info:
+            response_parser.parse_assistant_message(
+                self._wrap({"content": None, "refusal": "I can't help with that."})
+            )
+
+        # EmptyLLMResponseError is retried as transient; a refusal must not be.
+        assert not isinstance(exc_info.value, exceptions.EmptyLLMResponseError)
+        assert "I can't help with that." in str(exc_info.value)
+
+    def test_parse_assistant_message__object_message_with_refusal__refusal_error(self):
+        from opik import exceptions
+
+        response = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content=None,
+                        tool_calls=None,
+                        refusal="I can't help with that.",
+                    ),
+                    finish_reason="stop",
+                )
+            ]
+        )
+
+        with pytest.raises(exceptions.LLMRefusalError):
+            response_parser.parse_assistant_message(response)
+
+    def test_parse_assistant_message__litellm_below_1_106_refusal_in_provider_specific_fields__refusal_error(
+        self,
+    ):
+        from litellm.types.utils import Message, ModelResponse
+
+        from opik import exceptions
+
+        # litellm < 1.106 (what Opik installs) leaves ``message.refusal`` unset
+        # and moves the refusal text to ``provider_specific_fields``.
+        response = ModelResponse(
+            model="gpt-4o-mini",
+            choices=[
+                {
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": Message(
+                        content=None,
+                        role="assistant",
+                        provider_specific_fields={"refusal": "I can't help with that."},
+                    ),
+                }
+            ],
+        )
+
+        with pytest.raises(exceptions.LLMRefusalError) as exc_info:
+            response_parser.parse_assistant_message(response)
+
+        assert "I can't help with that." in str(exc_info.value)
+
     def test_falls_back_to_structured_output_tool_call(self):
         message = response_parser.parse_assistant_message(
             self._wrap(

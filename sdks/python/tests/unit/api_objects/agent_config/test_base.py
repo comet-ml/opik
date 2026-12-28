@@ -718,7 +718,7 @@ class TestIsFallback:
         assert live.is_fallback is True
 
         # Simulate connection restored: cache repopulated by background refresh
-        cache = get_cached_config("test-project", "prod", None)
+        cache = get_cached_config("test-project", "prod", None, workspace="workspace")
         cache.update(Blueprint(bp))
 
         _ = live.temp  # cache now has a blueprint -> is_fallback=False

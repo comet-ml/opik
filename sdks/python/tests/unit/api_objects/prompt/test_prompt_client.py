@@ -763,18 +763,35 @@ class TestPromptEnvironment:
         opik_client = opik_client_module.Opik()
         opik_client._rest_client = mock_rest_client
         resolved_project = opik_client._resolve_project_name(None)
+        server_url, workspace = opik_client._cache_server_url, opik_client._workspace
 
         cache = prompt_cache.get_global_cache()
         cache.clear()
         try:
             sentinel = mock.MagicMock()
             cache.get_or_fetch(
-                key=("env-prompt", None, resolved_project, "text", "staging"),
+                key=(
+                    server_url,
+                    workspace,
+                    "env-prompt",
+                    None,
+                    resolved_project,
+                    "text",
+                    "staging",
+                ),
                 fetch_fn=lambda: sentinel,
                 ttl_seconds=None,
             )
             cache.get_or_fetch(
-                key=("other-prompt", None, resolved_project, "text", "staging"),
+                key=(
+                    server_url,
+                    workspace,
+                    "other-prompt",
+                    None,
+                    resolved_project,
+                    "text",
+                    "staging",
+                ),
                 fetch_fn=lambda: sentinel,
                 ttl_seconds=None,
             )
@@ -782,11 +799,31 @@ class TestPromptEnvironment:
             opik_client.set_prompt_environments("env-prompt", ["production"])
 
             assert (
-                cache.get(("env-prompt", None, resolved_project, "text", "staging"))
+                cache.get(
+                    (
+                        server_url,
+                        workspace,
+                        "env-prompt",
+                        None,
+                        resolved_project,
+                        "text",
+                        "staging",
+                    )
+                )
                 is None
             ), "stale entry for the updated prompt should be evicted"
             assert (
-                cache.get(("other-prompt", None, resolved_project, "text", "staging"))
+                cache.get(
+                    (
+                        server_url,
+                        workspace,
+                        "other-prompt",
+                        None,
+                        resolved_project,
+                        "text",
+                        "staging",
+                    )
+                )
                 is sentinel
             ), "entries for unrelated prompts must not be evicted"
         finally:

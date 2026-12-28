@@ -1,4 +1,4 @@
-FROM maven:3.10.3-amazoncorretto-25-al2023@sha256:0c2af2466c5316da4fc2998554fbe4fc0b026f442b8fd32f00446f38fba3579d AS build
+FROM maven:3.10.3-amazoncorretto-25-al2023@sha256:e2d94dc62db4617a16bef9253221b275b4d80666ec631562ead0e6ef9f7f9aed AS build
 
 WORKDIR /opt/opik-backend
 
@@ -31,7 +31,7 @@ RUN sed -i "s|<version>1.0-SNAPSHOT</version>|<version>${OPIK_VERSION}</version>
 # Plain AL2023 pinned to a dated release, not the amazoncorretto image: AL2023 locks yum to the base image's
 # release, so OS fixes only arrive with a newer one. Renovate moves the date forward weekly, and each date has
 # a fixed package set.
-FROM public.ecr.aws/amazonlinux/amazonlinux:2023.12.20261217.0@sha256:fac8d9a44a3e7aa9bdff0457e32af541b2b317fe9673bf6cca3f0fc61f4670db
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023.12.20261219.0@sha256:9e9af0f7601231ecd771b27e649d6a6e857f3b527d269950c648cc5eaf4cfa1f
 
 # Same as the amazoncorretto:25-al2023 image, whose four Corretto packages are installed below.
 ENV LANG=C.UTF-8 \

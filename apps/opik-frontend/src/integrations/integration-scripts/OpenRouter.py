@@ -21,11 +21,11 @@ headers = {
 
 # Make a chat completion call
 response = client.chat.completions.create(
-    model="openai/gpt-4",  # You can use any model available on OpenRouter
+    model="openai/gpt-6-luna",  # You can use any model available on OpenRouter
     extra_headers=headers,
     messages=[{"role": "user", "content": "Hello, world!"}],
-    temperature=0.7,
-    max_tokens=100,
+    reasoning_effort="none",
+    max_completion_tokens=100,
 )
 
 print(response.choices[0].message.content)

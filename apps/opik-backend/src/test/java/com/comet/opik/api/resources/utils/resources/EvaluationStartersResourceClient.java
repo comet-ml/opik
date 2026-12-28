@@ -1,8 +1,10 @@
 package com.comet.opik.api.resources.utils.resources;
 
+import com.comet.opik.api.EvaluationStarter;
 import com.comet.opik.api.EvaluationStarterBuild;
 import com.comet.opik.api.EvaluationStarterBuildReport;
 import com.comet.opik.api.EvaluationStarterBuildRequest;
+import com.comet.opik.api.EvaluationStarterGuide;
 import com.comet.opik.api.EvaluationStarterOffer;
 import com.comet.opik.api.EvaluationStarterProposal;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -42,6 +44,19 @@ public class EvaluationStartersResourceClient {
 
     public Response callGetOffer(UUID projectId, String apiKey, String workspaceName) {
         return request(target().queryParam("project_id", projectId), apiKey, workspaceName).get();
+    }
+
+    public EvaluationStarterGuide getGuide(UUID projectId, EvaluationStarter starter, String apiKey,
+            String workspaceName) {
+        try (var actualResponse = callGetGuide(projectId, starter.getId(), apiKey, workspaceName)) {
+            assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
+            return actualResponse.readEntity(EvaluationStarterGuide.class);
+        }
+    }
+
+    public Response callGetGuide(UUID projectId, String starterId, String apiKey, String workspaceName) {
+        return request(target().path("guide").queryParam("project_id", projectId)
+                .queryParam("starter_id", starterId), apiKey, workspaceName).get();
     }
 
     public void dismiss(UUID projectId, String apiKey, String workspaceName) {

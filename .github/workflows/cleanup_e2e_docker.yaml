@@ -1,15 +1,8 @@
 name: Cleanup E2E Docker Images
 
 on:
-  # pull_request_target (not pull_request) because fork-originated pull_request
-  # runs wait for maintainer approval before any job `if:` is evaluated; nobody
-  # approves a cleanup on a closed PR, so those runs expire as failures after 30
-  # days. This is safe because the job never checks out or executes PR code: it
-  # only calls the packages API with the integer PR number. See the
-  # dangerous-triggers audit rationale:
-  # https://docs.zizmor.sh/audits/#dangerous-triggers
-  pull_request_target: # zizmor: ignore[dangerous-triggers]
-    types: [closed]
+  # No cleanup when a PR closes: builds with the same backend sources share one GHCR
+  # version, so deleting a PR's image also deletes the tags of runs that still need it.
   schedule:
     - cron: "0 3 * * 6"  # Every Saturday at 03:00 UTC
   workflow_dispatch:
@@ -33,38 +26,22 @@ env:
 jobs:
   cleanup:
     name: Cleanup CI images
-    # Fork PRs never push ci-e2e-pr* images (the E2E builds skip forks), so
-    # there is nothing to clean up. Matching the repo name rather than
-    # `fork != true` also skips PRs whose fork was deleted (head.repo is null).
-    if: >-
-      github.event_name != 'pull_request_target'
-      || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Delete CI images
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EVENT_NAME: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_CREATED_AT: ${{ github.event.pull_request.created_at }}
           MAX_AGE_DAYS: ${{ github.event.inputs.max_age_days || '7' }}
         run: |
           DELETED=0
           SKIPPED=0
           FAILED=0
 
-          # Build the jq filter and age cutoff based on trigger type
-          if [ "$EVENT_NAME" = "pull_request_target" ]; then
-            echo "Mode: PR close — deleting all ci-e2e-pr${PR_NUMBER}-* images"
-            JQ_FILTER=".[] | select(.metadata.container.tags | any(startswith(\"ci-e2e-pr${PR_NUMBER}-\"))) | {id: .id, tags: .metadata.container.tags, created_at: .created_at}"
-            CUTOFF=""
-          else
-            echo "Mode: stale sweep — deleting ci-e2e-* images older than ${MAX_AGE_DAYS} days"
-            JQ_FILTER='.[] | select(.metadata.container.tags | any(startswith("ci-e2e-"))) | {id: .id, tags: .metadata.container.tags, created_at: .created_at}'
-            CUTOFF=$(date -u -d "${MAX_AGE_DAYS} days ago" +%s 2>/dev/null \
-              || date -u -v-"${MAX_AGE_DAYS}"d +%s)
-          fi
+          echo "Deleting ci-e2e-* images older than ${MAX_AGE_DAYS} days"
+          JQ_FILTER='.[] | select(.metadata.container.tags | any(startswith("ci-e2e-"))) | {id: .id, tags: .metadata.container.tags, created_at: .created_at}'
+          CUTOFF=$(date -u -d "${MAX_AGE_DAYS} days ago" +%s 2>/dev/null \
+            || date -u -v-"${MAX_AGE_DAYS}"d +%s)
 
           PAGES_DIR=$(mktemp -d)
           export PAGES_DIR
@@ -76,9 +53,7 @@ jobs:
 
             # Packages contain ~40k versions (mostly untagged release manifests) and the API
             # has no tag filter, so sequential paging takes ~12 min per image. Fetch pages in
-            # batches of 10 in parallel. Versions are listed newest first, so stop after the
-            # batch that reaches the end of the list or, on PR close, goes past the PR's
-            # creation (a PR's images can't predate the PR).
+            # batches of 10 in parallel, up to the batch that reaches the end of the list.
             PAGE=1
             LIST_OK=true
             while :; do
@@ -91,10 +66,6 @@ jobs:
               LAST_PAGE_FILE="${PAGES_DIR}/$((PAGE + 9)).json"
               PAGE=$((PAGE + 10))
               if [ "$(jq length "$LAST_PAGE_FILE")" -lt 100 ]; then
-                break
-              fi
-              if [ "$EVENT_NAME" = "pull_request_target" ] \
-                && [[ "$(jq -r '.[-1].created_at' "$LAST_PAGE_FILE")" < "$PR_CREATED_AT" ]]; then
                 break
               fi
             done
@@ -121,30 +92,25 @@ jobs:
               VERSION_ID=$(echo "$VERSION" | jq -r '.id')
               CI_TAG=$(echo "$VERSION" | jq -r '.tags[] | select(startswith("ci-e2e-"))' | head -1)
 
-              # For stale sweep, check age; for PR close, delete unconditionally
-              if [ -n "$CUTOFF" ]; then
-                CREATED_AT=$(echo "$VERSION" | jq -r '.created_at')
-                CREATED_TS=$(date -u -d "$CREATED_AT" +%s 2>/dev/null \
-                  || date -u -j -f "%Y-%m-%dT%H:%M:%S" "${CREATED_AT%%.*}" +%s 2>/dev/null \
-                  || echo "")
-                if [ -z "$CREATED_TS" ]; then
-                  echo "  Skipping ${IMAGE}:${CI_TAG} (could not parse created_at: ${CREATED_AT})"
-                  SKIPPED=$((SKIPPED + 1))
-                  continue
-                fi
-                if [ "$CREATED_TS" -ge "$CUTOFF" ]; then
-                  SKIPPED=$((SKIPPED + 1))
-                  continue
-                fi
-                echo "  Deleting ${IMAGE}:${CI_TAG} (older than ${MAX_AGE_DAYS} days)"
-              else
-                echo "  Deleting ${IMAGE}:${CI_TAG}"
+              CREATED_AT=$(echo "$VERSION" | jq -r '.created_at')
+              CREATED_TS=$(date -u -d "$CREATED_AT" +%s 2>/dev/null \
+                || date -u -j -f "%Y-%m-%dT%H:%M:%S" "${CREATED_AT%%.*}" +%s 2>/dev/null \
+                || echo "")
+              if [ -z "$CREATED_TS" ]; then
+                echo "  Skipping ${IMAGE}:${CI_TAG} (could not parse created_at: ${CREATED_AT})"
+                SKIPPED=$((SKIPPED + 1))
+                continue
               fi
+              if [ "$CREATED_TS" -ge "$CUTOFF" ]; then
+                SKIPPED=$((SKIPPED + 1))
+                continue
+              fi
+              echo "  Deleting ${IMAGE}:${CI_TAG} (older than ${MAX_AGE_DAYS} days)"
 
               if DELETE_OUT=$(gh api --method DELETE \
                 "/orgs/comet-ml/packages/container/opik%2F${IMAGE}/versions/${VERSION_ID}" 2>&1); then
                 DELETED=$((DELETED + 1))
-              # A concurrent run (e.g. a PR close overlapping the weekly sweep) may have
+              # A concurrent run (e.g. a manual run overlapping the weekly sweep) may have
               # deleted this version first; the goal state is reached, so don't fail.
               elif grep -q 'HTTP 404' <<< "$DELETE_OUT"; then
                 echo "  Already deleted ${IMAGE}:${CI_TAG}"

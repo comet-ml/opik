@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ForkDatabasesTest {
 
-    private static final Pattern GRANT = Pattern.compile("GRANT SELECT ON (\\w+)\\.(\\w+)<");
+    private static final Pattern GRANT = Pattern.compile("GRANT SELECT(?:\\([^)]*\\))? ON (\\w+)\\.(\\w+)<");
 
     @Test
     void readOnlyUsersConfigGrantsEveryTableAndRowPolicyOnTheDatabaseOfEachFork() throws Exception {

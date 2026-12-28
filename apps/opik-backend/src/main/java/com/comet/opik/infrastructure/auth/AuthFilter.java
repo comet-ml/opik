@@ -26,7 +26,8 @@ public class AuthFilter implements ContainerRequestFilter {
     // Compiled once and reused across requests rather than recompiled on every path check.
     private static final Pattern PRIVATE_PATH_PATTERN = Pattern.compile("/v1/private/.*");
     private static final Pattern AUTHENTICATED_INTERNAL_PATH_PATTERN = Pattern
-            .compile("/v1/internal/(analytics-queries|dashboard-saved-queries|evaluation-starters)(/.*)?");
+            .compile(
+                    "/v1/internal/(analytics-queries|dashboard-saved-queries|evaluation-starters|cost-intelligence/skills)(/.*)?");
     private static final Pattern SESSION_PATH_PATTERN = Pattern.compile("/v1/session/.*");
 
     private final AuthService authService;

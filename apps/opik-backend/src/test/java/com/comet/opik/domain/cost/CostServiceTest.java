@@ -531,6 +531,29 @@ class CostServiceTest {
         assertThat(cost).isEqualByComparingTo("0.42");
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "openai.responses, openai, gpt-6-luna",
+            "openai.completion, text-completion-openai, gpt-3.5-turbo-instruct",
+            "azure.responses, azure, gpt-4o",
+            "azure.completion, azure_text, gpt-3.5-turbo-instruct-0914",
+            "anthropic.messages, anthropic, claude-sonnet-4-5",
+            "google.generative-ai, gemini, gemini-2.5-flash",
+            "google.vertex.chat, vertex_ai, gemini-2.5-flash",
+            "vertex.anthropic.messages, vertex_ai-anthropic_models, claude-sonnet-4-5",
+            "amazon-bedrock, bedrock, anthropic.claude-3-5-sonnet-20241022-v2:0",
+            "bedrock.anthropic.messages, bedrock, anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "azure.deepseek, azure_ai, deepseek-v3.2",
+            "xai.responses, xai, grok-4.3"})
+    void calculateCostPricesVercelAiSdkProviderNames(String aiSdkProvider, String provider, String model) {
+        var usage = Map.of("prompt_tokens", 1000, "completion_tokens", 500, "total_tokens", 1500);
+
+        BigDecimal cost = CostService.calculateCost(model, aiSdkProvider, usage, null);
+
+        assertThat(cost).isPositive()
+                .isEqualByComparingTo(CostService.calculateCost(model, provider, usage, null));
+    }
+
     /**
      * Test for issue #4114: Cost estimate not showing for recent Claude models.
      *

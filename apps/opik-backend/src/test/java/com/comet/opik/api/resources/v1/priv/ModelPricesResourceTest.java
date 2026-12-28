@@ -114,6 +114,11 @@ class ModelPricesResourceTest {
         this.client = client;
 
         ClientSupportUtils.config(client);
+
+        // Test classes can share a database, and a save that leaves the custom fields out keeps the stored ones.
+        try (var response = put(Map.of("rows", List.of(), "fields", List.of()), false)) {
+            assertThat(response.getStatus()).isEqualTo(200);
+        }
     }
 
     private static String randomModel() {

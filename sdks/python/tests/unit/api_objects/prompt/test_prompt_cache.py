@@ -1,12 +1,13 @@
 """Unit tests for the prompt client-side cache."""
 
+import threading
 import time
 from typing import Optional
 from unittest import mock
 
 import pytest
 
-from opik import config as opik_config
+from opik import config as opik_config, httpx_client
 from opik.api_objects.prompt import prompt_cache
 from opik.api_objects.prompt.prompt_cache import (
     PromptCache,
@@ -137,7 +138,10 @@ class TestBackgroundRefresh:
             cache._refresh_stale_entries()
 
             assert callback.call_count >= 1
-            assert cache.get(("p", None, None, "text", None, None)) is new_prompt
+            assert (
+                cache.get((None, None, "p", None, None, "text", None, None))
+                is new_prompt
+            )
 
     def test_refresh__non_stale_entry__skips_callback(self):
         p = _make_mock_prompt(commit=None)
@@ -169,6 +173,34 @@ class TestBackgroundRefresh:
             cache._refresh_stale_entries()
 
             assert cache._thread.is_alive()
+
+    def test_get_or_fetch__inherited_prompt_and_backend_hangs__returns_cached_copy(
+        self, cache
+    ):
+        key = ("p", None, None, "text")
+        inherited, newer = _make_mock_prompt(), _make_mock_prompt()
+        cache.get_or_fetch(key, lambda: inherited, ttl_seconds=0)
+        cache._stop_refresh_thread()
+        with mock.patch.object(httpx_client, "KEEPALIVE_EXPIRY_SECONDS", 0):
+            cache._reset_after_fork()
+        backend_answers = threading.Event()
+        refreshed = threading.Event()
+
+        def hanging_refresh():
+            backend_answers.wait(timeout=5)
+            refreshed.set()
+            return newer
+
+        result = cache.get_or_fetch(key, mock.Mock(), 0, hanging_refresh)
+
+        assert result is inherited
+        assert not refreshed.is_set()
+
+        backend_answers.set()
+        deadline = time.monotonic() + 5
+        while cache.get(key) is not newer and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert cache.get(key) is newer
 
 
 class TestGetOrFetch:
@@ -343,7 +375,7 @@ class TestPromptCacheEdgeCases:
             mock_time.monotonic.return_value = base + _get_ttl() + 1
             cache._refresh_stale_entries()
 
-        assert cache.get(("p", None, None, "text", None, None)) is original
+        assert cache.get((None, None, "p", None, None, "text", None, None)) is original
 
     def test_lru_eviction__oldest_entry_removed_when_max_size_exceeded(self):
         cache = PromptCache(max_size=3)
@@ -498,3 +530,69 @@ class TestPromptAutoInjection:
         assert result is None
         mock_get_trace.assert_not_called()
         mock_top_span.assert_not_called()
+
+
+class TestServerAndWorkspace:
+    @pytest.mark.parametrize(
+        "other",
+        [
+            {"server_url": "http://a/api", "workspace": "w2"},
+            {"server_url": "http://b/api", "workspace": "w1"},
+        ],
+        ids=["other_workspace", "other_server"],
+    )
+    def test_get_or_fetch__other_server_or_workspace__returns_separate_entry(
+        self, other
+    ):
+        p1 = _make_mock_prompt(commit=None)
+        p2 = _make_mock_prompt(commit=None)
+        fetch2 = mock.Mock(return_value=p2)
+
+        r1 = prompt_cache.get_or_fetch(
+            "p",
+            None,
+            "proj",
+            "text",
+            mock.Mock(return_value=p1),
+            server_url="http://a/api",
+            workspace="w1",
+        )
+        r2 = prompt_cache.get_or_fetch("p", None, "proj", "text", fetch2, **other)
+
+        assert r1 is p1
+        assert r2 is p2
+        fetch2.assert_called_once()
+
+    def test_get_or_fetch__same_server_and_workspace__shares_entry(self):
+        p = _make_mock_prompt(commit=None)
+        where = {"server_url": "http://a/api", "workspace": "w1"}
+        prompt_cache.get_or_fetch(
+            "p", None, "proj", "text", mock.Mock(return_value=p), **where
+        )
+        second_fetch = mock.Mock()
+
+        result = prompt_cache.get_or_fetch(
+            "p", None, "proj", "text", second_fetch, **where
+        )
+
+        assert result is p
+        second_fetch.assert_not_called()
+
+    def test_invalidate_for_prompt__entries_of_several_workspaces__drops_all(self):
+        for workspace in ("w1", "w2"):
+            prompt_cache.get_or_fetch(
+                "p",
+                None,
+                "proj",
+                "text",
+                mock.Mock(return_value=_make_mock_prompt(commit=None)),
+                server_url="http://a/api",
+                workspace=workspace,
+            )
+
+        prompt_cache.invalidate_for_prompt("p", "proj")
+
+        cache = get_global_cache()
+        for workspace in ("w1", "w2"):
+            key = ("http://a/api", workspace, "p", None, "proj", "text", None, None)
+            assert cache.get(key) is None
