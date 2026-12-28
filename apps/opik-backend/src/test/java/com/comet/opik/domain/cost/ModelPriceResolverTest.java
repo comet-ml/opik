@@ -27,8 +27,29 @@ class ModelPriceResolverTest {
                 Arguments.of("gpt-5.2-2025-12-17", "openai", "gpt-5.2", "openai", NameForm.DATE_STRIPPED),
                 Arguments.of("anthropic.claude-opus-4-6-v1:0", "bedrock", "anthropic.claude-opus-4-6-v1",
                         "bedrock_converse", NameForm.VERSION_STRIPPED),
-                Arguments.of("perplexity/sonar", "openrouter", "sonar", "perplexity", NameForm.EXACT),
-                Arguments.of("openai/gpt-5-mini", null, "gpt-5-mini", "openai", NameForm.EXACT));
+                Arguments.of("perplexity/sonar", "custom-llm", "sonar", "perplexity", NameForm.EXACT),
+                Arguments.of("openai/gpt-5-mini", null, "gpt-5-mini", "openai", NameForm.EXACT),
+                // A gateway's own price for a vendor's model, not the vendor's price
+                Arguments.of("meta-llama/llama-3.3-70b-instruct", "openrouter", "meta-llama/llama-3.3-70b-instruct",
+                        "openrouter", NameForm.EXACT),
+                Arguments.of("google/gemini-3.8-flash", "openrouter", "google/gemini-3.8-flash", "openrouter",
+                        NameForm.EXACT),
+                Arguments.of("deepseek/deepseek-v4.1-flash-1214", "openrouter", "deepseek/deepseek-v4.1-flash-1214",
+                        "openrouter", NameForm.EXACT),
+                Arguments.of("deepseek/deepseek-v4.1-flash-20261214", "openrouter", "deepseek/deepseek-v4.1-flash",
+                        "openrouter", NameForm.DATE_STRIPPED),
+                Arguments.of("openrouter/openai/gpt-oss-120b", "openrouter", "openai/gpt-oss-120b", "openrouter",
+                        NameForm.EXACT),
+                Arguments.of("openai/gpt-oss-120b", "groq", "openai/gpt-oss-120b", "groq", NameForm.EXACT),
+                Arguments.of("OpenAI/GPT-OSS-120B", "groq", "openai/gpt-oss-120b", "groq", NameForm.LOWER_CASED),
+                Arguments.of("accounts/fireworks/models/gpt-oss-120b", "fireworks_ai",
+                        "accounts/fireworks/models/gpt-oss-120b", "fireworks_ai", NameForm.EXACT),
+                Arguments.of("openai/gpt-oss-120b", "together", "openai/gpt-oss-120b", "together_ai", NameForm.EXACT),
+                // The prefix names the span's provider, so its bare model comes first, then its row for that full name
+                Arguments.of("perplexity/sonar", "perplexity", "sonar", "perplexity", NameForm.EXACT),
+                Arguments.of("perplexity/glm-5.3", "perplexity", "perplexity/glm-5.3", "perplexity", NameForm.EXACT),
+                // The provider has no row for the full name
+                Arguments.of("openai/gpt-4o", "azure", "gpt-4o", "azure", NameForm.EXACT));
     }
 
     @ParameterizedTest(name = "{0} on {1}")
@@ -54,13 +75,49 @@ class ModelPriceResolverTest {
                 Arguments.of("gpt-5-mini", null),
                 Arguments.of("gpt-5-mini", ""),
                 Arguments.of("aide-gpt-5-mini", "azure"),
-                Arguments.of("gpt-5-mini", "llm-gateway.example.com"));
+                Arguments.of("gpt-5-mini", "llm-gateway.example.com"),
+                Arguments.of("meta-llama/llama-3.3-70b-instruct", "groq"),
+                Arguments.of("meta-llama/llama-3.3-70b-instruct:free", "openrouter"));
     }
 
     @ParameterizedTest(name = "{0} on {1}")
     @MethodSource("unmatchedNames")
     void resolveWhenNothingMatchesReturnsEmpty(String modelName, String provider) {
         assertThat(ModelPriceResolver.resolve(modelName, provider)).isEmpty();
+    }
+
+    @Test
+    void resolvePricesEveryVendorPrefixedModelFromItsProvidersOwnRow() {
+        // An organization row skips the exact-name shortcut, and both paths must find the same price
+        var unrelatedRow = layers(fixed(randomName(), "openai", "1.00"));
+        var vendorPrefixed = ModelPriceTable.builtInPrices().stream()
+                .filter(builtIn -> {
+                    String name = ModelPriceTable.parseModelName(builtIn.modelName());
+                    return name.contains("/")
+                            && !name.toLowerCase(Locale.ROOT)
+                                    .startsWith(builtIn.provider().toLowerCase(Locale.ROOT) + "/")
+                            && ModelPriceTable.get(name, builtIn.provider()) != null;
+                })
+                .toList();
+
+        assertThat(vendorPrefixed).extracting(BuiltInModelPrice::provider)
+                .contains("openrouter", "groq", "fireworks_ai", "together_ai");
+        assertThat(vendorPrefixed).allSatisfy(builtIn -> {
+            String name = ModelPriceTable.parseModelName(builtIn.modelName());
+            var expected = ModelPriceTable.get(name, builtIn.provider());
+            assertThat(ModelPriceResolver.resolve(name, builtIn.provider()))
+                    .map(ModelPriceResolver.PriceMatch::builtIn).contains(expected);
+            assertThat(ModelPriceResolver.resolve(name, builtIn.provider(), unrelatedRow))
+                    .map(ModelPriceResolver.PriceMatch::builtIn).contains(expected);
+        });
+    }
+
+    @Test
+    void builtInMatchesUnderEveryProviderIncludesTheGatewaysThatFileTheFullName() {
+        assertThat(ModelPriceResolver.builtInMatchesUnderEveryProvider("openai/gpt-oss-120b"))
+                .extracting(ModelPriceResolver.PriceMatch::builtIn)
+                .contains(ModelPriceTable.get("gpt-oss-120b", "openai"),
+                        ModelPriceTable.get("openai/gpt-oss-120b", "groq"));
     }
 
     private static final String GATEWAY_HOST = "llm-gateway.example.com";
@@ -254,6 +311,19 @@ class ModelPriceResolverTest {
         assertThat(match.price().inputPrice()).isEqualByComparingTo("0.0000005");
         assertThat(match.price().cacheReadInputTokenPrice())
                 .isEqualByComparingTo(gatewayEntry.price().cacheReadInputTokenPrice());
+    }
+
+    @Test
+    void resolveTakesTheRatesARowTypedAsTheSpanIsNamedLeavesBlankFromTheGatewaysOwnEntry() {
+        var row = fixed("openai/gpt-oss-120b", "groq", "0.50");
+        var gatewayEntry = ModelPriceTable.get("openai/gpt-oss-120b", "groq");
+
+        var match = ModelPriceResolver.resolve("openai/gpt-oss-120b", "groq", layers(row)).orElseThrow();
+
+        assertThat(match.customRow()).isEqualTo(row);
+        assertThat(match.builtIn()).isEqualTo(gatewayEntry);
+        assertThat(match.price().inputPrice()).isEqualByComparingTo("0.0000005");
+        assertThat(match.price().outputPrice()).isEqualByComparingTo(gatewayEntry.price().outputPrice());
     }
 
     @Test

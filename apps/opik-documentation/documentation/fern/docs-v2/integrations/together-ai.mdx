@@ -127,7 +127,7 @@ asyncio.run(main())
 
 ## Cost Tracking
 
-Opik records the token usage Together returns on each call. Cost is not estimated for Together spans yet, so they show token counts without a price.
+Opik records the token usage Together returns on each call. It estimates the cost from Together's price for the model. A model that isn't in Opik's price list shows token counts without a cost.
 
 ## Supported Methods
 

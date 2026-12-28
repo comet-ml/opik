@@ -1255,11 +1255,10 @@ class CostServiceTest {
 
     private static Stream<Arguments> provideAggregatorRoutedPerplexityCases() {
         return Stream.of(
-                // aggregator that we don't register as a canonical provider (openrouter): prefix
-                // fallback kicks in and the perplexity row is found.
+                // openrouter has its own rows for these models, at perplexity's rates.
                 Arguments.of("perplexity/sonar", "openrouter", "0.0012"),
                 Arguments.of("perplexity/sonar-pro", "openrouter", "0.006"),
-                // custom-llm and empty-adjacent providers hit the same fallback path.
+                // custom-llm has no rows: prefix fallback kicks in and the perplexity row is found.
                 Arguments.of("perplexity/sonar", "custom-llm", "0.0012"));
     }
 
@@ -1303,11 +1302,13 @@ class CostServiceTest {
         // 1000 * 6e-7 + 200 * 3e-6 = 0.0006 + 0.0006 = 0.0012
         // moonshot/moonshot-v1-8k: input 2e-7, output 2e-6
         // 1000 * 2e-7 + 200 * 2e-6 = 0.0002 + 0.0004 = 0.0006
+        // openrouter/moonshotai/kimi-k2.5: input 5e-7, output 2.5e-6
+        // 1000 * 5e-7 + 200 * 2.5e-6 = 0.0005 + 0.0005 = 0.001
         return Stream.of(
-                // OpenRouter-style routing: model carries the moonshotai/ prefix and caller
-                // passes provider="openrouter" (or any non-canonical). Alias makes the lookup
-                // find the underlying moonshot/ price row.
-                Arguments.of("moonshotai/kimi-k2.5", "openrouter", "0.0012"),
+                // OpenRouter's own row wins over moonshot's.
+                Arguments.of("moonshotai/kimi-k2.5", "openrouter", "0.001"),
+                // OpenRouter has no row for this one. Alias makes the lookup find the underlying
+                // moonshot/ price row.
                 Arguments.of("moonshotai/moonshot-v1-8k", "openrouter", "0.0006"),
                 // custom-llm and other pass-through providers hit the same fallback.
                 Arguments.of("moonshotai/kimi-k2.5", "custom-llm", "0.0012"));
