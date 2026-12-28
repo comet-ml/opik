@@ -129,7 +129,7 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
                   search={{ name: variables.trace.project_name }}
                   className="text-primary underline underline-offset-2 hover:text-primary-hover"
                 >
-                  View it in {variables.trace.project_name}
+                  View it in <span>{variables.trace.project_name}</span>
                 </Link>
               </div>
             </>
