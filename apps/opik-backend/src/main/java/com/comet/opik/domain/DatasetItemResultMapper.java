@@ -49,11 +49,16 @@ public class DatasetItemResultMapper {
     private static final int ASSERTIONS_INDEX = 19;
     // Only the dataset experiment-item stream sends it: its rows aren't nested under their dataset item
     private static final int DATASET_ITEM_DATA_INDEX = 20;
+    private static final int PAIR_TRIAL_ORDINAL_INDEX = 20;
 
     private DatasetItemResultMapper() {
     }
 
     static List<ExperimentItem> getExperimentItems(List[] experimentItemsArrays) {
+        return getExperimentItems(experimentItemsArrays, false);
+    }
+
+    private static List<ExperimentItem> getExperimentItems(List[] experimentItemsArrays, boolean pair) {
         if (ArrayUtils.isEmpty(experimentItemsArrays)) {
             return null;
         }
@@ -95,9 +100,10 @@ public class DatasetItemResultMapper {
                                                     .map(Object::toString)
                                                     .orElse(null))
                                     : null)
-                            .datasetItemData(experimentItem.size() > DATASET_ITEM_DATA_INDEX
+                            .datasetItemData(!pair && experimentItem.size() > DATASET_ITEM_DATA_INDEX
                                     ? toData(experimentItem.get(DATASET_ITEM_DATA_INDEX))
                                     : null)
+                            .trialOrdinal(pair ? getTrialOrdinal(experimentItem) : null)
                             .build();
                     var assertionsJson = experimentItem.size() > ASSERTIONS_INDEX
                             ? Optional.ofNullable(experimentItem.get(ASSERTIONS_INDEX)).map(Object::toString)
@@ -108,6 +114,11 @@ public class DatasetItemResultMapper {
                 .toList();
 
         return experimentItems.isEmpty() ? null : experimentItems;
+    }
+
+    private static Integer getTrialOrdinal(List experimentItem) {
+        var ordinal = ((Number) experimentItem.get(PAIR_TRIAL_ORDINAL_INDEX)).intValue();
+        return ordinal >= 0 ? ordinal : null;
     }
 
     private static BigDecimal getTotalEstimatedCost(List experimentItem) {
@@ -161,7 +172,10 @@ public class DatasetItemResultMapper {
     }
 
     public static DatasetItem buildItemFromRow(Row row, RowMetadata rowMetadata) {
+        return buildItemFromRow(row, rowMetadata, false);
+    }
 
+    static DatasetItem buildItemFromRow(Row row, RowMetadata rowMetadata, boolean pair) {
         Map<String, JsonNode> data = getData(row);
 
         var id = row.get("id", UUID.class);
@@ -175,7 +189,7 @@ public class DatasetItemResultMapper {
                     .orElse(id);
         }
 
-        var experimentItems = getExperimentItems(row.get("experiment_items_array", List[].class));
+        var experimentItems = getExperimentItems(row.get("experiment_items_array", List[].class), pair);
 
         return DatasetItem.builder()
                 .id(id)

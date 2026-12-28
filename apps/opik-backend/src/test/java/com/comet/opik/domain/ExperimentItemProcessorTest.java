@@ -3,6 +3,7 @@ package com.comet.opik.domain;
 import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.DatasetItem;
 import com.comet.opik.api.ErrorInfo;
+import com.comet.opik.api.ExecutionPolicy;
 import com.comet.opik.api.ExperimentExecutionRequest;
 import com.comet.opik.api.ExperimentItem;
 import com.comet.opik.api.OpikPromptEntry;
@@ -11,6 +12,7 @@ import com.comet.opik.api.Span;
 import com.comet.opik.api.TemplateStructure;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.events.ExperimentItemToProcess;
+import com.comet.opik.api.events.TestSuiteTrial;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.template.MustacheParser;
@@ -494,6 +496,51 @@ class ExperimentItemProcessorTest {
             assertThat(item.datasetItemId()).isEqualTo(datasetItemId);
             assertThat(item.traceId()).isEqualTo(traceId);
         }
+
+        @Test
+        void persistsThePolicyThatScheduledTheTrial() {
+            var itemId = UUID.randomUUID();
+            var datasetId = UUID.randomUUID();
+            var experimentId = UUID.randomUUID();
+            var versionId = UUID.randomUUID();
+            var traceId = UUID.randomUUID();
+            var policy = new ExecutionPolicy(3, 1);
+            var trial = TestSuiteTrial.builder()
+                    .experimentId(experimentId).datasetItemId(itemId).versionId(versionId)
+                    .ordinal(1).policy(policy).build();
+            var message = ExperimentItemToProcess.builder()
+                    .batchId(UUID.randomUUID())
+                    .prompt(buildPrompt("gpt-4", "user", "Hello"))
+                    .datasetItemId(itemId)
+                    .experimentId(experimentId)
+                    .datasetId(datasetId)
+                    .versionHash("pinned-hash")
+                    .projectName(PROJECT_NAME)
+                    .workspaceId(WORKSPACE_ID)
+                    .userName(USER_NAME)
+                    .allExperimentIds(List.of(experimentId))
+                    .testSuite(true)
+                    .trial(trial)
+                    .build();
+            when(datasetItemService.get(itemId, versionId)).thenReturn(Mono.just(buildDatasetItem(itemId, Map.of())));
+            when(idGenerator.generateId()).thenReturn(traceId, UUID.randomUUID(), UUID.randomUUID());
+            when(llmProviderFactory.getResolvedModelInfo("gpt-4"))
+                    .thenReturn(new LlmProviderFactory.ResolvedModelInfo("gpt-4", "openai"));
+            when(traceService.createForTrial(any(Trace.class), eq(trial))).thenReturn(Mono.just(traceId));
+            when(spanService.create(any(Span.class))).thenReturn(Mono.just(UUID.randomUUID()));
+            when(experimentItemService.create(any())).thenReturn(Mono.empty());
+            when(mustacheParser.render(any(), any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
+            when(chatCompletionService.create(any(ChatCompletionRequest.class), eq(WORKSPACE_ID)))
+                    .thenReturn(buildLlmResponse("response"));
+
+            processor.process(message).block();
+
+            var captor = ArgumentCaptor.<Set<ExperimentItem>>captor();
+            verify(experimentItemService).create(captor.capture());
+            assertThat(captor.getValue()).singleElement()
+                    .extracting(ExperimentItem::executionPolicy).isEqualTo(policy);
+        }
+
     }
 
     @Nested

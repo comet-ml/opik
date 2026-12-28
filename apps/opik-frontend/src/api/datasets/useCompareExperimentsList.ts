@@ -10,10 +10,17 @@ import { Sorting } from "@/types/sorting";
 import { processFilters } from "@/lib/filters";
 import { processSorting } from "@/lib/sorting";
 
+export type ExperimentPairRequest = {
+  baselineId: string;
+  candidateId: string;
+  view: "all" | "new_failures";
+};
+
 type UseCompareExperimentsListParams = {
   workspaceName: string;
   datasetId: string;
   experimentsIds: string[];
+  pair?: ExperimentPairRequest;
   search?: string;
   filters?: Filters;
   sorting?: Sorting;
@@ -27,6 +34,11 @@ export type UseCompareExperimentsListResponse = {
   columns: DatasetItemColumn[];
   total: number;
   sortable_by: string[];
+  counts?: {
+    new_failures: number;
+    comparable: number;
+    excluded: number;
+  };
 };
 
 export const getCompareExperimentsList = async (
@@ -35,6 +47,7 @@ export const getCompareExperimentsList = async (
     workspaceName,
     datasetId,
     experimentsIds,
+    pair,
     search,
     filters,
     sorting,
@@ -43,13 +56,19 @@ export const getCompareExperimentsList = async (
     page,
   }: UseCompareExperimentsListParams,
 ) => {
-  const { data } = await api.get(
-    `${DATASETS_REST_ENDPOINT}${datasetId}/items/experiments/items`,
+  const { data } = await api.get<UseCompareExperimentsListResponse>(
+    `${DATASETS_REST_ENDPOINT}${datasetId}/items/experiments/${pair ? "pair" : "items"}`,
     {
       signal,
       params: {
         workspace_name: workspaceName,
-        experiment_ids: JSON.stringify(experimentsIds),
+        ...(pair
+          ? {
+              baseline_experiment_id: pair.baselineId,
+              candidate_experiment_id: pair.candidateId,
+              view: pair.view,
+            }
+          : { experiment_ids: JSON.stringify(experimentsIds) }),
         ...processFilters(filters),
         ...processSorting(sorting),
         ...(search && { search }),

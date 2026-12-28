@@ -23,6 +23,8 @@ import com.comet.opik.api.DatasetVersion;
 import com.comet.opik.api.ExperimentItem;
 import com.comet.opik.api.JsonUploadFormat;
 import com.comet.opik.api.PageColumns;
+import com.comet.opik.api.PairItemsPage;
+import com.comet.opik.api.PairItemsView;
 import com.comet.opik.api.Visibility;
 import com.comet.opik.api.filter.DatasetFilter;
 import com.comet.opik.api.filter.DatasetItemFilter;
@@ -41,8 +43,10 @@ import com.comet.opik.domain.DatasetService;
 import com.comet.opik.domain.DatasetVersionService;
 import com.comet.opik.domain.DemoData;
 import com.comet.opik.domain.EntityType;
+import com.comet.opik.domain.ExperimentPair;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.JsonDatasetItemProcessor;
+import com.comet.opik.domain.PairItemsCriteria;
 import com.comet.opik.domain.Streamer;
 import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -68,8 +72,10 @@ import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
@@ -925,6 +931,59 @@ public class DatasetsResource {
                 "Found dataset items with experiment items by '{}', count '{}', page '{}', size '{}' on workspaceId '{}'",
                 datasetItemSearchCriteria, datasetItemPage.content().size(), page, size, workspaceId);
         return Response.ok(datasetItemPage).build();
+    }
+
+    @GET
+    @Path("/{id}/items/experiments/pair")
+    @Operation(operationId = "findTestSuitePairItems", summary = "Compare a baseline and candidate test suite experiment", responses = {
+            @ApiResponse(responseCode = "200", description = "Comparison items and counts", content = @Content(schema = @Schema(implementation = PairItemsPage.class)))
+    })
+    @RequiredPermissions({WorkspaceUserPermission.DATASET_VIEW, WorkspaceUserPermission.EXPERIMENT_VIEW})
+    @JsonView(ExperimentItem.View.Compare.class)
+    public Response findTestSuitePairItems(
+            @PathParam("id") UUID datasetId,
+            @QueryParam("baseline_experiment_id") @NotNull UUID baselineId,
+            @QueryParam("candidate_experiment_id") @NotNull UUID candidateId,
+            @QueryParam("view") @DefaultValue("all") String viewValue,
+            @QueryParam("page") @Min(1) @DefaultValue("1") int page,
+            @QueryParam("size") @Min(1) @Max(2000) @DefaultValue("10") int size,
+            @QueryParam("filters") String filters,
+            @QueryParam("sorting") String sorting,
+            @QueryParam("search") String search,
+            @QueryParam("truncate") boolean truncate) {
+        if (baselineId.equals(candidateId)) {
+            throw new BadRequestException("Baseline and candidate must be distinct");
+        }
+        PairItemsView view;
+        try {
+            view = PairItemsView.fromString(viewValue);
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException("Unsupported pair items view", e);
+        }
+
+        var table = DatasetItemSearchCriteria.builder()
+                .datasetId(datasetId)
+                .experimentIds(Set.of(baselineId, candidateId))
+                .filters(filtersFactory.newFilters(filters, ExperimentsComparisonFilter.LIST_TYPE_REFERENCE))
+                .sortingFields(sortingFactory.newSorting(sorting))
+                .search(search)
+                .entityType(EntityType.TRACE)
+                .truncate(truncate)
+                .build();
+        var criteria = PairItemsCriteria.builder()
+                .pair(ExperimentPair.builder().baselineId(baselineId).candidateId(candidateId).build())
+                .view(view)
+                .table(table)
+                .page(page)
+                .size(size)
+                .build();
+
+        var result = itemService.findTestSuitePairItems(criteria)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(
+                        ctx -> setRequestContext(Offload.originalOn(ctx, Offload.virtualThreads()), requestContext))
+                .block();
+        return Response.ok(result).build();
     }
 
     // Same rules as DatasetExperimentItemStreamRequest.datasetVersions, which bean validation enforces there

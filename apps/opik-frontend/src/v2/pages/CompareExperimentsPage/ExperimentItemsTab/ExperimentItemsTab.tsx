@@ -1,4 +1,5 @@
-import React, { useCallback, useMemo } from "react";
+import React, { useCallback, useEffect, useMemo } from "react";
+import { isAxiosError } from "axios";
 import isUndefined from "lodash/isUndefined";
 import get from "lodash/get";
 import sortBy from "lodash/sortBy";
@@ -49,6 +50,15 @@ import {
   mapColumnDataFields,
 } from "@/lib/table";
 import { Separator } from "@/ui/separator";
+import { Button } from "@/ui/button";
+import Loader from "@/shared/Loader/Loader";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/ui/select";
 import FeedbackScoreHeader from "@/shared/DataTableHeaders/FeedbackScoreHeader";
 import { formatScoreDisplay } from "@/lib/feedback-scores";
 import ExperimentsFeedbackScoresSelect from "@/v2/pages-shared/experiments/ExperimentsFeedbackScoresSelect/ExperimentsFeedbackScoresSelect";
@@ -72,6 +82,7 @@ import getAllCompareExperimentsItems from "@/api/datasets/getAllCompareExperimen
 import useExperimentItemsSidebar from "@/v2/pages-shared/experiments/useExperimentItemsSidebar";
 import PassedCell from "@/v2/pages-shared/experiments/TestSuiteExperiment/PassedCell";
 import TestSuiteExperimentPanel from "@/v2/pages-shared/experiments/TestSuiteExperiment/ExperimentItemSidebar/TestSuiteExperimentPanel";
+import useTestSuitePair from "./useTestSuitePair";
 
 const getRowId = (d: ExperimentsCompare) => d.id;
 
@@ -130,14 +141,16 @@ export const DEFAULT_SELECTED_COLUMNS: string[] = [
 export type ExperimentItemsTabProps = {
   experimentsIds: string[];
   experiments?: Experiment[];
+  isLoadingExperiments?: boolean;
   isTestSuite?: boolean;
   datasetId?: string;
 };
 
 const ExperimentItemsTab: React.FunctionComponent<ExperimentItemsTabProps> = ({
-  experimentsIds = [],
-  experiments,
-  isTestSuite,
+  experimentsIds: allExperimentIds,
+  experiments: allExperiments,
+  isLoadingExperiments = false,
+  isTestSuite: originalIsTestSuite,
   datasetId: datasetIdProp,
 }) => {
   const datasetIdFromURL = useDatasetIdFromCompareExperimentsURL();
@@ -175,9 +188,25 @@ const ExperimentItemsTab: React.FunctionComponent<ExperimentItemsTabProps> = ({
     defaultSelectedColumns: DEFAULT_SELECTED_COLUMNS,
   });
 
+  const pairState = useTestSuitePair(
+    allExperimentIds,
+    allExperiments,
+    isLoadingExperiments || allExperiments === undefined,
+    () => setRowSelection({}),
+  );
+  const { experiments, experimentsIds, pair } = pairState;
+  const isPairUnresolved = pairState.view !== "experiments" && !pair;
+  const isTestSuite = originalIsTestSuite || Boolean(pair);
+
+  useEffect(() => {
+    setRowSelection({});
+  }, [pair, setRowSelection]);
+
   const {
     rows,
     total,
+    counts,
+    error,
     sortableColumns,
     columnsStatistic,
     dynamicDatasetColumns,
@@ -191,6 +220,8 @@ const ExperimentItemsTab: React.FunctionComponent<ExperimentItemsTabProps> = ({
     workspaceName,
     datasetId,
     experimentsIds,
+    pair,
+    enabled: !isPairUnresolved,
     filters,
     sorting,
     search: search as string,
@@ -217,7 +248,14 @@ const ExperimentItemsTab: React.FunctionComponent<ExperimentItemsTabProps> = ({
   } = useExperimentItemsSidebar(rows);
 
   const experimentsCount = experimentsIds.length;
-  const noDataText = "There is no data for the selected experiments";
+  const noDataText =
+    pair && error
+      ? isAxiosError(error) && error.response?.status === 422
+        ? "Both experiments must be completed and use the same test suite version."
+        : "Could not load the experiment pair."
+      : pair?.view === "new_failures"
+        ? "No new failures match the current filters."
+        : "There is no data for the selected experiments";
 
   const columnPinning = useMemo<ColumnPinningState>(
     () => ({
@@ -391,6 +429,7 @@ const ExperimentItemsTab: React.FunctionComponent<ExperimentItemsTabProps> = ({
         workspaceName,
         datasetId,
         experimentsIds,
+        pair,
         filters,
         sorting,
         search: search as string,
@@ -416,6 +455,7 @@ const ExperimentItemsTab: React.FunctionComponent<ExperimentItemsTabProps> = ({
     workspaceName,
     datasetId,
     experimentsIds,
+    pair,
     filters,
     sorting,
     search,
@@ -673,6 +713,25 @@ const ExperimentItemsTab: React.FunctionComponent<ExperimentItemsTabProps> = ({
 
   const isTableLoading = isPending || (isPlaceholderData && rows.length === 0);
 
+  if (isPairUnresolved) {
+    if (pairState.status === "loading") return <Loader />;
+    return (
+      <div className="flex items-center gap-2 py-4">
+        <p role="status" className="comet-body-s text-muted-foreground">
+          This pair is unavailable. Select two completed experiments on the same
+          test suite version.
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => pairState.setView("experiments")}
+        >
+          All experiments
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <>
       <PageBodyStickyContainer
@@ -680,6 +739,77 @@ const ExperimentItemsTab: React.FunctionComponent<ExperimentItemsTabProps> = ({
         direction="bidirectional"
         limitWidth
       >
+        {pairState.baseline && pairState.candidate && (
+          <div className="flex w-full flex-wrap items-center gap-2">
+            <Select
+              value={pairState.baseline.id}
+              onValueChange={pairState.setBaseline}
+            >
+              <SelectTrigger
+                aria-label="Baseline experiment"
+                className="h-8 w-44"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {pairState.baselines.map((experiment) => (
+                  <SelectItem key={experiment.id} value={experiment.id}>
+                    <span>Baseline · {experiment.name || experiment.id}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={pairState.candidate.id}
+              onValueChange={pairState.setCandidate}
+            >
+              <SelectTrigger
+                aria-label="Candidate experiment"
+                className="h-8 w-44"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {pairState.candidates.map((experiment) => (
+                  <SelectItem key={experiment.id} value={experiment.id}>
+                    <span>Candidate · {experiment.name || experiment.id}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={pairState.view}
+              onValueChange={(view) => {
+                if (
+                  view === "all" ||
+                  view === "new_failures" ||
+                  view === "experiments"
+                ) {
+                  pairState.setView(view);
+                }
+              }}
+            >
+              <SelectTrigger aria-label="Items view" className="h-8 w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="experiments">All experiments</SelectItem>
+                <SelectItem value="all">All pair items</SelectItem>
+                <SelectItem value="new_failures">New failures</SelectItem>
+              </SelectContent>
+            </Select>
+            {counts && pair && (
+              <span
+                className="comet-body-s text-muted-foreground"
+                role="status"
+              >
+                {counts.new_failures.toLocaleString()} new failures ·{" "}
+                {counts.comparable.toLocaleString()} comparable ·{" "}
+                {counts.excluded.toLocaleString()} excluded
+              </span>
+            )}
+          </div>
+        )}
         <div className="flex items-center gap-2">
           <SearchInput
             searchText={search!}
@@ -705,6 +835,7 @@ const ExperimentItemsTab: React.FunctionComponent<ExperimentItemsTabProps> = ({
             selectedRows={selectedRows}
             columnsToExport={columnsToExport}
             experiments={experiments}
+            usePairVerdicts={Boolean(pair)}
             totalRows={total}
           />
           <Separator orientation="vertical" className="mx-[2px] h-4" />
@@ -764,12 +895,14 @@ const ExperimentItemsTab: React.FunctionComponent<ExperimentItemsTabProps> = ({
           size={size as number}
           sizeChange={setSize}
           total={total}
+          isLoadingTotal={Boolean(pair && isFetching)}
           supportsTruncation
           truncationEnabled={truncationEnabled}
         />
       </PageBodyStickyContainer>
       <TestSuiteExperimentPanel
         {...sharedPanelProps}
+        pair={pair}
         experimentsCompareId={
           isTestSuite ? sharedPanelProps.experimentsCompareId : undefined
         }

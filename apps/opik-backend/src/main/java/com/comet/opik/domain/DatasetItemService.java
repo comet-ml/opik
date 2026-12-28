@@ -12,10 +12,14 @@ import com.comet.opik.api.DatasetItemSource;
 import com.comet.opik.api.DatasetItemStreamRequest;
 import com.comet.opik.api.DatasetType;
 import com.comet.opik.api.DatasetVersion;
+import com.comet.opik.api.EvaluationMethod;
 import com.comet.opik.api.EvaluatorItem;
 import com.comet.opik.api.ExecutionPolicy;
+import com.comet.opik.api.Experiment;
 import com.comet.opik.api.ExperimentItem;
+import com.comet.opik.api.ExperimentStatus;
 import com.comet.opik.api.PageColumns;
+import com.comet.opik.api.PairItemsPage;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.ProjectStats;
 import com.comet.opik.api.Visibility;
@@ -30,6 +34,7 @@ import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.RetryUtils;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -90,6 +95,8 @@ public interface DatasetItemService {
 
     Mono<DatasetItem> get(UUID id, UUID datasetVersionId);
 
+    Mono<Void> ensureDatasetMigrated(UUID datasetId, String workspaceId);
+
     Mono<Void> patch(UUID id, DatasetItem item);
 
     Mono<Void> batchUpdate(DatasetItemBatchUpdate batchUpdate);
@@ -104,6 +111,8 @@ public interface DatasetItemService {
             List<DatasetItemFilter> filters, String workspaceId);
 
     Mono<PageColumns> getOutputColumns(UUID datasetId, Set<UUID> experimentIds);
+
+    Mono<PairItemsPage> findTestSuitePairItems(PairItemsCriteria criteria);
 
     Mono<ProjectStats> getExperimentItemsStats(UUID datasetId, Set<UUID> experimentIds,
             List<ExperimentsComparisonFilter> filters);
@@ -422,8 +431,8 @@ class DatasetItemServiceImpl implements DatasetItemService {
                 .flatMap(item -> Mono.deferContextual(ctx -> {
                     String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
                     Visibility visibility = ctx.get(RequestContext.VISIBILITY);
-                    datasetService.findById(item.datasetId(), workspaceId, visibility);
-                    return Mono.just(item);
+                    return Offload.blocking(() -> datasetService.findById(item.datasetId(), workspaceId, visibility))
+                            .thenReturn(item);
                 }))
                 .switchIfEmpty(Mono.defer(() -> Mono.error(failWithNotFound("Dataset item not found"))));
     }
@@ -470,7 +479,7 @@ class DatasetItemServiceImpl implements DatasetItemService {
                 }))
                 .flatMap(datasetId -> {
                     // Ensure dataset is migrated if lazy migration is enabled
-                    return ensureLazyMigration(datasetId, workspaceId)
+                    return ensureDatasetMigrated(datasetId, workspaceId)
                             .thenReturn(datasetId);
                 })
                 .flatMap(datasetId -> withDatasetVersionLock(datasetId, Mono.defer(() -> {
@@ -660,7 +669,7 @@ class DatasetItemServiceImpl implements DatasetItemService {
      */
     private Mono<Void> runVersionedBatchUpdate(UUID datasetId, String workspaceId, String userName,
             Function<DatasetVersion, Mono<Void>> body) {
-        return Mono.defer(() -> ensureLazyMigration(datasetId, workspaceId)
+        return Mono.defer(() -> ensureDatasetMigrated(datasetId, workspaceId)
                 .then(Mono.defer(() -> getLatestVersionOrError(datasetId, workspaceId).flatMap(body)))
                 .contextWrite(ctx -> ctx
                         .put(RequestContext.WORKSPACE_ID, workspaceId)
@@ -810,7 +819,7 @@ class DatasetItemServiceImpl implements DatasetItemService {
                             .projectName(request.projectName())
                             .build())
                     .flatMap(dataset -> Mono.deferContextual(ctx2 -> {
-                        return ensureLazyMigration(dataset.id(), workspaceId)
+                        return ensureDatasetMigrated(dataset.id(), workspaceId)
                                 .thenReturn(dataset);
                     }))
                     .flatMapMany(dataset -> {
@@ -1068,7 +1077,7 @@ class DatasetItemServiceImpl implements DatasetItemService {
             datasetService.findById(datasetId, workspaceId, null);
 
             // Ensure dataset is migrated if lazy migration is enabled
-            return ensureLazyMigration(datasetId, workspaceId);
+            return ensureDatasetMigrated(datasetId, workspaceId);
         })
                 .then(Mono.defer(() -> {
                     // Get the latest version (using overload that takes workspaceId)
@@ -1184,7 +1193,7 @@ class DatasetItemServiceImpl implements DatasetItemService {
                 datasetItemIds.size(), datasetId, batchGroupId, createVersion);
 
         // Ensure dataset is migrated if lazy migration is enabled
-        return ensureLazyMigration(datasetId, workspaceId)
+        return ensureDatasetMigrated(datasetId, workspaceId)
                 .then(Mono.defer(() -> {
                     // Get the latest version (use overload that takes workspaceId since we're in reactive context)
                     Optional<DatasetVersion> latestVersion = versionService.getLatestVersion(datasetId, workspaceId);
@@ -1270,9 +1279,58 @@ class DatasetItemServiceImpl implements DatasetItemService {
                         return datasetItemSearchCriteria.datasetId();
                     })
                     .subscribeOn(Schedulers.boundedElastic())
-                    .flatMap(__ -> ensureLazyMigration(datasetItemSearchCriteria.datasetId(), workspaceId)
+                    .flatMap(__ -> ensureDatasetMigrated(datasetItemSearchCriteria.datasetId(), workspaceId)
                             .then(Mono.defer(() -> getItemsInternal(page, size, datasetItemSearchCriteria))));
         });
+    }
+
+    @Override
+    public Mono<PairItemsPage> findTestSuitePairItems(@NonNull PairItemsCriteria criteria) {
+        var pair = criteria.pair();
+        if (pair.baselineId().equals(pair.candidateId())) {
+            return Mono.error(new BadRequestException("Baseline and candidate must be distinct"));
+        }
+
+        return Mono.deferContextual(ctx -> {
+            String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
+            Visibility visibility = ctx.get(RequestContext.VISIBILITY);
+            UUID datasetId = criteria.table().datasetId();
+            return Offload.blocking(() -> datasetService.findById(datasetId, workspaceId, visibility))
+                    .flatMap(dataset -> {
+                        if (!featureFlags.isDatasetVersioningEnabled() || dataset.type() != DatasetType.TEST_SUITE) {
+                            return Mono.error(failWithError("Comparison requires a versioned test suite"));
+                        }
+                        return Mono.zip(findPairExperiment(pair.baselineId(), datasetId),
+                                findPairExperiment(pair.candidateId(), datasetId));
+                    })
+                    .flatMap(experiments -> {
+                        var baseline = experiments.getT1();
+                        var candidate = experiments.getT2();
+                        if (baseline.evaluationMethod() != EvaluationMethod.TEST_SUITE
+                                || candidate.evaluationMethod() != EvaluationMethod.TEST_SUITE) {
+                            return Mono.error(failWithError("Both experiments must be test suite runs"));
+                        }
+                        if (baseline.status() != ExperimentStatus.COMPLETED
+                                || candidate.status() != ExperimentStatus.COMPLETED) {
+                            return Mono.error(failWithError("Both experiments must be completed"));
+                        }
+                        if (baseline.datasetVersionId() == null
+                                || !baseline.datasetVersionId().equals(candidate.datasetVersionId())) {
+                            return Mono.error(failWithError("Both experiments must reference the same suite version"));
+                        }
+                        var verified = VerifiedTestSuitePair.builder()
+                                .pair(pair)
+                                .versionId(baseline.datasetVersionId())
+                                .build();
+                        return versionDao.getTestSuitePairItems(verified, criteria);
+                    });
+        });
+    }
+
+    private Mono<Experiment> findPairExperiment(UUID experimentId, UUID datasetId) {
+        return experimentDAO.getMetadataById(experimentId)
+                .filter(experiment -> datasetId.equals(experiment.datasetId()))
+                .switchIfEmpty(Mono.error(new NotFoundException("Experiment not found on this test suite")));
     }
 
     private Mono<DatasetItemPage> getItemsInternal(
@@ -1931,7 +1989,7 @@ class DatasetItemServiceImpl implements DatasetItemService {
                 // Ensure dataset is migrated if lazy migration is enabled. Dataset existence is already
                 // guaranteed by every caller (createFromTraces/Spans, save(), saveBatch), so no redundant
                 // findById here.
-                return ensureLazyMigration(datasetId, workspaceId)
+                return ensureDatasetMigrated(datasetId, workspaceId)
                         // Validate span and trace workspaces before proceeding
                         .then(Mono.defer(() -> validateSpans(workspaceId, validatedItems)))
                         .then(Mono.defer(() -> validateTraces(workspaceId, validatedItems)))
@@ -2497,7 +2555,8 @@ class DatasetItemServiceImpl implements DatasetItemService {
      * @param workspaceId the workspace ID
      * @return a Mono that completes when the dataset is ensured to be migrated (or immediately if lazy migration is disabled)
      */
-    private Mono<Void> ensureLazyMigration(UUID datasetId, String workspaceId) {
+    @Override
+    public Mono<Void> ensureDatasetMigrated(UUID datasetId, String workspaceId) {
         if (!config.getDatasetVersioningMigration().isLazyEnabled()) {
             return Mono.empty();
         }

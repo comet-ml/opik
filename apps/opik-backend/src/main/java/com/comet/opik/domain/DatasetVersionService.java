@@ -327,6 +327,7 @@ class DatasetVersionServiceImpl implements DatasetVersionService {
         return template.inTransaction(READ_ONLY, handle -> {
             var dao = handle.attach(DatasetVersionDAO.class);
             return dao.findById(versionId, workspaceId)
+                    .filter(version -> datasetId.equals(version.datasetId()))
                     .orElseThrow(() -> new NotFoundException(
                             ERROR_VERSION_NOT_FOUND.formatted(versionId.toString(), datasetId)));
         });

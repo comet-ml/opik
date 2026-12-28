@@ -3,6 +3,7 @@ import get from "lodash/get";
 import slugify from "slugify";
 import uniq from "lodash/uniq";
 import first from "lodash/first";
+import countBy from "lodash/countBy";
 
 import EvaluateExperimentTracesButton from "@/v2/pages/CompareExperimentsPage/EvaluateExperimentTracesButton/EvaluateExperimentTracesButton";
 import ExportToButton from "@/shared/ExportToButton/ExportToButton";
@@ -94,12 +95,113 @@ const processNestedExportColumn = (
   }
 };
 
+export const mapExperimentExportRows = (
+  rows: ExperimentsCompare[],
+  columnsToExport: string[],
+  experiments: Experiment[],
+  usePairVerdicts: boolean,
+): Record<string, unknown>[] => {
+  const isAllNamesUnique =
+    uniq(experiments.map((e) => e.name)).length === experiments.length;
+  const nameMap = experiments.reduce<Record<string, string>>(
+    (accumulator, e) => {
+      accumulator[e.id] = isAllNamesUnique ? e.name : `${e.name}(${e.id})`;
+      return accumulator;
+    },
+    {},
+  );
+
+  const isCompare = experiments?.length > 1;
+
+  return rows.map((row) => {
+    return columnsToExport.reduce<Record<string, unknown>>(
+      (accumulator, column) => {
+        if (FLAT_COLUMNS.includes(column)) {
+          accumulator[column] = get(row, column, "");
+
+          return accumulator;
+        }
+
+        const prefix = first(column.split(".")) as string;
+        const isDatasetColumn = !(
+          EXPERIMENT_ITEM_COLUMNS.includes(prefix) ||
+          prefix === COLUMN_FEEDBACK_SCORES_ID ||
+          prefix === COLUMN_PASSED_ID
+        );
+
+        if (isDatasetColumn) {
+          // Handle dataset columns with "data." prefix
+          const fieldName =
+            prefix === EXPERIMENT_ITEM_DATASET_PREFIX
+              ? column.replace(`${EXPERIMENT_ITEM_DATASET_PREFIX}.`, "")
+              : column;
+          accumulator[`dataset.${fieldName}`] = get(row.data, fieldName, "-");
+
+          return accumulator;
+        }
+
+        if (usePairVerdicts) {
+          experiments.forEach((experiment, index) => {
+            const experimentPrefix = `${index === 0 ? "baseline" : "candidate"}.`;
+            if (prefix === COLUMN_PASSED_ID) {
+              accumulator[`${experimentPrefix}status`] =
+                row.run_summaries_by_experiment?.[experiment.id]?.status ?? "-";
+            }
+            const trials = (row.experiment_items ?? [])
+              .filter((item) => item.experiment_id === experiment.id)
+              .sort(
+                (left, right) =>
+                  (left.trial_ordinal ?? Number.MAX_SAFE_INTEGER) -
+                    (right.trial_ordinal ?? Number.MAX_SAFE_INTEGER) ||
+                  left.id.localeCompare(right.id),
+              );
+            const ordinalCounts = countBy(trials, "trial_ordinal");
+            let untrackedTrial = 0;
+            trials.forEach((item) => {
+              const ordinal = item.trial_ordinal;
+              const trialKey =
+                ordinal != null && ordinalCounts[ordinal] === 1
+                  ? `trial_${ordinal + 1}`
+                  : `untracked_trial_${++untrackedTrial}`;
+              processNestedExportColumn(
+                item,
+                column,
+                accumulator,
+                row.data,
+                `${experimentPrefix}${trialKey}.`,
+              );
+            });
+          });
+        } else if (isCompare) {
+          (row.experiment_items ?? []).forEach((item) => {
+            const prefix = `${nameMap[item.experiment_id] ?? "unknown"}.`;
+            processNestedExportColumn(
+              item,
+              column,
+              accumulator,
+              row.data,
+              prefix,
+            );
+          });
+        } else {
+          const item = row.experiment_items?.[0];
+          processNestedExportColumn(item, column, accumulator, row.data);
+        }
+
+        return accumulator;
+      },
+      {},
+    );
+  });
+};
+
 type CompareExperimentsActionsPanelProps = {
   getDataForExport?: () => Promise<ExperimentsCompare[]>;
   selectedRows?: ExperimentsCompare[];
   columnsToExport?: string[];
   experiments?: Experiment[];
   totalRows?: number;
+  usePairVerdicts?: boolean;
 };
 
 const CompareExperimentsActionsPanel: React.FC<
@@ -110,6 +212,7 @@ const CompareExperimentsActionsPanel: React.FC<
   columnsToExport,
   experiments,
   totalRows = 0,
+  usePairVerdicts = false,
 }) => {
   const isExportEnabled = useIsFeatureEnabled(FeatureToggleKeys.EXPORT_ENABLED);
 
@@ -143,69 +246,13 @@ const CompareExperimentsActionsPanel: React.FC<
 
     const rows = await getDataForExport();
 
-    const localExperiments = experiments ?? [];
-    const isAllNamesUnique =
-      uniq(localExperiments.map((e) => e.name)).length ===
-      localExperiments.length;
-    const nameMap = localExperiments.reduce<Record<string, string>>(
-      (accumulator, e) => {
-        accumulator[e.id] = isAllNamesUnique ? e.name : `${e.name}(${e.id})`;
-        return accumulator;
-      },
-      {},
+    return mapExperimentExportRows(
+      rows,
+      columnsToExport,
+      experiments ?? [],
+      usePairVerdicts,
     );
-
-    const isCompare = localExperiments?.length > 1;
-
-    return rows.map((row) => {
-      return columnsToExport.reduce<Record<string, unknown>>(
-        (accumulator, column) => {
-          if (FLAT_COLUMNS.includes(column)) {
-            accumulator[column] = get(row, column, "");
-
-            return accumulator;
-          }
-
-          const prefix = first(column.split(".")) as string;
-          const isDatasetColumn = !(
-            EXPERIMENT_ITEM_COLUMNS.includes(prefix) ||
-            prefix === COLUMN_FEEDBACK_SCORES_ID ||
-            prefix === COLUMN_PASSED_ID
-          );
-
-          if (isDatasetColumn) {
-            // Handle dataset columns with "data." prefix
-            const fieldName =
-              prefix === EXPERIMENT_ITEM_DATASET_PREFIX
-                ? column.replace(`${EXPERIMENT_ITEM_DATASET_PREFIX}.`, "")
-                : column;
-            accumulator[`dataset.${fieldName}`] = get(row.data, fieldName, "-");
-
-            return accumulator;
-          }
-
-          if (isCompare) {
-            (row.experiment_items ?? []).forEach((item) => {
-              const prefix = `${nameMap[item.experiment_id] ?? "unknown"}.`;
-              processNestedExportColumn(
-                item,
-                column,
-                accumulator,
-                row.data,
-                prefix,
-              );
-            });
-          } else {
-            const item = row.experiment_items?.[0];
-            processNestedExportColumn(item, column, accumulator, row.data);
-          }
-
-          return accumulator;
-        },
-        {},
-      );
-    });
-  }, [getDataForExport, columnsToExport, experiments]);
+  }, [getDataForExport, columnsToExport, experiments, usePairVerdicts]);
 
   const generateFileName = useCallback(
     (extension = "csv") => {

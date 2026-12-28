@@ -1513,12 +1513,15 @@ public class OnlineScoringEngine {
     }
 
     private static String extractJson(String response) {
+        return extractJson(response, false);
+    }
+
+    static String extractJson(String response, boolean singleBlock) {
         Matcher matcher = JSON_BLOCK_PATTERN.matcher(response);
         if (matcher.find()) {
-            return matcher.group(1);
+            String body = matcher.group(1);
+            return singleBlock && matcher.find() ? null : body;
         }
-
-        // Assume the whole response is raw JSON
         return response.trim();
     }
 

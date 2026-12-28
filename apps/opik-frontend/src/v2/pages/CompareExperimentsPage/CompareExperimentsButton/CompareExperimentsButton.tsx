@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Split } from "lucide-react";
-import { JsonParam, useQueryParam } from "use-query-params";
+import { JsonParam, StringParam, useQueryParams } from "use-query-params";
 
 import { Button } from "@/ui/button";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
@@ -35,12 +35,13 @@ const CompareExperimentsButton: React.FunctionComponent<
   const resetKeyRef = useRef(0);
   const [open, setOpen] = useState<boolean>(false);
   const datasetId = useDatasetIdFromCompareExperimentsURL();
-  const [experimentsIds = [], setExperimentsIds] = useQueryParam(
-    "experiments",
-    JsonParam,
+  const [params, setParams] = useQueryParams(
     {
-      updateType: "replaceIn",
+      experiments: JsonParam,
+      baseline: StringParam,
+      candidate: StringParam,
     },
+    { updateType: "replaceIn" },
   );
 
   return (
@@ -50,8 +51,17 @@ const CompareExperimentsButton: React.FunctionComponent<
         open={open}
         setOpen={setOpen}
         datasetId={datasetId}
-        experimentsIds={experimentsIds}
-        onCompare={setExperimentsIds}
+        experimentsIds={params.experiments ?? []}
+        onCompare={(experimentsIds) =>
+          setParams(
+            {
+              experiments: experimentsIds,
+              baseline: undefined,
+              candidate: undefined,
+            },
+            "replaceIn",
+          )
+        }
       />
       <div className="inline-flex items-center gap-2">
         <ExplainerIcon

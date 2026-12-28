@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
+import { QueryParamProvider } from "use-query-params";
+import { WindowHistoryAdapter } from "use-query-params/adapters/window";
 import { TooltipProvider } from "@/ui/tooltip";
 import { Experiment } from "@/types/datasets";
 import CompareExperimentsButton from "./CompareExperimentsButton";
@@ -15,12 +17,6 @@ vi.mock(
     useDatasetIdFromCompareExperimentsURL: () => "dataset-1",
   }),
 );
-
-const mockSetExperimentsIds = vi.fn();
-vi.mock("use-query-params", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("use-query-params")>()),
-  useQueryParam: () => [["exp-1"], mockSetExperimentsIds],
-}));
 
 vi.mock("@/store/AppStore", () => ({
   default: vi.fn((selector) =>
@@ -47,24 +43,43 @@ vi.mock("@/api/datasets/useExperimentsList", () => ({
 describe("CompareExperimentsButton", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.history.replaceState(null, "", "/");
     mockUseExperimentsList.mockReturnValue({
       data: {
-        content: [buildExperiment("exp-1"), buildExperiment("exp-2")],
-        total: 2,
+        content: [
+          buildExperiment("exp-1"),
+          buildExperiment("exp-2"),
+          buildExperiment("exp-3"),
+        ],
+        total: 3,
       },
       isPending: false,
     });
   });
 
-  it("writes the picked experiments to the URL without navigating away", () => {
+  it("clears stale pair ids when replacing a candidate", () => {
+    window.history.replaceState(
+      null,
+      "",
+      `/?${new URLSearchParams({
+        experiments: JSON.stringify(["exp-1", "exp-2"]),
+        baseline: "exp-1",
+        candidate: "exp-2",
+        pairView: "new_failures",
+      })}`,
+    );
+
     render(
       <TooltipProvider>
-        <CompareExperimentsButton />
+        <QueryParamProvider adapter={WindowHistoryAdapter}>
+          <CompareExperimentsButton />
+        </QueryParamProvider>
       </TooltipProvider>,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Compare" }));
     fireEvent.click(screen.getByText("Experiment exp-2"));
+    fireEvent.click(screen.getByText("Experiment exp-3"));
     fireEvent.click(
       screen.getByRole("button", { name: "Compare 2 experiments" }),
     );
@@ -75,7 +90,14 @@ describe("CompareExperimentsButton", () => {
       }),
       expect.anything(),
     );
-    expect(mockSetExperimentsIds).toHaveBeenCalledWith(["exp-1", "exp-2"]);
+    const query = new URLSearchParams(window.location.search);
+    expect(JSON.parse(query.get("experiments") ?? "null")).toEqual([
+      "exp-1",
+      "exp-3",
+    ]);
+    expect(query.get("baseline")).toBeNull();
+    expect(query.get("candidate")).toBeNull();
+    expect(query.get("pairView")).toBe("new_failures");
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 });

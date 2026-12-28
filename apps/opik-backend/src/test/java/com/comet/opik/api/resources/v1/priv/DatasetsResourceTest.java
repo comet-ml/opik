@@ -48,6 +48,8 @@ import com.comet.opik.api.TraceUpdate;
 import com.comet.opik.api.Visibility;
 import com.comet.opik.api.VisibilityMode;
 import com.comet.opik.api.error.ErrorMessage;
+import com.comet.opik.api.events.TestSuiteEvaluation;
+import com.comet.opik.api.events.TestSuiteTrial;
 import com.comet.opik.api.filter.DatasetField;
 import com.comet.opik.api.filter.DatasetFilter;
 import com.comet.opik.api.filter.DatasetItemField;
@@ -81,8 +83,12 @@ import com.comet.opik.api.resources.utils.traces.TraceAssertions;
 import com.comet.opik.api.sorting.Direction;
 import com.comet.opik.api.sorting.SortableFields;
 import com.comet.opik.api.sorting.SortingField;
+import com.comet.opik.domain.AssertionEvaluation;
+import com.comet.opik.domain.AssertionResultDAO;
+import com.comet.opik.domain.AssertionVerdictOrigin;
 import com.comet.opik.domain.DatasetDAO;
 import com.comet.opik.domain.DatasetVersionService;
+import com.comet.opik.domain.EntityType;
 import com.comet.opik.domain.FeedbackScoreMapper;
 import com.comet.opik.domain.SpanType;
 import com.comet.opik.domain.experiments.aggregations.ExperimentAggregatesService;
@@ -299,6 +305,8 @@ class DatasetsResourceTest {
     private ProjectResourceClient projectResourceClient;
     private ExperimentAggregatesService experimentAggregatesService;
     private TransactionTemplateAsync clickHouseTemplate;
+    private DatasetVersionService datasetVersionService;
+    private AssertionResultDAO assertionResultDAO;
 
     @BeforeAll
     void setUpAll(ClientSupport client, TransactionTemplate mySqlTemplate, Injector injector) {
@@ -320,6 +328,8 @@ class DatasetsResourceTest {
         projectResourceClient = new ProjectResourceClient(client, baseURI, factory);
         experimentAggregatesService = injector.getInstance(ExperimentAggregatesService.class);
         clickHouseTemplate = injector.getInstance(TransactionTemplateAsync.class);
+        datasetVersionService = injector.getInstance(DatasetVersionService.class);
+        assertionResultDAO = injector.getInstance(AssertionResultDAO.class);
     }
 
     @AfterAll
@@ -12556,6 +12566,180 @@ class DatasetsResourceTest {
             var experimentItems = result.content().get(0).experimentItems();
             assertThat(experimentItems).hasSize(1);
             assertThat(experimentItems.get(0).traceMetadata()).isEqualTo(expectedTraceMetadata);
+        }
+    }
+
+    @Nested
+    class TestSuitePairItemsTest {
+
+        private static final ExecutionPolicy TWO_PASSES = ExecutionPolicy.builder()
+                .runsPerItem(2)
+                .passThreshold(2)
+                .build();
+
+        @ParameterizedTest
+        @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+        void countsCompleteCasesBeforePagingAndKeepsRunsWhenOnlyOneMatches(
+                boolean aggregateBaseline, boolean aggregateCandidate) {
+            var apiKey = UUID.randomUUID().toString();
+            var workspaceName = UUID.randomUUID().toString();
+            var workspaceId = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var suite = buildDataset().toBuilder().type(DatasetType.TEST_SUITE).build();
+            var datasetId = createAndAssert(suite, apiKey, workspaceName);
+            var regression = DatasetResourceClient.buildDatasetItem(factory).toBuilder()
+                    .executionPolicy(TWO_PASSES).build();
+            var stable = DatasetResourceClient.buildDatasetItem(factory).toBuilder()
+                    .executionPolicy(TWO_PASSES).build();
+            var judgeError = DatasetResourceClient.buildDatasetItem(factory).toBuilder()
+                    .executionPolicy(TWO_PASSES).build();
+            putAndAssert(DatasetItemBatch.builder().datasetId(datasetId)
+                    .items(List.of(regression, stable, judgeError)).build(), workspaceName, apiKey);
+            var versionId = datasetVersionService.getLatestVersion(datasetId, workspaceId).orElseThrow().id();
+            var experiment = experimentResourceClient.createPartialExperiment()
+                    .status(ExperimentStatus.COMPLETED)
+                    .evaluationMethod(EvaluationMethod.TEST_SUITE)
+                    .datasetName(suite.name())
+                    .datasetVersionId(versionId)
+                    .projectName("pair-experiment-project")
+                    .build();
+            var baseline = experimentResourceClient.create(experiment.toBuilder().id(null).build(), apiKey,
+                    workspaceName);
+            var candidate = experimentResourceClient.create(experiment.toBuilder().id(null).build(), apiKey,
+                    workspaceName);
+
+            var experimentItems = new HashSet<ExperimentItem>();
+            var scores = new ArrayList<FeedbackScoreBatchItem>();
+            for (var item : List.of(regression, stable, judgeError)) {
+                for (var experimentId : List.of(baseline, candidate)) {
+                    for (int ordinal = 0; ordinal < TWO_PASSES.runsPerItem(); ordinal++) {
+                        boolean candidateFirstRun = experimentId.equals(candidate) && ordinal == 0;
+                        boolean match = candidateFirstRun && item.id().equals(regression.id());
+                        boolean judgeFailed = candidateFirstRun && item.id().equals(judgeError.id());
+                        var trace = factory.manufacturePojo(Trace.class).toBuilder()
+                                .projectName("pair-trace-project")
+                                .output(JsonUtils.valueToTree(Map.of("result", match ? "unique-pair-search" : "plain")))
+                                .build();
+                        traceResourceClient.createTrace(trace, apiKey, workspaceName);
+                        var persistedTrace = traceResourceClient.getById(trace.id(), workspaceName, apiKey);
+                        experimentItems.add(ExperimentItem.builder()
+                                .experimentId(experimentId).datasetItemId(item.id())
+                                .traceId(trace.id())
+                                .projectName(match ? "pair-experiment-project" : persistedTrace.projectName())
+                                .build());
+                        var trial = TestSuiteTrial.builder().experimentId(experimentId)
+                                .datasetItemId(item.id()).versionId(versionId).ordinal(ordinal).policy(TWO_PASSES)
+                                .build();
+                        var context = TestSuiteEvaluation.builder().trial(trial).versionId(versionId)
+                                .expectedAssertions(List.of("accuracy")).build();
+                        scores.add(FeedbackScoreBatchItem.builder().id(trace.id())
+                                .projectId(persistedTrace.projectId()).name("accuracy")
+                                .source(ScoreSource.ONLINE_SCORING)
+                                .value(match || judgeFailed ? BigDecimal.ZERO : BigDecimal.ONE)
+                                .assertionEvaluation(AssertionEvaluation.builder()
+                                        .origin(judgeFailed
+                                                ? AssertionVerdictOrigin.JUDGE_ERROR
+                                                : AssertionVerdictOrigin.EVALUATED)
+                                        .context(context)
+                                        .fingerprint("fixture")
+                                        .build())
+                                .build());
+                    }
+                }
+            }
+            experimentResourceClient.createExperimentItem(experimentItems, apiKey, workspaceName);
+            assertionResultDAO.insertBatch(EntityType.TRACE, scores)
+                    .contextWrite(ctx -> ctx.put(RequestContext.USER_NAME, USER)
+                            .put(RequestContext.WORKSPACE_ID, workspaceId))
+                    .block();
+            if (aggregateBaseline) {
+                aggregate(baseline, workspaceId);
+            }
+            if (aggregateCandidate) {
+                aggregate(candidate, workspaceId);
+            }
+
+            var pair = client.target(BASE_RESOURCE_URI.formatted(baseURI))
+                    .path(datasetId.toString()).path("items/experiments/pair")
+                    .queryParam("baseline_experiment_id", baseline)
+                    .queryParam("candidate_experiment_id", candidate);
+            try (var response = pair.queryParam("view", "unsupported").request()
+                    .header(HttpHeaders.AUTHORIZATION, apiKey)
+                    .header(WORKSPACE_HEADER, workspaceName)
+                    .get()) {
+                assertThat(response.getStatus()).isEqualTo(400);
+            }
+            var all = getPair(pair.queryParam("size", 1), workspaceName, apiKey);
+            assertThat(all.path("total").asLong()).isEqualTo(3);
+            assertThat(all.path("counts").path("new_failures").asLong()).isEqualTo(1);
+            assertThat(all.path("counts").path("comparable").asLong()).isEqualTo(2);
+            assertThat(all.path("counts").path("excluded").asLong()).isEqualTo(1);
+
+            var matching = getPair(pair.queryParam("view", "new_failures")
+                    .queryParam("search", "unique-pair-search"), workspaceName, apiKey);
+            assertThat(matching.path("counts").path("comparable").asLong()).isEqualTo(1);
+            assertThat(matching.path("counts").path("excluded").asLong()).isZero();
+            assertThat(matching.path("total").asLong()).isEqualTo(1);
+            var matchedCase = matching.path("content").get(0);
+            assertThat(matchedCase.path("id").asText()).isEqualTo(regression.id().toString());
+            var verdicts = new ArrayList<Boolean>();
+            var candidateTrialVerdicts = new HashMap<Integer, Boolean>();
+            for (var run : matchedCase.path("experiment_items")) {
+                var assertions = run.path("assertion_results");
+                assertThat(assertions.size()).isEqualTo(1);
+                assertThat(assertions.get(0).path("value").asText()).isEqualTo("accuracy");
+                var passed = assertions.get(0).path("passed").asBoolean();
+                verdicts.add(passed);
+                if (candidate.toString().equals(run.path("experiment_id").asText())) {
+                    candidateTrialVerdicts.put(run.path("trial_ordinal").asInt(-1), passed);
+                }
+            }
+            assertThat(verdicts).containsExactlyInAnyOrder(true, true, true, false);
+            assertThat(candidateTrialVerdicts).containsExactlyInAnyOrderEntriesOf(Map.of(0, false, 1, true));
+            assertThat(matchedCase.toString()).doesNotContain("verdict_origin", "evaluation_fingerprint");
+
+            var details = getPair(pair.queryParam("view", "new_failures")
+                    .queryParam("filters", toURLEncodedQueryParam(List.of(Map.of(
+                            "field", "id", "operator", "=", "value", regression.id().toString())))),
+                    workspaceName, apiKey);
+            assertThat(details.path("total").asLong()).isEqualTo(1);
+            assertThat(details.path("content").get(0).path("experiment_items").size()).isEqualTo(4);
+
+            var truncated = getPair(pair.queryParam("view", "new_failures").queryParam("truncate", true)
+                    .queryParam("search", "unique-pair-search"), workspaceName, apiKey);
+            assertThat(truncated.path("total")).isEqualTo(matching.path("total"));
+            assertThat(truncated.path("counts")).isEqualTo(matching.path("counts"));
+
+            var empty = getPair(pair.queryParam("view", "new_failures")
+                    .queryParam("size", 1).queryParam("page", 2), workspaceName, apiKey);
+            assertThat(empty.path("content").isEmpty()).isTrue();
+            assertThat(empty.path("total").asLong()).isEqualTo(1);
+            assertThat(empty.path("counts")).isEqualTo(all.path("counts"));
+
+            var noMatches = getPair(pair.queryParam("search", "missing-pair-case"), workspaceName, apiKey);
+            assertThat(noMatches.path("content").isEmpty()).isTrue();
+            assertThat(noMatches.path("total").asLong()).isZero();
+            assertThat(noMatches.path("counts").path("new_failures").asLong()).isZero();
+            assertThat(noMatches.path("counts").path("comparable").asLong()).isZero();
+            assertThat(noMatches.path("counts").path("excluded").asLong()).isZero();
+        }
+
+        private void aggregate(UUID experimentId, String workspaceId) {
+            experimentAggregatesService.populateAggregations(experimentId)
+                    .contextWrite(ctx -> ctx.put(RequestContext.USER_NAME, USER)
+                            .put(RequestContext.WORKSPACE_ID, workspaceId))
+                    .block();
+        }
+
+        private JsonNode getPair(WebTarget target, String workspaceName, String apiKey) {
+            try (var response = target.request()
+                    .header(HttpHeaders.AUTHORIZATION, apiKey)
+                    .header(WORKSPACE_HEADER, workspaceName)
+                    .get()) {
+                assertThat(response.getStatus()).isEqualTo(200);
+                return response.readEntity(JsonNode.class);
+            }
         }
     }
 
