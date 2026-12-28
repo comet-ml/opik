@@ -20,9 +20,12 @@ import com.comet.opik.domain.filter.FilterQueryBuilder;
 import com.comet.opik.domain.filter.FilterStrategy;
 import com.comet.opik.domain.llm.ProviderFailures;
 import com.comet.opik.domain.sorting.SortingQueryBuilder;
+import com.comet.opik.infrastructure.EncryptionUtils;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.cache.Cacheable;
 import com.comet.opik.infrastructure.net.LoggableUrl;
+import com.comet.opik.utils.MaskedSecretTokenSerializer;
+import com.comet.opik.utils.MaskedValues;
 import com.comet.opik.utils.RetryUtils;
 import com.fasterxml.uuid.Generators;
 import com.google.inject.ImplementedBy;
@@ -50,6 +53,7 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -275,7 +279,7 @@ class AlertServiceImpl implements AlertService {
         validateGroupIndices(alert);
         validateThresholdConfigs(alert);
         validateCustomFields(alert);
-        var newAlert = prepareAlert(alert, userName, workspaceId);
+        var newAlert = prepareAlert(withStoredSecrets(alert, null), userName, workspaceId);
 
         return EntityConstraintHandler
                 .handle(() -> saveAlert(newAlert, workspaceId))
@@ -297,7 +301,7 @@ class AlertServiceImpl implements AlertService {
         validateThresholdConfigs(alert);
         validateCustomFields(alert);
 
-        alert = alert.toBuilder()
+        alert = withStoredSecrets(alert, existingAlert).toBuilder()
                 .createdBy(existingAlert.createdBy())
                 .createdAt(existingAlert.createdAt())
                 .build();
@@ -404,6 +408,13 @@ class AlertServiceImpl implements AlertService {
         String workspaceId = requestContext.get().getWorkspaceId();
         String userName = requestContext.get().getUserName();
 
+        UUID alertId = alert.id();
+        Alert stored = alertId == null
+                ? null
+                : transactionTemplate.inTransaction(READ_ONLY,
+                        handle -> handle.attach(AlertDAO.class).findById(alertId, workspaceId));
+        alert = withStoredSecrets(alert, stored);
+
         var event = prepareWebhookPayload(mapAlertToWebhookEvent(alert, workspaceId));
 
         return Mono.defer(() -> webhookHttpClient.sendWebhook(event))
@@ -444,6 +455,35 @@ class AlertServiceImpl implements AlertService {
     @Override
     public WebhookExamples getWebhookExamples(@NonNull AlertType alertType) {
         return WEBHOOK_EXAMPLES.get(alertType);
+    }
+
+    /** {@code stored} is null when nothing is stored, so a masked value can't be resolved. */
+    private static Alert withStoredSecrets(Alert alert, Alert stored) {
+        var webhook = alert.webhook();
+        var storedWebhook = stored == null ? Webhook.builder().build() : stored.webhook();
+        boolean sameUrl = stored != null && Objects.equals(webhook.url(), storedWebhook.url());
+        return alert.toBuilder()
+                .webhook(webhook.toBuilder()
+                        .headers(MaskedValues.unmask(webhook.headers(), storedWebhook.headers(), sameUrl))
+                        .secretToken(storedSecretTokenIfMasked(webhook.secretToken(), storedWebhook.secretToken(),
+                                sameUrl))
+                        .build())
+                .build();
+    }
+
+    /**
+     * Both tokens are encrypted. A token equal to the masked stored one is the stored one sent back: it is kept as
+     * stored, not encrypted again.
+     */
+    private static String storedSecretTokenIfMasked(String secretToken, String storedSecretToken, boolean sameUrl) {
+        if (secretToken == null) {
+            return null;
+        }
+        String storedValue = storedSecretToken == null
+                ? null
+                : MaskedSecretTokenSerializer.decryptOrKeep(storedSecretToken);
+        return MaskedValues.validateIsStoredValue("secret_token", EncryptionUtils.decrypt(secretToken),
+                storedValue, sameUrl) ? storedSecretToken : secretToken;
     }
 
     private static WebhookEvent<Map<String, Object>> mapAlertToWebhookEvent(Alert alert, String workspaceId) {

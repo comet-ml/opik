@@ -135,11 +135,43 @@ export const VertexAIProviderDetailsFormSchema = z.object({
 export type StoredProviderCredentials = {
   base_url?: string;
   api_key?: string;
+  headers?: Record<string, string>;
 };
 
 // The provider list sends the string "null" for a provider saved without a key.
 const hasStoredApiKey = ({ api_key }: StoredProviderCredentials) =>
   Boolean(api_key) && api_key !== "null";
+
+// The shape of a value the backend returns masked: asterisks only, or past 12 characters,
+// asterisks between the first and last 3.
+const isMaskedValue = (value: string) => {
+  const middle = value.length > 12 ? value.slice(3, -3) : value;
+  return middle.length > 0 && /^\*+$/.test(middle);
+};
+
+// The backend keeps a masked value only for the header it was read from and the same URL.
+const validateMaskedHeaders = (
+  headers: Array<{ key: string; value: string }> | undefined,
+  ctx: z.RefinementCtx,
+  storedHeaders: Record<string, string> | undefined,
+  urlChanged: boolean,
+) => {
+  headers?.forEach((header, index) => {
+    if (!isMaskedValue(header.value)) return;
+    const message = urlChanged
+      ? "Enter this value again to change the URL"
+      : storedHeaders?.[header.key.trim()] !== header.value
+        ? "Enter this value again, it was saved under another name"
+        : undefined;
+    if (message) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message,
+        path: ["headers", index, "value"],
+      });
+    }
+  });
+};
 
 export const createCustomProviderDetailsFormSchema = (
   existingProviderNames?: string[],
@@ -283,11 +315,20 @@ export const createCustomProviderDetailsFormSchema = (
 
       // The backend refuses to send stored secrets to a new URL, so an edit that changes it has to
       // carry them again.
-      if (
+      const urlChanged = Boolean(
         data.id &&
         storedProvider &&
-        data.url.trim() !== storedProvider.base_url
-      ) {
+        data.url.trim() !== storedProvider.base_url,
+      );
+      if (data.id && storedProvider) {
+        validateMaskedHeaders(
+          data.headers,
+          ctx,
+          storedProvider.headers,
+          urlChanged,
+        );
+      }
+      if (urlChanged && storedProvider) {
         if (data.authMode === "token") {
           data.authCredentials?.forEach((entry, index) => {
             if (entry.value === AUTH_SECRET_SENTINEL) {
@@ -371,7 +412,12 @@ export const createAIProviderFormSchema = (
   storedProvider?: StoredProviderCredentials,
 ) =>
   z.union([
-    CloudAIProviderDetailsFormSchema,
+    // built-in providers have no URL field, so the stored URL always stays
+    CloudAIProviderDetailsFormSchema.superRefine((data, ctx) => {
+      if (storedProvider && supportsProviderHeaders(data.provider)) {
+        validateMaskedHeaders(data.headers, ctx, storedProvider.headers, false);
+      }
+    }),
     VertexAIProviderDetailsFormSchema,
     createCustomProviderDetailsFormSchema(
       existingProviderNames,
