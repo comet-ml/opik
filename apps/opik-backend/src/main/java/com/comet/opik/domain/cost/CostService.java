@@ -78,6 +78,24 @@ public class CostService {
                 .build();
     }
 
+    /**
+     * The name to log an LLM call under when the provider answered as another model than the one requested. The
+     * requested name, as that is the one the organization prices, unless only the reported name has a price: a router
+     * such as {@code openrouter/auto} or a proxy's own alias has none, and would lose the cost of the model it led to.
+     */
+    public static String pricedModelName(@NonNull String requestedModel, @NonNull String reportedModel,
+            @Nullable String provider, @NonNull PriceLayers layers) {
+        return !hasPrice(requestedModel, provider, layers) && hasPrice(reportedModel, provider, layers)
+                ? reportedModel
+                : requestedModel;
+    }
+
+    private static boolean hasPrice(String modelName, @Nullable String provider, PriceLayers layers) {
+        return ModelPriceResolver.resolve(modelName, provider, layers)
+                .filter(match -> match.customRow() != null || match.price().hasTokenPrices())
+                .isPresent();
+    }
+
     static boolean hasUsage(@Nullable Map<String, Integer> usage) {
         return usage != null && usage.values().stream().anyMatch(count -> count != null && count > 0);
     }

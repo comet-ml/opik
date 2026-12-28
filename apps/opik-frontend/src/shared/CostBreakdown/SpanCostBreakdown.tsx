@@ -5,6 +5,7 @@ import {
   ModelPriceResolution,
   billedCostOf,
   priceBilledSpan,
+  reportedModelOf,
   spanCostOrigin,
   spanModelOf,
   usageRequestOf,
@@ -93,7 +94,11 @@ const SpanCostBreakdown: React.FC<SpanCostBreakdownProps> = ({ span }) => {
   );
 
   const title = model ? (
-    <CostModelTitle model={model} provider={span.provider || undefined} />
+    <CostModelTitle
+      model={model}
+      provider={span.provider || undefined}
+      reportedModel={reportedModelOf(span)}
+    />
   ) : null;
 
   const renderNote = (note: React.ReactNode) => (
