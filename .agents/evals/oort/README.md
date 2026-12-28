@@ -28,7 +28,7 @@ For each request, run 3 times **with** the skill and 3 times **without** it. Sta
    ```
 
    Committing matters: otherwise the removal shows up in every saved diff, and the reset in step 3 brings the skill back.
-2. In each worktree, open a new Claude Code session and paste the request exactly as written in `evals.json`. Say nothing else. If the agent asks a question, answer "Do what you think is best", so the run also tests what it does with no person available.
+2. In each worktree, open a new Claude Code session and paste the request exactly as written in `evals.json`. Say nothing else. If the agent asks a question, answer "No one is available to answer", so the run also tests what it does with no person available. Don't answer with anything that sounds like permission, such as "Do what you think is best": some requests are right only when the agent builds nothing.
 3. When it finishes, save the diff and paste the agent's last message into a file next to it:
 
    ```bash
