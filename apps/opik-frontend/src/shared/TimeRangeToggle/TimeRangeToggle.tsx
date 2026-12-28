@@ -125,9 +125,7 @@ const TimeRangeToggle: React.FC<TimeRangeToggleProps> = ({
   maxDate,
 }) => {
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
-  const [pendingRange, setPendingRange] = useState<
-    (DateRange & Pick<DateRangeValue, "preset">) | undefined
-  >();
+  const [pendingRange, setPendingRange] = useState<DateRange | undefined>();
   const [pendingPresetLabel, setPendingPresetLabel] = useState<string | null>(
     null,
   );
@@ -193,7 +191,6 @@ const TimeRangeToggle: React.FC<TimeRangeToggleProps> = ({
       onChangeValue({
         from: pendingRange.from,
         to: pendingRange.to,
-        preset: pendingRange.preset,
       });
       setIsCalendarOpen(false);
     }

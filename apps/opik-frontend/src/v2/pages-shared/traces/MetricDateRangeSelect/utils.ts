@@ -8,10 +8,7 @@ import {
   DateRangeSerializedValue,
 } from "@/shared/DateRangeSelect";
 import dayjs from "dayjs";
-import utc from "dayjs/plugin/utc";
 import { DATE_RANGE_PRESET_ALLTIME, DEFAULT_DATE_PRESET } from "./constants";
-
-dayjs.extend(utc);
 
 export const serializeDateForURL = (date: Date): string => {
   return dayjs(date).format("YYYY-MM-DD");
@@ -21,13 +18,10 @@ export const parseDateFromState = (dateString: string): Date => {
   return dayjs(dateString, "YYYY-MM-DD").toDate();
 };
 
-// The day it is now in UTC, as the calendar holds it: midnight in the browser's time zone.
-export const getUtcToday = (): Date =>
-  parseDateFromState(dayjs().utc().format("YYYY-MM-DD"));
-
-export const getMetricsDateLimits = (today: Date | number) => ({
-  minDate: dayjs(today).subtract(1, "year").toDate(),
-  maxDate: dayjs(today).toDate(),
+// A function, not constants: a tab can stay open past midnight.
+export const getMetricsDateLimits = () => ({
+  minDate: dayjs().endOf("day").subtract(1, "year").toDate(),
+  maxDate: dayjs().endOf("day").toDate(),
 });
 
 export const serializeDateRange = (range: DateRangeValue): string => {
@@ -67,9 +61,7 @@ export const parseDateRangeFromState = (
 
     const parsedRange = { from, to };
 
-    // A link made ahead of UTC can name a day that has not begun in UTC yet.
-    const lastLinkDate = dayjs(maxDate).add(1, "day");
-    if (dayjs(from).isBefore(minDate) || dayjs(to).isAfter(lastLinkDate)) {
+    if (dayjs(from).isBefore(minDate) || dayjs(to).isAfter(maxDate)) {
       return getPresetDateRange(defaultValue);
     }
 
@@ -95,36 +87,36 @@ export const calculateIntervalType = (
   return INTERVAL_TYPE.WEEKLY;
 };
 
-const toUtcDay = (calendarDay: Date) =>
-  dayjs.utc(serializeDateForURL(calendarDay));
-
 export const calculateIntervalStartAndEnd = (
   dateRange: DateRangeValue,
 ): { intervalStart: string; intervalEnd: string | undefined } => {
-  const preset = getRangePreset(dateRange);
+  const daysDiff = dayjs(dateRange.to).diff(dayjs(dateRange.from), "days");
+  const startOf = daysDiff <= 1 ? "hour" : "day";
 
-  if (preset && preset !== DATE_RANGE_PRESET_ALLTIME) {
-    const daysDiff = dayjs(dateRange.to).diff(dayjs(dateRange.from), "days");
-    const startTime = dayjs()
+  const isEndDateToday = dayjs(dateRange.to).isSame(dayjs(), "day");
+  const preset = getRangePreset(dateRange);
+  const isPresetRange = preset && preset !== DATE_RANGE_PRESET_ALLTIME;
+
+  let endTime: dayjs.Dayjs | undefined;
+  let startTime: dayjs.Dayjs;
+
+  if (isPresetRange) {
+    endTime = undefined;
+    startTime = dayjs()
       .utc()
       .subtract(daysDiff || 1, "days")
-      .startOf(daysDiff <= 1 ? "hour" : "day");
-
-    return { intervalStart: startTime.format(), intervalEnd: undefined };
+      .startOf(startOf);
+  } else if (isEndDateToday) {
+    endTime = dayjs().utc();
+    startTime = endTime.subtract(daysDiff || 1, "days").startOf(startOf);
+  } else {
+    endTime = dayjs(dateRange.to).utc().endOf("day");
+    startTime = dayjs(dateRange.from).utc().startOf(startOf);
   }
-
-  // A picked day is a UTC day, like the bars of a daily chart, so a link shows the same data in every time zone.
-  const startTime = toUtcDay(dateRange.from);
-  const endTime = toUtcDay(dateRange.to).endOf("day");
-  // A range that includes now has no end, so new data keeps coming in. One that has not begun needs its end: the
-  // backend rejects a start later than now without one.
-  const now = dayjs();
-  const isOpenEnded =
-    Boolean(preset) || (endTime.isAfter(now) && !startTime.isAfter(now));
 
   return {
     intervalStart: startTime.format(),
-    intervalEnd: isOpenEnded ? undefined : endTime.format(),
+    intervalEnd: endTime?.format(),
   };
 };
 
@@ -138,7 +130,7 @@ export const calculateIntervalConfig = (
   const safeRange =
     typeof dateRange === "string" ? dateRange : DEFAULT_DATE_PRESET;
 
-  const { minDate, maxDate } = getMetricsDateLimits(getUtcToday());
+  const { minDate, maxDate } = getMetricsDateLimits();
   const parsedDateRange = parseDateRangeFromState(
     safeRange,
     minDate,

@@ -46,7 +46,7 @@ const MetricDateRangeSelect: React.FC<MetricDateRangeSelectProps> = ({
         {!hideAlltime && (
           <DateRangeSelect.PresetOption value={DATE_RANGE_PRESET_ALLTIME} />
         )}
-        <DateRangeSelect.CustomDatesOption hint="Days are in UTC" />
+        <DateRangeSelect.CustomDatesOption />
       </DateRangeSelect.Content>
     </DateRangeSelect>
   );

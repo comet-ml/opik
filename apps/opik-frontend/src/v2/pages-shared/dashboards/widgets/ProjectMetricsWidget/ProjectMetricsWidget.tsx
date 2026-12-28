@@ -37,7 +37,7 @@ import {
   tokenYTickFormatter,
 } from "./chartUtils";
 import { renderScoreTooltipValue } from "@/lib/feedback-scores";
-import { calculateIntervalConfig } from "@/v2/pages-shared/traces/MetricDateRangeSelect/utils";
+import { useIntervalConfig } from "@/v2/pages-shared/traces/MetricDateRangeSelect/useIntervalConfig";
 import { DEFAULT_DATE_PRESET } from "@/v2/pages-shared/traces/MetricDateRangeSelect/constants";
 import { buildDocsUrl } from "@/v2/lib/utils";
 import { BREAKDOWN_FIELD } from "@/types/dashboard";
@@ -107,7 +107,7 @@ const ProjectMetricsWidget: React.FunctionComponent<
     ],
   );
 
-  const { interval, intervalStart, intervalEnd } = calculateIntervalConfig(
+  const { interval, intervalStart, intervalEnd } = useIntervalConfig(
     runtimeContext.dateRange,
   );
 

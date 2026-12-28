@@ -4,7 +4,6 @@ import {
   calculateIntervalType,
   calculateIntervalStartAndEnd,
   getMetricsDateLimits,
-  getUtcToday,
   parseDateRangeFromState,
   serializeDateRange,
 } from "./utils";
@@ -32,20 +31,15 @@ export const useMetricDateRangeCore = ({
   minDate: customMinDate,
   maxDate: customMaxDate,
 }: UseMetricDateRangeCoreProps) => {
-  // Changes once a day, so a page left open can also pick the new day.
-  const today = getUtcToday().getTime();
-  const { minDate, maxDate } = useMemo(() => {
-    const limits = getMetricsDateLimits(today);
-    return {
-      minDate: customMinDate ?? limits.minDate,
-      maxDate: customMaxDate ?? limits.maxDate,
-    };
-  }, [today, customMinDate, customMaxDate]);
-
-  const dateRange = useMemo(
-    () => parseDateRangeFromState(value, minDate, maxDate, defaultValue),
-    [value, minDate, maxDate, defaultValue],
-  );
+  const dateRange = useMemo(() => {
+    const limits = getMetricsDateLimits();
+    return parseDateRangeFromState(
+      value,
+      customMinDate ?? limits.minDate,
+      customMaxDate ?? limits.maxDate,
+      defaultValue,
+    );
+  }, [value, customMinDate, customMaxDate, defaultValue]);
 
   const handleDateRangeChange = useCallback(
     (newRange: DateRangeValue) => {
@@ -63,10 +57,20 @@ export const useMetricDateRangeCore = ({
     [dateRange],
   );
 
-  // Not memoized: "Past 24 hours" moves with the clock while the page stays open.
+  // Picked days that end today end at the current time, so they are fixed until another range is picked. A ready-made
+  // range has no end and moves with the clock while the page stays open.
+  const pickedBounds = useMemo(
+    () => calculateIntervalStartAndEnd(dateRange),
+    [dateRange],
+  );
   const { intervalStart, intervalEnd } = isAllTime
     ? { intervalStart: undefined, intervalEnd: undefined }
-    : calculateIntervalStartAndEnd(dateRange);
+    : dateRange.preset
+      ? calculateIntervalStartAndEnd(dateRange)
+      : pickedBounds;
+
+  // Read on every redraw, so a page left open can also pick the new day.
+  const limits = getMetricsDateLimits();
 
   return {
     dateRange,
@@ -74,7 +78,7 @@ export const useMetricDateRangeCore = ({
     interval,
     intervalStart,
     intervalEnd,
-    minDate,
-    maxDate,
+    minDate: customMinDate ?? limits.minDate,
+    maxDate: customMaxDate ?? limits.maxDate,
   };
 };

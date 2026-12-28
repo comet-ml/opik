@@ -9,7 +9,7 @@ export type DateRangePreset =
 export type DateRangeValue = {
   from: Date;
   to: Date;
-  // Set only on a ready-made range. Picked dates never carry it, even when they match one.
+  // Names a ready-made range, so it is still recognised after its dates have moved on.
   preset?: DateRangePreset;
 };
 

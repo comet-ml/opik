@@ -44,8 +44,32 @@ export const getPresetDateRange = (
 export const isDateRangePreset = (value: string): value is DateRangePreset =>
   Object.hasOwn(PRESET_START, value);
 
-export const getRangePreset = (range: DateRangeValue): DateRangePreset | null =>
-  range.preset ?? null;
+export const getRangePreset = (
+  range: DateRangeValue,
+): DateRangePreset | null => {
+  if (range.preset) return range.preset;
+
+  const presets: DateRangePreset[] = [
+    "past24hours",
+    "past3days",
+    "past7days",
+    "past30days",
+    "past60days",
+    "alltime",
+  ];
+
+  for (const preset of presets) {
+    const presetRange = getPresetDateRange(preset);
+    if (
+      dayjs(range.from).isSame(presetRange.from, "day") &&
+      dayjs(range.to).isSame(presetRange.to, "day")
+    ) {
+      return preset;
+    }
+  }
+
+  return null;
+};
 
 // for custom DatePicker range selection behavior
 export const customDayClick = (

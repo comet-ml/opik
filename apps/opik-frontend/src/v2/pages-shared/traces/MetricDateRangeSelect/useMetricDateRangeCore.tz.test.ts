@@ -55,16 +55,22 @@ describe.each(["UTC", "Europe/Madrid", "Asia/Tokyo", "America/New_York"])(
       expect([16, 17].map(isDisabled)).toEqual([false, true]);
     });
 
-    it("closes picked days that ended with the old day", () => {
-      const { result, rerender } = openInTheEvening("2024-01-14,2024-01-15");
-      expect(result.current.intervalEnd).toBeUndefined();
+    it.each(["2024-01-14,2024-01-15", "2024-01-15,2024-01-15"])(
+      "keeps the bounds of the picked days %s",
+      (value) => {
+        const { result, rerender } = openInTheEvening(value);
+        const { dateRange, intervalStart, intervalEnd } = result.current;
 
-      vi.setSystemTime(new Date("2024-01-16T14:45:00Z"));
-      rerender();
+        vi.setSystemTime(new Date("2024-01-16T14:45:00Z"));
+        rerender();
 
-      expect(result.current.intervalStart).toBe("2024-01-14T00:00:00Z");
-      expect(result.current.intervalEnd).toBe("2024-01-15T23:59:59Z");
-    });
+        expect(result.current).toMatchObject({
+          dateRange,
+          intervalStart,
+          intervalEnd,
+        });
+      },
+    );
 
     it("moves past24hours once an hour, not on every redraw", () => {
       const { result, rerender } = openInTheEvening("past24hours");

@@ -29,7 +29,7 @@ import {
   DashboardWidgetComponentProps,
   OllieChartWidgetType,
 } from "@/types/dashboard";
-import { calculateIntervalConfig } from "@/v2/pages-shared/traces/MetricDateRangeSelect/utils";
+import { useIntervalConfig } from "@/v2/pages-shared/traces/MetricDateRangeSelect/useIntervalConfig";
 import { DEFAULT_DATE_PRESET } from "@/v2/pages-shared/traces/MetricDateRangeSelect/constants";
 import useDashboardWidgetQuery from "@/api/dashboards/useDashboardWidgetQuery";
 import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
@@ -139,7 +139,7 @@ const OllieChartWidget: React.FunctionComponent<
   const { spec, query, rows: snapshotRows } = config;
   const kpi = parseKpiSpec(spec);
 
-  const { intervalStart, intervalEnd } = calculateIntervalConfig(dateRange);
+  const { intervalStart, intervalEnd } = useIntervalConfig(dateRange);
 
   // `live` also covers the moment before the dashboard id arrives (skeleton); only `canQuery` may hit the endpoint.
   const canQuery = Boolean(query?.id && dashboardId && queryWidgetId);
