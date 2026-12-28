@@ -15,7 +15,7 @@ import {
 } from "@/constants/shared";
 import useAppStore from "@/store/AppStore";
 import { useUserApiKey } from "@/store/AppStore";
-import useActiveProjectName from "@/hooks/useActiveProjectName";
+import { useActiveProjectNameQuery } from "@/hooks/useActiveProjectName";
 import { putConfigInCode } from "@/lib/formatCodeSnippets";
 import { Integration } from "@/constants/integrations";
 import HelpLinks from "./HelpLinks";
@@ -55,7 +55,8 @@ const IntegrationDetailsDialog: React.FunctionComponent<
   const isGuidedMobileOnboardingControl =
     isPhone &&
     guidedMobileOnboardingVariant === GUIDED_MOBILE_ONBOARDING_VARIANTS.CONTROL;
-  const projectName = useActiveProjectName();
+  const { projectName, isLoading: isProjectNameLoading } =
+    useActiveProjectNameQuery();
   const { themeMode } = useTheme();
   const {
     permissions: { canLogTraceSpanThread },
@@ -166,6 +167,7 @@ const IntegrationDetailsDialog: React.FunctionComponent<
                   copyData={codeWithConfigToCopy}
                   workspaceName={workspaceName}
                   projectName={projectName}
+                  isProjectNameLoading={isProjectNameLoading}
                   highlightedLines={lines}
                 />
               ) : (

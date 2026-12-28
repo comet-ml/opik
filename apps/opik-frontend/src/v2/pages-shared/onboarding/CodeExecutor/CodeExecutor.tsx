@@ -21,6 +21,7 @@ type CodeExecutorProps = {
   exampleRun: ExampleRun;
   workspaceName: string;
   projectName: string;
+  isProjectNameLoading: boolean;
   highlightedLines?: number[];
 };
 
@@ -30,6 +31,7 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
   exampleRun,
   workspaceName,
   projectName,
+  isProjectNameLoading,
   highlightedLines,
 }) => {
   const [consoleIsOpened, setConsoleIsOpened] = useState(false);
@@ -45,7 +47,7 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
 
   const onRunCode = () => {
     setConsoleIsOpened(true);
-    // A retry sends the same ids, so it completes a half-saved run.
+    // A retry sends the same run, so it completes a half-saved one.
     mutate(
       isError && variables
         ? variables
@@ -79,7 +81,7 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
             onClick={onRunCode}
             size="sm"
             className="h-7 gap-2 px-4"
-            disabled={isPending}
+            disabled={isPending || isProjectNameLoading}
           >
             <span>{isPending ? "Running..." : "Run"}</span>
           </Button>
@@ -109,10 +111,10 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
                 <Link
                   to="/$workspaceName/redirect/projects"
                   params={{ workspaceName }}
-                  search={{ name: projectName }}
+                  search={{ name: variables.trace.project_name }}
                   className="text-primary underline underline-offset-2 hover:text-primary-hover"
                 >
-                  View it in {projectName}
+                  View it in {variables.trace.project_name}
                 </Link>
               </div>
             </>

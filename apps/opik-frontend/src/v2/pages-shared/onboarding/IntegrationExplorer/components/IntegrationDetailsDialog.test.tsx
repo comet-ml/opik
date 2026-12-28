@@ -20,6 +20,7 @@ import IntegrationDetailsDialog from "./IntegrationDetailsDialog";
 
 let isPhone = false;
 let canLogTraceSpanThread = true;
+let projectQuery: { data?: { name: string }; isPending: boolean };
 let flags: Record<string, string | undefined> = {};
 
 vi.mock("posthog-js/react", () => ({
@@ -34,8 +35,8 @@ vi.mock("@/hooks/useIsPhone", () => ({
   }),
 }));
 
-vi.mock("@/hooks/useActiveProjectName", () => ({
-  default: () => "test-project",
+vi.mock("@/api/projects/useProjectById", () => ({
+  default: () => projectQuery,
 }));
 
 vi.mock("@/contexts/PermissionsContext", () => ({
@@ -75,17 +76,19 @@ const setFlags = (runButton?: string, guidedMobile?: string) => {
 
 const renderDialog = (id: string) => {
   const integration = INTEGRATIONS.find((item) => item.id === id)!;
-  render(
-    <QueryClientProvider client={new QueryClient()}>
+  const queryClient = new QueryClient();
+  const getUi = () => (
+    <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <IntegrationDetailsDialog
           selectedIntegration={integration}
           onClose={vi.fn()}
         />
       </TooltipProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return integration;
+  const { rerender } = render(getUi());
+  return { ...integration, rerender: () => rerender(getUi()) };
 };
 
 const queryRunButton = () => screen.queryByRole("button", { name: "Run" });
@@ -97,8 +100,10 @@ describe("IntegrationDetailsDialog", () => {
     post.mockReset().mockResolvedValue({ data: undefined });
     isPhone = false;
     canLogTraceSpanThread = true;
+    projectQuery = { data: { name: "test-project" }, isPending: false };
     setFlags("test", "control");
     useAppStore.setState({
+      activeProjectId: "test-project-id",
       activeWorkspaceName: "test-workspace",
       user: { ...useAppStore.getState().user, apiKey: "test-api-key" },
     });
@@ -193,7 +198,7 @@ describe("IntegrationDetailsDialog", () => {
     },
   );
 
-  it("shows an error and no answer when the span is not saved, and a retry completes the same trace", async () => {
+  it("shows an error and no answer when the span is not saved, and a retry sends only the span", async () => {
     post
       .mockResolvedValueOnce({ data: undefined })
       .mockRejectedValueOnce(new Error("Network Error"));
@@ -216,7 +221,8 @@ describe("IntegrationDetailsDialog", () => {
 
     expect(await console.findByText(/Answer:/)).toBeVisible();
     expect(console.queryByText(/was not saved/)).not.toBeInTheDocument();
-    expect(post.mock.calls.slice(2)).toEqual(post.mock.calls.slice(0, 2));
+    // The failed attempt sent the trace and the span.
+    expect(post.mock.calls.slice(2)).toEqual([post.mock.calls[1]]);
   });
 
   it("disables Run while saving and logs a new example on the next click", async () => {
@@ -239,5 +245,59 @@ describe("IntegrationDetailsDialog", () => {
         (post.mock.calls[call][1] as { traces: { id: string }[] }).traces[0].id,
     );
     expect(new Set(traceIds).size).toBe(2);
+  });
+
+  it("sends the trace again when the trace itself was not saved", async () => {
+    post.mockRejectedValueOnce(new Error("Network Error"));
+    renderDialog("openai");
+
+    clickRun();
+    await screen.findByText(/was not saved/);
+    clickRun();
+    await screen.findByText(/Answer:/);
+
+    expect(post.mock.calls.map(([url]) => url)).toEqual([
+      "/v1/private/traces/batch",
+      "/v1/private/traces/batch",
+      "/v1/private/spans/batch",
+    ]);
+  });
+
+  it("disables Run until the name of the active project has loaded", () => {
+    projectQuery = { isPending: true };
+    const { rerender } = renderDialog("openai");
+    expect(queryRunButton()).toBeDisabled();
+
+    projectQuery = { data: { name: "test-project" }, isPending: false };
+    rerender();
+    expect(queryRunButton()).toBeEnabled();
+  });
+
+  it("uses the project name of the snippet when there is no active project", async () => {
+    useAppStore.setState({ activeProjectId: null });
+    projectQuery = { isPending: true };
+    renderDialog("openai");
+
+    clickRun();
+
+    expect(
+      await screen.findByRole("link", { name: "View it in my-ai-project" }),
+    ).toBeVisible();
+    expect(post.mock.calls[0][1]).toMatchObject({
+      traces: [{ project_name: "my-ai-project" }],
+    });
+  });
+
+  it("links to the project the run was saved to", async () => {
+    const { rerender } = renderDialog("openai");
+    clickRun();
+    await screen.findByText(/Answer:/);
+
+    projectQuery = { data: { name: "other-project" }, isPending: false };
+    rerender();
+
+    expect(
+      screen.getByRole("link", { name: "View it in test-project" }),
+    ).toHaveAttribute("href", "?name=test-project");
   });
 });

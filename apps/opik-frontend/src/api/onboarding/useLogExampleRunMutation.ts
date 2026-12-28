@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { v7 } from "uuid";
 
@@ -56,10 +57,15 @@ const useLogExampleRunMutation = ({
   onFinish,
 }: UseLogExampleRunMutationParams = {}) => {
   const queryClient = useQueryClient();
+  const savedTraceId = useRef<string>(undefined);
 
   return useMutation({
     mutationFn: async ({ trace, span }: ExampleRunLogs) => {
-      await api.post(`${TRACES_REST_ENDPOINT}batch`, { traces: [trace] });
+      // Online scoring runs on each trace request, so a retry skips a saved trace.
+      if (savedTraceId.current !== trace.id) {
+        await api.post(`${TRACES_REST_ENDPOINT}batch`, { traces: [trace] });
+        savedTraceId.current = trace.id;
+      }
       await api.post(`${SPANS_REST_ENDPOINT}batch`, { spans: [span] });
     },
     onSuccess: () => {
