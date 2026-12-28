@@ -12,11 +12,7 @@ from opik_optimizer.algorithms.evolutionary_optimizer.ops import (
     population_ops,
 )
 from opik_optimizer.core import llm_calls
-from tests.unit.test_helpers import (
-    STANDARD_DATASET_ITEMS,
-    make_mock_dataset,
-    make_simple_metric,
-)
+from tests.unit import test_helpers
 
 
 @pytest.mark.parametrize(
@@ -35,7 +31,7 @@ from tests.unit.test_helpers import (
         (-1.0, -1.005, 3),
     ],
 )
-def test_should_restart_population__counts_generations_without_improvement(
+def test_should_restart_population__new_best_score__only_improvement_resets_count(
     previous_best: float, current_best: float, expected_count: int
 ) -> None:
     should_restart, count, history = population_ops.should_restart_population(
@@ -51,12 +47,15 @@ def test_should_restart_population__counts_generations_without_improvement(
     assert history == [previous_best, current_best]
 
 
-def test_optimize_prompt__optimizer_used_again__restart_counters_start_over(
+def test_optimize_prompt__optimizer_used_again__restarts_in_same_generation(
     mock_full_optimization_flow,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     mock_full_optimization_flow()
     prompt_numbers = itertools.count()
+    # "crossover" runs in every generation. "population" is only requested at the
+    # start and by a restart, so the order shows when the population restarted.
+    llm_calls_made: list[str] = []
 
     def make_messages() -> list[dict[str, str]]:
         return [
@@ -66,9 +65,11 @@ def test_optimize_prompt__optimizer_used_again__restart_counters_start_over(
 
     def fake_call_model(*, response_model: Any = None, **_kwargs: Any) -> Any:
         if response_model is crossover_ops.CrossoverResponse:
+            llm_calls_made.append("crossover")
             return response_model.model_validate(
                 {"child_1": make_messages(), "child_2": make_messages()}
             )
+        llm_calls_made.append("population")
         return json.dumps({"prompts": [{"prompt": make_messages()}]})
 
     monkeypatch.setattr(llm_calls, "call_model", fake_call_model)
@@ -84,28 +85,22 @@ def test_optimize_prompt__optimizer_used_again__restart_counters_start_over(
     )
     monkeypatch.setattr(optimizer, "evaluate_prompt", lambda **_kwargs: 0.5)
 
-    restart_rounds: list[int] = []
-    restart_population = population_ops.restart_population
-
-    def spy_restart_population(*args: Any, **kwargs: Any) -> list[Any]:
-        restart_rounds.append(optimizer._current_round)
-        return restart_population(*args, **kwargs)
-
-    monkeypatch.setattr(population_ops, "restart_population", spy_restart_population)
-
-    def run() -> list[int]:
-        restart_rounds.clear()
+    def run() -> list[str]:
+        llm_calls_made.clear()
         optimizer.optimize_prompt(
             prompt=ChatPrompt(system="Test", user="{question}"),
-            dataset=make_mock_dataset(
-                STANDARD_DATASET_ITEMS, name="test-dataset", dataset_id="dataset-123"
+            dataset=test_helpers.make_mock_dataset(
+                test_helpers.STANDARD_DATASET_ITEMS,
+                name="test-dataset",
+                dataset_id="dataset-123",
             ),
-            metric=make_simple_metric(),
+            metric=test_helpers.make_simple_metric(),
             max_trials=1000,
         )
-        return list(restart_rounds)
+        return list(llm_calls_made)
 
     first_run = run()
 
-    assert first_run == [optimizer.DEFAULT_RESTART_GENERATIONS]
+    first_crossover = first_run.index("crossover")
+    assert "population" in first_run[first_crossover:]
     assert run() == first_run
