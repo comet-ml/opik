@@ -1,0 +1,457 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  inScope,
+  duplicateSeverity,
+  keepAdded,
+  parseAddedLines,
+  styleProblems,
+} from "./oort-lint.mjs";
+
+const FRONTEND_DIR = path.resolve(import.meta.dirname, "../..");
+
+describe("parseAddedLines", () => {
+  it("collects the added line numbers per file from a -U0 diff", () => {
+    const diff = [
+      "diff --git a/src/a.tsx b/src/a.tsx",
+      "--- a/src/a.tsx",
+      "+++ b/src/a.tsx",
+      "@@ -3,0 +4,2 @@ export const A",
+      "+one",
+      "+two",
+      "@@ -10 +12 @@",
+      "-old",
+      "+new",
+      "@@ -20,2 +21,0 @@",
+      "-gone",
+      "-gone",
+      "diff --git a/src/b.tsx b/src/b.tsx",
+      "--- a/src/b.tsx",
+      "+++ /dev/null",
+      "@@ -1 +0,0 @@",
+      "-deleted",
+    ].join("\n");
+
+    const added = parseAddedLines(diff);
+
+    expect([...added.keys()]).toEqual(["src/a.tsx"]);
+    expect([...added.get("src/a.tsx")]).toEqual([4, 5, 12]);
+  });
+});
+
+describe("keepAdded", () => {
+  it("keeps only problems on added lines", () => {
+    const problems = [
+      { file: "src/a.tsx", line: 4 },
+      { file: "src/a.tsx", line: 6 },
+      { file: "src/b.tsx", line: 4 },
+    ];
+
+    expect(
+      keepAdded(problems, new Map([["src/a.tsx", new Set([4, 5])]])),
+    ).toEqual([{ file: "src/a.tsx", line: 4 }]);
+  });
+});
+
+describe("scope", () => {
+  it.each([
+    ["src/v2/pages/Page.tsx", true],
+    ["src/main.scss", true],
+    ["src/ui/button.tsx", false],
+    ["src/lib/date.test.ts", false],
+    ["src/shared/Tag/Tag.stories.tsx", false],
+    ["src/lib/__tests__/x.ts", false],
+    ["scripts/oort-lint/plugin.mjs", false],
+  ])("%s in scope: %s", (file, want) => {
+    expect(inScope(file)).toBe(want);
+  });
+
+  it.each([
+    ["src/v2/pages/Rules/RuleStatusBadge.tsx", "error"],
+    ["src/shared/ExperimentTag/ExperimentTag.tsx", "error"],
+    ["src/v2/pages/Topics/TopicMetaChip.tsx", "error"],
+    ["src/v2/pages/Runs/TrainingRunStatusPill.tsx", "error"],
+    ["src/v2/pages/Home/StatCard.tsx", "warning"],
+    ["src/shared/CopyButton/CopyButton.tsx", "warning"],
+    ["src/v2/pages/Rules/AddRuleDialog.tsx", "warning"],
+    ["src/ui/badge.tsx", null],
+    ["src/ui/StatusBadge.tsx", null],
+    ["src/v2/pages/Rules/RuleStatusBadge.test.tsx", null],
+    ["src/v2/pages/Rules/badgeColors.ts", null],
+    ["src/v2/pages/Rules/Tags.tsx", null],
+    ["src/v2/pages/Home/StatCard.ts", null],
+    ["src/v2/pages/Rules/useAddTag.ts", null],
+    ["src/v2/pages/Layout/useLayoutDialog.ts", null],
+  ])("a new %s is a duplicate %s", (file, want) => {
+    expect(duplicateSeverity(file)).toBe(want);
+  });
+});
+
+describe("styleProblems", () => {
+  it("checks hex colors and one-off values, but not token definitions or comments", () => {
+    const text = [
+      ":root {",
+      "  --chart-blue: #5155f5;",
+      "}",
+      ".a {",
+      "  color: #fff; /* was #000 */",
+      "  @apply p-[3px];",
+      "  // #123456 in a comment",
+      "  @apply placeholder:text-light-slate;",
+      "}",
+    ].join("\n");
+
+    expect(
+      styleProblems("src/x.scss", text).map(
+        (p: { line: number; check: string }) => `${p.line} ${p.check}`,
+      ),
+    ).toEqual(["5 hex-color", "6 arbitrary-value", "8 light-slate-text"]);
+  });
+});
+
+type Problem = {
+  file: string;
+  line: number;
+  check: string;
+  severity: string;
+};
+
+const createRepo = () => {
+  const repo = mkdtempSync(path.join(os.tmpdir(), "oort-lint-"));
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { cwd: repo, encoding: "utf8" },
+    ).trim();
+  const write = (file: string, text: string) => {
+    const full = path.join(repo, file);
+    mkdirSync(path.dirname(full), { recursive: true });
+    writeFileSync(full, text);
+  };
+  const commit = (message: string) => {
+    git("add", "-A");
+    git("commit", "-q", "--no-verify", "-m", message);
+    return git("rev-parse", "HEAD");
+  };
+  const run = (args: string[], env: Record<string, string> = {}, cwd = repo) =>
+    spawnSync(
+      "node",
+      [
+        path.join(cwd, "apps/opik-frontend/scripts/oort-lint/oort-lint.mjs"),
+        ...args,
+      ],
+      {
+        cwd,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          CI: "",
+          OORT_LINT_BASE: "",
+          GITHUB_ACTIONS: "",
+          ...env,
+        },
+      },
+    );
+  const problems = (args: string[], cwd = repo) => {
+    const result = run([...args, "--json"], {}, cwd);
+    return {
+      status: result.status,
+      found: (JSON.parse(result.stdout) as Problem[]).map(
+        (p) =>
+          `${p.file.replace("apps/opik-frontend/", "")}:${p.line} ${p.check}${p.severity === "warning" ? " (warning)" : ""}`,
+      ),
+    };
+  };
+
+  const frontend = path.join(repo, "apps/opik-frontend");
+  mkdirSync(path.join(frontend, "scripts/oort-lint"), { recursive: true });
+  for (const file of [
+    "scripts/oort-lint/plugin.mjs",
+    "scripts/oort-lint/oort-lint.mjs",
+    ".oxlintrc.oort.json",
+  ]) {
+    cpSync(path.join(FRONTEND_DIR, file), path.join(frontend, file));
+  }
+  symlinkSync(
+    realpathSync(path.join(FRONTEND_DIR, "node_modules")),
+    path.join(frontend, "node_modules"),
+  );
+  write(".gitignore", "node_modules\n");
+  git("init", "-q", "-b", "trunk");
+
+  return {
+    repo,
+    git,
+    write,
+    commit,
+    run,
+    problems,
+    cleanup: () => rmSync(repo, { recursive: true, force: true }),
+  };
+};
+
+describe("oort-lint.mjs on a git repository", () => {
+  let r: ReturnType<typeof createRepo>;
+
+  beforeAll(() => {
+    r = createRepo();
+    r.write(
+      "apps/opik-frontend/src/pages/Old.tsx",
+      'export const A = () => <div className="text-light-slate">a</div>;\n',
+    );
+    r.write(
+      "apps/opik-frontend/src/pages/Moved.tsx",
+      'export const M = () => <div className="bg-[#abcdef]">m</div>;\n',
+    );
+    r.write(
+      "apps/opik-frontend/src/pages/old.scss",
+      ".a {\n  color: #000;\n}\n",
+    );
+    r.commit("base");
+
+    r.write(
+      "apps/opik-frontend/src/pages/Old.tsx",
+      'export const A = () => <div className="text-light-slate">a</div>;\nexport const B = () => <div style={{ color: "#fff" }}>b</div>;\n',
+    );
+    r.write(
+      "apps/opik-frontend/src/pages/StatusBadge.tsx",
+      "export const StatusBadge = () => <button>ok</button>;\n",
+    );
+    r.write(
+      "apps/opik-frontend/src/pages/EditDialog.tsx",
+      "export const EditDialog = () => null;\n",
+    );
+    r.write(
+      "apps/opik-frontend/src/pages/old.scss",
+      ".a {\n  color: #000;\n  --token: #fff;\n  background: #123456;\n}\n",
+    );
+    r.write(
+      "apps/opik-frontend/src/ui/thing.tsx",
+      'export const T = () => <button className="text-light-slate" />;\n',
+    );
+    r.write(
+      "apps/opik-frontend/src/pages/Old.test.tsx",
+      'export const t = "#fff";\n',
+    );
+    mkdirSync(path.join(r.repo, "apps/opik-frontend/src/other"));
+    r.git(
+      "mv",
+      "apps/opik-frontend/src/pages/Moved.tsx",
+      "apps/opik-frontend/src/other/MovedDialog.tsx",
+    );
+  });
+
+  afterAll(() => r.cleanup());
+
+  const ADDED_IN_PAGES = [
+    "src/pages/EditDialog.tsx:1 duplicate-component (warning)",
+    "src/pages/Old.tsx:2 hex-color",
+    "src/pages/StatusBadge.tsx:1 duplicate-component",
+    "src/pages/StatusBadge.tsx:1 raw-element",
+    "src/pages/old.scss:4 hex-color",
+  ];
+
+  it("reports only added lines, new duplicates and styles, and skips moves, src/ui and tests", () => {
+    const { status, found } = r.problems(["--base", "HEAD"]);
+
+    expect(status).toBe(1);
+    expect(found.sort()).toEqual(ADDED_IN_PAGES);
+  });
+
+  it("limits the check to the files it is given", () => {
+    const { found } = r.problems([
+      "--base",
+      "HEAD",
+      "apps/opik-frontend/src/pages/Old.tsx",
+    ]);
+
+    expect(found).toEqual(["src/pages/Old.tsx:2 hex-color"]);
+  });
+
+  it("checks the files of a folder it is given, untracked ones too", () => {
+    const { found } = r.problems([
+      "--base",
+      "HEAD",
+      "apps/opik-frontend/src/pages",
+    ]);
+
+    expect(found.sort()).toEqual(ADDED_IN_PAGES);
+  });
+
+  it("reports every line with --all-lines", () => {
+    const { found } = r.problems([
+      "--all-lines",
+      "apps/opik-frontend/src/pages/Old.tsx",
+    ]);
+
+    expect(found).toEqual([
+      "src/pages/Old.tsx:1 light-slate-text",
+      "src/pages/Old.tsx:2 hex-color",
+    ]);
+  });
+
+  it("reports every line of a folder with --all-lines", () => {
+    const { found } = r.problems([
+      "--all-lines",
+      "apps/opik-frontend/src/pages",
+    ]);
+
+    expect(found.sort()).toEqual([
+      "src/pages/Old.tsx:1 light-slate-text",
+      "src/pages/Old.tsx:2 hex-color",
+      "src/pages/StatusBadge.tsx:1 raw-element",
+      "src/pages/old.scss:2 hex-color",
+      "src/pages/old.scss:4 hex-color",
+    ]);
+  });
+
+  it("fails on an argument that is neither a file nor a folder", () => {
+    const result = r.run(["--all-lines", "apps/opik-frontend/src/nope"]);
+
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(
+      "Not a file or folder: apps/opik-frontend/src/nope",
+    );
+  });
+
+  it("passes when the change adds no problems", () => {
+    const result = r.run([
+      "--base",
+      "HEAD",
+      "apps/opik-frontend/src/other/MovedDialog.tsx",
+    ]);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("no problems");
+  });
+
+  it("passes with only warnings, and prints them", () => {
+    const result = r.run([
+      "--base",
+      "HEAD",
+      "apps/opik-frontend/src/pages/EditDialog.tsx",
+    ]);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("duplicate-component (warning)");
+  });
+
+  it("skips in CI when no base ref is given", () => {
+    const result = r.run([], { CI: "true" });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("skipped");
+  });
+
+  it("annotates problems in GitHub Actions", () => {
+    const result = r.run(
+      ["--base", "HEAD", "apps/opik-frontend/src/pages/Old.tsx"],
+      { GITHUB_ACTIONS: "true" },
+    );
+
+    expect(result.stdout).toContain(
+      "::error file=apps/opik-frontend/src/pages/Old.tsx,line=2,col=",
+    );
+  });
+});
+
+describe("the base the added lines are measured from", () => {
+  const PAGE = "apps/opik-frontend/src/pages/Page.tsx";
+  const page = (...colors: string[]) =>
+    colors.map((color, i) => `export const C${i} = "${color}";`).join("\n") +
+    "\n";
+  let r: ReturnType<typeof createRepo>;
+  let shallow: string;
+
+  beforeAll(() => {
+    r = createRepo();
+    r.write(PAGE, page("ok"));
+    const forkPoint = r.commit("main");
+    r.git("update-ref", "refs/remotes/origin/main", forkPoint);
+
+    r.write(PAGE, page("ok", "#111111"));
+    const upstreamMain = r.commit("main moves on upstream");
+    r.git("update-ref", "refs/remotes/upstream/main", upstreamMain);
+
+    r.git("checkout", "-q", "-b", "pr", upstreamMain);
+    r.write(PAGE, page("ok", "#111111", "#222222"));
+    r.commit("the PR");
+
+    r.git("checkout", "-q", "-b", "main-later", upstreamMain);
+    r.write(PAGE, page("#333333", "#111111"));
+    r.commit("main moves on again");
+    r.git("merge", "-q", "--no-edit", "--no-ff", "pr");
+    r.git("branch", "-q", "merge-ref");
+    r.git("checkout", "-q", "pr");
+
+    shallow = mkdtempSync(path.join(os.tmpdir(), "oort-lint-shallow-"));
+    rmSync(shallow, { recursive: true });
+    execFileSync("git", [
+      "clone",
+      "-q",
+      "--depth",
+      "2",
+      "--branch",
+      "merge-ref",
+      `file://${r.repo}`,
+      shallow,
+    ]);
+    symlinkSync(
+      realpathSync(path.join(FRONTEND_DIR, "node_modules")),
+      path.join(shallow, "apps/opik-frontend/node_modules"),
+    );
+  });
+
+  afterAll(() => {
+    r.cleanup();
+    rmSync(shallow, { recursive: true, force: true });
+  });
+
+  it("uses the newer of origin/main and upstream/main, so a stale fork main adds nothing", () => {
+    const { found } = r.problems([]);
+
+    expect(found).toEqual(["src/pages/Page.tsx:3 hex-color"]);
+  });
+
+  it("warns and passes when there is no main to compare with", () => {
+    const lone = createRepo();
+    try {
+      lone.write(PAGE, page("#444444"));
+      lone.commit("only commit");
+
+      const result = lone.run([]);
+
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain("skipped");
+      expect(result.stdout).toContain("--base");
+    } finally {
+      lone.cleanup();
+    }
+  });
+
+  it("in a CI checkout of the merge, measures from the first parent", () => {
+    const { found } = r.problems(["--base", "HEAD^1"], shallow);
+
+    expect(found).toEqual(["src/pages/Page.tsx:3 hex-color"]);
+  });
+});

@@ -80,6 +80,8 @@ check_empty "respects exclude (rest_api → no legs)" \
 	"$(printf 'sdks/python/src/opik/rest_api/x.py\n' | python3 scripts/precommit-detect-hooks.py .pre-commit-config.yaml | scoped_leg_ids)"
 out=$(printf 'apps/opik-frontend/src/components/Foo.tsx\n' | python3 scripts/precommit-detect-hooks.py .pre-commit-config.yaml)
 check "fe change emits fe-lint"          '"id": "fe-lint"'     "$out"
+check "fe change emits fe-oort-lint"     '"id": "fe-oort-lint"' "$out"
+check "fe-oort-lint provisions node-fe"  "$(printf '"id": "fe-oort-lint", "files": "apps/opik-frontend/src/components/Foo.tsx", "toolchain": "node-fe"')" "$out"
 check_empty "fe non-plugin change omits no-private-fe-plugins" \
 	"$(printf '%s' "$out" | leg_ids | grep -o 'no-private-fe-plugins' || true)"
 out=$(printf 'sdks/genui/js/src/ViewHost.tsx\n' | python3 scripts/precommit-detect-hooks.py .pre-commit-config.yaml)

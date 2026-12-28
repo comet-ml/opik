@@ -1,0 +1,439 @@
+#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { ARBITRARY, HEX, LIGHT_SLATE } from "./plugin.mjs";
+
+export const FRONTEND_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../..",
+);
+const CONFIG = ".oxlintrc.oort.json";
+const SCRIPT_FILE = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
+const STYLE_FILE = /\.(css|scss|sass)$/;
+const COMPONENT_FILE = /^[A-Z]\w*\.tsx$/;
+const DUPLICATE_PILL = /(Badge|Tag|Chip|Pill)\.tsx$/;
+const DUPLICATE_WRAPPER = /(Card|Button|Dialog)\.tsx$/;
+const DEFAULT_BASES = ["origin/main", "upstream/main"];
+const CUSTOM_PROPERTY = /^\s*--[\w-]+\s*:/;
+const OXLINT_BATCH = 400;
+
+const USAGE = `Usage: npm run lint:oort -- [--base <ref>] [--all-lines] [--json] [paths...]
+
+Runs Oort's automatic design checks (.agents/skills/oort/checks.md) and reports
+only the lines this change adds, compared with the merge-base of <ref> and HEAD
+(default the newer of origin/main and upstream/main, else main, or $OORT_LINT_BASE).
+Uncommitted and untracked files count.
+
+  --base <ref>   compare with this ref instead
+  --all-lines    report every line of the given paths (or of src) as if added
+  --json         print the problems as JSON
+  paths          check only these files and folders`;
+
+export function isLintable(file) {
+  return SCRIPT_FILE.test(file) || STYLE_FILE.test(file);
+}
+
+export function inScope(file) {
+  return (
+    file.startsWith("src/") &&
+    !file.startsWith("src/ui/") &&
+    !file.includes("/__tests__/") &&
+    !/\.(test|spec|stories)\.[^/]+$/.test(file)
+  );
+}
+
+export function parseAddedLines(diff) {
+  const added = new Map();
+  let lines = null;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("+++ ")) {
+      const target = line.slice(4);
+      lines = target === "/dev/null" ? null : new Set();
+      if (lines) added.set(target.replace(/^b\//, ""), lines);
+      continue;
+    }
+    const hunk = lines && /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (!hunk) continue;
+    const start = Number(hunk[1]);
+    const count = hunk[2] === undefined ? 1 : Number(hunk[2]);
+    for (let n = start; n < start + count; n++) lines.add(n);
+  }
+  return added;
+}
+
+export function duplicateSeverity(file) {
+  if (!inScope(file)) return null;
+  const name = path.basename(file);
+  if (!COMPONENT_FILE.test(name)) return null;
+  if (DUPLICATE_PILL.test(name)) return "error";
+  if (DUPLICATE_WRAPPER.test(name)) return "warning";
+  return null;
+}
+
+export function styleProblems(file, text) {
+  const problems = [];
+  text.split("\n").forEach((raw, index) => {
+    if (CUSTOM_PROPERTY.test(raw)) return;
+    const line = raw.replace(/\/\*.*?\*\//g, "").replace(/(^|\s)\/\/.*$/, "");
+    for (const match of line.matchAll(HEX)) {
+      problems.push({
+        file,
+        line: index + 1,
+        column: match.index + 1,
+        check: "hex-color",
+        message: `Hand-written color ${match[0]}. Use a token from tokens.md.`,
+      });
+    }
+    for (const match of line.matchAll(ARBITRARY)) {
+      problems.push({
+        file,
+        line: index + 1,
+        column: match.index + 1,
+        check: "arbitrary-value",
+        message: `One-off Tailwind value ${match[0]}. Use a token or a value from the scale, see tokens.md.`,
+      });
+    }
+    for (const match of line.matchAll(LIGHT_SLATE)) {
+      problems.push({
+        file,
+        line: index + 1,
+        column: match.index + 1,
+        check: "light-slate-text",
+        message: "Low-contrast text. Use text-muted-slate.",
+      });
+    }
+  });
+  return problems;
+}
+
+export function keepAdded(problems, addedLines) {
+  return problems.filter((problem) =>
+    addedLines.get(problem.file)?.has(problem.line),
+  );
+}
+
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, {
+    cwd: FRONTEND_DIR,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+    ...options,
+  });
+  if (result.error) throw result.error;
+  return result;
+}
+
+function git(args) {
+  const result = run("git", args);
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
+function lines(output) {
+  return output ? output.split("\n").filter(Boolean) : [];
+}
+
+function mergeBase(ref) {
+  if (!git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]))
+    return null;
+  return git(["merge-base", ref, "HEAD"]) ?? ref;
+}
+
+// In a fork, origin/main is often older than upstream/main, and measuring from
+// it would count upstream's newer lines as added by this branch.
+function resolveBase(ref) {
+  if (ref) return mergeBase(ref);
+  const bases = DEFAULT_BASES.map(mergeBase).filter(Boolean);
+  if (!bases.length) return mergeBase("main");
+  return bases.reduce((newest, base) =>
+    git(["merge-base", "--is-ancestor", newest, base]) === null ? newest : base,
+  );
+}
+
+function toFrontendPaths(arg, repoRoot) {
+  const absolute = [
+    path.resolve(process.cwd(), arg),
+    path.resolve(repoRoot, arg),
+  ].find((candidate) => existsSync(candidate));
+  if (!absolute) throw new Error(`Not a file or folder: ${arg}`);
+  const relative = path
+    .relative(realpathSync(FRONTEND_DIR), realpathSync(absolute))
+    .split(path.sep)
+    .join("/");
+  if (!statSync(absolute).isDirectory()) return [relative];
+  return lines(
+    git([
+      "ls-files",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      "--",
+      relative || ".",
+    ]),
+  ).filter(isLintable);
+}
+
+function runOxlint(files) {
+  const problems = [];
+  for (let i = 0; i < files.length; i += OXLINT_BATCH) {
+    const batch = files.slice(i, i + OXLINT_BATCH);
+    const result = run(path.join(FRONTEND_DIR, "node_modules/.bin/oxlint"), [
+      "-c",
+      CONFIG,
+      "--format",
+      "json",
+      ...batch,
+    ]);
+    let report;
+    try {
+      report = JSON.parse(result.stdout);
+    } catch {
+      throw new Error(`oxlint failed:\n${result.stderr || result.stdout}`);
+    }
+    for (const diagnostic of report.diagnostics) {
+      const span = diagnostic.labels[0]?.span;
+      problems.push({
+        file: diagnostic.filename,
+        line: span?.line ?? 1,
+        column: span?.column ?? 1,
+        check: diagnostic.code.replace(/^oort\((.*)\)$/, "$1"),
+        message: diagnostic.message,
+      });
+    }
+  }
+  return problems;
+}
+
+export function lintFiles(files) {
+  const scripts = files.filter((file) => SCRIPT_FILE.test(file));
+  const styles = files.filter((file) => STYLE_FILE.test(file));
+  return [
+    ...runOxlint(scripts),
+    ...styles.flatMap((file) =>
+      styleProblems(file, readFileSync(path.join(FRONTEND_DIR, file), "utf8")),
+    ),
+  ];
+}
+
+function duplicateProblems(newFiles) {
+  return newFiles.flatMap((file) => {
+    const severity = duplicateSeverity(file);
+    if (!severity) return [];
+    const name = path.basename(file).replace(/\.tsx?$/, "");
+    const advice =
+      severity === "error"
+        ? "Don't add a new badge, tag, chip or pill: use the one components.md names for the job"
+        : "If it restyles a base component instead of composing it, use the existing component from components.md";
+    return [
+      {
+        file,
+        line: 1,
+        column: 1,
+        check: "duplicate-component",
+        severity,
+        message: `New ${name} outside src/ui. ${advice}, or follow step 4 in the oort SKILL.md.`,
+      },
+    ];
+  });
+}
+
+function parseArgs(argv) {
+  const options = {
+    base: process.env.OORT_LINT_BASE || null,
+    allLines: false,
+    json: false,
+    files: [],
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--base") options.base = argv[++i];
+    else if (arg === "--all-lines") options.allLines = true;
+    else if (arg === "--json") options.json = true;
+    else if (arg === "--help" || arg === "-h") options.help = true;
+    else options.files.push(arg);
+  }
+  return options;
+}
+
+function collect(options, repoRoot) {
+  const given = options.files
+    .flatMap((arg) => toFrontendPaths(arg, repoRoot))
+    .filter(inScope);
+  if (options.allLines) {
+    const files = options.files.length
+      ? given
+      : lines(git(["ls-files", "src"])).filter(inScope);
+    return { base: null, problems: lintFiles(files) };
+  }
+
+  if (process.env.CI && !options.base)
+    return { skipped: "no base ref in CI (only pull requests are checked)" };
+  const base = resolveBase(options.base);
+  if (!base && options.base)
+    throw new Error(
+      `Cannot find the base ref ${options.base}. Pass --base <ref>.`,
+    );
+  if (!base)
+    return {
+      skipped:
+        "no origin/main, upstream/main or main to compare with. Fetch main or pass --base <ref>",
+    };
+
+  const untracked = lines(
+    git(["ls-files", "--others", "--exclude-standard", "src"]),
+  );
+  const changed = [
+    ...lines(
+      git([
+        "diff",
+        "--name-only",
+        "--diff-filter=ACMR",
+        "--relative",
+        base,
+        "--",
+        "src",
+      ]),
+    ),
+    ...untracked,
+  ];
+  const wanted = options.files.length ? new Set(given) : null;
+  const files = changed.filter(
+    (file) => inScope(file) && (!wanted || wanted.has(file)),
+  );
+  if (!files.length) return { base, problems: [] };
+
+  const addedLines = parseAddedLines(
+    git([
+      "diff",
+      "-U0",
+      "--no-color",
+      "--no-ext-diff",
+      "--relative",
+      base,
+      "--",
+      "src",
+    ]) ?? "",
+  );
+  for (const file of untracked) {
+    if (!files.includes(file)) continue;
+    const count = readFileSync(path.join(FRONTEND_DIR, file), "utf8").split(
+      "\n",
+    ).length;
+    addedLines.set(
+      file,
+      new Set(Array.from({ length: count }, (_, i) => i + 1)),
+    );
+  }
+  const newFiles = [
+    ...lines(
+      git([
+        "diff",
+        "--name-only",
+        "--diff-filter=A",
+        "--relative",
+        base,
+        "--",
+        "src",
+      ]),
+    ),
+    ...untracked,
+  ];
+  return {
+    base,
+    problems: [
+      ...duplicateProblems(newFiles.filter((file) => files.includes(file))),
+      ...keepAdded(lintFiles(files), addedLines),
+    ],
+  };
+}
+
+function escapeAnnotation(value, property = false) {
+  const escaped = String(value)
+    .replace(/%/g, "%25")
+    .replace(/\r/g, "%0D")
+    .replace(/\n/g, "%0A");
+  return property ? escaped.replace(/:/g, "%3A").replace(/,/g, "%2C") : escaped;
+}
+
+function report({ problems, skipped }, options, repoRoot) {
+  const frontendFromRoot = path
+    .relative(repoRoot, FRONTEND_DIR)
+    .split(path.sep)
+    .join("/");
+  const shown = (file) =>
+    frontendFromRoot ? `${frontendFromRoot}/${file}` : file;
+  problems.sort(
+    (a, b) =>
+      a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column,
+  );
+
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        problems.map((p) => ({ severity: "error", ...p, file: shown(p.file) })),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (skipped) {
+    console.log(`Oort checks skipped: ${skipped}.`);
+    return;
+  }
+  for (const p of problems) {
+    const warning = p.severity === "warning";
+    console.log(
+      `${shown(p.file)}:${p.line}:${p.column}  ${p.check}${warning ? " (warning)" : ""}  ${p.message}`,
+    );
+    if (process.env.GITHUB_ACTIONS) {
+      console.log(
+        `::${warning ? "warning" : "error"} file=${escapeAnnotation(shown(p.file), true)},line=${p.line},col=${p.column},` +
+          `title=${escapeAnnotation(`Oort ${p.check}`, true)}::${escapeAnnotation(p.message)}`,
+      );
+    }
+  }
+  const errors = problems.filter(isError);
+  const where = options.allLines ? "" : " on the lines this change adds";
+  if (!errors.length) {
+    console.log(`Oort checks: no problems${where}.`);
+    return;
+  }
+  const byCheck = new Map();
+  for (const p of errors) byCheck.set(p.check, (byCheck.get(p.check) ?? 0) + 1);
+  const counts = [...byCheck].map(([check, n]) => `${check} ${n}`).join(", ");
+  console.log(
+    `\nOort checks: ${errors.length} problem${errors.length === 1 ? "" : "s"}${where} (${counts}).` +
+      "\nEach check and its fix: .agents/skills/oort/checks.md",
+  );
+}
+
+function isError(problem) {
+  return problem.severity !== "warning";
+}
+
+function main() {
+  const options = parseArgs(process.argv.slice(2));
+  if (options.help) {
+    console.log(USAGE);
+    return 0;
+  }
+  const repoRoot = git(["rev-parse", "--show-toplevel"]);
+  if (!repoRoot) throw new Error("Not inside a git repository.");
+  const result = collect(options, repoRoot);
+  report({ problems: [], ...result }, options, repoRoot);
+  return result.problems?.some(isError) ? 1 : 0;
+}
+
+if (
+  process.argv[1] &&
+  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  try {
+    process.exitCode = main();
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 2;
+  }
+}
