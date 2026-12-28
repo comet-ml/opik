@@ -4,6 +4,9 @@ import * as fs from "fs";
 import * as path from "path";
 import { defineConfig, loadEnv, Plugin, UserConfig } from "vite";
 import svgr from "vite-plugin-svgr";
+import { configDefaults } from "vitest/config";
+
+const TIME_ZONE_TESTS = "**/*.tz.test.ts";
 
 // https://vitejs.dev/config https://vitest.dev/config
 // dev-runner links the local engine build over node_modules/opik-genui. The
@@ -98,6 +101,24 @@ export default defineConfig(({ mode }) => {
           inline: ["mermaid", "khroma"],
         },
       },
+      projects: [
+        {
+          extends: true,
+          test: {
+            name: "unit",
+            exclude: [...configDefaults.exclude, TIME_ZONE_TESTS],
+          },
+        },
+        {
+          extends: true,
+          // Setting process.env.TZ has no effect in a worker thread.
+          test: {
+            name: "time-zones",
+            include: [TIME_ZONE_TESTS],
+            pool: "forks",
+          },
+        },
+      ],
     },
     resolve: {
       preserveSymlinks: true,
