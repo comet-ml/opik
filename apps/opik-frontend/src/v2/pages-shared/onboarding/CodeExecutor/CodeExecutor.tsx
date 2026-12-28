@@ -126,7 +126,10 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
                 <Link
                   to="/$workspaceName/redirect/projects"
                   params={{ workspaceName }}
-                  search={{ name: variables.trace.project_name }}
+                  search={{
+                    name: variables.trace.project_name,
+                    trace: variables.trace.id,
+                  }}
                   className="text-primary underline underline-offset-2 hover:text-primary-hover"
                 >
                   View it in <span>{variables.trace.project_name}</span>

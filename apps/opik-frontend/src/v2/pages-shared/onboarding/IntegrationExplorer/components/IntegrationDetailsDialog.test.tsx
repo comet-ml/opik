@@ -55,8 +55,8 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
     search,
   }: {
     children: React.ReactNode;
-    search: { name: string };
-  }) => <a href={`?name=${search.name}`}>{children}</a>,
+    search: { name: string; trace: string };
+  }) => <a href={`?name=${search.name}&trace=${search.trace}`}>{children}</a>,
 }));
 
 vi.mock("@/lib/analytics/tracking", async (importOriginal) => ({
@@ -190,16 +190,15 @@ describe("IntegrationDetailsDialog", () => {
       expect(console.getByText(/No code or model runs now/)).toBeVisible();
       expect(console.getByText(`Question: ${EXAMPLE_PROMPT}`)).toBeVisible();
       expect(console.getByText(`Answer: ${answer}`)).toBeVisible();
-      expect(
-        console.getByRole("link", { name: "View it in test-project" }),
-      ).toHaveAttribute("href", "?name=test-project");
-
       const [[, { traces }], [, { spans }]] = post.mock.calls as [
         string,
         Record<string, Record<string, unknown>[]>,
       ][];
       expect(traces).toHaveLength(1);
       expect(spans).toHaveLength(1);
+      expect(
+        console.getByRole("link", { name: "View it in test-project" }),
+      ).toHaveAttribute("href", `?name=test-project&trace=${traces[0].id}`);
       expect(spans[0]).toMatchObject({ project_name: "test-project", model });
       expect(trackEvent).toHaveBeenCalledExactlyOnceWith(
         "opik_onboarding_example_run",
@@ -349,6 +348,6 @@ describe("IntegrationDetailsDialog", () => {
 
     expect(
       screen.getByRole("link", { name: "View it in test-project" }),
-    ).toHaveAttribute("href", "?name=test-project");
+    ).toHaveAttribute("href", expect.stringContaining("?name=test-project&"));
   });
 });
