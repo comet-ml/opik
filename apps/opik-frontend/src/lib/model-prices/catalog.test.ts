@@ -1222,13 +1222,35 @@ describe("builtInLookup", () => {
       output_price: "0.5",
     };
 
-    it("finds the vendor's built-in price, as the backend prices its spans", () => {
+    it("finds the aggregator's own price, as the backend prices its spans", () => {
       expect(findBuiltIn(aggregatorBuiltIns, row.model, row.provider)).toBe(
-        aggregatorBuiltIns[0],
+        aggregatorBuiltIns[1],
       );
       expect(builtInLookup(aggregatorBuiltIns)(row)).toBe(
+        aggregatorBuiltIns[1],
+      );
+    });
+
+    it("finds the vendor's price when the aggregator lists none", () => {
+      expect(builtInLookup(aggregatorBuiltIns.slice(0, 1))(row)).toBe(
         aggregatorBuiltIns[0],
       );
+    });
+
+    it("finds the bare model first when the name starts with the row's provider", () => {
+      const bare = { model: "azure/sonar", provider: "perplexity" };
+      const full = {
+        model: "perplexity/perplexity/sonar",
+        provider: "perplexity",
+      };
+      const sonar = {
+        model: "perplexity/sonar",
+        provider: "perplexity",
+        kind: "fixed" as const,
+      };
+
+      expect(builtInLookup([full, bare])(sonar)).toBe(bare);
+      expect(builtInLookup([full])(sonar)).toBe(full);
     });
 
     it("looks under the vendor only for a row with a provider", () => {
