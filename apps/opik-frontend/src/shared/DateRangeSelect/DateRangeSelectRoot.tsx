@@ -35,9 +35,13 @@ const PresetOption: React.FC<PresetOptionProps> = ({ value, className }) => {
 
 type CustomDatesOptionProps = {
   className?: string;
+  hint?: string;
 };
 
-const CustomDatesOption: React.FC<CustomDatesOptionProps> = ({ className }) => {
+const CustomDatesOption: React.FC<CustomDatesOptionProps> = ({
+  className,
+  hint,
+}) => {
   const { minDate, maxDate, setCustomRange, selectValue, value } =
     useDateRangeSelectContext();
   const [date, setDate] = React.useState<DateRange | undefined>(value);
@@ -110,6 +114,9 @@ const CustomDatesOption: React.FC<CustomDatesOptionProps> = ({ className }) => {
             aria-label="Select date range"
             disabled={disabledDates}
           />
+          {hint && (
+            <p className="comet-body-xs px-3 pb-3 text-light-slate">{hint}</p>
+          )}
         </PopoverContent>
       </Popover>
     </>

@@ -1,10 +1,10 @@
 import { useCallback, useMemo } from "react";
-import dayjs from "dayjs";
 import { DateRangeValue, getRangePreset } from "@/shared/DateRangeSelect";
 import {
   calculateIntervalType,
   calculateIntervalStartAndEnd,
   getMetricsDateLimits,
+  getUtcToday,
   parseDateRangeFromState,
   serializeDateRange,
 } from "./utils";
@@ -33,7 +33,7 @@ export const useMetricDateRangeCore = ({
   maxDate: customMaxDate,
 }: UseMetricDateRangeCoreProps) => {
   // Changes once a day, so a page left open can also pick the new day.
-  const today = dayjs().startOf("day").valueOf();
+  const today = getUtcToday().getTime();
   const { minDate, maxDate } = useMemo(() => {
     const limits = getMetricsDateLimits(today);
     return {
