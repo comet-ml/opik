@@ -1,19 +1,10 @@
 import { readFileSync } from "node:fs";
 import postcss from "postcss";
 import tailwindcss, { Config } from "tailwindcss";
-import resolveConfig from "tailwindcss/resolveConfig";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { cn } from "@/lib/utils";
-import {
-  OORT_COLOR_TOKENS,
-  OortColorToken,
-  OortUtility,
-  oortClassNames,
-  oortCssVar,
-  oortKey,
-  oortThemeExtension,
-} from "./tokens";
+import { OORT_COLORS } from "./tokens";
 
 const MODES = ["light", "dark"] as const;
 type OortMode = (typeof MODES)[number];
@@ -25,7 +16,7 @@ const darkStart = mainScss.indexOf("\n  .dark {");
 
 const definedIn = (scss: string) =>
   Array.from(
-    scss.matchAll(/(--oort-[\w-]+): ([^;]+); \/\* (#[0-9A-F]{6}) \*\//g),
+    scss.matchAll(/--oort-([\w-]+): ([^;]+); \/\* (#[0-9A-F]{6}) \*\//g),
     ([, name, channels, figmaHex]) => ({ name, channels, figmaHex }),
   );
 
@@ -68,10 +59,9 @@ const hslChannelsToHex = (channels: string) => {
     .toUpperCase()}`;
 };
 
-const oortHex = (token: OortColorToken, mode: OortMode) =>
+const oortHex = (name: string, mode: OortMode) =>
   hslChannelsToHex(
-    DEFINED[mode].find(({ name }) => name === oortCssVar(token))?.channels ??
-      "",
+    DEFINED[mode].find((color) => color.name === name)?.channels ?? "",
   );
 
 const luminance = (hex: string) => {
@@ -87,77 +77,105 @@ const contrast = (a: string, b: string) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-type Pair = [OortColorToken, OortColorToken, number];
+type Pair = [string, string, number];
 
 const TEXT = 4.5;
 const GRAPHIC = 3;
 
-const t = (token: string) => token as OortColorToken;
+const pairs = (fgs: string[], bgs: string[], min: number) =>
+  fgs.flatMap((fg) => bgs.map((bg): Pair => [fg, bg, min]));
+
+const SURFACES = [
+  "background-primary",
+  "background-primary-hover",
+  "background-primary-active",
+  "background-secondary",
+  "background-subtle",
+];
+const ACTIONS = [
+  "action-primary",
+  "action-primary-hover",
+  "action-primary-active",
+];
+const SERIES = [1, 2, 3, 4, 5, 6, 7].map((i) => `chart-series-${i}`);
+const ACCENT_MARKS = HUES.map((h) => `accent-${h}-mark`);
 
 const CONTRAST_PAIRS: Pair[] = [
-  ...["text/primary", "text/secondary", "text/brand", "text/placeholder"]
-    .flatMap((fg) =>
-      [
-        "background/primary",
-        "background/primary-hover",
-        "background/secondary",
-        "background/subtle",
-      ].map((bg) => [fg, bg]),
-    )
-    .map(([fg, bg]): Pair => [t(fg), t(bg), TEXT]),
-  ...[
-    "action/primary",
-    "action/primary-hover",
-    "action/primary-active",
-  ].flatMap((bg): Pair[] => [
-    [t("text/on-action"), t(bg), TEXT],
-    [t("icon/on-action"), t(bg), GRAPHIC],
-  ]),
-  ...STATUSES.flatMap((s): Pair[] => [
-    [t(`status/${s}/text`), t("background/primary"), TEXT],
-    [t(`status/${s}/text`), t("background/subtle"), TEXT],
-    [t("icon/on-color"), t(`status/${s}/tile`), GRAPHIC],
-    [t(`status/${s}/mark`), t("background/primary"), GRAPHIC],
-    [t(`status/${s}/default`), t("background/primary"), GRAPHIC],
-  ]),
-  ...["icon/primary", "icon/secondary", "icon/brand"].flatMap((fg): Pair[] => [
-    [t(fg), t("background/primary"), GRAPHIC],
-    [t(fg), t("background/secondary"), GRAPHIC],
-  ]),
-  [t("icon/primary-hover"), t("background/primary-hover"), GRAPHIC],
-  [t("icon/primary-active"), t("background/primary-active"), GRAPHIC],
-  [t("icon/secondary-hover"), t("background/primary-hover"), GRAPHIC],
-  [t("icon/secondary-active"), t("background/primary-active"), GRAPHIC],
-  ...HUES.flatMap((h): Pair[] => [
-    [t("icon/on-color"), t(`accent/${h}/tile`), GRAPHIC],
-    [t(`accent/${h}/mark`), t("background/primary"), GRAPHIC],
-  ]),
-  [t("border/focus"), t("background/primary"), GRAPHIC],
-  [t("border/strong"), t("background/primary"), GRAPHIC],
-  ...[1, 2, 3, 4, 5, 6, 7]
-    .map((i) => `chart/series-${i}`)
-    .concat(["chart/error", "chart/success", "chart/warning"])
-    .map((c): Pair => [t(c), t("background/primary"), GRAPHIC]),
+  ...pairs(
+    [
+      "text-primary",
+      "text-secondary",
+      "text-placeholder",
+      "text-brand",
+      ...STATUSES.map((s) => `status-${s}-text`),
+    ],
+    SURFACES,
+    TEXT,
+  ),
+  ...pairs(["text-on-action"], ACTIONS, TEXT),
+  ...pairs(["icon-on-action"], ACTIONS, GRAPHIC),
+  ...pairs(["icon-primary", "icon-secondary", "icon-brand"], SURFACES, GRAPHIC),
+  ...pairs(
+    ["icon-primary-hover", "icon-secondary-hover"],
+    ["background-primary-hover"],
+    GRAPHIC,
+  ),
+  ...pairs(
+    ["icon-primary-active", "icon-secondary-active"],
+    ["background-primary-active"],
+    GRAPHIC,
+  ),
+  ...pairs(
+    ["icon-on-color"],
+    [
+      ...STATUSES.map((s) => `status-${s}-tile`),
+      ...HUES.map((h) => `accent-${h}-tile`),
+    ],
+    GRAPHIC,
+  ),
+  ...pairs(
+    [
+      "border-focus",
+      "border-strong",
+      ...STATUSES.flatMap((s) => [
+        `status-${s}-default`,
+        `status-${s}-mark`,
+        `chart-${s}`,
+      ]),
+      ...ACCENT_MARKS,
+      ...SERIES,
+    ],
+    ["background-primary"],
+    GRAPHIC,
+  ),
 ];
 
 // Pairs that miss design's contrast rule in the Figma values read on
 // 23 Dec 2026. They are findings for design, so the values stay as designed;
-// a fix in Figma turns the entry stale and the last test fails until it is removed.
-const KNOWN_CONTRAST_GAPS = new Set([
-  "light text/secondary on background/secondary",
-  "light text/placeholder on background/secondary",
-  "light status/success/mark on background/primary",
-  "light status/success/default on background/primary",
-  "light status/warning/mark on background/primary",
-  "light status/warning/default on background/primary",
-  ...HUES.map((h) => `light accent/${h}/mark on background/primary`),
-  ...[1, 2, 3, 4, 5, 6, 7].map(
-    (i) => `light chart/series-${i} on background/primary`,
-  ),
-  "light chart/success on background/primary",
-  "light chart/warning on background/primary",
-  "dark text/on-action on action/primary-hover",
-]);
+// when Figma fixes one, remove it here.
+const KNOWN_CONTRAST_GAPS = [
+  "light text-secondary on background-primary-active",
+  "light text-secondary on background-secondary",
+  "light text-placeholder on background-primary-active",
+  "light text-placeholder on background-secondary",
+  "light status-error-text on background-primary-active",
+  "light status-error-text on background-secondary",
+  "light status-success-text on background-primary-active",
+  "light status-success-text on background-secondary",
+  "dark status-error-text on background-primary-active",
+  "dark status-error-text on background-secondary",
+  "dark text-on-action on action-primary-hover",
+  ...[
+    "status-success-default",
+    "status-success-mark",
+    "status-warning-default",
+    "status-warning-mark",
+    "chart-success",
+    "chart-warning",
+    ...ACCENT_MARKS,
+    ...SERIES,
+  ].map((name) => `light ${name} on background-primary`),
+];
 
 const failingPairs = () =>
   MODES.flatMap((mode) =>
@@ -166,20 +184,25 @@ const failingPairs = () =>
     ).map(([fg, bg]) => `${mode} ${fg} on ${bg}`),
   );
 
-describe("Oort color tokens", () => {
-  it("main.scss defines every token once in light and once in dark", () => {
-    const expected = OORT_COLOR_TOKENS.map(oortCssVar).sort();
+describe("Oort colors in main.scss", () => {
+  it("defines the colors the Tailwind config uses, once in light and once in dark", () => {
+    const used = new Set(
+      Array.from(
+        JSON.stringify(OORT_COLORS).matchAll(/var\(--oort-([\w-]+)\)/g),
+        ([, name]) => name,
+      ),
+    );
     MODES.forEach((mode) => {
       expect(DEFINED[mode].map(({ name }) => name).sort(), mode).toEqual(
-        expected,
+        [...used].sort(),
       );
     });
     expect(mainScss.match(/--oort-[\w-]+:/g)).toHaveLength(
-      expected.length * MODES.length,
+      used.size * MODES.length,
     );
   });
 
-  it("every value is the Figma color written next to it", () => {
+  it("matches the Figma color written next to each value", () => {
     MODES.forEach((mode) => {
       DEFINED[mode].forEach(({ name, channels, figmaHex }) => {
         expect(hslChannelsToHex(channels), `${name} ${mode}`).toBe(figmaHex);
@@ -187,51 +210,85 @@ describe("Oort color tokens", () => {
     });
   });
 
-  it("registers each group only for its own utilities", () => {
-    expect(oortClassNames(t("text/primary"))).toEqual(["text-oort-primary"]);
-    expect(oortClassNames(t("background/primary"))).toEqual([
-      "bg-oort-primary",
-    ]);
-    expect(oortClassNames(t("border/focus"))).toEqual([
-      "border-oort-focus",
-      "divide-oort-focus",
-      "ring-oort-focus",
-      "outline-oort-focus",
-    ]);
-    expect(oortClassNames(t("status/warning/text"))).toEqual([
-      "text-oort-status-warning",
-    ]);
-    expect(oortClassNames(t("status/warning/tile"))).toEqual([
-      "bg-oort-status-warning-tile",
-    ]);
-    expect(oortClassNames(t("chart/series-1"))).toEqual([
-      "bg-oort-chart-series-1",
-      "fill-oort-chart-series-1",
-      "stroke-oort-chart-series-1",
-    ]);
+  it("meets design's contrast rule, apart from the known gaps", () => {
+    expect(failingPairs().sort()).toEqual([...KNOWN_CONTRAST_GAPS].sort());
+  });
+});
+
+// A variable path keeps tsc from pulling the untyped Tailwind config into the
+// src project, which it has never type-checked.
+const TAILWIND_CONFIG = "../../tailwind.config";
+
+const CLASS_TO_VARIABLE = {
+  "bg-oort-primary": "background-primary",
+  "bg-oort-secondary-hover": "background-secondary-hover",
+  "bg-oort-action-primary": "action-primary",
+  "bg-oort-border-default": "border-default",
+  "bg-oort-status-error": "status-error-default",
+  "bg-oort-status-error-tile": "status-error-tile",
+  "bg-oort-accent-lime-tile": "accent-lime-tile",
+  "text-oort-primary": "text-primary",
+  "text-oort-on-action": "text-on-action",
+  "text-oort-status-error": "status-error-text",
+  "text-oort-icon-primary": "icon-primary",
+  "text-oort-accent-lime-mark": "accent-lime-mark",
+  "border-oort-default": "border-default",
+  "border-oort-status-error": "status-error-default",
+  "divide-oort-default": "border-default",
+  "ring-oort-focus": "border-focus",
+  "ring-offset-oort-background-primary": "background-primary",
+  "outline-oort-focus": "border-focus",
+  "fill-oort-icon-on-color": "icon-on-color",
+  "stroke-oort-chart-series-1": "chart-series-1",
+};
+
+describe("Oort classes", () => {
+  let config: Config;
+
+  const compile = async (classes: string[]) => {
+    const content = [{ raw: classes.join(" "), extension: "html" }];
+    const { root } = await postcss([
+      tailwindcss({ ...config, content }),
+    ]).process("@tailwind utilities;", { from: undefined });
+    const compiled: Record<string, string> = {};
+    root.walkRules((rule) => {
+      const [, className] = rule.selector.match(/^\.([\w-]+)/) ?? [];
+      if (className) compiled[className] = rule.toString();
+    });
+    return compiled;
+  };
+
+  beforeAll(async () => {
+    config = (await import(/* @vite-ignore */ TAILWIND_CONFIG)).default;
   });
 
-  it("gives every class to one token and repeats no word in it", () => {
-    const classes = OORT_COLOR_TOKENS.flatMap(oortClassNames);
-    expect(new Set(classes).size).toBe(classes.length);
-    classes.forEach((className) => {
-      const words = className.split("-");
-      expect(new Set(words).size, className).toBe(words.length);
+  it("use the variable they are named after", async () => {
+    const compiled = await compile(Object.keys(CLASS_TO_VARIABLE));
+    Object.entries(CLASS_TO_VARIABLE).forEach(([className, variable]) => {
+      expect(compiled[className], className).toContain(
+        `var(--oort-${variable})`,
+      );
     });
   });
 
-  it("meets design's contrast rule, apart from the known gaps", () => {
-    expect(failingPairs().filter((p) => !KNOWN_CONTRAST_GAPS.has(p))).toEqual(
-      [],
-    );
+  it("exist only for the utilities a color is meant for", async () => {
+    expect(
+      await compile([
+        "bg-oort-placeholder",
+        "text-oort-subtle",
+        "text-oort-status-error-tile",
+        "border-oort-chart-series-1",
+      ]),
+    ).toEqual({});
   });
 
-  it("lists no known gap that has been fixed", () => {
-    const failing = new Set(failingPairs());
-    expect([...KNOWN_CONTRAST_GAPS].filter((p) => !failing.has(p))).toEqual([]);
+  it("leave today's classes as they were", async () => {
+    const compiled = await compile(["bg-primary", "text-secondary"]);
+    expect(compiled["bg-primary"]).toContain("var(--primary)");
+    expect(compiled["text-secondary"]).toContain("var(--secondary)");
   });
 
-  it("keeps an Oort color next to a text size in cn()", () => {
+  it("replace a color but keep a text size in cn()", () => {
     expect(cn("text-sm", "text-oort-secondary")).toBe(
       "text-sm text-oort-secondary",
     );
@@ -241,61 +298,5 @@ describe("Oort color tokens", () => {
     expect(cn("border", "border-oort-default")).toBe(
       "border border-oort-default",
     );
-  });
-});
-
-// A variable path keeps tsc from pulling the untyped Tailwind config into the
-// src project, which it has never type-checked.
-const TAILWIND_CONFIG = "../../tailwind.config";
-
-describe("Oort colors in the Tailwind config", () => {
-  const extension = oortThemeExtension();
-  let config: Config;
-  let theme: Record<string, Record<string, unknown>>;
-  let css = "";
-
-  const compile = async (raw: string, input: string) =>
-    (
-      await postcss([
-        tailwindcss({ ...config, content: [{ raw, extension: "html" }] }),
-      ]).process(input, { from: undefined })
-    ).css;
-
-  beforeAll(async () => {
-    config = (await import(/* @vite-ignore */ TAILWIND_CONFIG)).default;
-    theme = resolveConfig(config).theme as unknown as typeof theme;
-    const classes = OORT_COLOR_TOKENS.flatMap(oortClassNames);
-    css = await compile(classes.join(" "), "@tailwind utilities;");
-  });
-
-  it("adds no Oort name to the shared colors, so old classes keep their meaning", () => {
-    OORT_COLOR_TOKENS.forEach((token) => {
-      expect(theme.colors[oortKey(token)], token).toBeUndefined();
-    });
-  });
-
-  it("registers every Oort class with its variable", () => {
-    (Object.keys(extension) as OortUtility[]).forEach((utility) => {
-      Object.entries(extension[utility]).forEach(([key, value]) => {
-        expect(theme[utility][key], `${utility} ${key}`).toBe(value);
-      });
-    });
-  });
-
-  it("generates every Oort class", () => {
-    OORT_COLOR_TOKENS.forEach((token) => {
-      oortClassNames(token).forEach((className) => {
-        expect(css, className).toContain(`.${className} `);
-      });
-    });
-  });
-
-  it("generates no class for a token outside its group's utilities", async () => {
-    const misuse = await compile(
-      "bg-oort-placeholder text-oort-subtle",
-      "@tailwind utilities;",
-    );
-    expect(misuse).not.toContain(".bg-oort-placeholder");
-    expect(misuse).not.toContain(".text-oort-subtle");
   });
 });

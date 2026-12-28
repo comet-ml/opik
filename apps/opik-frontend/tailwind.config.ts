@@ -1,7 +1,5 @@
 import { fontFamily } from "tailwindcss/defaultTheme";
-import { oortThemeExtension } from "./src/oort/tokens";
-
-const oort = oortThemeExtension();
+import { OORT_COLORS } from "./src/oort/tokens";
 
 /** @type {import("tailwindcss").Config} */
 module.exports = {
@@ -159,14 +157,7 @@ module.exports = {
         "template-icon-performance": "var(--template-icon-performance)",
         "template-icon-scratch": "var(--template-icon-scratch)",
       },
-      backgroundColor: oort.backgroundColor,
-      textColor: oort.textColor,
-      borderColor: oort.borderColor,
-      divideColor: oort.divideColor,
-      ringColor: oort.ringColor,
-      outlineColor: oort.outlineColor,
-      fill: oort.fill,
-      stroke: oort.stroke,
+      ...OORT_COLORS,
       borderRadius: {
         xxl: "calc(var(--radius) + 4px)",
         xl: "calc(var(--radius) + 2px)",

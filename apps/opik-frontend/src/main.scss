@@ -331,47 +331,53 @@
 
     /* Oort (DS 2.0) colors, with the Figma hex next to each value */
     --oort-background-primary: 0 0% 100%; /* #FFFFFF */
-    --oort-background-primary-active: 240 4.76% 95.88%; /* #F4F4F5 */
     --oort-background-primary-hover: 0 0% 98.04%; /* #FAFAFA */
+    --oort-background-primary-active: 240 4.76% 95.88%; /* #F4F4F5 */
     --oort-background-secondary: 240 4.76% 95.88%; /* #F4F4F5 */
-    --oort-background-secondary-active: 240 4.88% 83.92%; /* #D4D4D8 */
     --oort-background-secondary-hover: 240 5.88% 90%; /* #E4E4E7 */
+    --oort-background-secondary-active: 240 4.88% 83.92%; /* #D4D4D8 */
     --oort-background-subtle: 0 0% 98.04%; /* #FAFAFA */
-    --oort-text-brand: 238.54 89.13% 63.92%; /* #5155F5 */
-    --oort-text-disabled: 240 5.03% 64.9%; /* #A1A1AA */
-    --oort-text-on-action: 0 0% 100%; /* #FFFFFF */
-    --oort-text-placeholder: 240 3.83% 46.08%; /* #71717A */
+
     --oort-text-primary: 240 3.7% 15.88%; /* #27272A */
     --oort-text-secondary: 240 3.83% 46.08%; /* #71717A */
+    --oort-text-placeholder: 240 3.83% 46.08%; /* #71717A */
+    --oort-text-disabled: 240 5.03% 64.9%; /* #A1A1AA */
+    --oort-text-brand: 238.54 89.13% 63.92%; /* #5155F5 */
+    --oort-text-on-action: 0 0% 100%; /* #FFFFFF */
+
+    --oort-icon-primary: 240 3.7% 15.88%; /* #27272A */
+    --oort-icon-primary-hover: 240 3.7% 15.88%; /* #27272A */
+    --oort-icon-primary-active: 240 5.88% 10%; /* #18181B */
+    --oort-icon-secondary: 240 3.83% 46.08%; /* #71717A */
+    --oort-icon-secondary-hover: 240 5.2% 33.92%; /* #52525B */
+    --oort-icon-secondary-active: 240 5.26% 26.08%; /* #3F3F46 */
     --oort-icon-brand: 238.54 89.13% 63.92%; /* #5155F5 */
     --oort-icon-on-action: 0 0% 100%; /* #FFFFFF */
     --oort-icon-on-color: 240 3.7% 15.88%; /* #27272A */
-    --oort-icon-primary: 240 3.7% 15.88%; /* #27272A */
-    --oort-icon-primary-active: 240 5.88% 10%; /* #18181B */
-    --oort-icon-primary-hover: 240 3.7% 15.88%; /* #27272A */
-    --oort-icon-secondary: 240 3.83% 46.08%; /* #71717A */
-    --oort-icon-secondary-active: 240 5.26% 26.08%; /* #3F3F46 */
-    --oort-icon-secondary-hover: 240 5.2% 33.92%; /* #52525B */
+
     --oort-border-default: 240 6.67% 94.12%; /* #EFEFF1 */
     --oort-border-default-hover: 240 4.88% 83.92%; /* #D4D4D8 */
-    --oort-border-focus: 238.54 89.13% 63.92%; /* #5155F5 */
     --oort-border-strong: 240 3.83% 46.08%; /* #71717A */
     --oort-border-strong-hover: 240 5.2% 33.92%; /* #52525B */
+    --oort-border-focus: 238.54 89.13% 63.92%; /* #5155F5 */
+
     --oort-action-primary: 238.54 89.13% 63.92%; /* #5155F5 */
-    --oort-action-primary-active: 238.33 59.02% 47.84%; /* #3236C2 */
     --oort-action-primary-hover: 238.51 72.2% 56.27%; /* #3F43E0 */
+    --oort-action-primary-active: 238.33 59.02% 47.84%; /* #3236C2 */
+
     --oort-status-error-default: 357.1 96.28% 57.84%; /* #FB2C36 */
     --oort-status-error-mark: 358.64 97.79% 64.51%; /* #FD4C50 */
     --oort-status-error-text: 0 72.22% 50.59%; /* #DC2626 */
     --oort-status-error-tile: 358.84 100% 69.61%; /* #FF6467 */
-    --oort-status-success-default: 143.88 100% 39.41%; /* #00C950 */
-    --oort-status-success-mark: 150 95.61% 44.71%; /* #05DF72 */
-    --oort-status-success-text: 150.53 77.03% 29.02%; /* #11834B */
-    --oort-status-success-tile: 147.02 92.43% 63.73%; /* #4DF89A */
     --oort-status-warning-default: 36.38 100% 49.8%; /* #FE9A00 */
     --oort-status-warning-mark: 38.55 100% 53.92%; /* #FFAB14 */
     --oort-status-warning-text: 24.71 100% 36.67%; /* #BB4D00 */
     --oort-status-warning-tile: 40.93 100% 58.04%; /* #FFBB29 */
+    --oort-status-success-default: 143.88 100% 39.41%; /* #00C950 */
+    --oort-status-success-mark: 150 95.61% 44.71%; /* #05DF72 */
+    --oort-status-success-text: 150.53 77.03% 29.02%; /* #11834B */
+    --oort-status-success-tile: 147.02 92.43% 63.73%; /* #4DF89A */
+
     --oort-accent-cyan-mark: 187.69 100% 47.45%; /* #00D3F2 */
     --oort-accent-cyan-tile: 186.71 97.7% 65.88%; /* #53EAFD */
     --oort-accent-fuchsia-mark: 292.75 100% 70.78%; /* #ED6AFF */
@@ -386,8 +392,7 @@
     --oort-accent-violet-tile: 252.8 100% 85.29%; /* #C4B4FF */
     --oort-accent-yellow-mark: 47.19 100% 49.61%; /* #FDC700 */
     --oort-accent-yellow-tile: 51.39 100% 56.27%; /* #FFDF20 */
-    --oort-chart-error: 358.64 97.79% 64.51%; /* #FD4C50 */
-    --oort-chart-grid: 240 6.67% 94.12%; /* #EFEFF1 */
+
     --oort-chart-series-1: 256.59 100% 75.88%; /* #A684FF */
     --oort-chart-series-2: 187.69 100% 47.45%; /* #00D3F2 */
     --oort-chart-series-3: 292.75 100% 70.78%; /* #ED6AFF */
@@ -395,8 +400,10 @@
     --oort-chart-series-5: 47.19 100% 49.61%; /* #FDC700 */
     --oort-chart-series-6: 173.52 100% 41.76%; /* #00D5BE */
     --oort-chart-series-7: 327.42 94.97% 68.82%; /* #FB64B6 */
-    --oort-chart-success: 150 95.61% 44.71%; /* #05DF72 */
+    --oort-chart-error: 358.64 97.79% 64.51%; /* #FD4C50 */
     --oort-chart-warning: 38.55 100% 53.92%; /* #FFAB14 */
+    --oort-chart-success: 150 95.61% 44.71%; /* #05DF72 */
+    --oort-chart-grid: 240 6.67% 94.12%; /* #EFEFF1 */
   }
 
   .dark {
@@ -682,47 +689,53 @@
 
     /* Oort (DS 2.0) colors, with the Figma hex next to each value */
     --oort-background-primary: 240 10% 3.92%; /* #09090B */
-    --oort-background-primary-active: 240 3.7% 15.88%; /* #27272A */
     --oort-background-primary-hover: 240 5.88% 10%; /* #18181B */
+    --oort-background-primary-active: 240 3.7% 15.88%; /* #27272A */
     --oort-background-secondary: 240 3.7% 15.88%; /* #27272A */
-    --oort-background-secondary-active: 240 5.2% 33.92%; /* #52525B */
     --oort-background-secondary-hover: 240 5.26% 26.08%; /* #3F3F46 */
+    --oort-background-secondary-active: 240 5.2% 33.92%; /* #52525B */
     --oort-background-subtle: 240 5.88% 10%; /* #18181B */
-    --oort-text-brand: 226.18 96.2% 69.02%; /* #6487FC */
-    --oort-text-disabled: 240 5.2% 33.92%; /* #52525B */
-    --oort-text-on-action: 0 0% 100%; /* #FFFFFF */
-    --oort-text-placeholder: 240 5.03% 64.9%; /* #A1A1AA */
+
     --oort-text-primary: 240 4.76% 95.88%; /* #F4F4F5 */
     --oort-text-secondary: 240 5.03% 64.9%; /* #A1A1AA */
+    --oort-text-placeholder: 240 5.03% 64.9%; /* #A1A1AA */
+    --oort-text-disabled: 240 5.2% 33.92%; /* #52525B */
+    --oort-text-brand: 226.18 96.2% 69.02%; /* #6487FC */
+    --oort-text-on-action: 0 0% 100%; /* #FFFFFF */
+
+    --oort-icon-primary: 240 5.88% 90%; /* #E4E4E7 */
+    --oort-icon-primary-hover: 240 4.76% 95.88%; /* #F4F4F5 */
+    --oort-icon-primary-active: 0 0% 100%; /* #FFFFFF */
+    --oort-icon-secondary: 240 5.03% 64.9%; /* #A1A1AA */
+    --oort-icon-secondary-hover: 240 4.88% 83.92%; /* #D4D4D8 */
+    --oort-icon-secondary-active: 240 5.88% 90%; /* #E4E4E7 */
     --oort-icon-brand: 226.18 96.2% 69.02%; /* #6487FC */
     --oort-icon-on-action: 0 0% 100%; /* #FFFFFF */
     --oort-icon-on-color: 240 3.7% 15.88%; /* #27272A */
-    --oort-icon-primary: 240 5.88% 90%; /* #E4E4E7 */
-    --oort-icon-primary-active: 0 0% 100%; /* #FFFFFF */
-    --oort-icon-primary-hover: 240 4.76% 95.88%; /* #F4F4F5 */
-    --oort-icon-secondary: 240 5.03% 64.9%; /* #A1A1AA */
-    --oort-icon-secondary-active: 240 5.88% 90%; /* #E4E4E7 */
-    --oort-icon-secondary-hover: 240 4.88% 83.92%; /* #D4D4D8 */
+
     --oort-border-default: 240 3.7% 15.88%; /* #27272A */
     --oort-border-default-hover: 240 5.26% 26.08%; /* #3F3F46 */
-    --oort-border-focus: 226.18 96.2% 69.02%; /* #6487FC */
     --oort-border-strong: 240 3.83% 46.08%; /* #71717A */
     --oort-border-strong-hover: 240 5.03% 64.9%; /* #A1A1AA */
+    --oort-border-focus: 226.18 96.2% 69.02%; /* #6487FC */
+
     --oort-action-primary: 238.54 89.13% 63.92%; /* #5155F5 */
-    --oort-action-primary-active: 238.51 72.2% 56.27%; /* #3F43E0 */
     --oort-action-primary-hover: 226.18 96.2% 69.02%; /* #6487FC */
+    --oort-action-primary-active: 238.51 72.2% 56.27%; /* #3F43E0 */
+
     --oort-status-error-default: 357.1 96.28% 57.84%; /* #FB2C36 */
     --oort-status-error-mark: 358.84 100% 69.61%; /* #FF6467 */
     --oort-status-error-text: 358.64 97.79% 64.51%; /* #FD4C50 */
     --oort-status-error-tile: 358.64 97.79% 64.51%; /* #FD4C50 */
-    --oort-status-success-default: 143.88 100% 39.41%; /* #00C950 */
-    --oort-status-success-mark: 147.02 92.43% 63.73%; /* #4DF89A */
-    --oort-status-success-text: 150 95.61% 44.71%; /* #05DF72 */
-    --oort-status-success-tile: 150 95.61% 44.71%; /* #05DF72 */
     --oort-status-warning-default: 36.38 100% 49.8%; /* #FE9A00 */
     --oort-status-warning-mark: 40.93 100% 58.04%; /* #FFBB29 */
     --oort-status-warning-text: 38.55 100% 53.92%; /* #FFAB14 */
     --oort-status-warning-tile: 38.55 100% 53.92%; /* #FFAB14 */
+    --oort-status-success-default: 143.88 100% 39.41%; /* #00C950 */
+    --oort-status-success-mark: 147.02 92.43% 63.73%; /* #4DF89A */
+    --oort-status-success-text: 150 95.61% 44.71%; /* #05DF72 */
+    --oort-status-success-tile: 150 95.61% 44.71%; /* #05DF72 */
+
     --oort-accent-cyan-mark: 186.71 97.7% 65.88%; /* #53EAFD */
     --oort-accent-cyan-tile: 187.69 100% 47.45%; /* #00D3F2 */
     --oort-accent-fuchsia-mark: 292.41 100% 82.94%; /* #F4A8FF */
@@ -737,8 +750,7 @@
     --oort-accent-violet-tile: 256.59 100% 75.88%; /* #A684FF */
     --oort-accent-yellow-mark: 51.39 100% 56.27%; /* #FFDF20 */
     --oort-accent-yellow-tile: 47.19 100% 49.61%; /* #FDC700 */
-    --oort-chart-error: 358.64 97.79% 64.51%; /* #FD4C50 */
-    --oort-chart-grid: 240 3.7% 15.88%; /* #27272A */
+
     --oort-chart-series-1: 256.59 100% 75.88%; /* #A684FF */
     --oort-chart-series-2: 187.69 100% 47.45%; /* #00D3F2 */
     --oort-chart-series-3: 292.75 100% 70.78%; /* #ED6AFF */
@@ -746,8 +758,10 @@
     --oort-chart-series-5: 47.19 100% 49.61%; /* #FDC700 */
     --oort-chart-series-6: 173.52 100% 41.76%; /* #00D5BE */
     --oort-chart-series-7: 327.42 94.97% 68.82%; /* #FB64B6 */
-    --oort-chart-success: 150 95.61% 44.71%; /* #05DF72 */
+    --oort-chart-error: 358.64 97.79% 64.51%; /* #FD4C50 */
     --oort-chart-warning: 38.55 100% 53.92%; /* #FFAB14 */
+    --oort-chart-success: 150 95.61% 44.71%; /* #05DF72 */
+    --oort-chart-grid: 240 3.7% 15.88%; /* #27272A */
   }
 
   /* CodeMirror cursor and selection fix for dark mode */
