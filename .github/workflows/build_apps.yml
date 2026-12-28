@@ -337,7 +337,6 @@ jobs:
                 exit 0
               elif [[ "${STATUS}" == 422 ]]; then
                 echo "Create returned 422: ${BODY}"
-                continue
               elif ! retryable; then
                 echo "::error::Creating tag ${TAG} failed with HTTP ${STATUS}: ${BODY}"
                 exit 1
