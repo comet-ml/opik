@@ -1,6 +1,7 @@
 import datetime
 from unittest import mock
 
+from opik.api_objects import opik_client
 from opik.api_objects.conversation import conversation_thread
 from opik.api_objects.threads import threads_client
 from opik.evaluation.threads import evaluation_result, helpers
@@ -101,8 +102,8 @@ def test_load_conversation_thread():
             start_time=datetime.datetime.now(),
         ),
     ]
-    mock_opik_client = mock.MagicMock()
-    mock_opik_client.search_traces.return_value = mock_traces
+    mock_opik_client = mock.MagicMock(spec=opik_client.Opik)
+    mock_opik_client.__internal_api__search_traces__.return_value = mock_traces
 
     # Mock transform functions
     def input_transform(json_input):
@@ -134,7 +135,7 @@ def test_load_conversation_thread():
     assert result.discussion[1].content == "assistant output"
 
     # Verify the search_traces call
-    mock_opik_client.search_traces.assert_called_once_with(
+    mock_opik_client.__internal_api__search_traces__.assert_called_once_with(
         project_name=project_name,
         filter_string=f'thread_id = "{thread.id}"',
         max_results=10,
@@ -150,8 +151,8 @@ def test_load_conversation_thread__thread_id_with_double_quote__filter_stays_sco
     traces. The OQL parser reads a doubled quote inside a double-quoted
     literal as one quote character.
     """
-    mock_opik_client = mock.MagicMock()
-    mock_opik_client.search_traces.return_value = []
+    mock_opik_client = mock.MagicMock(spec=opik_client.Opik)
+    mock_opik_client.__internal_api__search_traces__.return_value = []
 
     thread = TraceThread(id='thread"123')
     helpers.load_conversation_thread(
@@ -163,7 +164,7 @@ def test_load_conversation_thread__thread_id_with_double_quote__filter_stays_sco
         client=mock_opik_client,
     )
 
-    call_kwargs = mock_opik_client.search_traces.call_args[1]
+    call_kwargs = mock_opik_client.__internal_api__search_traces__.call_args[1]
     assert call_kwargs["filter_string"] == 'thread_id = "thread""123"'
 
     # The generated filter must parse back to the original thread id.
@@ -177,9 +178,9 @@ def test_load_conversation_thread__thread_id_with_double_quote__filter_stays_sco
 
 def _load_thread_with_traces(trace_count, max_results, count_known=True):
     start = datetime.datetime(2026, 1, 1)
-    mock_opik_client = mock.MagicMock()
+    mock_opik_client = mock.MagicMock(spec=opik_client.Opik)
     # Newest first and cut at max_results, like the backend.
-    mock_opik_client.search_traces.return_value = [
+    mock_opik_client.__internal_api__search_traces__.return_value = [
         TracePublic(
             id=f"trace_{i}",
             input={"content": f"user input {i}"},

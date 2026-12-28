@@ -1,3 +1,4 @@
+import logging
 from typing import Optional, List, Callable, Any
 
 from opik import synchronization
@@ -5,6 +6,8 @@ from opik.api_objects import rest_helpers, rest_stream_parser
 from opik.api_objects.helpers import OptionalFilterParsedItemList
 from opik.rest_api import client as rest_api_client
 from opik.rest_api.types import span_public, trace_public, trace_thread
+
+LOGGER = logging.getLogger(__name__)
 
 
 def search_spans_with_filters(
@@ -121,6 +124,23 @@ def search_threads_with_filters(
         max_endpoint_batch_size=max_batch_size,
     )
     return threads
+
+
+def warn_if_limit_reached(
+    entity_name: str, results_count: int, max_results: Optional[int]
+) -> None:
+    # `max_results=None` is outside the public type hints, but it reads everything
+    # and must keep working.
+    if max_results and results_count >= max_results:
+        # The search does not know whether more rows exist: finding out would cost
+        # another request.
+        LOGGER.warning(
+            "search_%s reached max_results=%d. Results are newest first, so older %s "
+            "may be missing; raise max_results to read all of them.",
+            entity_name,
+            max_results,
+            entity_name,
+        )
 
 
 def search_and_wait_for_done(

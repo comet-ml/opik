@@ -68,7 +68,8 @@ client = opik.Opik()
 # Export spans by trace ID
 spans = client.search_spans(
   project_name="Default project",
-  trace_id="067092dc-e639-73ff-8000-e1c40172450f"
+  trace_id="067092dc-e639-73ff-8000-e1c40172450f",
+  max_results=1000000
 )
 
 # Export filtered spans

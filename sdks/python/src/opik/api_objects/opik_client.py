@@ -2300,7 +2300,8 @@ class Opik:
                 - `environment in ("production", "staging")` - Filter by multiple environments
 
                 If not provided, all traces in the project will be returned up to the limit.
-            max_results: The maximum number of traces to return.
+            max_results: The maximum number of traces to return, newest first. The default value is 1000.
+                A warning is logged when the limit is reached, as there may be more traces.
             truncate: Whether to truncate image data stored in input, output, or metadata
             exclude: Fields to exclude from the response. For example, ["feedback_scores"]
             wait_for_at_least: The minimum number of traces to wait for before returning.
@@ -2322,6 +2323,33 @@ class Opik:
             See https://www.comet.com/docs/opik/mcp-server
         """
         analytics.track_event("client", "search_traces")
+        result = self.__internal_api__search_traces__(
+            project_name=project_name,
+            filter_string=filter_string,
+            max_results=max_results,
+            truncate=truncate,
+            exclude=exclude,
+            wait_for_at_least=wait_for_at_least,
+            wait_for_timeout=wait_for_timeout,
+            max_batch_size=max_batch_size,
+        )
+        search_helpers.warn_if_limit_reached(
+            entity_name="traces", results_count=len(result), max_results=max_results
+        )
+        return result
+
+    def __internal_api__search_traces__(
+        self,
+        project_name: Optional[str],
+        filter_string: Optional[str],
+        max_results: int,
+        truncate: bool,
+        exclude: Optional[List[str]] = None,
+        wait_for_at_least: Optional[int] = None,
+        wait_for_timeout: int = httpx_client.READ_TIMEOUT_SECONDS,
+        max_batch_size: int = rest_stream_parser.MAX_ENDPOINT_BATCH_SIZE,
+    ) -> List[trace_public.TracePublic]:
+        """`search_traces` without the `max_results` warning, for callers that log their own."""
         filters_ = helpers.parse_filter_expressions(
             filter_string,
             parsed_item_class=trace_filter_public.TraceFilterPublic,
@@ -2420,7 +2448,8 @@ class Opik:
                 - `environment in ("production", "staging")` - Filter by multiple environments
 
                 If not provided, all spans in the project/trace will be returned up to the limit.
-            max_results: The maximum number of spans to return.
+            max_results: The maximum number of spans to return, newest first. The default value is 1000.
+                A warning is logged when the limit is reached, as there may be more spans.
             truncate: Whether to truncate image data stored in input, output, or metadata
             exclude: List of fields to exclude from the response (e.g., ["feedback_scores", "input", "output"])
             wait_for_at_least: The minimum number of spans to wait for before returning.
@@ -2462,20 +2491,23 @@ class Opik:
         )
 
         if wait_for_at_least is None:
-            return search_functor()
-
-        # do synchronization with backend if wait_for_at_least is provided until a specific number of spans are found
-        result = search_helpers.search_and_wait_for_done(
-            search_functor=search_functor,
-            wait_for_at_least=wait_for_at_least,
-            wait_for_timeout=wait_for_timeout,
-            sleep_time=5,
-        )
-        if len(result) < wait_for_at_least:
-            raise exceptions.SearchTimeoutError(
-                f"Timeout after {wait_for_timeout} seconds: expected {wait_for_at_least} spans, but only {len(result)} were found."
+            result = search_functor()
+        else:
+            # do synchronization with backend if wait_for_at_least is provided until a specific number of spans are found
+            result = search_helpers.search_and_wait_for_done(
+                search_functor=search_functor,
+                wait_for_at_least=wait_for_at_least,
+                wait_for_timeout=wait_for_timeout,
+                sleep_time=5,
             )
+            if len(result) < wait_for_at_least:
+                raise exceptions.SearchTimeoutError(
+                    f"Timeout after {wait_for_timeout} seconds: expected {wait_for_at_least} spans, but only {len(result)} were found."
+                )
 
+        search_helpers.warn_if_limit_reached(
+            entity_name="spans", results_count=len(result), max_results=max_results
+        )
         return result
 
     def get_trace_content(self, id: str) -> trace_public.TracePublic:
