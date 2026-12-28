@@ -48,7 +48,7 @@ import liteLLMCode from "@/integrations/integration-scripts/LiteLLM.py?raw";
 import ragasCode from "@/integrations/integration-scripts/Ragas.py?raw";
 import dspyCode from "@/integrations/integration-scripts/DSPy.py?raw";
 
-import { integrationLogsMap } from "@/integrations/integration-logs";
+import { EXAMPLE_RUNS, ExampleRun } from "@/integrations/example-runs";
 
 import ollamaCode from "@/integrations/integration-scripts/Ollama.py?raw";
 import crewaiCode from "@/integrations/integration-scripts/CrewAI.py?raw";
@@ -97,8 +97,7 @@ export type Integration = {
   // map cleanly to the underlying README structure.
   additionalSteps?: IntegrationStepConfig[];
   docsLink: string;
-  executionUrl?: string;
-  executionLogs?: string[];
+  exampleRun?: ExampleRun;
 };
 
 export const INTEGRATION_CATEGORIES = {
@@ -128,8 +127,7 @@ export const INTEGRATIONS: Integration[] = [
     code: openAiCode,
     installCommand: "pip install -U opik openai",
     docsLink: buildDocsUrl("/integrations/openai"),
-    executionUrl: "openai/run_stream",
-    executionLogs: integrationLogsMap.OpenAI,
+    exampleRun: EXAMPLE_RUNS.openai,
   },
   // TODO: Code snippet required
   // {
@@ -151,8 +149,7 @@ export const INTEGRATIONS: Integration[] = [
     code: anthropicCode,
     installCommand: "pip install -U opik anthropic",
     docsLink: buildDocsUrl("/integrations/anthropic"),
-    executionUrl: "anthropic/run_stream",
-    executionLogs: integrationLogsMap.Anthropic,
+    exampleRun: EXAMPLE_RUNS.anthropic,
   },
 
   {
@@ -210,8 +207,6 @@ export const INTEGRATIONS: Integration[] = [
     code: geminiCode,
     installCommand: "pip install -U opik google-genai",
     docsLink: buildDocsUrl("/integrations/gemini"),
-    // executionUrl: "gemini/run_stream",
-    // executionLogs: integrationLogsMap.Gemini,
   },
   {
     id: "ollama",

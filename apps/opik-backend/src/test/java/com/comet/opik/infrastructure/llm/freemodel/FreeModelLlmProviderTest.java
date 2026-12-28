@@ -23,6 +23,8 @@ import static org.mockito.Mockito.when;
 
 class FreeModelLlmProviderTest {
 
+    private static final String REASONING_EFFORT = "low";
+
     @ParameterizedTest(name = "{0}")
     @MethodSource
     @DisplayName("generate should transform temperature correctly for reasoning models")
@@ -39,7 +41,8 @@ class FreeModelLlmProviderTest {
         });
 
         String actualModel = "gpt-5-nano";
-        FreeModelLlmProvider provider = new FreeModelLlmProvider(mockClient, actualModel, isReasoningModel);
+        FreeModelLlmProvider provider = new FreeModelLlmProvider(mockClient, actualModel, isReasoningModel,
+                REASONING_EFFORT);
 
         ChatCompletionRequest request = ChatCompletionRequest.builder()
                 .model(FreeModelConfig.FREE_MODEL)
@@ -61,7 +64,7 @@ class FreeModelLlmProviderTest {
         assertThat(transformedRequest.model()).isEqualTo(actualModel);
         assertThat(transformedRequest.temperature()).isEqualTo(expectedTemperature);
         assertThat(transformedRequest.messages()).isEqualTo(request.messages());
-        assertThat(transformedRequest.reasoningEffort()).isEqualTo("minimal");
+        assertThat(transformedRequest.reasoningEffort()).isEqualTo(REASONING_EFFORT);
     }
 
     @ParameterizedTest(name = "{0}")
@@ -78,7 +81,8 @@ class FreeModelLlmProviderTest {
         when(mockClient.chatCompletion(any())).thenAnswer(invocation -> mockCall);
 
         String actualModel = "gpt-5-nano";
-        FreeModelLlmProvider provider = new FreeModelLlmProvider(mockClient, actualModel, isReasoningModel);
+        FreeModelLlmProvider provider = new FreeModelLlmProvider(mockClient, actualModel, isReasoningModel,
+                REASONING_EFFORT);
 
         ChatCompletionRequest request = ChatCompletionRequest.builder()
                 .model(FreeModelConfig.FREE_MODEL)
@@ -108,7 +112,7 @@ class FreeModelLlmProviderTest {
         assertThat(transformedRequest.model()).isEqualTo(actualModel);
         assertThat(transformedRequest.temperature()).isEqualTo(expectedTemperature);
         assertThat(transformedRequest.messages()).isEqualTo(request.messages());
-        assertThat(transformedRequest.reasoningEffort()).isEqualTo("minimal");
+        assertThat(transformedRequest.reasoningEffort()).isEqualTo(REASONING_EFFORT);
     }
 
     @ParameterizedTest(name = "{0}")
@@ -118,7 +122,8 @@ class FreeModelLlmProviderTest {
         OpenAiClient mockClient = mock(OpenAiClient.class);
         when(mockClient.chatCompletion(any())).thenAnswer(invocation -> mock(Object.class));
 
-        FreeModelLlmProvider provider = new FreeModelLlmProvider(mockClient, "gpt-5-nano", false);
+        FreeModelLlmProvider provider = new FreeModelLlmProvider(mockClient, "gpt-5-nano", false,
+                REASONING_EFFORT);
 
         ChatCompletionRequest request = ChatCompletionRequest.builder()
                 .model(FreeModelConfig.FREE_MODEL)

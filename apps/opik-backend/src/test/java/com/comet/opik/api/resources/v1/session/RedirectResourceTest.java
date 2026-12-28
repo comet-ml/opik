@@ -77,7 +77,7 @@ class RedirectResourceTest {
     private static final String EXPERIMENT_REDIRECT_URL = "%s/%s/experiments/%s/compare?experiments=%s";
     private static final String OPTIMIZATION_REDIRECT_URL = "%s/%s/optimizations/%s/compare?optimizations=%s";
     public static final String NO_SUCH_WORKSPACE = "No such workspace: %s";
-    private static final String WORKSPACE_NAME_PATH = "/workspaces/workspace-name";
+    private static final String WORKSPACE_NAME_PATH = "/internal/workspaces/workspace-name";
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final GenericContainer<?> ZOOKEEPER_CONTAINER = ClickHouseContainerUtils.newZookeeperContainer();
