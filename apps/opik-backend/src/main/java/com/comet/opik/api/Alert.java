@@ -1,5 +1,6 @@
 package com.comet.opik.api;
 
+import com.comet.opik.utils.MaskedValues;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -73,6 +74,14 @@ public record Alert(
     public static final int MAX_CUSTOM_FIELD_KEY_LENGTH = 64;
     public static final int MAX_CUSTOM_FIELD_VALUE_LENGTH = 255;
 
+    public Alert withMaskedHeaderValues() {
+        return webhook == null
+                ? this
+                : toBuilder()
+                        .webhook(webhook.toBuilder().headers(MaskedValues.mask(webhook.headers())).build())
+                        .build();
+    }
+
     public static class View {
         public static class Public {
         }
@@ -91,6 +100,10 @@ public record Alert(
             @JsonView({Alert.View.Public.class}) long total,
             @JsonView({Alert.View.Public.class}) List<Alert> content,
             @JsonView({Alert.View.Public.class}) List<String> sortableBy) implements Page<Alert> {
+
+        public AlertPage withMaskedHeaderValues() {
+            return toBuilder().content(content.stream().map(Alert::withMaskedHeaderValues).toList()).build();
+        }
 
         public static AlertPage empty(int page, List<String> sortableBy) {
             return new AlertPage(page, 0, 0, List.of(), sortableBy);
