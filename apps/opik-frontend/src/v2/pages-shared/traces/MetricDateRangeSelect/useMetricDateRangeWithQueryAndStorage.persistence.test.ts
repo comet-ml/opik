@@ -14,7 +14,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import { DEMO_PROJECT_NAME } from "@/constants/shared";
-import { getPresetDateRange } from "@/shared/DateRangeSelect";
+import { PRESET_DATE_RANGES } from "@/shared/DateRangeSelect";
 import {
   DATE_RANGE_PRESET_PAST_7_DAYS,
   DATE_RANGE_PRESET_PAST_24_HOURS,
@@ -76,7 +76,7 @@ describe("demo date range — real storage boundary", () => {
 
     act(() => {
       result.current.handleDateRangeChange(
-        getPresetDateRange(DATE_RANGE_PRESET_PAST_7_DAYS),
+        PRESET_DATE_RANGES[DATE_RANGE_PRESET_PAST_7_DAYS],
       );
     });
 
@@ -105,7 +105,7 @@ describe("demo date range — real storage boundary", () => {
 
     act(() => {
       result.current.handleDateRangeChange(
-        getPresetDateRange(DATE_RANGE_PRESET_PAST_7_DAYS),
+        PRESET_DATE_RANGES[DATE_RANGE_PRESET_PAST_7_DAYS],
       );
     });
 
@@ -131,7 +131,7 @@ describe("demo date range — real storage boundary", () => {
 
     act(() => {
       before.current.handleDateRangeChange(
-        getPresetDateRange(DATE_RANGE_PRESET_PAST_7_DAYS),
+        PRESET_DATE_RANGES[DATE_RANGE_PRESET_PAST_7_DAYS],
       );
     });
 
@@ -150,7 +150,7 @@ describe("demo date range — real storage boundary", () => {
 
       act(() => {
         result.current.handleDateRangeChange(
-          getPresetDateRange(DATE_RANGE_PRESET_PAST_7_DAYS),
+          PRESET_DATE_RANGES[DATE_RANGE_PRESET_PAST_7_DAYS],
         );
       });
 
@@ -196,7 +196,7 @@ describe("demo date range — real storage boundary", () => {
 
     act(() => {
       result.current.handleDateRangeChange(
-        getPresetDateRange(DATE_RANGE_PRESET_PAST_7_DAYS),
+        PRESET_DATE_RANGES[DATE_RANGE_PRESET_PAST_7_DAYS],
       );
     });
 

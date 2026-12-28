@@ -1,5 +1,6 @@
 import dayjs from "dayjs";
 import { DateRangePreset, DateRangeValue } from "./types";
+import { PRESET_DATE_RANGES } from "./constants";
 import { DateRange } from "react-day-picker";
 
 export const getDisabledDates = (minDate?: Date, maxDate?: Date) => {
@@ -23,34 +24,20 @@ export const getRangeDatesText = (v: DateRangeValue): string => {
   return `${fromDate} - ${toDate}`;
 };
 
-const PRESET_START: Record<DateRangePreset, () => dayjs.Dayjs> = {
-  past24hours: () => dayjs().subtract(24, "hours").startOf("hour"),
-  past3days: () => dayjs().subtract(2, "days").startOf("day"),
-  past7days: () => dayjs().subtract(6, "days").startOf("day"),
-  past30days: () => dayjs().subtract(29, "days").startOf("day"),
-  past60days: () => dayjs().subtract(59, "days").startOf("day"),
-  alltime: () => dayjs().subtract(5, "years").startOf("day"),
-};
-
-// A function, not a constant: a tab can stay open past midnight.
-export const getPresetDateRange = (
-  preset: DateRangePreset,
-): DateRangeValue => ({
-  from: PRESET_START[preset]().toDate(),
-  to: dayjs().endOf("day").toDate(),
-  preset,
-});
-
-export const isDateRangePreset = (value: string): value is DateRangePreset =>
-  Object.hasOwn(PRESET_START, value);
-
 export const getRangePreset = (
   range: DateRangeValue,
 ): DateRangePreset | null => {
-  if (range.preset) return range.preset;
+  const presets: DateRangePreset[] = [
+    "past24hours",
+    "past3days",
+    "past7days",
+    "past30days",
+    "past60days",
+    "alltime",
+  ];
 
-  for (const preset of Object.keys(PRESET_START) as DateRangePreset[]) {
-    const presetRange = getPresetDateRange(preset);
+  for (const preset of presets) {
+    const presetRange = PRESET_DATE_RANGES[preset];
     if (
       dayjs(range.from).isSame(presetRange.from, "day") &&
       dayjs(range.to).isSame(presetRange.to, "day")

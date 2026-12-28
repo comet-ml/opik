@@ -9,12 +9,11 @@ import { Separator } from "@/ui/separator";
 import { DateRangePreset, DateRangeValue } from "./types";
 import {
   getDisabledDates,
-  getPresetDateRange,
   getRangeDatesText,
   getRangePreset,
   customDayClick,
 } from "./utils";
-import { PRESET_LABEL_MAP } from "./constants";
+import { PRESET_DATE_RANGES, PRESET_LABEL_MAP } from "./constants";
 import {
   DateRangeSelectContext,
   useDateRangeSelectContext,
@@ -48,10 +47,8 @@ const CustomDatesOption: React.FC<CustomDatesOptionProps> = ({ className }) => {
     setDate(customDayClick(date, day, setCustomRange));
   };
 
-  const disabledDates = React.useMemo(
-    () => getDisabledDates(minDate, maxDate),
-    [minDate, maxDate],
-  );
+  // The page around may not have redrawn since yesterday, so the last day is read here.
+  const disabledDates = getDisabledDates(minDate, maxDate && new Date());
 
   const handleSetIsCalendarOpen = (open: boolean) => {
     if (open) {
@@ -187,7 +184,8 @@ const DateRangeSelectRoot: DateRangeSelectComponents = ({
 
   const setPresetRange = useCallback(
     (preset: DateRangePreset) => {
-      onChangeValue(getPresetDateRange(preset));
+      const newRange = PRESET_DATE_RANGES[preset];
+      onChangeValue(newRange);
     },
     [onChangeValue],
   );

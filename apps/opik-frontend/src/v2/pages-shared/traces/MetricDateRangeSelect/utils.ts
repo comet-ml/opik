@@ -1,14 +1,18 @@
 import { INTERVAL_TYPE } from "@/api/projects/useProjectMetric";
 import {
   DateRangeValue,
-  getPresetDateRange,
   getRangePreset,
-  isDateRangePreset,
   DateRangePreset,
+  PRESET_DATE_RANGES,
   DateRangeSerializedValue,
 } from "@/shared/DateRangeSelect";
 import dayjs from "dayjs";
-import { DATE_RANGE_PRESET_ALLTIME, DEFAULT_DATE_PRESET } from "./constants";
+import {
+  DATE_RANGE_PRESET_ALLTIME,
+  DEFAULT_DATE_PRESET,
+  getMinMetricsDate,
+  getMaxMetricsDate,
+} from "./constants";
 
 export const serializeDateForURL = (date: Date): string => {
   return dayjs(date).format("YYYY-MM-DD");
@@ -17,12 +21,6 @@ export const serializeDateForURL = (date: Date): string => {
 export const parseDateFromState = (dateString: string): Date => {
   return dayjs(dateString, "YYYY-MM-DD").toDate();
 };
-
-// A function, not constants: a tab can stay open past midnight.
-export const getMetricsDateLimits = () => ({
-  minDate: dayjs().startOf("day").subtract(1, "year").toDate(),
-  maxDate: dayjs().endOf("day").toDate(),
-});
 
 export const serializeDateRange = (range: DateRangeValue): string => {
   const preset = getRangePreset(range);
@@ -39,15 +37,15 @@ export const parseDateRangeFromState = (
   defaultValue: DateRangePreset = DEFAULT_DATE_PRESET,
 ): DateRangeValue => {
   if (!value) {
-    return getPresetDateRange(defaultValue);
+    return PRESET_DATE_RANGES[defaultValue];
   }
 
-  if (isDateRangePreset(value)) {
-    return getPresetDateRange(value);
+  if (value in PRESET_DATE_RANGES) {
+    return PRESET_DATE_RANGES[value as DateRangePreset];
   }
 
   if (!value.includes(",")) {
-    return getPresetDateRange(defaultValue);
+    return PRESET_DATE_RANGES[defaultValue];
   }
 
   const [fromStr, toStr] = value.split(",");
@@ -56,18 +54,18 @@ export const parseDateRangeFromState = (
     const to = parseDateFromState(toStr);
 
     if (!dayjs(from).isValid() || !dayjs(to).isValid()) {
-      return getPresetDateRange(defaultValue);
+      return PRESET_DATE_RANGES[defaultValue];
     }
 
     const parsedRange = { from, to };
 
     if (dayjs(from).isBefore(minDate) || dayjs(to).isAfter(maxDate)) {
-      return getPresetDateRange(defaultValue);
+      return PRESET_DATE_RANGES[defaultValue];
     }
 
     return parsedRange;
   } catch {
-    return getPresetDateRange(defaultValue);
+    return PRESET_DATE_RANGES[defaultValue];
   }
 };
 
@@ -100,15 +98,17 @@ export const calculateIntervalStartAndEnd = (
   let endTime: dayjs.Dayjs | undefined;
   let startTime: dayjs.Dayjs;
 
-  if (isPresetRange) {
-    endTime = undefined;
-    startTime = dayjs()
-      .utc()
-      .subtract(daysDiff || 1, "days")
-      .startOf(startOf);
-  } else if (isEndDateToday) {
-    endTime = dayjs().utc();
-    startTime = endTime.subtract(daysDiff || 1, "days").startOf(startOf);
+  if (isEndDateToday) {
+    if (isPresetRange) {
+      endTime = undefined;
+      startTime = dayjs()
+        .utc()
+        .subtract(daysDiff || 1, "days")
+        .startOf(startOf);
+    } else {
+      endTime = dayjs().utc();
+      startTime = endTime.subtract(daysDiff || 1, "days").startOf(startOf);
+    }
   } else {
     endTime = dayjs(dateRange.to).utc().endOf("day");
     startTime = dayjs(dateRange.from).utc().startOf(startOf);
@@ -130,11 +130,10 @@ export const calculateIntervalConfig = (
   const safeRange =
     typeof dateRange === "string" ? dateRange : DEFAULT_DATE_PRESET;
 
-  const { minDate, maxDate } = getMetricsDateLimits();
   const parsedDateRange = parseDateRangeFromState(
     safeRange,
-    minDate,
-    maxDate,
+    getMinMetricsDate(),
+    getMaxMetricsDate(),
     DEFAULT_DATE_PRESET,
   );
 

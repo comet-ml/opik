@@ -16,7 +16,7 @@ import {
   WIDGET_TYPE,
   ViewWidgetType,
 } from "@/types/dashboard";
-import { useIntervalConfig } from "@/v2/pages-shared/traces/MetricDateRangeSelect/useIntervalConfig";
+import { calculateIntervalConfig } from "@/v2/pages-shared/traces/MetricDateRangeSelect/utils";
 import { DEFAULT_DATE_PRESET } from "@/v2/pages-shared/traces/MetricDateRangeSelect/constants";
 import useViewVersion from "@/api/views/useViewVersion";
 import { statusOf } from "@/api/dashboards/useDashboardWidgetQuery";
@@ -78,7 +78,10 @@ const ViewWidget: React.FunctionComponent<DashboardWidgetComponentProps> = ({
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = useCallback(() => setRefreshKey((key) => key + 1), []);
 
-  const { intervalStart, intervalEnd } = useIntervalConfig(dateRange);
+  const { intervalStart, intervalEnd } = useMemo(
+    () => calculateIntervalConfig(dateRange),
+    [dateRange],
+  );
 
   const {
     data: viewVersion,

@@ -11,7 +11,7 @@ import {
 import { DashboardWidgetComponentProps } from "@/types/dashboard";
 import { Filter } from "@/types/filters";
 import { isFilterValid } from "@/lib/filters";
-import { useIntervalConfig } from "@/v2/pages-shared/traces/MetricDateRangeSelect/useIntervalConfig";
+import { calculateIntervalConfig } from "@/v2/pages-shared/traces/MetricDateRangeSelect/utils";
 import { DEFAULT_DATE_PRESET } from "@/v2/pages-shared/traces/MetricDateRangeSelect/constants";
 import useTracesStatistic from "@/api/traces/useTracesStatistic";
 import useSpansStatistic from "@/api/traces/useSpansStatistic";
@@ -110,8 +110,9 @@ const ProjectStatsCardWidget: React.FunctionComponent<
     ],
   );
 
-  const { intervalStart, intervalEnd } = useIntervalConfig(
-    runtimeContext.dateRange,
+  const { intervalStart, intervalEnd } = useMemo(
+    () => calculateIntervalConfig(runtimeContext.dateRange),
+    [runtimeContext.dateRange],
   );
 
   const isMultiProject = Array.isArray(projectIds);
