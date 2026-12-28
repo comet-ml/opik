@@ -1,6 +1,7 @@
 package com.comet.opik.infrastructure.llm.freemodel;
 
 import com.comet.opik.api.LlmProvider;
+import com.comet.opik.api.ModelParams;
 import com.comet.opik.api.evaluators.LlmAsJudgeModelParameters;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.LlmProviderService;
@@ -29,6 +30,7 @@ import java.util.Optional;
 public class FreeModelServiceProvider implements LlmServiceProvider {
 
     private final OpenAIClientGenerator clientGenerator;
+    private final LlmProviderFactory llmProviderFactory;
     private final FreeModelConfig freeModelConfig;
     private final LlmProviderClientConfig llmProviderClientConfig;
     private final LlmHttpClientBuilders httpClientBuilders;
@@ -40,6 +42,7 @@ public class FreeModelServiceProvider implements LlmServiceProvider {
             @NonNull LlmProviderClientConfig llmProviderClientConfig,
             @NonNull LlmHttpClientBuilders httpClientBuilders) {
         this.clientGenerator = clientGenerator;
+        this.llmProviderFactory = factory;
         this.httpClientBuilders = httpClientBuilders;
         this.freeModelConfig = freeModelConfig;
         this.llmProviderClientConfig = llmProviderClientConfig;
@@ -56,7 +59,8 @@ public class FreeModelServiceProvider implements LlmServiceProvider {
                 // the free model's URL is the operator's, which may be internal
                 clientGenerator.newOpenAiClient(config, httpClientBuilders.builder()),
                 freeModelConfig.getActualModel(),
-                freeModelConfig.isReasoningModel());
+                freeModelConfig.isReasoningModel(),
+                lowestCatalogEffort().orElse(FreeModelConfig.OPENAI_REASONING_MODEL_EFFORT));
     }
 
     @Override
@@ -103,11 +107,21 @@ public class FreeModelServiceProvider implements LlmServiceProvider {
 
         Optional.ofNullable(transformedParameters.temperature()).ifPresent(builder::temperature);
         Optional.ofNullable(transformedParameters.seed()).ifPresent(builder::seed);
-        // Same reason as FreeModelLlmProvider: gpt-5-nano defaults to medium effort, which makes a judge slow.
-        if (freeModelConfig.isReasoningModel()) {
-            builder.reasoningEffort(FreeModelConfig.OPENAI_REASONING_MODEL_EFFORT);
-        }
+        // Same reason as FreeModelLlmProvider: gpt-6-luna defaults to medium effort, which makes a judge slow.
+        lowestCatalogEffort()
+                .or(() -> freeModelConfig.isReasoningModel()
+                        ? Optional.of(FreeModelConfig.OPENAI_REASONING_MODEL_EFFORT)
+                        : Optional.empty())
+                .ifPresent(builder::reasoningEffort);
 
         return builder.build();
+    }
+
+    /** The catalog lists levels from lowest to highest: gpt-5-nano's start at minimal, gpt-6-luna's at none. */
+    private Optional<String> lowestCatalogEffort() {
+        return llmProviderFactory.catalogParams(freeModelConfig.getModel())
+                .map(ModelParams::effort)
+                .map(ModelParams.EffortParam::levels)
+                .flatMap(levels -> levels.stream().findFirst());
     }
 }
