@@ -1,8 +1,12 @@
 import logging
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from mistralai import ChatCompletionResponse
 from typing_extensions import override
+
+try:
+    from mistralai.client.models import ChatCompletionResponse
+except ImportError:  # mistralai 1.x
+    from mistralai.models import ChatCompletionResponse  # type: ignore[no-redef]
 
 import opik.dict_utils as dict_utils
 import opik.llm_usage as llm_usage

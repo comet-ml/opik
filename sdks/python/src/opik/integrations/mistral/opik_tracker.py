@@ -1,7 +1,11 @@
 import importlib.metadata
 from typing import Optional, Union
 
-from mistralai import Mistral
+try:
+    # mistralai 2.0 moved the client from the top-level package to mistralai.client.
+    from mistralai.client import Mistral
+except ImportError:  # mistralai 1.x
+    from mistralai import Mistral  # type: ignore[no-redef]
 
 import opik.semantic_version as semantic_version
 from opik.types import LLMProvider
@@ -27,7 +31,7 @@ def _assert_supported_mistralai_version() -> None:
         raise RuntimeError(
             f"Opik supports mistralai>={MINIMUM_MISTRALAI_VERSION}, but version "
             f"{installed_version} is installed. Please upgrade with "
-            f'`pip install "mistralai>={MINIMUM_MISTRALAI_VERSION},<2"`.'
+            "`pip install --upgrade mistralai`."
         )
 
 
@@ -55,7 +59,8 @@ def track_mistral(
     Can be used within other Opik-tracked functions.
 
     Args:
-        mistral_client: An instance of ``mistralai.Mistral``.
+        mistral_client: An instance of ``mistralai.client.Mistral``
+            (``mistralai.Mistral`` on mistralai 1.x).
         project_name: The name of the project to log data.
         provider: The provider name to record on every LLM span. Defaults to
             "mistral", which Opik recognizes for cost tracking. Accepts any
