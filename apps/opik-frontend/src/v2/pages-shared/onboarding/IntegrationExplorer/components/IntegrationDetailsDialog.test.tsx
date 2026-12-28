@@ -188,10 +188,6 @@ describe("IntegrationDetailsDialog", () => {
 
   it("copies the API key next to the code and tracks where", () => {
     renderDialog("gemini");
-    expect(
-      screen.getByText("The first run asks for your API key."),
-    ).toBeVisible();
-
     fireEvent.click(screen.getByRole("button", { name: "Copy API key" }));
 
     expect(copy).toHaveBeenCalledExactlyOnceWith("test-api-key");
@@ -223,7 +219,9 @@ describe("IntegrationDetailsDialog", () => {
     window.location.href = pageUrl;
 
     expect(copy).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining("OPIK_API_KEY=test-api-key"),
+      expect.stringMatching(
+        /OPIK_API_KEY=test-api-key\n.*\nOPIK_PROJECT_NAME=test-project/,
+      ),
     );
     expect(trackEvent).toHaveBeenCalledExactlyOnceWith(
       "opik_onboarding_prompt_action",

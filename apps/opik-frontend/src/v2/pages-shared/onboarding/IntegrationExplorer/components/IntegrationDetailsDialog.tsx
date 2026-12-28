@@ -144,7 +144,11 @@ const IntegrationDetailsDialog: React.FunctionComponent<
               className="mb-6"
             >
               <OpenPromptButton
-                prompt={buildInstrumentPrompt({ workspaceName, apiKey })}
+                prompt={buildInstrumentPrompt({
+                  workspaceName,
+                  projectName,
+                  apiKey,
+                })}
                 integration={selectedIntegration.id}
               />
             </IntegrationStep>
@@ -183,9 +187,6 @@ const IntegrationDetailsDialog: React.FunctionComponent<
           {selectedIntegration.code && (
             <IntegrationStep
               title={`2. Run the following code to get started with ${selectedIntegration.title}`}
-              description={
-                apiKey ? "The first run asks for your API key." : undefined
-              }
               className="mb-6"
             >
               <div className="mb-3 flex flex-wrap items-center gap-2">
