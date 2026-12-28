@@ -38,12 +38,13 @@ Lifecycle
 * ``--force`` → ``reset()`` wipes all tables and starts fresh.
 """
 
+import contextlib
 import logging
 import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Optional, Set
+from typing import Dict, Iterator, Optional, Set
 
 LOGGER = logging.getLogger(__name__)
 
@@ -144,8 +145,9 @@ class MigrationManifest:
         self.manifest_file.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(
             str(self.manifest_file),
-            # autocommit mode — we manage every transaction explicitly with
-            # "with conn:" so there are no implicit BEGIN surprises.
+            # Autocommit mode — transactions are managed explicitly via
+            # _transaction() (BEGIN / COMMIT / ROLLBACK) because `with conn:`
+            # does not emit BEGIN when isolation_level is None.
             isolation_level=None,
             check_same_thread=True,
         )
@@ -188,7 +190,7 @@ class MigrationManifest:
     def start(self) -> None:
         """Mark the import as in-progress (idempotent on resume)."""
         self._flush()
-        with self._conn:
+        with self._transaction():
             # Preserve the original started_at across resume calls.
             self._conn.execute(
                 "INSERT OR IGNORE INTO status(key, value) VALUES ('started_at', ?)",
@@ -201,7 +203,7 @@ class MigrationManifest:
     def complete(self) -> None:
         """Mark the import as fully completed, flushing any buffered writes."""
         self._flush()
-        with self._conn:
+        with self._transaction():
             self._conn.execute(
                 "INSERT OR REPLACE INTO status(key, value) VALUES ('status', 'completed')",
             )
@@ -212,15 +214,15 @@ class MigrationManifest:
 
     def reset(self) -> None:
         """Discard all tracked state and start fresh (used by ``--force``)."""
-        # Drop buffered writes — they belong to the old run.
-        self._pending_completed.clear()
-        self._pending_failed.clear()
-        self._pending_trace_map.clear()
-        with self._conn:
+        with self._transaction():
             self._conn.execute("DELETE FROM status")
             self._conn.execute("DELETE FROM completed_files")
             self._conn.execute("DELETE FROM failed_files")
             self._conn.execute("DELETE FROM trace_id_map")
+        # Drop buffered writes only after the DB reset commits.
+        self._pending_completed.clear()
+        self._pending_failed.clear()
+        self._pending_trace_map.clear()
 
     # ------------------------------------------------------------------
     # File-level tracking
@@ -329,12 +331,27 @@ class MigrationManifest:
         if self._pending_count >= self._batch_size:
             self._flush()
 
+    @contextlib.contextmanager
+    def _transaction(self) -> Iterator[None]:
+        """Run a block inside an explicit SQLite transaction."""
+        self._conn.execute("BEGIN")
+        try:
+            yield
+            self._conn.execute("COMMIT")
+        except BaseException:
+            try:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                LOGGER.debug("Failed to roll back manifest transaction", exc_info=True)
+            raise
+
     def _flush(self) -> None:
         """Commit all buffered writes in a single atomic transaction."""
         if self._pending_count == 0:
             return
 
-        with self._conn:
+        with self._transaction():
             if self._pending_completed:
                 self._conn.executemany(
                     "INSERT OR IGNORE INTO completed_files(path) VALUES (?)",
@@ -345,18 +362,19 @@ class MigrationManifest:
                     "DELETE FROM failed_files WHERE path = ?",
                     [(p,) for p in self._pending_completed],
                 )
-                self._pending_completed.clear()
 
             if self._pending_failed:
                 self._conn.executemany(
                     "INSERT OR REPLACE INTO failed_files(path, error) VALUES (?, ?)",
                     list(self._pending_failed.items()),
                 )
-                self._pending_failed.clear()
 
             if self._pending_trace_map:
                 self._conn.executemany(
                     "INSERT OR REPLACE INTO trace_id_map(src_id, dest_id) VALUES (?, ?)",
                     list(self._pending_trace_map.items()),
                 )
-                self._pending_trace_map.clear()
+
+        self._pending_completed.clear()
+        self._pending_failed.clear()
+        self._pending_trace_map.clear()
