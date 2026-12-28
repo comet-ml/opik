@@ -80,6 +80,7 @@ class RequiredPermissionsCoverageArchTest {
     private static final Set<String> OPEN_TO_READ_ONLY_ROLES = Set.of(
             // Reads sent as POST because their filters, ids or queries don't fit in a query string.
             "AnalyticsQueriesPublicResource.runQuery",
+            "AnalyticsQueriesResource.executeCostIntelligenceQuery",
             "AnalyticsQueriesResource.executeQuery",
             "AnalyticsQueriesResource.executeScopedQuery",
             "AnnotationQueuesResource.searchAnnotationQueueItems",
@@ -114,7 +115,10 @@ class RequiredPermissionsCoverageArchTest {
             // The assistant's own chat state, stored per user rather than per workspace, so writing it changes
             // nothing anyone else sees. Every role that may chat with the assistant keeps its history.
             "OllieStateResource.delete",
-            "OllieStateResource.upload");
+            "OllieStateResource.upload",
+            // Records a skill review in Cost Intelligence. The skill reviews agent's account holds only view
+            // permissions, and Cost Intelligence accepts no other account.
+            "CostIntelligenceSkillsResource.createReview");
 
     @ArchTest
     static final ArchRule mutating_endpoints_must_declare_required_permissions = methods()
