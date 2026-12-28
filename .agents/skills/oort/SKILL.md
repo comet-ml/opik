@@ -1,6 +1,6 @@
 ---
 name: oort
-description: Opik's design system (Oort): which component to use for each job, UI mistakes to avoid, and how to change an existing pattern. Use when building or changing any screen, component, form, table, button, dialog, message, empty state or style in apps/opik-frontend.
+description: "Opik's design system (Oort): which component to use for each job, UI mistakes to avoid, and how to change an existing pattern. Use when building or changing any screen, component, form, table, button, dialog, message, empty state or style in apps/opik-frontend."
 ---
 
 # Oort
