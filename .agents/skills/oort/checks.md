@@ -5,7 +5,7 @@ What a reviewer, person or agent, checks in a change to Opik's UI. `/oort-review
 - **Check only what the change adds or alters.** Existing code the change did not touch is out of scope, even if it breaks a rule.
 - **Report a failed check as:** its name, file and line, what is wrong, and the fix from the file the check points to.
 - **Must** checks block the merge. **Should** checks need a reason in the PR description if they are not fixed.
-- **Don't report what a shared component does by itself,** such as `CostCell` showing "-" or `ConfirmDialog` having no pending state. Those are fixed in the component.
+- **Don't report what a shared component does by itself,** such as `ConfirmDialog` having no pending state. That is fixed in the component.
 - **When unsure, ask.** Report a question instead of a failure, saying what you could not tell.
 - **Report failures only.** No list of passed checks, no praise, no summary of the PR.
 

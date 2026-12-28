@@ -131,7 +131,7 @@ One component for an entity the screen points to and for short facts about it: `
 | Use when | Today | Becomes | Don't use |
 | --- | --- | --- | --- |
 | An entity the user can open: dataset, prompt, project, experiment, run | `NavigationTag` | `Chip` with a link | `ExperimentTag`, which looks like a link and goes nowhere |
-| A short fact: date, model, metric, scope | `DateTag` | `Chip` with no action | A new pill such as `QueuePill` or `TopicMetaChip` |
+| A short fact: date, model, metric, scope | `DateTag` for a creation date, `Tag` with no `variant` for the rest | `Chip` with no action | A new pill such as `QueuePill` or `TopicMetaChip` |
 
 ### Tags
 
