@@ -6,7 +6,6 @@ import { Copy, ExternalLink, RotateCcw } from "lucide-react";
 import somethingWentWrongImage from "/images/something-went-wrong.png";
 import { Button } from "@/ui/button";
 import { useToast } from "@/ui/use-toast";
-import { IS_SENTRY_ENABLED } from "@/config";
 import usePlaygroundStore from "@/store/PlaygroundStore";
 import {
   PLAYGROUND_OUTPUT_COLUMNS_ORDER_KEY,
@@ -132,11 +131,9 @@ class PlaygroundErrorBoundary extends React.Component<
     this.setState({ componentStack: info.componentStack ?? "" });
 
     // This boundary stops the error before the app-level Sentry boundary sees it.
-    if (IS_SENTRY_ENABLED) {
-      Sentry.captureException(error, {
-        contexts: { react: { componentStack: info.componentStack } },
-      });
-    }
+    Sentry.captureException(error, {
+      contexts: { react: { componentStack: info.componentStack } },
+    });
   }
 
   handleReset = () => {
