@@ -7,6 +7,7 @@ import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
@@ -32,6 +33,7 @@ import org.apache.hc.core5.http.HttpStatus;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -62,6 +64,8 @@ import static com.comet.opik.domain.FreeFormSqlQueryService.ACCESS_DENIED_MESSAG
 import static com.comet.opik.domain.FreeFormSqlQueryService.PARSE_ERROR_MESSAGE;
 import static com.comet.opik.domain.FreeFormSqlQueryService.SETTINGS_CLAUSE_MESSAGE;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.GENERATIVE_UI_CREATE;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.PROJECT_DATA_VIEW;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -438,5 +442,36 @@ class DashboardSavedQueriesPublicResourceTest {
     private void mockOriginalDataViewer(String apiKey, String workspaceName, String workspaceId) {
         AuthTestUtils.mockTargetWorkspaceWithPermissions(wireMock.server(), apiKey, workspaceName, workspaceId, USER,
                 List.of(WorkspaceUserPermission.ORIGINAL_DATA_VIEW.getValue()));
+    }
+
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    @DisplayName("Required permissions")
+    class RequiredPermissionsTest {
+
+        static Stream<ProtectedEndpoint> protectedEndpoints() {
+            return Stream.of(
+                    ProtectedEndpoint.post("/v1/internal/dashboard-saved-queries", GENERATIVE_UI_CREATE,
+                            PROJECT_DATA_VIEW));
+        }
+
+        static Stream<Arguments> permissionDenials() {
+            return ProtectedEndpoint.permissionDenials(protectedEndpoints());
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("protectedEndpoints")
+        @DisplayName("Endpoint passes exactly its required permissions to the auth endpoint")
+        void endpointPassesExactlyItsRequiredPermissions(ProtectedEndpoint endpoint) {
+            endpoint.assertSendsRequiredPermissions(wireMock.server(), client, baseURI);
+        }
+
+        @ParameterizedTest(name = "{0} without {1}")
+        @MethodSource("permissionDenials")
+        @DisplayName("Endpoint returns 403 when a required permission is denied")
+        void endpointReturnsForbiddenWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
+                WorkspaceUserPermission deniedPermission) {
+            endpoint.assertForbiddenWhenDenied(wireMock.server(), client, baseURI, deniedPermission);
+        }
     }
 }

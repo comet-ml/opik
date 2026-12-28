@@ -12,6 +12,7 @@ import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MinIOContainerUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -43,6 +44,7 @@ import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -75,6 +77,8 @@ import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.DIAGNOSTICS_CONFIGURE;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.DIAGNOSTICS_USE;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1203,19 +1207,6 @@ class AgentInsightsJobsResourceTest {
     }
 
     @Test
-    @DisplayName("Guidance: a caller without project data view permission gets 403")
-    void updateGuidance__permissionDenied__returns403() {
-        var apiKey = UUID.randomUUID().toString();
-        var workspaceName = UUID.randomUUID().toString();
-        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                WorkspaceUserPermission.PROJECT_DATA_VIEW.getValue());
-
-        try (var response = jobsClient.updateGuidance(UUID.randomUUID(), "guidance", apiKey, workspaceName)) {
-            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
-        }
-    }
-
-    @Test
     @DisplayName("Guidance: a missing project, or another workspace's, is 404 and the owner's guidance is unchanged")
     void updateGuidance__projectNotInWorkspace__returns404() {
         try (var response = jobsClient.updateGuidance(UUID.randomUUID(), "guidance", API_KEY, WORKSPACE_NAME)) {
@@ -1381,5 +1372,49 @@ class AgentInsightsJobsResourceTest {
         });
 
         assertNoJob(projectId);
+    }
+
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    @DisplayName("Required permissions")
+    class RequiredPermissionsTest {
+
+        private String baseURI;
+        private ClientSupport client;
+
+        @BeforeAll
+        void setUpAll(ClientSupport client) {
+            this.baseURI = TestUtils.getBaseUrl(client);
+            this.client = client;
+        }
+
+        static Stream<ProtectedEndpoint> protectedEndpoints() {
+            var base = "/v1/private/agent-insights/jobs";
+            var id = UUID.randomUUID();
+            return Stream.of(
+                    ProtectedEndpoint.post(base + "/" + id, DIAGNOSTICS_USE),
+                    ProtectedEndpoint.post(base + "/" + id + "/trigger", DIAGNOSTICS_USE),
+                    ProtectedEndpoint.put(base + "/" + id + "/guidance", DIAGNOSTICS_USE),
+                    ProtectedEndpoint.patch(base + "/" + id, DIAGNOSTICS_CONFIGURE));
+        }
+
+        static Stream<Arguments> permissionDenials() {
+            return ProtectedEndpoint.permissionDenials(protectedEndpoints());
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("protectedEndpoints")
+        @DisplayName("Endpoint passes exactly its required permissions to the auth endpoint")
+        void endpointPassesExactlyItsRequiredPermissions(ProtectedEndpoint endpoint) {
+            endpoint.assertSendsRequiredPermissions(wireMock.server(), client, baseURI);
+        }
+
+        @ParameterizedTest(name = "{0} without {1}")
+        @MethodSource("permissionDenials")
+        @DisplayName("Endpoint returns 403 when a required permission is denied")
+        void endpointReturnsForbiddenWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
+                WorkspaceUserPermission deniedPermission) {
+            endpoint.assertForbiddenWhenDenied(wireMock.server(), client, baseURI, deniedPermission);
+        }
     }
 }

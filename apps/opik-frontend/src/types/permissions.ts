@@ -27,6 +27,14 @@ export interface Permissions {
   canUpdateOnlineEvaluationRules: boolean;
   canViewGuardrailPolicies: boolean;
   canUpdateGuardrailPolicies: boolean;
+  canEditProjects: boolean;
+  canUpdateFeedbackDefinitions: boolean;
+  canUpdateEnvironments: boolean;
+  canUpdateAgentConfigs: boolean;
+  canUseDiagnostics: boolean;
+  canConfigureDiagnostics: boolean;
+  canUseDailyBriefing: boolean;
+  canConfigureDailyBriefing: boolean;
   canViewAlerts: boolean;
   canUpdateAlerts: boolean;
   canAnnotateTraceSpanThread: boolean;
@@ -72,6 +80,14 @@ export const DEFAULT_PERMISSIONS: PermissionsContextValue = {
     canUpdateOnlineEvaluationRules: true,
     canViewGuardrailPolicies: true,
     canUpdateGuardrailPolicies: true,
+    canEditProjects: true,
+    canUpdateFeedbackDefinitions: true,
+    canUpdateEnvironments: true,
+    canUpdateAgentConfigs: true,
+    canUseDiagnostics: true,
+    canConfigureDiagnostics: true,
+    canUseDailyBriefing: true,
+    canConfigureDailyBriefing: true,
     canViewAlerts: true,
     canUpdateAlerts: true,
     canAnnotateTraceSpanThread: true,

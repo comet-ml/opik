@@ -84,7 +84,8 @@ describe("getHeaderControls", () => {
       getHeaderControls({
         showClosed: false,
         canConfigure: true,
-        guidanceEnabled: true,
+        canRunDiagnostics: true,
+        canEditGuidance: true,
         showJobControls: false,
       }),
     ).toEqual({ settings: true, run: false });
@@ -95,30 +96,45 @@ describe("getHeaderControls", () => {
       getHeaderControls({
         showClosed: false,
         canConfigure: true,
-        guidanceEnabled: true,
+        canRunDiagnostics: true,
+        canEditGuidance: true,
         showJobControls: true,
       }),
     ).toEqual({ settings: true, run: true });
   });
 
-  it("offers Settings for guidance without configure permission, but not Run", () => {
+  it("offers Settings to guidance editors without configure permission, but not Run", () => {
     expect(
       getHeaderControls({
         showClosed: false,
         canConfigure: false,
-        guidanceEnabled: true,
+        canRunDiagnostics: false,
+        canEditGuidance: true,
         showJobControls: true,
       }),
     ).toEqual({ settings: true, run: false });
   });
 
-  it("offers neither without configure permission or on Closed issues", () => {
+  it("offers Run without Settings to callers who may run but not configure", () => {
+    expect(
+      getHeaderControls({
+        showClosed: false,
+        canConfigure: false,
+        canRunDiagnostics: true,
+        canEditGuidance: false,
+        showJobControls: true,
+      }),
+    ).toEqual({ settings: false, run: true });
+  });
+
+  it("offers neither to callers who can neither configure nor edit guidance, or on Closed issues", () => {
     const none = { settings: false, run: false };
     expect(
       getHeaderControls({
         showClosed: false,
         canConfigure: false,
-        guidanceEnabled: false,
+        canRunDiagnostics: false,
+        canEditGuidance: false,
         showJobControls: true,
       }),
     ).toEqual(none);
@@ -126,7 +142,8 @@ describe("getHeaderControls", () => {
       getHeaderControls({
         showClosed: true,
         canConfigure: true,
-        guidanceEnabled: true,
+        canRunDiagnostics: true,
+        canEditGuidance: true,
         showJobControls: true,
       }),
     ).toEqual(none);
@@ -134,7 +151,7 @@ describe("getHeaderControls", () => {
 });
 
 describe("getGuidanceCalloutAction", () => {
-  const base = { canConfigure: true, canRun: true, isOutOfCredits: false };
+  const base = { canRunDiagnostics: true, canRun: true, isOutOfCredits: false };
 
   it("offers a run to users who can run", () => {
     expect(getGuidanceCalloutAction(base)).toBe("run");
@@ -153,12 +170,12 @@ describe("getGuidanceCalloutAction", () => {
   it("offers nothing while a run can't start, or without permission", () => {
     expect(getGuidanceCalloutAction({ ...base, canRun: false })).toBeNull();
     expect(
-      getGuidanceCalloutAction({ ...base, canConfigure: false }),
+      getGuidanceCalloutAction({ ...base, canRunDiagnostics: false }),
     ).toBeNull();
     expect(
       getGuidanceCalloutAction({
         ...base,
-        canConfigure: false,
+        canRunDiagnostics: false,
         isOutOfCredits: true,
       }),
     ).toBeNull();
