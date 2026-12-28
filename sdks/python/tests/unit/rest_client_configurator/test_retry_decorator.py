@@ -68,6 +68,7 @@ def test_opik_rest_retry__429_without_usable_short_retry_after__backs_off_expone
         (httpx.ConnectError, 2),
         (httpx.ReadError, 2),
         (httpx.WriteError, 2),
+        (httpx.CloseError, 2),
         (httpx.UnsupportedProtocol, 0),
     ],
 )

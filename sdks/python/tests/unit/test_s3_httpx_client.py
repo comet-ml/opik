@@ -105,6 +105,7 @@ def test_allowed_to_retry__remote_protocol_error__returns_true():
         (httpx.ConnectError, True),
         (httpx.ReadError, True),
         (httpx.WriteError, True),
+        (httpx.CloseError, True),
         (httpx.UnsupportedProtocol, False),
     ],
 )
