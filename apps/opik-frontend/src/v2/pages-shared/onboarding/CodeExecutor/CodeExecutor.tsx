@@ -4,7 +4,6 @@ import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronUp } from "lucide-react";
 
 import CodeHighlighter from "@/shared/CodeHighlighter/CodeHighlighter";
-import CopyButton from "@/shared/CopyButton/CopyButton";
 import { Button } from "@/ui/button";
 import { cn } from "@/lib/utils";
 import { extractErrorMessage } from "@/lib/errors";
@@ -17,7 +16,6 @@ import { useTrackOnboardingEvent } from "@/v2/pages-shared/onboarding/useOnboard
 
 type CodeExecutorProps = {
   data: string;
-  copyData?: string;
   exampleRun: ExampleRun;
   workspaceName: string;
   projectName: string;
@@ -27,7 +25,6 @@ type CodeExecutorProps = {
 
 const CodeExecutor: React.FC<CodeExecutorProps> = ({
   data,
-  copyData,
   exampleRun,
   workspaceName,
   projectName,
@@ -89,22 +86,15 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
           )}
           <span>Console</span>
         </Button>
-        <div className="flex items-center gap-2">
-          <Button
-            onClick={onRunCode}
-            size="sm"
-            className="h-7 gap-2 px-4"
-            disabled={isRunning || isProjectNameLoading}
-          >
-            <span>{isRunning ? "Running..." : "Run"}</span>
-          </Button>
-          <CopyButton
-            message="Successfully copied code"
-            text={copyData || data}
-            tooltipText="Copy code"
-            className="h-7"
-          />
-        </div>
+        <Button
+          onClick={onRunCode}
+          variant="outline"
+          size="sm"
+          className="h-7 gap-2 px-4"
+          disabled={isRunning || isProjectNameLoading}
+        >
+          <span>{isRunning ? "Running..." : "Run"}</span>
+        </Button>
       </div>
       {consoleIsOpened && (
         <div
