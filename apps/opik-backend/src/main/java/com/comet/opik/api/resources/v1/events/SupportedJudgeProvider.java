@@ -16,11 +16,7 @@ import java.util.Set;
  * the scorer falls back to the next connected one, in this order.
  *
  * <p><strong>Not validated:</strong> the OpenAI, Gemini and Vertex AI defaults have not been through the
- * experiment below. OpenAI retires {@code gpt-4o-mini}, the model that experiment validated, and names
- * {@code gpt-6-luna} as the replacement. The scorer forces the first tool call of all three. In a small live
- * check {@code gpt-6-luna} went on to call {@code read}; Gemini and Vertex AI have not been measured. Google
- * warns that minimal thinking, which {@code gemini-3.5-flash-lite} uses by default, can end tool use too early
- * on multi-step tasks.
+ * experiment below. The scorer forces the first tool call of all three.
  *
  * <p><strong>Order rationale (validated on the models it names, OPIK-5745):</strong> the test-suite judge runs
  * with a prompt-driven agentic tool loop ({@code get_trace_spans}, {@code read}, {@code jq},
