@@ -20,7 +20,7 @@ from ..api_objects.types import MetricFunction
 from ..constants import DEFAULT_SCORING_FAILURE_THRESHOLD
 from ..core.results import OptimizationResult, OptimizationRound
 from ..core.state import AlgorithmResult, OptimizationContext
-from ..utils.logging import debug_log
+from ..utils.logging import _SECRET_KEY_MARKERS, debug_log
 from ..utils.scoring import improves_over
 from .exceptions import ScoringFailedError
 
@@ -587,11 +587,20 @@ def log_final_state(*, optimizer: BaseOptimizer, result: OptimizationResult) -> 
     try:
         from ..utils.display import format as display_format
 
+        def _is_secret(key: Any, value: Any) -> bool:
+            # Only text can be a credential, so numbers such as max_tokens stay.
+            return isinstance(value, str) and any(
+                marker in str(key).lower() for marker in _SECRET_KEY_MARKERS
+            )
+
         def _redact_payload(value: Any) -> Any:
             if hasattr(value, "get_messages"):
                 return display_format.redact_prompt_payload(value)
             if isinstance(value, dict):
-                return {key: _redact_payload(val) for key, val in value.items()}
+                return {
+                    key: "<REDACTED>" if _is_secret(key, val) else _redact_payload(val)
+                    for key, val in value.items()
+                }
             if isinstance(value, list):
                 return [_redact_payload(item) for item in value]
             return value

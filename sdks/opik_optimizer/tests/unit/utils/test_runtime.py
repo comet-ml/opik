@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import signal
 from typing import Any
 
@@ -8,6 +9,7 @@ import pytest
 from opik_optimizer import ChatPrompt
 from opik_optimizer.base_optimizer import BaseOptimizer
 from opik_optimizer.core import runtime
+from opik_optimizer.core.results import OptimizationResult
 from tests.unit.test_helpers import make_optimization_context
 
 
@@ -114,3 +116,28 @@ def test_candidate_first_aliases_use_history_builder(
     assert calls[0] == ("start_round", {"stage": "test"})
     assert calls[1][0] == "record_trial"
     assert calls[2][0] == "end_round"
+
+
+def test_log_final_state_redacts_credentials(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    result = OptimizationResult(
+        optimizer="dummy",
+        prompt=ChatPrompt(system="sys", user="{question}"),
+        score=1.0,
+        metric_name="metric",
+        details={
+            "optimized_model_kwargs": {
+                "p": {"api_key": "sk-private", "max_tokens": 50, "top_p": 0.3}
+            }
+        },
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="opik_optimizer.debug"):
+        runtime.log_final_state(optimizer=_DummyOptimizer(), result=result)
+
+    assert "sk-private" not in caplog.text
+    assert '"api_key": "<REDACTED>"' in caplog.text
+    assert '"max_tokens": 50' in caplog.text
+    # Only the log is redacted, the caller still gets usable settings.
+    assert result.get_optimized_model_kwargs()["p"]["api_key"] == "sk-private"
