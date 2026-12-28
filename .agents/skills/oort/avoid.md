@@ -13,7 +13,7 @@ Specific mistakes and what to do instead. `principles.md` says why; this file li
 | Deleting data or losing work with no confirmation, or a browser `confirm()` | A `ConfirmDialog` that names what will be lost or `Undo` action for lower-stake actions |
 | A different UI for creating the first item than for later ones | One create flow |
 | A button, link or filter the spec does not show, such as refresh, row size or copy ID | Flag as under "Not in spec" as suggestion |
-| A modal to edit a single field | Edit it inline, where it is shown |
+| A new modal to edit a single field | Edit it inline, where it is shown. An existing dialog that already edits the field stays |
 | A modal where the closest screen uses a side panel, or the reverse | The same container the closest screen uses for the same job |
 | A side panel that closes on an outside click and loses unsaved changes | Once a change was made, keep it open, and ask before discarding changes. If no change was made, close on click outside. |
 | A form that saves only on click | Cmd/Ctrl+Enter submits, as in other Opik forms |
@@ -40,6 +40,7 @@ Specific mistakes and what to do instead. `principles.md` says why; this file li
 | --- | --- |
 | A message titled only "Error" | Name what failed and the next step. If the cause is unknown, still name the action that failed and offer a retry: "Couldn't load traces. Try again." |
 | Content that never finishes loading, with no message | After a set time, show the failed state with a retry |
+| A failed load that shows "not found" or an empty list | Check for the error first: say what failed and offer a retry. "Not found" is only for something that was deleted or never existed |
 | A spinner while content loads | A `Skeleton`. Also for a whole page or panel. `Loader` is being removed |
 | An empty area with no message | `PageEmptyState`, `NoData` or `DataTableNoData` |
 | Helper text, subtitles or tooltips that explain the UI | A clearer label. If the design shows no hint, propose one in the PR instead of adding it |

@@ -93,7 +93,7 @@ For timer-driven text (typewriter/counter), also avoid per-tick `setState` — w
 
 - Backward-compatible changes only
 - Must not be version-aware (use `showProjectSelector={true}` not `isV2={true}`)
-- If behavior needs to change, create a new component instead
+- If behavior needs to change, follow `behavior-changes.md` in the `oort` skill. Don't copy the component to get a variant
 
 ### Page-owned layout extras
 

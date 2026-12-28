@@ -91,7 +91,7 @@ Use the shared formatter, never format by hand. They live in `lib/date.ts`, `lib
 
 ## Statuses from the API
 
-Never show a raw API value, such as `cancelled` or `initialized`. Map it to the label below with the function next to Badge in code. The function knows whether the value comes from a run or a check, so a check never shows Done and a run never shows Passed.
+Never show a raw API value, such as `cancelled` or `initialized`. Map it to the label below. The mapping function that comes with `StatusBadge` is not in the code yet. It will know whether the value comes from a run or a check, so a check never shows Done and a run never shows Passed.
 
 | API value | Label | Badge |
 | --- | --- | --- |

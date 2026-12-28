@@ -22,7 +22,7 @@ Opik is moving to DS 2.0: tokens named by meaning and one component per job. Unt
 | --- | --- | --- |
 | Any button | `Button` | A raw `<button>` |
 | An icon-only button | `Button` with an icon size, an `aria-label` and a `TooltipWrapper` that name the action | An icon with no label or tooltip |
-| A menu of actions, on a row or a page | `DropdownMenu` with `MenuOptionItems` | A custom popover |
+| A menu of actions, on a row or a page | `DropdownMenu` with `DropdownMenuItem` | A custom popover |
 | A button with a second set of options | `ButtonWithDropdown` |  |
 | Copy to clipboard | `CopyButton` | `ApiKeyCopyButton` |
 | Refresh a list | `RefreshButton` |  |
@@ -113,7 +113,7 @@ One spec covers every badge type: `components/Badge.md`, a draft that is not in 
 
 | Use when | Today | Becomes | Don't use |
 | --- | --- | --- | --- |
-| Where a run or job is: queued, running, ready, done, partially failed, failed, canceled, discarded | `OptimizationStatusTag`, `TrialStatusPill` | `StatusBadge` | A `Tag` with a status color, a raw status value with `capitalize`, skeleton cells for a running row |
+| Where a run or job is: queued, running, ready, done, partially failed, failed, canceled, discarded | `StatusDotPill` with the label from `glossary.md` | `StatusBadge` | A `Tag` with a status color, a raw status value with `capitalize`, skeleton cells for a running row |
 | How a check came out: passed, failed, skipped, scoring error | `StatusTag` in `PassedCell` | `StatusBadge` | `PassFailBadge`, a colored dot with the raw value |
 | How serious a Diagnostics issue is | `SeverityTag` | `SeverityBadge` | `IssueSeverityBadge`, hex colors |
 | Whether something is enabled or connected | `StatusCell` | `StateBadge` | `RuleEnabledCell`, plain text |
@@ -122,7 +122,7 @@ One spec covers every badge type: `components/Badge.md`, a draft that is not in 
 | The exception a trace threw | `ErrorCell` | On hold: `ErrorBadge` or another pattern |  |
 | A pass rate | The number in its cell | The number, colored only past a set threshold | A dot that turns red below 100% |
 
-Map API values to a status through the mapping function next to the component. Never show the raw value.
+Map API values to the labels in `glossary.md`, and never show the raw value. A shared mapping function comes with `StatusBadge`; until then, map them where you show them.
 
 ### Chips
 
@@ -159,7 +159,8 @@ Tags are being cleaned up, so until `Tag` ships, use the same tag the closest ex
 | Show a diff | `TextDiff`, or `PromptDiff` for prompts, both from `@/shared/CodeDiff/` |  |
 | Show an LLM message | `PrettyLLMMessage` |  |
 | Show markdown | `MarkdownPreview` |  |
-| Show JSON as a tree | `JsonTreePopover` |  |
+| Pick a field from JSON | `JsonTreePopover` |  |
+| Show JSON | What the closest screen uses |  |
 | Turn URLs in text into links | `LinkifyText` |  |
 | Long text that expands | `SingleLineExpandableText`, `ExpandableSection` |  |
 | A link to a project, dataset, experiment or prompt | `ResourceLink` | A plain link |
