@@ -1,17 +1,7 @@
 package com.comet.opik.infrastructure.auth;
 
-import com.comet.opik.api.resources.oauth.OAuthAuthorizeResource;
-import com.comet.opik.api.resources.oauth.OAuthMetadataResource;
-import com.comet.opik.api.resources.oauth.OAuthRegisterResource;
-import com.comet.opik.api.resources.oauth.OAuthTokenResource;
-import com.comet.opik.api.resources.oauth.OAuthValidateTokenResource;
-import com.comet.opik.api.resources.v1.internal.AgentInsightsEnrollmentResource;
-import com.comet.opik.api.resources.v1.internal.TopicsResource;
-import com.comet.opik.api.resources.v1.internal.UsageResource;
-import com.comet.opik.api.resources.v1.session.RedirectResource;
 import com.comet.opik.domain.mcpoauth.McpOAuthService;
 import com.comet.opik.infrastructure.OpikConfiguration;
-import com.comet.opik.infrastructure.health.IsAliveResource;
 import com.comet.opik.infrastructure.web.InstantParamConverter;
 import com.comet.opik.infrastructure.web.LocalDateParamConverter;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
@@ -64,19 +54,6 @@ class AuthFilterCoverageTest {
         SESSION,
         PUBLIC
     }
-
-    private static final Set<Class<?>> SESSION_RESOURCES = Set.of(RedirectResource.class);
-
-    private static final Set<Class<?>> PUBLIC_RESOURCES = Set.of(
-            UsageResource.class,
-            AgentInsightsEnrollmentResource.class,
-            TopicsResource.class,
-            OAuthAuthorizeResource.class,
-            OAuthRegisterResource.class,
-            OAuthTokenResource.class,
-            OAuthMetadataResource.class,
-            OAuthValidateTokenResource.class,
-            IsAliveResource.class);
 
     private static final Pattern TEMPLATE_VARIABLE = Pattern.compile("\\{[^}]+}");
 
@@ -246,10 +223,10 @@ class AuthFilterCoverageTest {
     }
 
     private static Expectation expected(Class<?> resourceClass) {
-        if (PUBLIC_RESOURCES.contains(resourceClass)) {
+        if (UnauthenticatedResources.PUBLIC.contains(resourceClass)) {
             return Expectation.PUBLIC;
         }
-        if (SESSION_RESOURCES.contains(resourceClass)) {
+        if (UnauthenticatedResources.SESSION.contains(resourceClass)) {
             return Expectation.SESSION;
         }
         return Expectation.AUTHENTICATED;

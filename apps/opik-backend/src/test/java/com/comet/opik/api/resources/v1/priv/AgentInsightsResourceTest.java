@@ -11,6 +11,7 @@ import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -59,6 +60,7 @@ import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.DIAGNOSTICS_USE;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
@@ -1114,22 +1116,6 @@ class AgentInsightsResourceTest {
         }
 
         @Test
-        @DisplayName("A caller without project data view permission gets 403")
-        void updateIssueStatusWhenPermissionDeniedThenForbidden() {
-            var apiKey = UUID.randomUUID().toString();
-            var workspaceName = UUID.randomUUID().toString();
-            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                    WorkspaceUserPermission.PROJECT_DATA_VIEW.getValue());
-
-            agentInsightsResourceClient.updateStatus(UUID.randomUUID(),
-                    AgentInsightsIssueUpdate.builder()
-                            .projectId(UUID.randomUUID())
-                            .status(AgentInsightsIssueStatus.CLOSED)
-                            .build(),
-                    apiKey, workspaceName, HttpStatus.SC_FORBIDDEN);
-        }
-
-        @Test
         @DisplayName("An over-long close note is rejected with 422 and leaves the issue as it was")
         void updateIssueStatusWhenCloseNoteTooLongThenIssueUnchanged() {
             var projectId = createProject();
@@ -1294,6 +1280,48 @@ class AgentInsightsResourceTest {
             // validation runs before the issue lookup, so a non-existent id still yields 400, not 404
             agentInsightsResourceClient.getIssue(UUID.randomUUID(), projectId, fromDate, toDate,
                     API_KEY, TEST_WORKSPACE, HttpStatus.SC_BAD_REQUEST);
+        }
+    }
+
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    @DisplayName("Required permissions")
+    class RequiredPermissionsTest {
+
+        private String baseURI;
+        private ClientSupport client;
+
+        @BeforeAll
+        void setUpAll(ClientSupport client) {
+            this.baseURI = TestUtils.getBaseUrl(client);
+            this.client = client;
+        }
+
+        static Stream<ProtectedEndpoint> protectedEndpoints() {
+            var id = UUID.randomUUID();
+            return Stream.of(
+                    ProtectedEndpoint.post("/v1/private/agent-insights/issues", DIAGNOSTICS_USE),
+                    ProtectedEndpoint.patch("/v1/private/agent-insights/issues/" + id, DIAGNOSTICS_USE),
+                    ProtectedEndpoint.post("/v1/private/report-failures", DIAGNOSTICS_USE));
+        }
+
+        static Stream<Arguments> permissionDenials() {
+            return ProtectedEndpoint.permissionDenials(protectedEndpoints());
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("protectedEndpoints")
+        @DisplayName("Endpoint passes exactly its required permissions to the auth endpoint")
+        void endpointPassesExactlyItsRequiredPermissions(ProtectedEndpoint endpoint) {
+            endpoint.assertSendsRequiredPermissions(wireMock.server(), client, baseURI);
+        }
+
+        @ParameterizedTest(name = "{0} without {1}")
+        @MethodSource("permissionDenials")
+        @DisplayName("Endpoint returns 403 when a required permission is denied")
+        void endpointReturnsForbiddenWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
+                WorkspaceUserPermission deniedPermission) {
+            endpoint.assertForbiddenWhenDenied(wireMock.server(), client, baseURI, deniedPermission);
         }
     }
 }
