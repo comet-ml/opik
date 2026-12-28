@@ -5,8 +5,12 @@ vi.mock("@sentry/react", () => ({
   init: vi.fn(),
   browserTracingIntegration: vi.fn(),
 }));
+const build = vi.hoisted(() => ({ sentryEnabled: true }));
+
 vi.mock("@/config", () => ({
-  IS_SENTRY_ENABLED: true,
+  get IS_SENTRY_ENABLED() {
+    return build.sentryEnabled;
+  },
   SENTRY_DSN: "https://key@sentry.example/1",
   SENTRY_MODE: "test",
 }));
@@ -33,6 +37,7 @@ describe("Sentry startup", () => {
   beforeEach(() => {
     vi.resetModules();
     vi.mocked(Sentry.init).mockClear();
+    build.sentryEnabled = true;
   });
 
   afterEach(() => {
@@ -42,6 +47,12 @@ describe("Sentry startup", () => {
   it("starts on Comet Cloud", async () => {
     await startWithConfig({ PRODUCTION: true });
     expect(Sentry.init).toHaveBeenCalledOnce();
+  });
+
+  it("does not start when the build has Sentry off", async () => {
+    build.sentryEnabled = false;
+    await startWithConfig({ PRODUCTION: true });
+    expect(Sentry.init).not.toHaveBeenCalled();
   });
 
   it("does not start on an on-premise install", async () => {
