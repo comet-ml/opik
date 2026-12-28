@@ -65,5 +65,19 @@ describe.each(["UTC", "Europe/Madrid", "Asia/Tokyo", "America/New_York"])(
       expect(result.current.intervalStart).toBe("2024-01-14T00:00:00Z");
       expect(result.current.intervalEnd).toBe("2024-01-15T23:59:59Z");
     });
+
+    it("moves past24hours once an hour, not on every redraw", () => {
+      const { result, rerender } = openInTheEvening("past24hours");
+      const { dateRange } = result.current;
+      const startAt = (now: string) => {
+        vi.setSystemTime(new Date(now));
+        rerender();
+        return result.current.intervalStart;
+      };
+
+      expect(startAt("2024-01-15T14:45:00Z")).toBe("2024-01-14T14:00:00Z");
+      expect(result.current.dateRange).toBe(dateRange);
+      expect(startAt("2024-01-15T15:05:00Z")).toBe("2024-01-14T15:00:00Z");
+    });
   },
 );

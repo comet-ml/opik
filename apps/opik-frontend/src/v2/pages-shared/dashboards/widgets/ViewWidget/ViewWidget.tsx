@@ -78,10 +78,7 @@ const ViewWidget: React.FunctionComponent<DashboardWidgetComponentProps> = ({
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = useCallback(() => setRefreshKey((key) => key + 1), []);
 
-  const { intervalStart, intervalEnd } = useMemo(
-    () => calculateIntervalConfig(dateRange),
-    [dateRange],
-  );
+  const { intervalStart, intervalEnd } = calculateIntervalConfig(dateRange);
 
   const {
     data: viewVersion,

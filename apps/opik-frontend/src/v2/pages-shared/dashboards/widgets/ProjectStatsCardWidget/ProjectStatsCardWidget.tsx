@@ -110,9 +110,8 @@ const ProjectStatsCardWidget: React.FunctionComponent<
     ],
   );
 
-  const { intervalStart, intervalEnd } = useMemo(
-    () => calculateIntervalConfig(runtimeContext.dateRange),
-    [runtimeContext.dateRange],
+  const { intervalStart, intervalEnd } = calculateIntervalConfig(
+    runtimeContext.dateRange,
   );
 
   const isMultiProject = Array.isArray(projectIds);

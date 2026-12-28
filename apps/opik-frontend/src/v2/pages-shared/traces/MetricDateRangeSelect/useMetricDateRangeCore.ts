@@ -63,12 +63,10 @@ export const useMetricDateRangeCore = ({
     [dateRange],
   );
 
-  const { intervalStart, intervalEnd } = useMemo(() => {
-    if (isAllTime) {
-      return { intervalStart: undefined, intervalEnd: undefined };
-    }
-    return calculateIntervalStartAndEnd(dateRange);
-  }, [dateRange, isAllTime]);
+  // Not memoized: "Past 24 hours" moves with the clock while the page stays open.
+  const { intervalStart, intervalEnd } = isAllTime
+    ? { intervalStart: undefined, intervalEnd: undefined }
+    : calculateIntervalStartAndEnd(dateRange);
 
   return {
     dateRange,

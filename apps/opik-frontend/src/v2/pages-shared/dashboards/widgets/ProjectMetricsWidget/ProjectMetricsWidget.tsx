@@ -107,9 +107,8 @@ const ProjectMetricsWidget: React.FunctionComponent<
     ],
   );
 
-  const { interval, intervalStart, intervalEnd } = useMemo(
-    () => calculateIntervalConfig(runtimeContext.dateRange),
-    [runtimeContext.dateRange],
+  const { interval, intervalStart, intervalEnd } = calculateIntervalConfig(
+    runtimeContext.dateRange,
   );
 
   const isWorkspaceMode = Array.isArray(projectIds);

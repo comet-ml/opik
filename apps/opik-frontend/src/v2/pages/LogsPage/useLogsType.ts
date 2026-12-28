@@ -2,7 +2,10 @@ import { useMemo, useCallback, useEffect } from "react";
 import { StringParam, useQueryParam } from "use-query-params";
 import useLocalStorageState from "use-local-storage-state";
 import useThreadsStatistic from "@/api/traces/useThreadsStatistic";
-import { useMetricDateRangeWithQueryAndStorage } from "@/v2/pages-shared/traces/MetricDateRangeSelect";
+import {
+  calculateIntervalConfig,
+  useMetricDateRangeWithQueryAndStorage,
+} from "@/v2/pages-shared/traces/MetricDateRangeSelect";
 import { LOGS_TYPE } from "@/constants/traces";
 import { ProjectDateRangeConfig } from "@/v2/pages-shared/traces/resolveProjectDateRangeConfig";
 import { LOGS_SOURCE } from "@/types/traces";
@@ -29,8 +32,15 @@ type UseLogsTypeOptions = {
 const useLogsType = (options: UseLogsTypeOptions) => {
   const { projectId, dateRangeConfig } = options;
 
-  const { intervalStart, intervalEnd } =
+  const { dateRangeValue } =
     useMetricDateRangeWithQueryAndStorage(dateRangeConfig);
+
+  // Fixed until another range is picked: a window that moved with the clock would load the count again and could
+  // replace or switch the tab the user is reading.
+  const { intervalStart, intervalEnd } = useMemo(
+    () => calculateIntervalConfig(dateRangeValue),
+    [dateRangeValue],
+  );
 
   const { data: threadsStats, isError: isStatsError } = useThreadsStatistic(
     {

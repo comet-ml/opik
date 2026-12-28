@@ -139,10 +139,7 @@ const OllieChartWidget: React.FunctionComponent<
   const { spec, query, rows: snapshotRows } = config;
   const kpi = parseKpiSpec(spec);
 
-  const { intervalStart, intervalEnd } = useMemo(
-    () => calculateIntervalConfig(dateRange),
-    [dateRange],
-  );
+  const { intervalStart, intervalEnd } = calculateIntervalConfig(dateRange);
 
   // `live` also covers the moment before the dashboard id arrives (skeleton); only `canQuery` may hit the endpoint.
   const canQuery = Boolean(query?.id && dashboardId && queryWidgetId);
