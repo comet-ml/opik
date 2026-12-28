@@ -75,8 +75,11 @@ class Streamer:
             return
 
         self._pending_messages.append(message)
-        if self._lock_owner != threading.get_ident():
+        if not self._lock_held_by_current_thread():
             self._acquire_and_process_pending(PUT_LOCK_TIMEOUT_SECONDS)
+
+    def _lock_held_by_current_thread(self) -> bool:
+        return self._lock_owner == threading.get_ident()
 
     @contextlib.contextmanager
     def _locked(self) -> Iterator[None]:
@@ -237,7 +240,7 @@ class Streamer:
     def flush(self, timeout: Optional[float], upload_sleep_time: int = 5) -> bool:
         end_time = time.time() + timeout if timeout is not None else None
 
-        if self._lock_owner == threading.get_ident():
+        if self._lock_held_by_current_thread():
             # Re-entered by a finalizer on the thread that holds the lock, e.g. a
             # dropped @track(flush=True) generator. The work left is this thread's
             # own, so waiting for it would never end; the outer holder finishes it.
