@@ -181,7 +181,9 @@ const FeedbackDefinitionsTab: React.FunctionComponent = () => {
 
   const columns = useMemo(() => {
     return [
-      generateSelectColumDef<FeedbackDefinition>(),
+      ...(canUpdateFeedbackDefinitions
+        ? [generateSelectColumDef<FeedbackDefinition>()]
+        : []),
       ...convertColumnDataToColumn<FeedbackDefinition, FeedbackDefinition>(
         DEFAULT_COLUMNS,
         {

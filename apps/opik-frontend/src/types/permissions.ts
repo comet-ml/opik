@@ -30,7 +30,6 @@ export interface Permissions {
   canEditProjects: boolean;
   canUpdateFeedbackDefinitions: boolean;
   canUpdateEnvironments: boolean;
-  canUpdateAgentConfigs: boolean;
   canUseDiagnostics: boolean;
   canConfigureDiagnostics: boolean;
   canUseDailyBriefing: boolean;
@@ -83,7 +82,6 @@ export const DEFAULT_PERMISSIONS: PermissionsContextValue = {
     canEditProjects: true,
     canUpdateFeedbackDefinitions: true,
     canUpdateEnvironments: true,
-    canUpdateAgentConfigs: true,
     canUseDiagnostics: true,
     canConfigureDiagnostics: true,
     canUseDailyBriefing: true,

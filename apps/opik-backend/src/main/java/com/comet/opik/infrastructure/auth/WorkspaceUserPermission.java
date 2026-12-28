@@ -69,7 +69,6 @@ public enum WorkspaceUserPermission {
     OPTIMIZATION_RUN_DELETE("optimization_run_delete"),
     OPTIMIZATION_STUDIO_USE("optimization_studio_use"),
 
-    PLAYGROUND_USE("playground_use"),
     AGENT_PLAYGROUND_USE("agent_playground_use"),
 
     GENERATIVE_UI_VIEW("generative_ui_view"),

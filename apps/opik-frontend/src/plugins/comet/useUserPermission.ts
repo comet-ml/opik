@@ -261,12 +261,6 @@ const useUserPermission = (config?: { enabled?: boolean }) => {
     [checkNullablePermission],
   );
 
-  const canUpdateAgentConfigs = useMemo(
-    () =>
-      checkNullablePermission(ManagementPermissionsNames.AGENT_CONFIG_UPDATE),
-    [checkNullablePermission],
-  );
-
   const canUseDiagnostics = useMemo(
     () => checkNullablePermission(ManagementPermissionsNames.DIAGNOSTICS_USE),
     [checkNullablePermission],
@@ -381,7 +375,6 @@ const useUserPermission = (config?: { enabled?: boolean }) => {
     canEditProjects,
     canUpdateFeedbackDefinitions,
     canUpdateEnvironments,
-    canUpdateAgentConfigs,
     canUseDiagnostics,
     canConfigureDiagnostics,
     canUseDailyBriefing,

@@ -151,7 +151,7 @@ const EnvironmentsTab: React.FunctionComponent = () => {
 
   const columns = useMemo(() => {
     return [
-      generateSelectColumDef<Environment>(),
+      ...(canUpdateEnvironments ? [generateSelectColumDef<Environment>()] : []),
       ...convertColumnDataToColumn<Environment, Environment>(DEFAULT_COLUMNS, {
         columnsOrder,
         selectedColumns,

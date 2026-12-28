@@ -67,6 +67,10 @@ class RequiredPermissionsCoverageArchTest {
             // a permission to ask the question would be circular — and would change a 204 into a 403 that means
             // the opposite of what the caller asked.
             "AuthenticationResource.checkAccess",
+            // Calls the workspace's model provider for the Playground, prompt improvement, Optimization Studio runs
+            // and the SDK's guardrail judge. Their callers share no permission, and a permission check here requires
+            // all of the permissions it lists, so gating it for one of them would break the others.
+            "ChatCompletionsResource.create",
             // A read that is a POST only to carry a span's usage map. It prices that usage in memory and writes
             // nothing, and it shows no more than the ungated GET of the same prices, which any member may read.
             "ModelPricesResource.resolve",

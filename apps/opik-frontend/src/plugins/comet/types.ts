@@ -97,7 +97,6 @@ export enum ManagementPermissionsNames {
   PROJECT_EDIT = "project_edit",
   FEEDBACK_DEFINITION_UPDATE = "feedback_definition_update",
   ENVIRONMENT_UPDATE = "environment_update",
-  AGENT_CONFIG_UPDATE = "agent_config_update",
   DIAGNOSTICS_USE = "diagnostics_use",
   DIAGNOSTICS_CONFIGURE = "diagnostics_configure",
   DAILY_BRIEFING_USE = "daily_briefing_use",

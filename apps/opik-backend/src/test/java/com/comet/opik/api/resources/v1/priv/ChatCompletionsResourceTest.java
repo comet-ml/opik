@@ -9,7 +9,6 @@ import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.LogCaptureUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
-import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -28,7 +27,6 @@ import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.LlmProviderClientConfig;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
-import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.llm.antropic.AnthropicModelName;
 import com.comet.opik.infrastructure.llm.gemini.GeminiModelName;
 import com.comet.opik.infrastructure.llm.openai.OpenaiModelName;
@@ -104,7 +102,6 @@ import java.util.zip.GZIPOutputStream;
 import static com.comet.opik.domain.llm.ChatCompletionService.ERROR_EMPTY_MESSAGES;
 import static com.comet.opik.domain.llm.ChatCompletionService.UNEXPECTED_ERROR_CALLING_LLM_PROVIDER;
 import static com.comet.opik.domain.llm.LlmProviderFactory.ERROR_MODEL_NOT_SUPPORTED;
-import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.PLAYGROUND_USE;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.any;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
@@ -2505,45 +2502,6 @@ class ChatCompletionsResourceTest {
                     .put("role", "user");
             expectedMessage.set("content", JsonUtils.createArrayNode().add(expectedPart));
             return JsonUtils.createArrayNode().add(expectedMessage);
-        }
-    }
-
-    @Nested
-    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-    @DisplayName("Required permissions")
-    class RequiredPermissionsTest {
-
-        private String baseURI;
-        private ClientSupport client;
-
-        @BeforeAll
-        void setUpAll(ClientSupport client) {
-            this.baseURI = TestUtils.getBaseUrl(client);
-            this.client = client;
-        }
-
-        static Stream<ProtectedEndpoint> protectedEndpoints() {
-            return Stream.of(
-                    ProtectedEndpoint.post("/v1/private/chat/completions", PLAYGROUND_USE));
-        }
-
-        static Stream<Arguments> permissionDenials() {
-            return ProtectedEndpoint.permissionDenials(protectedEndpoints());
-        }
-
-        @ParameterizedTest(name = "{0}")
-        @MethodSource("protectedEndpoints")
-        @DisplayName("Endpoint passes exactly its required permissions to the auth endpoint")
-        void endpointPassesExactlyItsRequiredPermissions(ProtectedEndpoint endpoint) {
-            endpoint.assertSendsRequiredPermissions(WIRE_MOCK.server(), client, baseURI);
-        }
-
-        @ParameterizedTest(name = "{0} without {1}")
-        @MethodSource("permissionDenials")
-        @DisplayName("Endpoint returns 403 when a required permission is denied")
-        void endpointReturnsForbiddenWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
-                WorkspaceUserPermission deniedPermission) {
-            endpoint.assertForbiddenWhenDenied(WIRE_MOCK.server(), client, baseURI, deniedPermission);
         }
     }
 }
