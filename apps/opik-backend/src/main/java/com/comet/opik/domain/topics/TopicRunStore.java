@@ -282,6 +282,10 @@ class TopicRunStore {
      * saves a project that has no list: if another run saved the project anyway, the save is a conflict. A run that is no
      * longer {@code running} (failed by its timeout, cancelled, abandoned or requeued) rolls the save back.
      *
+     * <p>With no topics it saves no list ({@link TopicProjectDAO#clearList}), as a list without topics would keep the
+     * project from any later discovery run, and the nightly update has nothing to update. The project is built again
+     * after the retry delay ({@link TopicProjectDAO#markSavedWithoutTopics}).
+     *
      * <p>The project's row is not locked. After the commit, one delete removes the run's topics if the project is gone
      * ({@link #keepIfProjectExists}). A project deleted after that delete keeps its topics until {@code TopicsSweepJob}
      * deletes them.
@@ -293,15 +297,20 @@ class TopicRunStore {
                 var topicDAO = handle.attach(TopicDAO.class);
                 var projectDAO = handle.attach(TopicProjectDAO.class);
                 // First, so a run that saved this project meanwhile fails the save before anything else.
-                if (projectDAO.saveList(run.workspaceId(), run.projectId(), null, run.runId(), now, run.to(),
-                        otherVectors) != 1) {
+                int listed = topics.isEmpty()
+                        ? projectDAO.clearList(run.workspaceId(), run.projectId(), null, now)
+                        : projectDAO.saveList(run.workspaceId(), run.projectId(), null, run.runId(), now, run.to(),
+                                otherVectors);
+                if (listed != 1) {
                     throw new TopicsRunException(RunError.SAVE, "another run saved this project meanwhile");
                 }
                 if (!topics.isEmpty()) {
                     topicDAO.insertTopics(topics);
                 }
-                if (projectDAO.markSaved(run.workspaceId(), run.projectId(), run.runId(),
-                        now) != 1) {
+                int marked = topics.isEmpty()
+                        ? projectDAO.markSavedWithoutTopics(run.workspaceId(), run.projectId(), run.runId(), now)
+                        : projectDAO.markSaved(run.workspaceId(), run.projectId(), run.runId(), now);
+                if (marked != 1) {
                     throw new TopicsRunException(RunError.TIMEOUT, "the run ended before its save committed");
                 }
                 return null;

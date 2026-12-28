@@ -602,7 +602,8 @@ public class TopicsConfig {
         @DecimalMin("0.5") @DecimalMax("1.0") private double timedOutShare;
 
         /**
-         * The wait after a project's first, second, ... failed discovery run; the last applies to every later one.
+         * The wait after a project's first, second, ... discovery run that failed or found no topic; the last applies to
+         * every later one.
          * Comma-separated, so an env var can set it (a list cannot bind from one). No getter: read it via
          * {@link #retryDelays()}.
          */

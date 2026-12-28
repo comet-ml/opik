@@ -46,6 +46,7 @@ import com.comet.opik.utils.JsonUtils;
 import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.extension.ResponseTransformerV2;
@@ -529,6 +530,42 @@ class TopicsDiscoveryJobTest {
     }
 
     @Test
+    @DisplayName("a first build that names no topic leaves the project without a list: the next fire waits the retry "
+            + "delay, then a new build saves the topics")
+    void buildWithoutTopicsIsTriedAgain() {
+        var discovery = opikConfig.getTopics().getDiscovery();
+        var workspaceId = support.enabledWorkspace();
+        var projectId = TopicsTestData.newId();
+        data.seed(workspaceId, projectId, 0, FIXTURE.size(), tomorrowStart());
+        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(noTopics(), 0)));
+
+        fireUntilPlanned(projectId);
+
+        Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId).runStatus())
+                .isEqualTo(TopicProject.RunStatus.SAVED));
+        var emptyRun = data.topicProject(projectId).runId();
+        var empty = TopicProject.builder().workspaceId(workspaceId).projectId(projectId).savedRuns(1).runId(emptyRun)
+                .runMode(TopicProject.RunMode.DISCOVERY).runStatus(TopicProject.RunStatus.SAVED).failedRuns(1).build();
+        support.assertProject(projectId, empty);
+        assertThat(data.topicProject(projectId).lastSuccessAt()).isNotNull();
+
+        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer(),
+                0)));
+        planAt(Instant.now());
+
+        support.assertProject(projectId, empty);
+
+        var configured = discovery.retryDelays().stream().map(delay -> delay.toSeconds() + "s")
+                .collect(Collectors.joining(","));
+        overrides.set(() -> configured, discovery::setRetryDelays, "1ms");
+        planAt(Instant.now());
+
+        assertThat(support.awaitSaved(projectId)).isNotEqualTo(emptyRun);
+        assertThat(data.topics(projectId)).isNotEmpty();
+        assertThat(data.topicProject(projectId).failedRuns()).isZero();
+    }
+
+    @Test
     @DisplayName("a project whose vectors backfill has not drained is not planned and is refused by hand, while a "
             + "drained one is built; ignore_backfill builds it by hand; a project under minVectors, of another "
             + "workspace, or with a run in flight is refused")
@@ -946,6 +983,14 @@ class TopicsDiscoveryJobTest {
             clusters.add(group);
         }
         answer.putArray("other");
+        return answer;
+    }
+
+    /** The fixture's discovery answer with every group "-1": no group is a real request. */
+    private static JsonNode noTopics() {
+        ObjectNode answer = FIXTURE.discoveryAnswer().deepCopy();
+        answer.putArray("topics");
+        answer.get("assignment").forEach(group -> ((ObjectNode) group).put("topic", "-1"));
         return answer;
     }
 
