@@ -15,7 +15,13 @@ import java.util.Set;
  * The first connected provider judges. When it rejects the request (for example an invalid key),
  * the scorer falls back to the next connected one, in this order.
  *
- * <p><strong>Order rationale (validated, OPIK-5745):</strong> the test-suite judge runs
+ * <p><strong>Not validated:</strong> the OpenAI, Gemini and Vertex AI defaults have not been through the
+ * experiment below. OpenAI retires {@code gpt-4o-mini}, the model that experiment validated, and names
+ * {@code gpt-6-luna} as the replacement. The scorer forces the first tool call of all three, but whether they
+ * go on to call {@code read} has not been measured. Google warns that minimal thinking, which
+ * {@code gemini-3.5-flash-lite} uses by default, can end tool use too early on multi-step tasks.
+ *
+ * <p><strong>Order rationale (validated on the models it names, OPIK-5745):</strong> the test-suite judge runs
  * with a prompt-driven agentic tool loop ({@code get_trace_spans}, {@code read}, {@code jq},
  * {@code search}) so it can verify assertions against truncated trace content. After
  * isolating an unrelated agent-side bug (see "History" below) we re-ran the comparison
@@ -38,10 +44,10 @@ import java.util.Set;
  *       wall time to Haiku, fewer tool calls (no {@code search} / {@code jq}) since the
  *       full trace fits the model's working set after one {@code read(FULL)}.
  *       <ul>
- *         <li><strong>Avoid {@code gpt-5-nano} as the default</strong> even though it's
- *             cheaper. Under REQUIRED-on-first-call, nano satisfies the gate with
- *             {@code get_trace_spans} alone (~1.2 KB span-tree skeleton) and then judges
- *             from that summary without ever calling {@code read} for the actual span
+ *         <li><strong>How a judge fails here without an error:</strong> {@code gpt-5-nano}
+ *             was cheaper and was rejected as the default. Under REQUIRED-on-first-call,
+ *             nano satisfies the gate with {@code get_trace_spans} alone (~1.2 KB span-tree
+ *             skeleton) and then judges from that summary without ever calling {@code read} for the actual span
  *             content. It produces a structurally-valid 4-score response, but for any
  *             assertion that depends on truncated content — which is the whole reason
  *             the tool loop exists — it's evaluating against the same skeleton the
@@ -55,9 +61,8 @@ import java.util.Set;
  * REQUIRED-on-first-call lever, and it exercises {@code search} / {@code jq} which would
  * matter for traces too large to fit even at FULL tier. OpenAI is now a viable fallback
  * (rather than a strictly degraded one) because the REQUIRED forcing in the scorer flips
- * it from "skip tools entirely" to "call get_trace_spans + read at least once". Gemini and
- * Vertex have not been validated for the tool path; they sit behind the two tested
- * providers as further fallbacks.
+ * {@code gpt-4o-mini} from "skip tools entirely" to "call get_trace_spans + read at least
+ * once". Gemini and Vertex sit behind those two providers as further fallbacks.
  *
  * <p><strong>History (kept for context if anyone re-validates):</strong> the original
  * cross-tier OpenAI vs. Anthropic comparison was partially confounded by a separate
@@ -69,16 +74,17 @@ import java.util.Set;
  * the <em>agent</em> role; Anthropic in the <em>judge</em> role goes through a different
  * code path and was never affected.
  *
- * <p>If you change this order, re-run the test-suite assertion experiment from the design
- * doc (see FEATURE_DESIGN_LlmJudgeAgenticTools.md) and confirm the chosen judge still
+ * <p>If you change this order or a model, re-run the test-suite assertion experiment from the
+ * design doc (see FEATURE_DESIGN_LlmJudgeAgenticTools.md) and confirm the chosen judge still
  * calls {@code read} / {@code jq} / {@code search} when needed. A judge that skips tools
  * silently downgrades scoring quality without surfacing as an error.
  */
 enum SupportedJudgeProvider {
     ANTHROPIC(LlmProvider.ANTHROPIC, AnthropicModelName.CLAUDE_HAIKU_4_5.toString()),
-    OPEN_AI(LlmProvider.OPEN_AI, OpenaiModelName.GPT_4O_MINI.toString()),
-    GEMINI(LlmProvider.GEMINI, GeminiModelName.GEMINI_2_0_FLASH.toString()),
-    VERTEX_AI(LlmProvider.VERTEX_AI, VertexAIModelName.GEMINI_2_5_FLASH.qualifiedName());
+    OPEN_AI(LlmProvider.OPEN_AI, OpenaiModelName.GPT_6_LUNA.toString()),
+    GEMINI(LlmProvider.GEMINI, GeminiModelName.GEMINI_3_5_FLASH_LITE.toString()),
+    // Pay-as-you-go keys reach it from global, us and eu only: a key set to a single region can't use this judge.
+    VERTEX_AI(LlmProvider.VERTEX_AI, VertexAIModelName.GEMINI_3_5_FLASH_LITE.qualifiedName());
 
     private final LlmProvider provider;
     private final String model;
