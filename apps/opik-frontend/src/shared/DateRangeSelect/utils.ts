@@ -49,16 +49,7 @@ export const getRangePreset = (
 ): DateRangePreset | null => {
   if (range.preset) return range.preset;
 
-  const presets: DateRangePreset[] = [
-    "past24hours",
-    "past3days",
-    "past7days",
-    "past30days",
-    "past60days",
-    "alltime",
-  ];
-
-  for (const preset of presets) {
+  for (const preset of Object.keys(PRESET_START) as DateRangePreset[]) {
     const presetRange = getPresetDateRange(preset);
     if (
       dayjs(range.from).isSame(presetRange.from, "day") &&

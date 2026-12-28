@@ -20,7 +20,7 @@ export const parseDateFromState = (dateString: string): Date => {
 
 // A function, not constants: a tab can stay open past midnight.
 export const getMetricsDateLimits = () => ({
-  minDate: dayjs().endOf("day").subtract(1, "year").toDate(),
+  minDate: dayjs().startOf("day").subtract(1, "year").toDate(),
   maxDate: dayjs().endOf("day").toDate(),
 });
 

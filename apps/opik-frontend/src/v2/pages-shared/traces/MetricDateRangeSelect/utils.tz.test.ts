@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DateRangePreset } from "@/shared/DateRangeSelect";
-import { calculateIntervalConfig } from "./utils";
+import {
+  calculateIntervalConfig,
+  getMetricsDateLimits,
+  parseDateFromState,
+  parseDateRangeFromState,
+} from "./utils";
 
 // The name ends in .tz.test.ts because only that Vitest project can change the time zone.
 describe.each([
@@ -21,6 +26,17 @@ describe.each([
 
   it("runs in that time zone", () => {
     expect(new Date(2024, 0, 1).getTimezoneOffset() + offsetHours * 60).toBe(0);
+  });
+
+  it("accepts the oldest day the calendar offers", () => {
+    const { minDate, maxDate } = getMetricsDateLimits();
+
+    expect(
+      parseDateRangeFromState("2023-01-15,2023-01-20", minDate, maxDate),
+    ).toEqual({
+      from: parseDateFromState("2023-01-15"),
+      to: parseDateFromState("2023-01-20"),
+    });
   });
 
   describe("ready-made ranges", () => {
