@@ -239,6 +239,8 @@ public class ExperimentDAO {
             ;
             """;
 
+    // join_algorithm='hash': the default parallel_hash preallocates a hash table per thread; on these joins a single hash
+    // table uses a fraction of the memory and less CPU (OPIK-9795).
     private static final String FIND = """
             WITH experiments_resolved AS (
                 SELECT
@@ -797,10 +799,12 @@ public class ExperimentDAO {
             )>
             LIMIT :limit <if(offset)> OFFSET :offset <endif>
             <endif>
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS join_algorithm = 'hash', log_comment = '<log_comment>'
             ;
             """;
 
+    // join_algorithm='hash': the default parallel_hash preallocates a hash table per thread; on these joins a single hash
+    // table uses a fraction of the memory and less CPU (OPIK-9795).
     private static final String FIND_COUNT = """
             WITH experiments_initial AS (
                 SELECT id, arrayConcat([prompt_id], mapKeys(prompt_versions)) AS prompt_ids, experiment_scores, project_id
@@ -1043,7 +1047,7 @@ public class ExperimentDAO {
                 <endif>
                 <endif>
             )
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS join_algorithm = 'hash', log_comment = '<log_comment>'
             ;
             """;
 
@@ -1252,6 +1256,8 @@ public class ExperimentDAO {
             ;
             """;
 
+    // join_algorithm='hash': the default parallel_hash preallocates a hash table per thread; on these joins a single hash
+    // table uses a fraction of the memory and less CPU (OPIK-9795).
     private static final String FIND_GROUPS_AGGREGATIONS = """
             WITH experiments_resolved AS (
                 SELECT
@@ -1636,7 +1642,7 @@ public class ExperimentDAO {
                 <endif>
             ) experiments_full
             GROUP BY <groupBy>
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS join_algorithm = 'hash', log_comment = '<log_comment>'
             ;
             """;
 
