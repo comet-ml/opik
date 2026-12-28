@@ -2420,7 +2420,7 @@ public class SpanDAO {
             @NonNull PriceLayers priceLayers) {
         // The span's create can still bring the client's own cost, and INSERT keeps a stored cost over it.
         var cost = costToWrite(spanUpdate, false,
-                CostService.batchPricer(priceLayers, PriceLookupCaller.SPAN).withoutLastResort());
+                CostService.batchPricer(priceLayers, PriceLookupCaller.SPAN).withoutFullNamePrices());
         return Mono.from(connectionFactory.create())
                 .flatMapMany(connection -> makeFluxContextAware((userName, workspaceId) -> {
                     var template = newUpdateTemplate(spanUpdate, PARTIAL_INSERT, cost, "partial_insert_span",

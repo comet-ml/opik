@@ -99,7 +99,7 @@ class ModelPriceResolverTest {
                 .provider(rowProvider)
                 .nameForm(nameForm)
                 .builtIn(builtIn)
-                .lastResort(true)
+                .foundByFullName(true)
                 .build();
 
         assertThat(resolveSpan(modelName, provider, PriceLayers.BUILT_IN_ONLY)).contains(expected);

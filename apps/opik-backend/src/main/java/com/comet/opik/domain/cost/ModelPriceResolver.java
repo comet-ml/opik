@@ -57,12 +57,12 @@ class ModelPriceResolver {
      * The price to bill, and the row the span matched: the organization's {@code customRow}, else a built-in one. For
      * an alias, {@code targetRow} is the organization's row it led to, if it led to one. {@code builtIn} is the
      * built-in row under the price: the one matched, or the base an organization row's rates replace.
-     * {@code lastResort} is set when only {@link #findUnderFullName} found the price.
+     * {@code foundByFullName} is set when only {@link #findUnderFullName} found the price.
      */
     @Builder(toBuilder = true)
     record PriceMatch(@NonNull ModelPrice price, @NonNull String provider, @NonNull NameForm nameForm,
             @Nullable CustomModelPrice customRow, @Nullable CustomModelPrice targetRow,
-            @Nullable BuiltInModelPrice builtIn, boolean lastResort) {
+            @Nullable BuiltInModelPrice builtIn, boolean foundByFullName) {
 
         /** The organization's fixed row whose rates the price carries: the matched row, or the one an alias led to. */
         @Nullable CustomModelPrice fixedRow() {
@@ -80,8 +80,8 @@ class ModelPriceResolver {
     }
 
     /**
-     * The price the organization's rows are checked, listed and based on. It leaves out the last resort of
-     * {@link #resolveForProvider}, which only prices spans no row and no other lookup prices.
+     * The price the organization's rows are checked, listed and based on. It leaves out the prices
+     * {@link #resolveForProvider} finds by the full name, which only go to spans no row and no other lookup prices.
      */
     Optional<PriceMatch> resolve(@Nullable String modelName, @Nullable String provider, @NonNull PriceLayers layers) {
         if (StringUtils.isBlank(modelName)) {
@@ -453,7 +453,7 @@ class ModelPriceResolver {
                 .flatMap(provider -> findUnder(ProviderRegistry.priceLookupOrder(provider),
                         gatewaySpellings(modelName, spellings(ModelPriceTable.parseModelName(modelName)))))
                 .filter(match -> match.price().hasTokenPrices() || match.price().isPricedPerUnit())
-                .map(match -> match.toBuilder().lastResort(true).build());
+                .map(match -> match.toBuilder().foundByFullName(true).build());
     }
 
     private String normalize(String modelName) {

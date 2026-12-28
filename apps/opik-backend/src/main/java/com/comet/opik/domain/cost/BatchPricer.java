@@ -20,7 +20,7 @@ public final class BatchPricer {
 
     private final PriceLayers layers;
     private final PriceLookupCaller caller;
-    private final boolean usesLastResort;
+    private final boolean allowsFullNamePrices;
     private final Map<ProviderKey, Optional<String>> providers = new HashMap<>();
     private final Map<List<Object>, Optional<ModelPriceResolver.PriceMatch>> matches = new HashMap<>();
 
@@ -28,17 +28,18 @@ public final class BatchPricer {
         this(layers, caller, true);
     }
 
-    private BatchPricer(PriceLayers layers, PriceLookupCaller caller, boolean usesLastResort) {
+    private BatchPricer(PriceLayers layers, PriceLookupCaller caller, boolean allowsFullNamePrices) {
         this.layers = layers;
         this.caller = caller;
-        this.usesLastResort = usesLastResort;
+        this.allowsFullNamePrices = allowsFullNamePrices;
     }
 
     /**
-     * A pricer that leaves a span without a cost where only {@link ModelPriceResolver.PriceMatch#lastResort} prices it,
-     * for a caller that can't tell yet whether the client sends a cost of its own.
+     * A pricer that leaves a span without a cost when only the full {@code <vendor>/<model>} name has a price
+     * ({@link ModelPriceResolver.PriceMatch#foundByFullName}), for a caller that can't tell yet whether the client
+     * sends a cost of its own.
      */
-    public BatchPricer withoutLastResort() {
+    public BatchPricer withoutFullNamePrices() {
         return new BatchPricer(layers, caller, false);
     }
 
@@ -51,8 +52,8 @@ public final class BatchPricer {
         return CostService.price(modelName, provider, usage, metadata, this);
     }
 
-    boolean usesLastResort() {
-        return usesLastResort;
+    boolean allowsFullNamePrices() {
+        return allowsFullNamePrices;
     }
 
     PriceLookupCaller caller() {
