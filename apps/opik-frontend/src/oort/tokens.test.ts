@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import postcss from "postcss";
 import tailwindcss, { Config } from "tailwindcss";
 import resolveConfig from "tailwindcss/resolveConfig";
@@ -7,18 +8,32 @@ import { cn } from "@/lib/utils";
 import {
   OORT_COLOR_TOKENS,
   OortColorToken,
-  OortMode,
   OortUtility,
-  hexToHslChannels,
   oortClassNames,
   oortCssVar,
-  oortCssVariables,
-  oortHex,
   oortKey,
   oortThemeExtension,
 } from "./tokens";
 
-const MODES: OortMode[] = ["light", "dark"];
+const MODES = ["light", "dark"] as const;
+type OortMode = (typeof MODES)[number];
+
+const read = (path: string) =>
+  readFileSync(new URL(path, import.meta.url), "utf8");
+const mainScss = read("../main.scss");
+const darkStart = mainScss.indexOf("\n  .dark {");
+
+const definedIn = (scss: string) =>
+  Array.from(
+    scss.matchAll(/(--oort-[\w-]+): ([^;]+); \/\* (#[0-9A-F]{6}) \*\//g),
+    ([, name, channels, figmaHex]) => ({ name, channels, figmaHex }),
+  );
+
+const DEFINED = {
+  light: definedIn(mainScss.slice(0, darkStart)),
+  dark: definedIn(mainScss.slice(darkStart)),
+};
+
 const HUES = ["cyan", "fuchsia", "lime", "pink", "teal", "violet", "yellow"];
 const STATUSES = ["error", "success", "warning"];
 
@@ -52,6 +67,12 @@ const hslChannelsToHex = (channels: string) => {
     .join("")
     .toUpperCase()}`;
 };
+
+const oortHex = (token: OortColorToken, mode: OortMode) =>
+  hslChannelsToHex(
+    DEFINED[mode].find(({ name }) => name === oortCssVar(token))?.channels ??
+      "",
+  );
 
 const luminance = (hex: string) => {
   const [r, g, b] = [1, 3, 5].map((i) => {
@@ -146,31 +167,24 @@ const failingPairs = () =>
   );
 
 describe("Oort color tokens", () => {
-  it("every token has a light and a dark color", () => {
-    OORT_COLOR_TOKENS.forEach((token) => {
-      MODES.forEach((mode) => {
-        expect(oortHex(token, mode), `${token} ${mode}`).toMatch(
-          /^#[0-9A-F]{6}$/,
-        );
-      });
-    });
-  });
-
-  it("every CSS variable resolves to the designed color", () => {
+  it("main.scss defines every token once in light and once in dark", () => {
+    const expected = OORT_COLOR_TOKENS.map(oortCssVar).sort();
     MODES.forEach((mode) => {
-      const vars = oortCssVariables(mode);
-      OORT_COLOR_TOKENS.forEach((token) => {
-        expect(
-          hslChannelsToHex(vars[oortCssVar(token)]),
-          `${token} ${mode}`,
-        ).toBe(oortHex(token, mode));
-      });
+      expect(DEFINED[mode].map(({ name }) => name).sort(), mode).toEqual(
+        expected,
+      );
     });
+    expect(mainScss.match(/--oort-[\w-]+:/g)).toHaveLength(
+      expected.length * MODES.length,
+    );
   });
 
-  it("converts hex to HSL channels", () => {
-    expect(hexToHslChannels("#5155F5")).toBe("238.54 89.13% 63.92%");
-    expect(hexToHslChannels("#FFFFFF")).toBe("0 0% 100%");
+  it("every value is the Figma color written next to it", () => {
+    MODES.forEach((mode) => {
+      DEFINED[mode].forEach(({ name, channels, figmaHex }) => {
+        expect(hslChannelsToHex(channels), `${name} ${mode}`).toBe(figmaHex);
+      });
+    });
   });
 
   it("registers each group only for its own utilities", () => {
@@ -251,10 +265,7 @@ describe("Oort colors in the Tailwind config", () => {
     config = (await import(/* @vite-ignore */ TAILWIND_CONFIG)).default;
     theme = resolveConfig(config).theme as unknown as typeof theme;
     const classes = OORT_COLOR_TOKENS.flatMap(oortClassNames);
-    css = await compile(
-      `dark ${classes.join(" ")}`,
-      "@tailwind base; @tailwind utilities;",
-    );
+    css = await compile(classes.join(" "), "@tailwind utilities;");
   });
 
   it("adds no Oort name to the shared colors, so old classes keep their meaning", () => {
@@ -275,19 +286,6 @@ describe("Oort colors in the Tailwind config", () => {
     OORT_COLOR_TOKENS.forEach((token) => {
       oortClassNames(token).forEach((className) => {
         expect(css, className).toContain(`.${className} `);
-      });
-    });
-  });
-
-  it("defines every variable for light and dark", () => {
-    const block = (selector: string) =>
-      css.slice(css.indexOf(`${selector} {`)).split("}")[0];
-    MODES.forEach((mode) => {
-      const vars = block(mode === "light" ? ":root" : ".dark");
-      OORT_COLOR_TOKENS.forEach((token) => {
-        expect(vars, `${token} ${mode}`).toContain(
-          `${oortCssVar(token)}: ${oortCssVariables(mode)[oortCssVar(token)]};`,
-        );
       });
     });
   });

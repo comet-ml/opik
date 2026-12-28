@@ -1,7 +1,74 @@
-import colors from "./colors.json";
+export const OORT_COLOR_TOKENS = [
+  "background/primary",
+  "background/primary-active",
+  "background/primary-hover",
+  "background/secondary",
+  "background/secondary-active",
+  "background/secondary-hover",
+  "background/subtle",
+  "text/brand",
+  "text/disabled",
+  "text/on-action",
+  "text/placeholder",
+  "text/primary",
+  "text/secondary",
+  "icon/brand",
+  "icon/on-action",
+  "icon/on-color",
+  "icon/primary",
+  "icon/primary-active",
+  "icon/primary-hover",
+  "icon/secondary",
+  "icon/secondary-active",
+  "icon/secondary-hover",
+  "border/default",
+  "border/default-hover",
+  "border/focus",
+  "border/strong",
+  "border/strong-hover",
+  "action/primary",
+  "action/primary-active",
+  "action/primary-hover",
+  "status/error/default",
+  "status/error/mark",
+  "status/error/text",
+  "status/error/tile",
+  "status/success/default",
+  "status/success/mark",
+  "status/success/text",
+  "status/success/tile",
+  "status/warning/default",
+  "status/warning/mark",
+  "status/warning/text",
+  "status/warning/tile",
+  "accent/cyan/mark",
+  "accent/cyan/tile",
+  "accent/fuchsia/mark",
+  "accent/fuchsia/tile",
+  "accent/lime/mark",
+  "accent/lime/tile",
+  "accent/pink/mark",
+  "accent/pink/tile",
+  "accent/teal/mark",
+  "accent/teal/tile",
+  "accent/violet/mark",
+  "accent/violet/tile",
+  "accent/yellow/mark",
+  "accent/yellow/tile",
+  "chart/error",
+  "chart/grid",
+  "chart/series-1",
+  "chart/series-2",
+  "chart/series-3",
+  "chart/series-4",
+  "chart/series-5",
+  "chart/series-6",
+  "chart/series-7",
+  "chart/success",
+  "chart/warning",
+] as const;
 
-export type OortColorToken = keyof typeof colors.tokens;
-export type OortMode = "light" | "dark";
+export type OortColorToken = (typeof OORT_COLOR_TOKENS)[number];
 
 export type OortUtility =
   | "backgroundColor"
@@ -31,11 +98,6 @@ const MARK_UTILITIES: OortUtility[] = [
   "fill",
   "stroke",
 ];
-
-export const OORT_COLOR_TOKENS = Object.keys(colors.tokens) as OortColorToken[];
-
-export const oortHex = (token: OortColorToken, mode: OortMode) =>
-  colors.tokens[token][mode];
 
 export const oortCssVar = (token: OortColorToken) =>
   `--oort-${token.replaceAll("/", "-")}`;
@@ -88,39 +150,6 @@ export const oortUtilities = (token: OortColorToken): OortUtility[] => {
 
 export const oortClassNames = (token: OortColorToken) =>
   oortUtilities(token).map((u) => `${CLASS_PREFIX[u]}-${oortKey(token)}`);
-
-const round2 = (value: number) => Math.round(value * 100) / 100;
-
-export const hexToHslChannels = (hex: string) => {
-  const [r, g, b] = [1, 3, 5].map(
-    (i) => parseInt(hex.slice(i, i + 2), 16) / 255,
-  );
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-  const d = max - min;
-  let h = 0;
-  let s = 0;
-
-  if (d !== 0) {
-    s = d / (1 - Math.abs(2 * l - 1));
-    if (max === r) h = ((g - b) / d) % 6;
-    else if (max === g) h = (b - r) / d + 2;
-    else h = (r - g) / d + 4;
-    h *= 60;
-    if (h < 0) h += 360;
-  }
-
-  return `${round2(h)} ${round2(s * 100)}% ${round2(l * 100)}%`;
-};
-
-export const oortCssVariables = (mode: OortMode) =>
-  Object.fromEntries(
-    OORT_COLOR_TOKENS.map((token) => [
-      oortCssVar(token),
-      hexToHslChannels(oortHex(token, mode)),
-    ]),
-  );
 
 export const oortThemeExtension = () => {
   const extension = Object.fromEntries(

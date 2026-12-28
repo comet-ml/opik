@@ -1,5 +1,5 @@
 import { fontFamily } from "tailwindcss/defaultTheme";
-import { oortCssVariables, oortThemeExtension } from "./src/oort/tokens";
+import { oortThemeExtension } from "./src/oort/tokens";
 
 const oort = oortThemeExtension();
 
@@ -240,12 +240,6 @@ module.exports = {
   plugins: [
     require("tailwindcss-animate"),
     require("@tailwindcss/typography"),
-    function ({ addBase }) {
-      addBase({
-        ":root": oortCssVariables("light"),
-        ".dark": oortCssVariables("dark"),
-      });
-    },
     function ({ addVariant, e }) {
       addVariant(
         "group-hover-except-self",
