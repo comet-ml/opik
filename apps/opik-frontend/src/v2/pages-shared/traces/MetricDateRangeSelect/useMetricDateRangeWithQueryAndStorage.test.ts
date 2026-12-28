@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook } from "@testing-library/react";
 import {
   DATE_RANGE_PRESET_ALLTIME,
@@ -208,6 +208,47 @@ describe("useMetricDateRangeWithQueryAndStorage", () => {
 
   // A stored range is sticky across projects and outranks any defaultValue, so a project needing a
   // different default has to persist into its own slot or it inherits whatever was picked elsewhere.
+  describe("a page left open past midnight", () => {
+    beforeEach(() => vi.useFakeTimers({ now: new Date(2026, 11, 27, 12) }));
+    afterEach(() => vi.useRealTimers());
+
+    const openPastMidnight = (value: string) => {
+      vi.mocked(useQueryParamAndLocalStorageState).mockReturnValue([
+        value,
+        mockSetValue,
+      ]);
+      const { result, rerender } = renderHook(() =>
+        useMetricDateRangeWithQueryAndStorage(),
+      );
+      const before = result.current;
+      vi.setSystemTime(new Date(2026, 11, 28, 12));
+      rerender();
+      return { before, after: result.current };
+    };
+
+    it("should include the new day in a ready-made range and in the calendar", () => {
+      const { after } = openPastMidnight(DATE_RANGE_PRESET_PAST_7_DAYS);
+
+      expect(after.dateRange.from).toEqual(new Date(2026, 11, 22));
+      expect(after.dateRange.to).toEqual(
+        new Date(2026, 11, 28, 23, 59, 59, 999),
+      );
+      expect(after.intervalEnd).toBeUndefined();
+      expect(after.maxDate).toEqual(new Date(2026, 11, 28, 12));
+
+      after.handleDateRangeChange(after.dateRange);
+      expect(mockSetValue).toHaveBeenCalledWith(DATE_RANGE_PRESET_PAST_7_DAYS);
+    });
+
+    it("should keep picked days as they were", () => {
+      const { before, after } = openPastMidnight("2026-12-15,2026-12-27");
+
+      expect(after.dateRange).toBe(before.dateRange);
+      expect(after.intervalStart).toBe(before.intervalStart);
+      expect(after.intervalEnd).toBe(before.intervalEnd);
+    });
+  });
+
   describe("storageKeySuffix", () => {
     it("should append the suffix to an explicit localStorage key", () => {
       renderHook(() =>
