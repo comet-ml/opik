@@ -67,7 +67,9 @@ export const parseDateRangeFromState = (
 
     const parsedRange = { from, to };
 
-    if (dayjs(from).isBefore(minDate) || dayjs(to).isAfter(maxDate)) {
+    // A link made ahead of UTC can name a day that has not begun in UTC yet.
+    const lastLinkDate = dayjs(maxDate).add(1, "day");
+    if (dayjs(from).isBefore(minDate) || dayjs(to).isAfter(lastLinkDate)) {
       return getPresetDateRange(defaultValue);
     }
 
@@ -112,12 +114,16 @@ export const calculateIntervalStartAndEnd = (
   }
 
   // A picked day is a UTC day, like the bars of a daily chart, so a link shows the same data in every time zone.
+  const startTime = toUtcDay(dateRange.from);
   const endTime = toUtcDay(dateRange.to).endOf("day");
-  // A range that reaches today has no end, so new data keeps coming in.
-  const isOpenEnded = Boolean(preset) || endTime.isAfter(dayjs());
+  // A range that includes now has no end, so new data keeps coming in. One that has not begun needs its end: the
+  // backend rejects a start later than now without one.
+  const now = dayjs();
+  const isOpenEnded =
+    Boolean(preset) || (endTime.isAfter(now) && !startTime.isAfter(now));
 
   return {
-    intervalStart: toUtcDay(dateRange.from).format(),
+    intervalStart: startTime.format(),
     intervalEnd: isOpenEnded ? undefined : endTime.format(),
   };
 };

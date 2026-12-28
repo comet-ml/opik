@@ -91,17 +91,25 @@ describe.each([
 
     // At 23:30 UTC the next day has begun in Madrid and Tokyo; at 00:30 UTC New York is still on the day before.
     it.each([
-      ["2024-01-15T23:30:00Z", "2024-01-15", "2024-01-16"],
-      ["2024-01-16T00:30:00Z", "2024-01-16", "2024-01-17"],
-    ])("takes today from UTC at %s", (now, today, tomorrow) => {
+      ["2024-01-15T23:30:00Z", "2024-01-15", "2024-01-16", "2024-01-17"],
+      ["2024-01-16T00:30:00Z", "2024-01-16", "2024-01-17", "2024-01-18"],
+    ])("takes today from UTC at %s", (now, today, tomorrow, dayAfter) => {
       vi.setSystemTime(new Date(now));
 
       expect(calculateIntervalConfig(`${today},${today}`)).toMatchObject({
         intervalStart: `${today}T00:00:00Z`,
         intervalEnd: undefined,
       });
-      // A day that has not begun falls back to the default range.
-      expect(calculateIntervalConfig(`${tomorrow},${tomorrow}`)).toEqual(
+      // Saved links can name the next day: it is already today further east.
+      expect(calculateIntervalConfig(`2024-01-10,${tomorrow}`)).toMatchObject({
+        intervalStart: "2024-01-10T00:00:00Z",
+        intervalEnd: undefined,
+      });
+      expect(calculateIntervalConfig(`${tomorrow},${tomorrow}`)).toMatchObject({
+        intervalStart: `${tomorrow}T00:00:00Z`,
+        intervalEnd: `${tomorrow}T23:59:59Z`,
+      });
+      expect(calculateIntervalConfig(`${dayAfter},${dayAfter}`)).toEqual(
         calculateIntervalConfig("past30days"),
       );
     });
