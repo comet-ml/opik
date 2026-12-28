@@ -72,14 +72,18 @@ class FreeModelRequestSettingsTest {
         wireMock.stop();
     }
 
-    static Stream<Arguments> judgeSendsTheSettingsItsModelTakes() {
+    private static Stream<Arguments> reasoningModels() {
         return Stream.of(
                 arguments("gpt-6-luna", Map.of("reasoning_effort", "none")),
                 arguments("gpt-6.1-sol", Map.of("reasoning_effort", "low")),
-                arguments("gpt-5-nano", Map.of("reasoning_effort", "minimal")),
+                arguments("gpt-5-nano", Map.of("reasoning_effort", "minimal")));
+    }
+
+    static Stream<Arguments> judgeSendsTheSettingsItsModelTakes() {
+        return Stream.concat(reasoningModels(), Stream.of(
                 arguments(GEMINI_MODEL, Map.of("temperature", 0.0)),
                 arguments("gpt-4o-mini", Map.of("temperature", 0.0)),
-                arguments(UNLISTED_MODEL, Map.of("temperature", 0.0)));
+                arguments(UNLISTED_MODEL, Map.of("temperature", 0.0))));
     }
 
     @ParameterizedTest(name = "{0} -> {1}")
@@ -98,12 +102,9 @@ class FreeModelRequestSettingsTest {
     }
 
     static Stream<Arguments> chatSendsTheSettingsItsModelTakes() {
-        return Stream.of(
-                arguments("gpt-6-luna", Map.of("reasoning_effort", "none")),
-                arguments("gpt-6.1-sol", Map.of("reasoning_effort", "low")),
-                arguments("gpt-5-nano", Map.of("reasoning_effort", "minimal")),
+        return Stream.concat(reasoningModels(), Stream.of(
                 arguments(GEMINI_MODEL, UNCHANGED_CHAT_SETTINGS),
-                arguments(UNLISTED_MODEL, UNCHANGED_CHAT_SETTINGS));
+                arguments(UNLISTED_MODEL, UNCHANGED_CHAT_SETTINGS)));
     }
 
     @ParameterizedTest(name = "{0} -> {1}")

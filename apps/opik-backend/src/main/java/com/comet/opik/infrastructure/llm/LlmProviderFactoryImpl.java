@@ -181,7 +181,7 @@ class LlmProviderFactoryImpl implements LlmProviderFactory {
 
     @Override
     public Optional<ModelParams> catalogParams(@NonNull String model) {
-        if (isFreeModel(model)) {
+        if (isEnabledFreeModel(model)) {
             // Only OpenAI's rows describe the settings of OpenAI's API, which the free model's endpoint speaks.
             return registryService.findModel(configuration.getFreeModel().getActualModel())
                     .filter(result -> result.provider() == LlmProvider.OPEN_AI)
@@ -193,7 +193,7 @@ class LlmProviderFactoryImpl implements LlmProviderFactory {
     }
 
     private LlmProvider getLlmProviderFromEnums(@NonNull String model) {
-        if (isFreeModel(model)) {
+        if (isEnabledFreeModel(model)) {
             return LlmProvider.OPIK_FREE;
         }
 
@@ -223,7 +223,7 @@ class LlmProviderFactoryImpl implements LlmProviderFactory {
         throw new BadRequestException(ERROR_MODEL_NOT_SUPPORTED.formatted(model));
     }
 
-    private boolean isFreeModel(String model) {
+    private boolean isEnabledFreeModel(String model) {
         return FREE_MODEL.equals(model) && configuration.getFreeModel().isEnabled();
     }
 
