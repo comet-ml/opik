@@ -19,6 +19,7 @@ import {
   DEFAULT_OPEN_AI_CONFIGS,
   DEFAULT_OPEN_ROUTER_CONFIGS,
 } from "@/constants/llm";
+import { OPTIMIZATION_DEMO_TEMPLATES } from "@/constants/optimizations";
 import { METRIC_TYPE, OPTIMIZER_TYPE } from "@/types/optimizations";
 import { LLM_MESSAGE_ROLE } from "@/types/llm";
 import { resolveEffort } from "@/lib/modelUtils";
@@ -990,4 +991,21 @@ describe("convertOptimizationStudioToFormData — keeping or replacing the saved
       expect(optimizerParams.seed).toBe(42);
     },
   );
+});
+
+describe("convertOptimizationStudioToFormData — demo template", () => {
+  it("sends the Opik Chatbot template with only the settings its model takes", () => {
+    const template = OPTIMIZATION_DEMO_TEMPLATES.find(
+      ({ id }) => id === "opik-chatbot",
+    );
+    const form = convertOptimizationStudioToFormData(template, [
+      PROVIDER_MODEL_TYPE.GPT_4O,
+      PROVIDER_MODEL_TYPE.GPT_6_LUNA,
+    ]);
+
+    expect(convertFormDataToStudioConfig(form, "ds").llm_model).toEqual({
+      model: PROVIDER_MODEL_TYPE.GPT_6_LUNA,
+      parameters: { max_completion_tokens: 500, reasoning_effort: "none" },
+    });
+  });
 });
