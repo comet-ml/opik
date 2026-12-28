@@ -1,0 +1,227 @@
+import { describe, expect, it } from "vitest";
+import {
+  areaOf,
+  buildReport,
+  lookalikeKind,
+  ruleOffComments,
+  toMarkdown,
+} from "./oort-report.mjs";
+
+describe("areaOf", () => {
+  it("names a v2 page by its folder", () => {
+    expect(areaOf("src/v2/pages/ExperimentsPage/table/Cell.tsx")).toBe(
+      "ExperimentsPage",
+    );
+  });
+
+  it("names shared and pages-shared code by their first folder", () => {
+    expect(areaOf("src/shared/ColoredTag/ColoredTag.tsx")).toBe(
+      "shared/ColoredTag",
+    );
+    expect(areaOf("src/v2/pages-shared/traces/TraceDetails/Panel.tsx")).toBe(
+      "pages-shared/traces",
+    );
+  });
+
+  it("uses the top two folders for everything else", () => {
+    expect(areaOf("src/plugins/comet/billing/Page.tsx")).toBe("plugins/comet");
+    expect(areaOf("src/v2/layout/SideBar/SideBar.tsx")).toBe("v2/layout");
+    expect(areaOf("src/constants/colors.ts")).toBe("constants");
+    expect(areaOf("src/App.tsx")).toBe("src");
+  });
+
+  it("keeps a file that sits directly in a folder in that folder's area", () => {
+    expect(areaOf("src/v2/pages/routes.tsx")).toBe("v2/pages");
+    expect(areaOf("src/shared/utils.ts")).toBe("shared");
+  });
+});
+
+describe("lookalikeKind", () => {
+  it("sorts component files into pill-like and wrappers", () => {
+    expect(lookalikeKind("src/shared/ColoredTag/ColoredTag.tsx")).toBe(
+      "pill_like",
+    );
+    expect(lookalikeKind("src/v2/pages/TopicsPage/TopicMetaChip.tsx")).toBe(
+      "pill_like",
+    );
+    expect(lookalikeKind("src/v2/pages/X/DeleteRuleDialog.tsx")).toBe(
+      "wrappers",
+    );
+  });
+
+  it("ignores base components, hooks and helpers", () => {
+    expect(lookalikeKind("src/ui/badge.tsx")).toBeNull();
+    expect(lookalikeKind("src/ui/Badge.tsx")).toBeNull();
+    expect(lookalikeKind("src/hooks/useTag.ts")).toBeNull();
+    expect(lookalikeKind("src/lib/generateTag.ts")).toBeNull();
+  });
+});
+
+describe("ruleOffComments", () => {
+  it("finds comments that switch an oort rule off, and nothing else", () => {
+    const text = [
+      "// oxlint-disable-next-line oort/hex-color -- brand logo color",
+      "const a = 1;",
+      "/* eslint-disable oort/raw-element */",
+      "// oxlint-disable-next-line no-console",
+      "const note = 'see oort/checks.md';",
+    ].join("\n");
+    expect(ruleOffComments("src/a.tsx", text)).toEqual([
+      {
+        file: "src/a.tsx",
+        line: 1,
+        text: "// oxlint-disable-next-line oort/hex-color -- brand logo color",
+      },
+      {
+        file: "src/a.tsx",
+        line: 3,
+        text: "/* eslint-disable oort/raw-element */",
+      },
+    ]);
+  });
+});
+
+const problem = (file: string, check: string, message = "") => ({
+  file,
+  line: 1,
+  column: 1,
+  check,
+  message,
+});
+
+function sampleReport() {
+  return buildReport({
+    sha: "c44610e38f0000000000000000000000000000ab",
+    date: "2026-12-23",
+    problems: [
+      problem("src/v2/pages/SignalsPage/A.tsx", "hex-color"),
+      problem("src/v2/pages/SignalsPage/A.tsx", "arbitrary-value"),
+      problem("src/v2/pages/SignalsPage/B.tsx", "arbitrary-value"),
+      problem(
+        "src/v2/pages-shared/traces/C.tsx",
+        "outgoing-component",
+        "Loader is on its way out. Use Skeleton instead.",
+      ),
+      problem(
+        "src/v2/pages-shared/traces/D.tsx",
+        "outgoing-component",
+        "Sheet is on its way out. Use ResizableSidePanel instead.",
+      ),
+      problem(
+        "src/shared/E/E.tsx",
+        "outgoing-component",
+        "Loader is on its way out. Use Skeleton instead.",
+      ),
+      problem("src/shared/E/E.tsx", "duplicate-component"),
+    ],
+    lineCounts: {
+      "src/v2/pages/SignalsPage/A.tsx": 100,
+      "src/v2/pages/SignalsPage/B.tsx": 100,
+      "src/v2/pages-shared/traces/C.tsx": 300,
+      "src/v2/pages-shared/traces/D.tsx": 300,
+      "src/shared/E/E.tsx": 200,
+      "src/lib/clean.ts": 1000,
+    },
+    lookalikeFiles: [
+      "src/v2/pages/TopicsPage/TopicMetaChip.tsx",
+      "src/shared/ColoredTag/ColoredTag.tsx",
+      "src/v2/pages/X/DeleteRuleDialog.tsx",
+    ],
+    ruleOff: [
+      { file: "src/a.tsx", line: 1, text: "// oxlint-disable oort/hex-color" },
+    ],
+  });
+}
+
+describe("buildReport", () => {
+  it("counts every design check, including the ones with no hits", () => {
+    const report = sampleReport();
+    expect(report.method).toBe("oort-lint-v1");
+    expect(report.totals).toEqual({
+      "arbitrary-value": 2,
+      "light-slate-text": 0,
+      "raw-element": 0,
+      "vague-error": 0,
+      "outgoing-component": 3,
+      "hex-color": 1,
+      "wrong-term": 0,
+      "browser-dialog": 0,
+      "removed-component": 0,
+    });
+    expect(report.total).toBe(6);
+  });
+
+  it("works out the rate per 1,000 lines over every checked line", () => {
+    const report = sampleReport();
+    expect(report.files_checked).toBe(6);
+    expect(report.lines_checked).toBe(2000);
+    expect(report.per_1k_lines).toBe(3);
+  });
+
+  it("leaves files the lint doesn't check out of the line count", () => {
+    const base = sampleReport();
+    const withData = buildReport({
+      sha: base.sha,
+      date: base.date,
+      problems: [problem("src/lib/clean.ts", "hex-color")],
+      lineCounts: {
+        "src/lib/clean.ts": 1000,
+        "src/data/model_prices.json": 100000,
+        "src/assets/logo.svg": 500,
+      },
+    });
+    expect(withData.files_checked).toBe(1);
+    expect(withData.lines_checked).toBe(1000);
+    expect(withData.per_1k_lines).toBe(1);
+    expect(withData.top_areas).toEqual([
+      { area: "lib", hits: 1, lines: 1000, per_1k_lines: 1 },
+    ]);
+  });
+
+  it("ranks areas by hits and leaves out areas with none", () => {
+    expect(sampleReport().top_areas).toEqual([
+      { area: "SignalsPage", hits: 3, lines: 200, per_1k_lines: 15 },
+      { area: "pages-shared/traces", hits: 2, lines: 600, per_1k_lines: 3.33 },
+      { area: "shared/E", hits: 1, lines: 200, per_1k_lines: 5 },
+    ]);
+    expect(sampleReport().areas_with_hits).toBe(3);
+  });
+
+  it("breaks down outgoing imports by component", () => {
+    expect(sampleReport().outgoing).toEqual({
+      total: 3,
+      by_component: { Loader: 2, Sheet: 1 },
+    });
+    expect(sampleReport().removed).toEqual({ total: 0, by_component: {} });
+  });
+
+  it("lists look-alike files and rule-off comments", () => {
+    const report = sampleReport();
+    expect(report.lookalike_files).toEqual({
+      total: 3,
+      pill_like: [
+        "src/shared/ColoredTag/ColoredTag.tsx",
+        "src/v2/pages/TopicsPage/TopicMetaChip.tsx",
+      ],
+      wrappers: ["src/v2/pages/X/DeleteRuleDialog.tsx"],
+    });
+    expect(report.rule_off_comments.total).toBe(1);
+  });
+});
+
+describe("toMarkdown", () => {
+  it("states the total, each check, the top areas and the extras in plain words", () => {
+    const markdown = toMarkdown(sampleReport());
+    expect(markdown).toContain("2026-12-23, commit `c44610e38f`");
+    expect(markdown).toContain(
+      "**6 places** in the code don't follow the design system",
+    );
+    expect(markdown).toContain("about **3 per 1,000 lines**");
+    expect(markdown).toContain("| Hand-typed colors | 1 |");
+    expect(markdown).toContain("| SignalsPage | 3 | 15 |");
+    expect(markdown).toContain(
+      "3 uses of components on their way out (Loader 2, Sheet 1)",
+    );
+    expect(markdown).toContain("1 places where a design check is switched off");
+  });
+});
