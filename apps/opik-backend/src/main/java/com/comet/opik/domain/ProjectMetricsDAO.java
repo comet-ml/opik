@@ -775,10 +775,7 @@ class ProjectMetricsDAOImpl implements ProjectMetricsDAO {
             """
             .formatted(TRACE_FILTERED_PREFIX);
 
-    /**
-     * {@code avgOrNull} makes the column nullable, so {@code WITH FILL} leaves a bucket without scores null while an
-     * average of 0 stays 0. The breakdown queries have no fill, so every row they return has a score.
-     */
+    // avgOrNull is nullable, so WITH FILL leaves a bucket without scores null while an average of 0 stays 0.
     private static final String GET_FEEDBACK_SCORES = """
             %s, feedback_scores_deduplication AS (
                 SELECT t.trace_time,

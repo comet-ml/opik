@@ -1680,7 +1680,7 @@ class ProjectMetricsWithBreakdownResourceTest {
         }
 
         @FunctionalInterface
-        interface ScoresCreator {
+        private interface ScoresCreator {
             void create(String projectName, Instant marker, BreakdownField breakdownField, String groupValue,
                     int count, String scoreName, BigDecimal value);
         }

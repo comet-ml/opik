@@ -1106,7 +1106,7 @@ class ProjectMetricsResourceTest {
         }
 
         @FunctionalInterface
-        interface ScoreCreator {
+        private interface ScoreCreator {
             void create(String projectName, Instant startTime, String name, BigDecimal value);
         }
     }
