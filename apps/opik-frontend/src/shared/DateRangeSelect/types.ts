@@ -9,6 +9,8 @@ export type DateRangePreset =
 export type DateRangeValue = {
   from: Date;
   to: Date;
+  // Names a ready-made range, so it is still recognised after its dates have moved on.
+  preset?: DateRangePreset;
 };
 
 export type DateRangeSerializedValue = DateRangePreset | string;

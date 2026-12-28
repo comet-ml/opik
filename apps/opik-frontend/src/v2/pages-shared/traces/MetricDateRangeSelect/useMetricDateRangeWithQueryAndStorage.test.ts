@@ -7,7 +7,7 @@ import {
   DEFAULT_DATE_PRESET,
 } from "./constants";
 import { INTERVAL_TYPE } from "@/api/projects/useProjectMetric";
-import { PRESET_DATE_RANGES } from "@/shared/DateRangeSelect";
+import { getPresetDateRange } from "@/shared/DateRangeSelect";
 import { DEMO_PROJECT_NAME } from "@/constants/shared";
 
 vi.mock("@/hooks/useQueryParamAndLocalStorageState", () => ({
@@ -304,7 +304,7 @@ describe("useMetricDateRangeWithQueryAndStorage", () => {
       );
 
       result.current.handleDateRangeChange(
-        PRESET_DATE_RANGES[DATE_RANGE_PRESET_PAST_7_DAYS],
+        getPresetDateRange(DATE_RANGE_PRESET_PAST_7_DAYS),
       );
 
       expect(mockSetValue).toHaveBeenCalledWith(DATE_RANGE_PRESET_PAST_7_DAYS);

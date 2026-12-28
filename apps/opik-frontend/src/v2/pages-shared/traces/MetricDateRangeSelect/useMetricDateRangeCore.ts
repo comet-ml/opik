@@ -3,16 +3,12 @@ import { DateRangeValue, getRangePreset } from "@/shared/DateRangeSelect";
 import {
   calculateIntervalType,
   calculateIntervalStartAndEnd,
+  getMetricsDateLimits,
   parseDateRangeFromState,
   serializeDateRange,
 } from "./utils";
 import { INTERVAL_TYPE } from "@/api/projects/useProjectMetric";
-import {
-  MIN_METRICS_DATE,
-  MAX_METRICS_DATE,
-  DATE_RANGE_PRESET_ALLTIME,
-  DEFAULT_DATE_PRESET,
-} from "./constants";
+import { DATE_RANGE_PRESET_ALLTIME, DEFAULT_DATE_PRESET } from "./constants";
 import { DateRangePreset } from "@/shared/DateRangeSelect";
 
 type UseMetricDateRangeCoreProps = {
@@ -32,13 +28,18 @@ export const useMetricDateRangeCore = ({
   value,
   setValue,
   defaultValue = DEFAULT_DATE_PRESET,
-  minDate = MIN_METRICS_DATE,
-  maxDate = MAX_METRICS_DATE,
+  minDate: customMinDate,
+  maxDate: customMaxDate,
 }: UseMetricDateRangeCoreProps) => {
-  const dateRange = useMemo(
-    () => parseDateRangeFromState(value, minDate, maxDate, defaultValue),
-    [value, minDate, maxDate, defaultValue],
-  );
+  const dateRange = useMemo(() => {
+    const limits = getMetricsDateLimits();
+    return parseDateRangeFromState(
+      value,
+      customMinDate ?? limits.minDate,
+      customMaxDate ?? limits.maxDate,
+      defaultValue,
+    );
+  }, [value, customMinDate, customMaxDate, defaultValue]);
 
   const handleDateRangeChange = useCallback(
     (newRange: DateRangeValue) => {
@@ -56,12 +57,20 @@ export const useMetricDateRangeCore = ({
     [dateRange],
   );
 
-  const { intervalStart, intervalEnd } = useMemo(() => {
-    if (isAllTime) {
-      return { intervalStart: undefined, intervalEnd: undefined };
-    }
-    return calculateIntervalStartAndEnd(dateRange);
-  }, [dateRange, isAllTime]);
+  // Picked days that end today end at the current time, so they are fixed until another range is picked. A ready-made
+  // range has no end and moves with the clock while the page stays open.
+  const pickedBounds = useMemo(
+    () => calculateIntervalStartAndEnd(dateRange),
+    [dateRange],
+  );
+  const { intervalStart, intervalEnd } = isAllTime
+    ? { intervalStart: undefined, intervalEnd: undefined }
+    : dateRange.preset
+      ? calculateIntervalStartAndEnd(dateRange)
+      : pickedBounds;
+
+  // Read on every redraw, so a page left open can also pick the new day.
+  const limits = getMetricsDateLimits();
 
   return {
     dateRange,
@@ -69,7 +78,7 @@ export const useMetricDateRangeCore = ({
     interval,
     intervalStart,
     intervalEnd,
-    minDate,
-    maxDate,
+    minDate: customMinDate ?? limits.minDate,
+    maxDate: customMaxDate ?? limits.maxDate,
   };
 };

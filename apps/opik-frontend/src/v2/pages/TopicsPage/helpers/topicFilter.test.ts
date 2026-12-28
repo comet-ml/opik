@@ -86,7 +86,7 @@ describe("TOPICS_LOGS_DATE_RANGE", () => {
     return day.toISOString().replace(".000Z", "Z");
   };
 
-  // Logs' date presets are fixed when their module loads, so each case loads them at its own clock and time zone.
+  // Each case loads Logs' date ranges at its own clock and time zone.
   const logsRangeAt = async (now: string, tz: string) => {
     process.env.TZ = tz;
     vi.useFakeTimers({ toFake: ["Date"] });

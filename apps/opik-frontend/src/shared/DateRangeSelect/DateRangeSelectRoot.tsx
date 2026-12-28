@@ -9,11 +9,12 @@ import { Separator } from "@/ui/separator";
 import { DateRangePreset, DateRangeValue } from "./types";
 import {
   getDisabledDates,
+  getPresetDateRange,
   getRangeDatesText,
   getRangePreset,
   customDayClick,
 } from "./utils";
-import { PRESET_DATE_RANGES, PRESET_LABEL_MAP } from "./constants";
+import { PRESET_LABEL_MAP } from "./constants";
 import {
   DateRangeSelectContext,
   useDateRangeSelectContext,
@@ -186,8 +187,7 @@ const DateRangeSelectRoot: DateRangeSelectComponents = ({
 
   const setPresetRange = useCallback(
     (preset: DateRangePreset) => {
-      const newRange = PRESET_DATE_RANGES[preset];
-      onChangeValue(newRange);
+      onChangeValue(getPresetDateRange(preset));
     },
     [onChangeValue],
   );
