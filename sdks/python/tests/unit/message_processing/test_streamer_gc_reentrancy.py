@@ -188,6 +188,36 @@ def test_put__gc_finalizer_while_queue_lock_is_held__no_deadlock(batching_stream
     assert sorted(processor.trace_ids) == ["finalizer", "main"]
 
 
+def test_flush__gc_finalizer_flushes_on_lock_holding_thread__no_deadlock(
+    batching_streamer,
+):
+    tested, processor = batching_streamer
+    collected = threading.Event()
+    original_flush = base_batcher.BaseBatcher.flush
+
+    def flush(self: base_batcher.BaseBatcher) -> None:
+        if not self.is_empty() and not collected.is_set():
+            collected.set()
+            gc.collect()
+        original_flush(self)
+
+    def end_span_and_flush() -> None:
+        # What a dropped @track(flush=True) generator does when it is collected.
+        tested.put(_trace_message("finalizer"))
+        tested.flush(FLUSH_TIMEOUT_SECONDS)
+
+    tested.put(_trace_message("main"))
+    _DroppedStream(end_span_and_flush)
+
+    with mock.patch.object(base_batcher.BaseBatcher, "flush", flush):
+        finished = _run_in_threads(lambda: tested.flush(FLUSH_TIMEOUT_SECONDS))
+
+    assert finished, "a flush from a GC finalizer deadlocked the streamer"
+    assert collected.is_set()
+    assert tested.flush(FLUSH_TIMEOUT_SECONDS)
+    assert sorted(processor.trace_ids) == ["finalizer", "main"]
+
+
 def test_put__many_threads__every_message_is_delivered_once_and_in_order(
     batching_streamer,
 ):

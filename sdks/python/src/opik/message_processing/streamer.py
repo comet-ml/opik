@@ -237,6 +237,13 @@ class Streamer:
     def flush(self, timeout: Optional[float], upload_sleep_time: int = 5) -> bool:
         end_time = time.time() + timeout if timeout is not None else None
 
+        if self._lock_owner == threading.get_ident():
+            # Re-entered by a finalizer on the thread that holds the lock, e.g. a
+            # dropped @track(flush=True) generator. The work left is this thread's
+            # own, so waiting for it would never end; the outer holder finishes it.
+            LOGGER.debug("Streamer.flush() called while this thread holds the lock")
+            return False
+
         self._flush_batches()
 
         self._fallback_replay_manager.refresh_server_connection(
