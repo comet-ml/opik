@@ -26,9 +26,10 @@ RUN npm run build -- --mode $BUILD_MODE \
 FROM nginx:1.30.9-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682 AS nginx
 ARG OTEL_VERSION=0.1.2
 # curl stays unpinned: Alpine keeps only the latest build in a release's repo, so a pin breaks the next rebuild.
+# The minimum zlib and busybox versions carry CVE fixes that the base image doesn't ship yet.
 # hadolint ignore=DL3018
 RUN apk add --no-cache -X "https://nginx.org/packages/alpine/v$(grep -oE '^[0-9]+\.[0-9]+' /etc/alpine-release)/main" \
-    "nginx-module-otel=${NGINX_VERSION}.${OTEL_VERSION}-r${PKG_RELEASE}" curl
+    "nginx-module-otel=${NGINX_VERSION}.${OTEL_VERSION}-r${PKG_RELEASE}" curl 'zlib>=1.4' 'busybox>=1.37.0-r35'
 
 # Add label for later inspection
 ARG BUILD_MODE=production
