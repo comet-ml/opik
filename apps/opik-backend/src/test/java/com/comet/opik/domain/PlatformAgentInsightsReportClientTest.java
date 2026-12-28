@@ -69,6 +69,10 @@ class PlatformAgentInsightsReportClientTest {
     }
 
     private void trigger(String reportId, String guidance) {
+        trigger(reportId, guidance, AgentInsightsReportType.AGENT_INSIGHTS);
+    }
+
+    private void trigger(String reportId, String guidance, AgentInsightsReportType reportType) {
         client.triggerAgentInsights(AgentInsightsReportClient.Trigger.builder()
                 .reportId(reportId)
                 .projectId(UUID.randomUUID())
@@ -77,6 +81,7 @@ class PlatformAgentInsightsReportClientTest {
                 .periodEnd(Instant.now())
                 .triggerSource("manual")
                 .guidance(guidance)
+                .reportType(reportType)
                 .build());
     }
 
@@ -161,5 +166,37 @@ class PlatformAgentInsightsReportClientTest {
         wireMock.server().verify(postRequestedFor(urlPathEqualTo(TRIGGER_PATH))
                 .withRequestBody(matchingJsonPath("$.report_id", equalTo(reportId)))
                 .withRequestBody(notMatching(".*custom_prompt.*")));
+    }
+
+    @Test
+    @DisplayName("A Diagnostics trigger is sent as agent_insights, a skill reviews one as skill_reviews")
+    void triggerAgentInsights__reportType__isSentFromTheTrigger() {
+        stubTriggerStatus(202);
+        var diagnosticsId = UUID.randomUUID().toString();
+        var skillId = UUID.randomUUID().toString();
+
+        trigger(diagnosticsId, null, AgentInsightsReportType.AGENT_INSIGHTS);
+        trigger(skillId, null, AgentInsightsReportType.SKILL_REVIEWS);
+
+        wireMock.server().verify(postRequestedFor(urlPathEqualTo(TRIGGER_PATH))
+                .withRequestBody(matchingJsonPath("$.report_id", equalTo(diagnosticsId)))
+                .withRequestBody(matchingJsonPath("$.report_type", equalTo("agent_insights"))));
+        wireMock.server().verify(postRequestedFor(urlPathEqualTo(TRIGGER_PATH))
+                .withRequestBody(matchingJsonPath("$.report_id", equalTo(skillId)))
+                .withRequestBody(matchingJsonPath("$.report_type", equalTo("skill_reviews"))));
+    }
+
+    @Test
+    @DisplayName("A 402 for Comet's skill reviews budget is named as such")
+    void triggerAgentInsights__paymentRequiredForSkillBudget__namesSkillReviewsBudgetExhausted() {
+        stubTriggerResponse(402, "application/json", JsonUtils.writeValueAsString(
+                new PlatformAgentInsightsReportClient.PaymentRequiredBody("Skill reviews budget unavailable",
+                        AgentInsightsJob.FailureReason.SKILL_REVIEWS_BUDGET_EXHAUSTED)));
+
+        assertThatExceptionOfType(AgentInsightsTriggerException.class)
+                .isThrownBy(() -> trigger(UUID.randomUUID().toString(), null,
+                        AgentInsightsReportType.SKILL_REVIEWS))
+                .extracting(AgentInsightsTriggerException::getReason)
+                .isEqualTo(AgentInsightsJob.FailureReason.SKILL_REVIEWS_BUDGET_EXHAUSTED);
     }
 }

@@ -1,5 +1,6 @@
 package com.comet.opik.domain.evaluators;
 
+import com.comet.opik.api.filter.FieldType;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.filter.TraceThreadField;
 import com.comet.opik.api.filter.TraceThreadFilter;
@@ -64,7 +65,8 @@ public class TraceThreadFilterEvaluationService {
                         filter.value(), filter.operator(), fieldValue);
             }
 
-            boolean result = evaluateOperator(filter.operator(), fieldValue, filter.value());
+            boolean result = evaluateOperator(threadField.getType(), filter.operator(), fieldValue,
+                    filter.value());
 
             // Log result for duration filters
             if (threadField == TraceThreadField.DURATION) {
@@ -127,7 +129,7 @@ public class TraceThreadFilterEvaluationService {
     /**
      * Evaluates an operator against field value and filter value.
      */
-    private boolean evaluateOperator(Operator operator, Object fieldValue, String filterValue) {
+    private boolean evaluateOperator(FieldType fieldType, Operator operator, Object fieldValue, String filterValue) {
         // Handle date/time fields specifically
         if (fieldValue instanceof Instant) {
             return evaluateDateTimeOperator(operator, (Instant) fieldValue, filterValue);
@@ -138,6 +140,8 @@ public class TraceThreadFilterEvaluationService {
             case NOT_EQUAL -> !evaluateEquals(fieldValue, filterValue);
             case CONTAINS -> evaluateContains(fieldValue, filterValue);
             case NOT_CONTAINS -> !evaluateContains(fieldValue, filterValue);
+            case STARTS_WITH -> AffixMatcher.startsWith(fieldType, fieldValue, filterValue);
+            case ENDS_WITH -> AffixMatcher.endsWith(fieldType, fieldValue, filterValue);
             case GREATER_THAN -> evaluateGreaterThan(fieldValue, filterValue);
             case GREATER_THAN_EQUAL -> evaluateGreaterThanEqual(fieldValue, filterValue);
             case LESS_THAN -> evaluateLessThan(fieldValue, filterValue);

@@ -25,6 +25,6 @@ public interface AgentInsightsReportClient {
     @Builder(toBuilder = true)
     record Trigger(@NonNull String reportId, @NonNull UUID projectId, @NonNull String workspaceId,
             @NonNull Instant periodStart, @NonNull Instant periodEnd, @NonNull String triggerSource,
-            String guidance) {
+            String guidance, @NonNull AgentInsightsReportType reportType) {
     }
 }

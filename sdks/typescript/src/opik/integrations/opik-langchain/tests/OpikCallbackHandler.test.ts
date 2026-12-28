@@ -92,14 +92,50 @@ describe("OpikCallbackHandler", () => {
       expect(handler.name).toBe("OpikCallbackHandler");
     });
 
-    it("should set project name on client config", () => {
-      const projectName = "test-project";
+    it("should log to the given project without changing the client's project", async () => {
       handler = new OpikCallbackHandler({
         client: mockOpikClient,
-        projectName,
+        projectName: "test-project",
       });
 
-      expect(mockOpikClient.config.projectName).toBe(projectName);
+      await handler.handleChainStart(
+        {
+          lc: 1 as const,
+          type: "not_implemented" as const,
+          id: ["langchain", "chains", "TestChain"],
+        },
+        { query: "q" },
+        "run-project"
+      );
+
+      expect(mockOpikClient.trace).toHaveBeenCalledWith(
+        expect.objectContaining({ projectName: "test-project" })
+      );
+      expect(mockOpikClient.config.projectName).toBeUndefined();
+    });
+
+    it("should keep each handler's project when handlers share a client", async () => {
+      const chain = {
+        lc: 1 as const,
+        type: "not_implemented" as const,
+        id: ["langchain", "chains", "TestChain"],
+      };
+      const first = new OpikCallbackHandler({
+        client: mockOpikClient,
+        projectName: "project-a",
+      });
+      const second = new OpikCallbackHandler({
+        client: mockOpikClient,
+        projectName: "project-b",
+      });
+
+      await first.handleChainStart(chain, { query: "q" }, "run-a");
+      await second.handleChainStart(chain, { query: "q" }, "run-b");
+
+      const traceCalls = (mockOpikClient.trace as ReturnType<typeof vi.fn>).mock
+        .calls;
+      expect(traceCalls[0][0]).toMatchObject({ projectName: "project-a" });
+      expect(traceCalls[1][0]).toMatchObject({ projectName: "project-b" });
     });
 
     it("should add threadId to metadata when provided", () => {
@@ -370,6 +406,38 @@ describe("OpikCallbackHandler", () => {
         })
       );
     });
+
+    it.each([
+      ["google_genai", "google_ai"],
+      ["amazon_bedrock", "bedrock"],
+    ])(
+      "should log LangChain's %s provider under Opik's %s",
+      async (lsProvider, provider) => {
+        handler = new OpikCallbackHandler({ client: mockOpikClient });
+        const mockTrace = createMockTrace();
+        (mockOpikClient.trace as ReturnType<typeof vi.fn>).mockReturnValue(
+          mockTrace
+        );
+
+        await handler.handleChatModelStart(
+          {
+            lc: 1 as const,
+            type: "not_implemented" as const,
+            id: ["langchain", "chat_models", "TestChatModel"],
+          },
+          [[new HumanMessage("Hi")]],
+          "chat-run",
+          undefined,
+          undefined,
+          undefined,
+          { ls_provider: lsProvider, ls_model_name: "test-model" }
+        );
+
+        expect(mockTrace.span).toHaveBeenCalledWith(
+          expect.objectContaining({ provider, model: "test-model" })
+        );
+      }
+    );
   });
 
   describe("handleLLMEnd", () => {

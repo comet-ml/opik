@@ -226,6 +226,7 @@ models:
           effort:
             levels: [low, medium, high, xhigh, max]
   - id: gpt-6-luna
+    structuredOutput: true
     params:
       effort:
         accepted: true
@@ -422,6 +423,7 @@ models:
         levels: [minimal, low, medium, high]
         default: medium
   - id: gemini-3.5-flash-lite
+    structuredOutput: true
     profile: gemini-no-sampling
     params:
       effort:

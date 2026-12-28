@@ -5,10 +5,13 @@ import com.comet.opik.domain.AgentInsightsJobService;
 import com.comet.opik.domain.AgentInsightsMetrics;
 import com.comet.opik.domain.AgentInsightsReportClient;
 import com.comet.opik.domain.AgentInsightsReportMessage;
+import com.comet.opik.domain.AgentInsightsReportType;
 import com.comet.opik.domain.AgentInsightsRunGuidanceService;
 import com.comet.opik.domain.AgentInsightsTriggerException;
 import com.comet.opik.infrastructure.AgentInsightsReportConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.utils.JsonUtils;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -27,8 +30,10 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -66,6 +71,7 @@ class AgentInsightsReportSubscriberTest {
     void setUp() {
         subscriber = new AgentInsightsReportSubscriber(config, serviceToggles, redisson, reportClient, jobService,
                 runGuidanceService);
+        lenient().when(serviceToggles.isAgentInsightsActive()).thenReturn(true);
     }
 
     private static AgentInsightsReportMessage message() {
@@ -75,7 +81,7 @@ class AgentInsightsReportSubscriberTest {
     private static AgentInsightsReportMessage message(String triggerSource) {
         Instant periodEnd = Instant.now();
         return new AgentInsightsReportMessage("report-1", PROJECT_ID, WORKSPACE_ID,
-                periodEnd.minusSeconds(86_400), periodEnd, triggerSource, null, null);
+                periodEnd.minusSeconds(86_400), periodEnd, triggerSource, null, null, null);
     }
 
     private void failTriggerWith(RuntimeException failure) {
@@ -204,6 +210,76 @@ class AgentInsightsReportSubscriberTest {
         order.verify(runGuidanceService).replaceIfStamped(WORKSPACE_ID, PROJECT_ID, 0, null);
     }
 
+    private static AgentInsightsReportMessage skillMessage() {
+        return message(AgentInsightsMetrics.SCHEDULED).toBuilder()
+                .reportType(AgentInsightsReportType.SKILL_REVIEWS)
+                .build();
+    }
+
+    @Test
+    @DisplayName("A skill reviews run goes out typed as skill_reviews, with no guidance and no job or stamp updates")
+    void processEvent__skillReviewsRun__triggersWithoutGuidanceOrJobWrites() {
+        when(serviceToggles.isSkillReviewsActive()).thenReturn(true);
+        var message = skillMessage();
+
+        StepVerifier.create(subscriber.processEvent(message)).verifyComplete();
+
+        verify(reportClient).triggerAgentInsights(AgentInsightsReportClient.Trigger.builder()
+                .reportId(message.reportId())
+                .projectId(PROJECT_ID)
+                .workspaceId(WORKSPACE_ID)
+                .periodStart(message.periodStart())
+                .periodEnd(message.periodEnd())
+                .triggerSource(AgentInsightsMetrics.SCHEDULED)
+                .reportType(AgentInsightsReportType.SKILL_REVIEWS)
+                .build());
+        verifyNoInteractions(jobService, runGuidanceService);
+    }
+
+    @Test
+    @DisplayName("A skill reviews run that cannot start is only logged: no job failure, no rollout cancel")
+    void processEvent__skillReviewsBudgetExhausted__isLoggedOnly() {
+        when(serviceToggles.isSkillReviewsActive()).thenReturn(true);
+        failTriggerWith(new AgentInsightsTriggerException(
+                AgentInsightsJob.FailureReason.SKILL_REVIEWS_BUDGET_EXHAUSTED, "skill reviews budget exhausted"));
+
+        StepVerifier.create(subscriber.processEvent(skillMessage())).verifyComplete();
+
+        verifyNoInteractions(jobService, runGuidanceService);
+    }
+
+    @Test
+    @DisplayName("A queued skill reviews run is dropped when skill reviews were turned off since")
+    void processEvent__skillReviewsOff__dropsRun() {
+        when(serviceToggles.isSkillReviewsActive()).thenReturn(false);
+
+        StepVerifier.create(subscriber.processEvent(skillMessage())).verifyComplete();
+
+        verifyNoInteractions(reportClient, jobService, runGuidanceService);
+    }
+
+    @Test
+    @DisplayName("A Diagnostics run is dropped when Agent Insights is off, even with skill reviews on")
+    void processEvent__diagnosticsOff__dropsRun() {
+        when(serviceToggles.isAgentInsightsActive()).thenReturn(false);
+
+        StepVerifier.create(subscriber.processEvent(message())).verifyComplete();
+
+        verifyNoInteractions(reportClient, jobService, runGuidanceService);
+    }
+
+    @Test
+    @DisplayName("A message queued before reportType existed is a Diagnostics run")
+    void processEvent__nullReportType__isDiagnosticsRun() {
+        var json = (ObjectNode) JsonUtils.getJsonNodeFromString(JsonUtils.writeValueAsString(message()));
+        json.remove("reportType");
+        var message = JsonUtils.readValue(json.toString(), AgentInsightsReportMessage.class);
+
+        StepVerifier.create(subscriber.processEvent(message)).verifyComplete();
+
+        verify(reportClient).triggerAgentInsights(expectedTrigger(message, null));
+    }
+
     private static AgentInsightsReportClient.Trigger expectedTrigger(AgentInsightsReportMessage message,
             String guidance) {
         return AgentInsightsReportClient.Trigger.builder()
@@ -214,6 +290,7 @@ class AgentInsightsReportSubscriberTest {
                 .periodEnd(message.periodEnd())
                 .triggerSource(AgentInsightsMetrics.MANUAL)
                 .guidance(guidance)
+                .reportType(AgentInsightsReportType.AGENT_INSIGHTS)
                 .build();
     }
 }

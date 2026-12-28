@@ -42,6 +42,7 @@ import java.util.stream.Collectors;
 
 import static com.comet.opik.infrastructure.EncryptionUtils.decrypt;
 import static com.comet.opik.infrastructure.EncryptionUtils.encrypt;
+import static com.comet.opik.infrastructure.FreeModelConfig.FREE_MODEL;
 import static com.comet.opik.infrastructure.FreeModelConfig.FREE_MODEL_PROVIDER_ID;
 
 @Slf4j
@@ -180,14 +181,19 @@ class LlmProviderFactoryImpl implements LlmProviderFactory {
 
     @Override
     public Optional<ModelParams> catalogParams(@NonNull String model) {
+        if (isEnabledFreeModel(model)) {
+            // Only OpenAI's rows describe the settings of OpenAI's API, which the free model's endpoint speaks.
+            return registryService.findModel(configuration.getFreeModel().getActualModel())
+                    .filter(result -> result.provider() == LlmProvider.OPEN_AI)
+                    .map(this::catalogParams);
+        }
         return registryService.findModel(model)
                 .filter(result -> CATALOG_PARAMS_PROVIDERS.contains(result.provider()))
                 .map(this::catalogParams);
     }
 
     private LlmProvider getLlmProviderFromEnums(@NonNull String model) {
-        var freeModelConfig = configuration.getFreeModel();
-        if (freeModelConfig.isEnabled() && model.equals(freeModelConfig.getModel())) {
+        if (isEnabledFreeModel(model)) {
             return LlmProvider.OPIK_FREE;
         }
 
@@ -215,6 +221,10 @@ class LlmProviderFactoryImpl implements LlmProviderFactory {
         }
 
         throw new BadRequestException(ERROR_MODEL_NOT_SUPPORTED.formatted(model));
+    }
+
+    private boolean isEnabledFreeModel(String model) {
+        return FREE_MODEL.equals(model) && configuration.getFreeModel().isEnabled();
     }
 
     /**

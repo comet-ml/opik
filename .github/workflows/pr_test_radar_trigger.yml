@@ -2,7 +2,8 @@ name: PR Test Radar (trigger)
 
 # Asks the QA test radar, on every PR: is this change worth testing, and does it
 # work? The radar lives in comet-ml/comet-automation-tests beside the rest of the
-# QA tooling; this file only dispatches it.
+# QA tooling; this file only dispatches it, through comet-ml/opik-ci-relay, which
+# starts only the radar and the spec harvest.
 #
 # What happens, for anyone arriving here from a PR comment:
 #
@@ -30,7 +31,7 @@ name: PR Test Radar (trigger)
 # also cannot carry `continue-on-error` — GitHub rejects the file outright.)
 
 # `pull_request_target`, NOT `pull_request`. Dispatching to another repository
-# needs a comet-ci App token (GITHUB_TOKEN is scoped to this repo), and on a same-repo
+# needs an App token (GITHUB_TOKEN is scoped to this repo), and on a same-repo
 # `pull_request` run the workflow FILE is whatever the PR says it is — so a PR
 # could edit this file and use the App's key for anything. Flagged by review as
 # high severity, and correctly.
@@ -83,16 +84,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # A comet-ci App token for the QA repo only: all it does there is dispatch workflows.
+      # The relay App can only start workflows in the relay repo.
       - name: Mint GitHub App token
         id: app-token
         continue-on-error: true
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.COMET_CI_APP_CLIENT_ID }}
-          private-key: ${{ secrets.COMET_CI_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.OPIK_CI_RELAY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.OPIK_CI_RELAY_APP_PRIVATE_KEY }}
           owner: comet-ml
-          repositories: comet-automation-tests
+          repositories: opik-ci-relay
           permission-actions: write
 
       - name: Dispatch the radar
@@ -130,7 +131,7 @@ jobs:
           esac
 
           if [ -z "$GH_TOKEN" ]; then
-            echo "::warning::no comet-ci App token — the radar was not asked"
+            echo "::warning::no relay App token — the radar was not asked"
             exit 0
           fi
 
@@ -142,9 +143,10 @@ jobs:
               echo "opik#${PR} closed without reaching main — nothing to harvest"
               exit 0
             fi
-            gh workflow run qa_spec_harvest.yml \
-              --repo comet-ml/comet-automation-tests \
-              --ref master \
+            gh workflow run pr-test-radar.yml \
+              --repo comet-ml/opik-ci-relay \
+              --ref main \
+              -f action=harvest \
               -f pr="$PR" \
               || echo "::warning::could not dispatch the QA spec harvest — the next harvest run picks this PR up"
             exit 0
@@ -166,10 +168,9 @@ jobs:
           fi
 
           echo "Asking the radar about opik#${PR}"
-          gh workflow run pr_test_radar.yml \
-            --repo comet-ml/comet-automation-tests \
-            --ref master \
+          gh workflow run pr-test-radar.yml \
+            --repo comet-ml/opik-ci-relay \
+            --ref main \
+            -f action=radar \
             -f pr="$PR" \
-            -f comment=true \
-            -f apply_label=true \
             || echo "::warning::could not dispatch the QA test radar — this PR is unaffected"

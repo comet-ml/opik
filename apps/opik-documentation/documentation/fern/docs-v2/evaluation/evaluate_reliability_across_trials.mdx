@@ -217,27 +217,23 @@ steady_run = evaluate(
 
 ```python wordWrap
 def summary(evaluation_result, name):
-    scores = {score.name: score for score in evaluation_result.experiment_scores}
-    values = [
-        score.value
-        for test_result in evaluation_result.test_results
-        for score in test_result.score_results
-        if score.name == "equals_metric" and not score.scoring_failed
-    ]
+    metrics = evaluation_result.aggregate_evaluation_scores().aggregated_scores
+    equals = metrics.get("equals_metric")
+    scores = {
+        score.name: score.value
+        for score in evaluation_result.experiment_scores
+        if not score.scoring_failed
+    }
     return {
         "experiment": name,
-        "accuracy": sum(values) / len(values),
-        "flaky item rate": scores["equals_metric_flaky_item_rate"].value,
-        "trial std": scores["equals_metric_trial_std"].value,
+        "accuracy": equals.mean if equals is not None else None,
+        "flaky item rate": scores.get("equals_metric_flaky_item_rate"),
+        "trial std": scores.get("equals_metric_trial_std"),
     }
 
 
-pd.DataFrame(
-    [
-        summary(creative_run, "temperature 1.0"),
-        summary(steady_run, "temperature 0.0"),
-    ]
-)
+steady_summary = summary(steady_run, "temperature 0.0")
+pd.DataFrame([summary(creative_run, "temperature 1.0"), steady_summary])
 ```
 
 Your numbers will differ from run to run, which is the point of this cookbook. Typically the flaky item rate drops at temperature 0, while accuracy may stay about the same: the app does not get smarter, it gets more predictable.
@@ -252,13 +248,35 @@ Because `flakiness` returns plain scores, you can turn it into a check, for exam
 MAX_FLAKY_ITEM_RATE = 0.25
 
 scores = {score.name: score for score in steady_run.experiment_scores}
-flaky_rate = scores["equals_metric_flaky_item_rate"]
+flaky_rate = scores.get("equals_metric_flaky_item_rate")
 
+assert flaky_rate is not None, "Missing flaky item rate"
 assert not flaky_rate.scoring_failed, flaky_rate.reason
 assert flaky_rate.value <= MAX_FLAKY_ITEM_RATE, (
     f"{flaky_rate.metadata['flaky_items']} of {flaky_rate.metadata['items']} "
     f"items flipped between trials"
 )
+```
+
+### Optional: Check accuracy and coverage too
+
+An app that always answers incorrectly has a flaky item rate of 0%. You can keep the check above and also require 80% accuracy across usable trials. Each wrong answer counts as zero. Failed or missing scores are excluded.
+
+Check coverage too: `flakiness` skips questions with fewer than two usable trials. Compare the item count with the eight questions you expected so you also catch questions missing from the results entirely. Adjust both limits for your dataset.
+
+```python wordWrap
+EXPECTED_ITEMS = 8
+MIN_ACCURACY = 0.80
+
+compared = flaky_rate.metadata["items"]
+skipped = flaky_rate.metadata["skipped_items"]
+assert compared == EXPECTED_ITEMS and skipped == 0, (
+    f"Expected {EXPECTED_ITEMS} items, compared {compared}, skipped {skipped}"
+)
+
+accuracy = steady_summary["accuracy"]
+assert accuracy is not None, "No usable equals_metric scores"
+assert accuracy >= MIN_ACCURACY, f"Accuracy was {accuracy:.1%}, below {MIN_ACCURACY:.0%}"
 ```
 
 ## Things to keep in mind

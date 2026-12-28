@@ -11,6 +11,8 @@ Domain-specific agent skills for the Opik monorepo. Each skill provides patterns
 | genui | `genui/` | Generative UI engine patterns for Opik. Use when working in `sdks/genui`, on the iframe host, the HTML contract, the tokens, the authoring guidance or the engine version. |
 | local-dev | `local-dev/` | Local development environment setup and commands. Use when helping with dev server, Docker, or local testing. |
 | metrics-instrumentation | `metrics-instrumentation/` | Instrument an opik-backend workflow with operational OpenTelemetry metrics and a flow-ordered Grafana dashboard. Use when a pipeline is a black box and you need per-stage throughput/latency/error visibility plus a per-customer drill. Distinct from analytics-instrumentation (PostHog product events). |
+| oort | `oort/` | Oort, Opik's design system, for any UI work in `apps/opik-frontend`: which component fits which job, which tokens and words to use, and the checks a UI change must pass. Load it before writing anything that renders. |
+| oort-review | `oort-review/` | Review a UI change against Oort: run the automatic checks on the lines it adds, answer the judgment checks, and report failures by check name. Agents run it before opening a UI PR; people can run it by name too. |
 | opik-backend | `opik-backend/` | Java backend patterns for Opik. Use when working in `apps/opik-backend`, designing APIs, database operations, or services. |
 | opik-external-integrations | `opik-external-integrations/` | Build an Opik integration that lives outside this repo — a standalone `opik-*` package or Opik support contributed into a third-party project (LiteLLM, Dify, …). Activates only for external-repo targets. |
 | opik-frontend | `opik-frontend/` | React frontend patterns for Opik. Use when working in `apps/opik-frontend`, on components, state, or data fetching. |
@@ -34,7 +36,7 @@ These skills run only when you ask for them by name: `/create-pr` in Claude Code
 | build-opik-integration | `build-opik-integration/` | Start building or updating an Opik SDK integration (Python or TypeScript) inside this repo; collects the inputs, then runs the opik-integrations skill. |
 | create-and-run-tests | `create-and-run-tests/` | Write tests for new or changed code and run only the relevant ones (new, updated or affected). |
 | create-initiative-epic | `create-initiative-epic/` | Create a quarterly pillar Epic in Jira for a strategic initiative, built from Notion PRDs and Figma designs. |
-| create-jira-ticket | `create-jira-ticket/` | Create a Jira ticket in the OPIK project following the standard template. |
+| create-jira-ticket | `create-jira-ticket/` | Create a Jira ticket in the OPIK project following the standard template; DND-only work goes in DND. |
 | create-pr | `create-pr/` | Create a GitHub pull request for the current branch with the Jira link, quality checks and the PR template filled in. |
 | generate-code-review-slack-command | `generate-code-review-slack-command/` | Generate a copyable Slack message for #code-review from the current branch's PR: Jira ticket, test environment link and per-component summaries. |
 | review-github-pr | `review-github-pr/` | Review an Opik GitHub PR (number, URL or the current branch's): fetch the diff, review it, present findings, and post the comments the user approves. |

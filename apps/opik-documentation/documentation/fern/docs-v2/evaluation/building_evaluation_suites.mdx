@@ -324,9 +324,12 @@ configured in your workspace, using the first one found in this order:
 | Configured provider | Judge model |
 |---|---|
 | Anthropic | `claude-haiku-4-5` |
-| OpenAI | `gpt-4o-mini` |
-| Gemini | `gemini-2.0-flash` |
-| Vertex AI | `gemini-2.5-flash` |
+| OpenAI | `gpt-6-luna` |
+| Gemini | `gemini-3.5-flash-lite` |
+| Vertex AI | `gemini-3.5-flash-lite` |
+
+On Vertex AI, set the location of your key to `global`, `us` or `eu`: Google does not offer pay-as-you-go
+`gemini-3.5-flash-lite` in single regions such as `us-central1`.
 
 If none of these providers is configured, the judge uses the same model as the prompt you are
 testing. In the Playground the judge always inspects the trace with tools, so the model must support

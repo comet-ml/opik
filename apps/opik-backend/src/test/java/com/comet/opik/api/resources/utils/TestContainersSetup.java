@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.utils;
 
+import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
 import com.google.common.eventbus.EventBus;
 import com.redis.testcontainers.RedisContainer;
@@ -8,6 +9,8 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
+
+import java.util.List;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 
@@ -48,8 +51,9 @@ public class TestContainersSetup {
     /**
      * @param reusableMySql {@code false} gives this setup its own MySQL rather than the one reused across test
      *                      classes, for tests that must not see rows other classes left behind.
+     * @param customConfigs configuration of the app that replaces the one in {@code config-test.yml}
      */
-    public TestContainersSetup(EventBus mockEventBus, boolean reusableMySql) {
+    public TestContainersSetup(EventBus mockEventBus, boolean reusableMySql, CustomConfig... customConfigs) {
         MYSQL = MySQLContainerUtils.newMySQLContainer(reusableMySql);
         Startables.deepStart(REDIS, MYSQL, CLICKHOUSE, ZOOKEEPER).join();
 
@@ -61,19 +65,14 @@ public class TestContainersSetup {
         MigrationUtils.runMysqlDbMigration(MYSQL);
         MigrationUtils.runClickhouseDbMigration(CLICKHOUSE);
 
-        if (mockEventBus != null) {
-            APP = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
-                    TestDropwizardAppExtensionUtils.AppContextConfig.builder()
-                            .jdbcUrl(MYSQL.getJdbcUrl())
-                            .databaseAnalyticsFactory(databaseAnalyticsFactory)
-                            .runtimeInfo(wireMock.runtimeInfo())
-                            .redisUrl(REDIS.getRedisURI())
-                            .authCacheTtlInSeconds(null)
-                            .mockEventBus(mockEventBus)
-                            .build());
-        } else {
-            APP = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
-                    MYSQL.getJdbcUrl(), databaseAnalyticsFactory, wireMock.runtimeInfo(), REDIS.getRedisURI());
-        }
+        APP = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
+                TestDropwizardAppExtensionUtils.AppContextConfig.builder()
+                        .jdbcUrl(MYSQL.getJdbcUrl())
+                        .databaseAnalyticsFactory(databaseAnalyticsFactory)
+                        .runtimeInfo(wireMock.runtimeInfo())
+                        .redisUrl(REDIS.getRedisURI())
+                        .mockEventBus(mockEventBus)
+                        .customConfigs(List.of(customConfigs))
+                        .build());
     }
 }

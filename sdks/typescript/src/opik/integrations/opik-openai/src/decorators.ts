@@ -20,7 +20,8 @@ import { Opik, OpikSpanType } from "opik";
 const handleError = (
   error: Error,
   rootTracer: OpikParent,
-  observationData: ObservationData
+  observationData: ObservationData,
+  { hasUserProvidedParent }: { hasUserProvidedParent: boolean | undefined }
 ): void => {
   rootTracer.span({
     ...observationData,
@@ -32,7 +33,10 @@ const handleError = (
       traceback: error.stack ?? "",
     },
   });
-  rootTracer.end();
+  // A parent passed in by the caller stays open: the caller ends it.
+  if (!hasUserProvidedParent) {
+    rootTracer.end();
+  }
 };
 
 type TracingConfig = TrackOpikConfig &
@@ -149,7 +153,9 @@ const wrapMethod = <T extends GenericMethod>(
           return result;
         })
         .catch((err) => {
-          handleError(err, rootTracer, observationData);
+          handleError(err, rootTracer, observationData, {
+            hasUserProvidedParent,
+          });
           throw err;
         });
 
@@ -158,7 +164,9 @@ const wrapMethod = <T extends GenericMethod>(
 
     return res as ReturnType<T>;
   } catch (error) {
-    handleError(error as Error, rootTracer, observationData);
+    handleError(error as Error, rootTracer, observationData, {
+      hasUserProvidedParent,
+    });
     throw error;
   }
 };
@@ -313,7 +321,10 @@ const createStreamTracer = (
         textChunks = [...textChunks, chunkData.data as string];
       }
     },
-    fail: (error) => handleError(error, rootTracer, observationData),
+    fail: (error) =>
+      handleError(error, rootTracer, observationData, {
+        hasUserProvidedParent,
+      }),
     finish: () => {
       const finalOutput =
         outputFromChunks ?? buildStreamOutput(textChunks, toolCallChunks);

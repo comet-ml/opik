@@ -121,6 +121,11 @@ public class TestDropwizardAppExtensionUtils {
             configs.add("databaseAnalytics.port: " + appContextConfig.databaseAnalyticsFactory().getPort());
             configs.add("databaseAnalytics.username: " + appContextConfig.databaseAnalyticsFactory().getUsername());
             configs.add("databaseAnalytics.password: " + appContextConfig.databaseAnalyticsFactory().getPassword());
+            if (ForkDatabases.ENABLED) {
+                // config-test.yml names the database every JVM used before
+                configs.add("databaseAnalytics.databaseName: "
+                        + appContextConfig.databaseAnalyticsFactory().getDatabaseName());
+            }
         }
 
         if (appContextConfig.runtimeInfo() != null) {

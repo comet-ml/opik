@@ -85,6 +85,53 @@ describe("uploadInlineAttachment", () => {
     expect(completeMultiPartUpload).not.toHaveBeenCalled();
   });
 
+  it.each([
+    "http://files.example.com/upload?x=1",
+    "http://127.0.0.1:8080/upload?x=1",
+    "https://localhost:8080/upload?x=1",
+    "http://localhost:8080@files.example.com/upload?x=1",
+  ])(
+    "local (BEMinIO): URL outside the configured origin gets no Opik credentials (%s)",
+    async (uploadUrl) => {
+      startMultiPartUpload.mockResolvedValue({
+        uploadId: "BEMinIO",
+        preSignUrls: [uploadUrl],
+      });
+      fetchSpy.mockResolvedValue(new Response(null, { status: 204 }));
+
+      await uploadInlineAttachment(
+        api as unknown as OpikApiClientTemp,
+        { ...config, extraHeaders: { "x-extra": "value" } },
+        target,
+        attachment,
+      );
+
+      const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe(uploadUrl);
+      expect(init.headers).toEqual({ "Content-Type": "image/png" });
+    },
+  );
+
+  it("local (BEMinIO): URL on the configured origin in another letter case keeps credentials", async () => {
+    startMultiPartUpload.mockResolvedValue({
+      uploadId: "BEMinIO",
+      preSignUrls: ["HTTP://LOCALHOST:8080/upload?x=1"],
+    });
+    fetchSpy.mockResolvedValue(new Response(null, { status: 204 }));
+
+    await uploadInlineAttachment(
+      api as unknown as OpikApiClientTemp,
+      { ...config, extraHeaders: { "x-extra": "value" } },
+      target,
+      attachment,
+    );
+
+    const headers = fetchSpy.mock.calls[0][1].headers as Record<string, string>;
+    expect(headers.authorization).toBe("key-123");
+    expect(headers["Comet-Workspace"]).toBe("default");
+    expect(headers["x-extra"]).toBe("value");
+  });
+
   it("cloud (S3): PUTs each part and completes with the collected ETags", async () => {
     startMultiPartUpload.mockResolvedValue({
       uploadId: "s3-upload-id",

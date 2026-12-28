@@ -6,7 +6,12 @@ import { PromptTemplateStructure, type ChatMessage } from "@/prompt/types";
 import { getGlobalCache } from "@/prompt/promptCache";
 import { OpikApiError, OpikApiTimeoutError } from "@/rest_api";
 import type * as OpikApi from "@/rest_api/api";
+import { mockWorkspaceNameLookup } from "../../mockUtils";
 
+
+beforeEach(() => {
+  mockWorkspaceNameLookup();
+});
 describe("OpikClient - Chat Prompts", () => {
   let client: OpikClient;
 

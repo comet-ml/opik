@@ -168,7 +168,7 @@ class TestJavaPythonRqContract:
 
         # Create queue using mocked Redis
         queue_name = 'opik:optimizer-cloud'
-        serializer = JSONSerializer()
+        serializer = JSONSerializer
         q = Queue(queue_name, connection=redis_conn, serializer=serializer)
 
         # Create a proper job message matching the OptimizationJobContext format
@@ -267,8 +267,8 @@ class TestJavaJobLifetime:
         from rq.worker import SimpleWorker
 
         redis_conn.rpush(f'rq:queue:{self.QUEUE_NAME}', job_id)
-        queue = Queue(self.QUEUE_NAME, connection=redis_conn, serializer=JSONSerializer())
-        SimpleWorker([queue], connection=redis_conn, serializer=JSONSerializer()).work(burst=True)
+        queue = Queue(self.QUEUE_NAME, connection=redis_conn, serializer=JSONSerializer)
+        SimpleWorker([queue], connection=redis_conn, serializer=JSONSerializer).work(burst=True)
 
     def test_finished_job_keeps_result_ttl(self, redis_conn):
         job_id = self._java_style_job(redis_conn, 'builtins.len', ['abc'])
@@ -295,14 +295,14 @@ class TestJavaJobLifetime:
         from rq.serializers import JSONSerializer
 
         job_id = self._java_style_job(redis_conn, 'builtins.len', ['abc'], status='started')
-        job = Job.fetch(job_id, connection=redis_conn, serializer=JSONSerializer())
+        job = Job.fetch(job_id, connection=redis_conn, serializer=JSONSerializer)
         pipeline = redis_conn.pipeline()
         Execution.create(job, ttl=60, pipeline=pipeline)
         pipeline.execute()
         # A running job has no TTL, and its worker dies before finishing it.
         redis_conn.persist(f'rq:job:{job_id}')
 
-        StartedJobRegistry(self.QUEUE_NAME, connection=redis_conn, serializer=JSONSerializer()).cleanup(
+        StartedJobRegistry(self.QUEUE_NAME, connection=redis_conn, serializer=JSONSerializer).cleanup(
             timestamp=time.time() + 120)
 
         assert job_id in FailedJobRegistry(self.QUEUE_NAME, connection=redis_conn).get_job_ids()
