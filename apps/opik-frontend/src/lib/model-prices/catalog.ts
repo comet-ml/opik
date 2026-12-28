@@ -126,18 +126,12 @@ export const builtInLookup = (builtIns: BuiltInPrice[]): BuiltInOf => {
     const key = priceKeyOf(price);
     if (!byPriceKey.has(key)) byPriceKey.set(key, price);
   });
-  // As the backend's builtInSpellings: a gateway files openai/gpt-4o-mini as openrouter/openai/gpt-4o-mini, whose price
-  // key is the row's whole name. It comes before the bare model, unless the name starts with the row's own provider.
   return (row) => {
-    const identity = identityOf(row);
     const vendorKey = vendorPriceKeyOf(row);
-    const fullName = byPriceKey.get(identity);
-    const bareName = byPriceKey.get(priceKeyOf(row));
     return (
-      byIdentity.get(identity) ??
-      (vendorKey
-        ? (fullName ?? bareName ?? byPriceKey.get(vendorKey))
-        : (bareName ?? fullName))
+      byIdentity.get(identityOf(row)) ??
+      byPriceKey.get(priceKeyOf(row)) ??
+      (vendorKey ? byPriceKey.get(vendorKey) : undefined)
     );
   };
 };

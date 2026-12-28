@@ -171,8 +171,8 @@ const PROVIDER_ALIASES: Record<string, string> = {
 };
 
 // When a row's own provider files no built-in price for it, the backend falls
-// back to the vendor its name starts with: perplexity/sonar on custom-llm is
-// priced over Perplexity's sonar. A row for any provider has no such base.
+// back to the vendor its name starts with: openai/gpt-4o-mini on openrouter is
+// priced over OpenAI's gpt-4o-mini. A row for any provider has no such base.
 export const vendorPriceKeyOf = (
   row: Pick<ModelPriceRow, "model" | "provider">,
 ) => {
