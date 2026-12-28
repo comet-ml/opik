@@ -4,7 +4,7 @@ import {
 } from "@/types/shared";
 import { formatNumericData } from "@/lib/utils";
 import { formatDuration } from "@/lib/date";
-import { formatCost } from "@/lib/money";
+import { formatCostStat } from "@/lib/money";
 import { TRACE_DATA_TYPE } from "@/constants/traces";
 
 export type MetricDefinition = {
@@ -77,9 +77,9 @@ const SHARED_METRICS: MetricDefinition[] = [
     label: "Total estimated cost sum",
     type: STATISTIC_AGGREGATION_TYPE.AVG,
     statName: "total_estimated_cost_sum",
-    formatter: formatCost,
+    formatter: formatCostStat,
     tooltipFormatter: (value: number) =>
-      formatCost(value, { modifier: "full" }),
+      formatCostStat(value, { modifier: "full" }),
   },
   {
     value: "usage.completion_tokens",
@@ -150,9 +150,9 @@ const TRACE_SPECIFIC_METRICS: MetricDefinition[] = [
     label: "Average estimated cost per trace",
     type: STATISTIC_AGGREGATION_TYPE.AVG,
     statName: "total_estimated_cost",
-    formatter: formatCost,
+    formatter: formatCostStat,
     tooltipFormatter: (value: number) =>
-      formatCost(value, { modifier: "full" }),
+      formatCostStat(value, { modifier: "full" }),
   },
   {
     value: "guardrails_failed_count",
@@ -176,9 +176,9 @@ const SPAN_SPECIFIC_METRICS: MetricDefinition[] = [
     label: "Average estimated cost per span",
     type: STATISTIC_AGGREGATION_TYPE.AVG,
     statName: "total_estimated_cost",
-    formatter: formatCost,
+    formatter: formatCostStat,
     tooltipFormatter: (value: number) =>
-      formatCost(value, { modifier: "full" }),
+      formatCostStat(value, { modifier: "full" }),
   },
 ];
 

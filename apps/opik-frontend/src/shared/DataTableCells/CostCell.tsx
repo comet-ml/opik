@@ -53,13 +53,15 @@ const CompareCostCell: React.FC<CellContext<ExperimentsCompare, unknown>> = (
 
   const renderContent: SplitCellRenderContent = (item?: ExperimentItem) => {
     const value = get(item, accessor);
-    if (!isNumber(value)) return "-";
+    if (!isNumber(value)) return formatCost(undefined);
 
+    const exactValue =
+      formatter === formatCost
+        ? formatCost(value, { modifier: "full" })
+        : formatter(value);
     const tooltipContent = isAggregatedItem(item)
-      ? `${formatCost(value, { modifier: "full" })} | ${getTrialAvgTooltip(
-          item.trialCount,
-        )}`
-      : formatCost(value, { modifier: "full" });
+      ? `${exactValue} | ${getTrialAvgTooltip(item.trialCount)}`
+      : exactValue;
 
     return (
       <TooltipWrapper content={tooltipContent}>
@@ -98,9 +100,9 @@ const CostAggregationCell = <TData,>(context: CellContext<TData, string>) => {
   const rawValue = get(data, aggregationKey ?? "", undefined);
   let value = "";
 
-  if (isNumber(rawValue)) {
-    // formatCost reads a zero cost as "no value" and would print its "-" default
-    value = dataFormatter(rawValue, { noValue: "" });
+  // A group sends 0 when none of its rows has a price
+  if (isNumber(rawValue) && rawValue !== 0) {
+    value = dataFormatter(rawValue, {});
   }
 
   return (

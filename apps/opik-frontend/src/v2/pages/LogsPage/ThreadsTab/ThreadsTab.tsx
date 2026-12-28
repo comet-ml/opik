@@ -73,7 +73,7 @@ import TraceDetailsPanel from "@/v2/pages-shared/traces/TraceDetailsPanel/TraceD
 import PageBodyStickyContainer from "@/shared/PageBodyStickyContainer/PageBodyStickyContainer";
 import PageBodyStickyTableWrapper from "@/v2/layout/PageBodyStickyTableWrapper/PageBodyStickyTableWrapper";
 import { formatDuration } from "@/lib/date";
-import { formatCost } from "@/lib/money";
+import { formatCostStat } from "@/lib/money";
 import TimeCell from "@/shared/DataTableCells/TimeCell";
 import ThreadsActionsPanel from "@/v2/pages/LogsPage/ThreadsTab/ThreadsActionsPanel";
 import SelectionActionBar from "@/v2/components/SelectionActionBar/SelectionActionBar";
@@ -235,9 +235,9 @@ const DEFAULT_COLUMNS: ColumnData<Thread>[] = [
     explainer: EXPLAINERS_MAP[EXPLAINER_ID.hows_the_thread_cost_estimated],
     size: 160,
     statisticKey: "total_estimated_cost",
-    statisticDataFormater: formatCost,
+    statisticDataFormater: formatCostStat,
     statisticTooltipFormater: (value: number) =>
-      formatCost(value, { modifier: "full" }),
+      formatCostStat(value, { modifier: "full" }),
   },
   {
     id: "created_by",

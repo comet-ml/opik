@@ -125,7 +125,7 @@ export const secondsToMilliseconds = (seconds: number) => {
 
 export const formatDuration = (value?: number | null, onlySeconds = true) => {
   if (isUndefined(value) || isNull(value) || isNaN(value)) {
-    return "NA";
+    return "N/A";
   }
 
   const totalSeconds = formatMillisecondsAsSeconds(value);
@@ -206,7 +206,7 @@ export const isValidIso8601Duration = (
 /**
  * Converts an ISO-8601 duration string to a human-readable format
  * @param durationString - ISO-8601 duration string
- * @returns Human-readable duration string or "NA" if invalid
+ * @returns Human-readable duration string or "N/A" if invalid
  */
 export const formatIso8601Duration = (durationString: string): string => {
   try {
@@ -215,6 +215,6 @@ export const formatIso8601Duration = (durationString: string): string => {
 
     return formatDuration(totalMs, false);
   } catch {
-    return "NA";
+    return "N/A";
   }
 };

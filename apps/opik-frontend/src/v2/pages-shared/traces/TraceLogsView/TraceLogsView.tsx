@@ -108,7 +108,7 @@ import FeedbackScoreHeader from "@/shared/DataTableHeaders/FeedbackScoreHeader";
 import { formatScoreDisplay } from "@/lib/feedback-scores";
 import DataTableStateHandler from "@/shared/DataTableStateHandler/DataTableStateHandler";
 import { formatDuration } from "@/lib/date";
-import { formatCost } from "@/lib/money";
+import { formatCostStat } from "@/lib/money";
 import TimeCell from "@/shared/DataTableCells/TimeCell";
 import useTracesStatistic from "@/api/traces/useTracesStatistic";
 import { useDynamicColumnsCache } from "@/hooks/useDynamicColumnsCache";
@@ -230,9 +230,9 @@ const SHARED_COLUMNS: ColumnData<BaseTraceData>[] = [
     customMeta: { costBreakdownTarget: traceCostTarget },
     explainer: EXPLAINERS_MAP[EXPLAINER_ID.hows_the_cost_estimated],
     size: 160,
-    statisticDataFormater: formatCost,
+    statisticDataFormater: formatCostStat,
     statisticTooltipFormater: (value: number) =>
-      formatCost(value, { modifier: "full" }),
+      formatCostStat(value, { modifier: "full" }),
   },
 ];
 

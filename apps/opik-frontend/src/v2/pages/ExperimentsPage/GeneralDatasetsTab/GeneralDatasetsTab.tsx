@@ -281,7 +281,7 @@ const GeneralDatasetsTab: React.FC<GeneralDatasetsTabProps> = ({
       },
       {
         id: "duration.p50",
-        label: "Duration (avg.)",
+        label: "Duration (p50)",
         type: COLUMN_TYPE.duration,
         accessorFn: (row) => row.duration?.p50,
         cell: withRunningSkeleton(DurationCell) as never,

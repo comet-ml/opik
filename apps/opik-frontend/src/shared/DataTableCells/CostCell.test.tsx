@@ -94,4 +94,63 @@ describe("CostCell", () => {
       trace_id: "trace-1",
     });
   });
+
+  it.each([
+    [0, "$0.00"],
+    [undefined, "N/A"],
+  ])("shows a cost of %s as %s", (value, text) => {
+    const context = { ...contextOf(), getValue: () => value };
+    render(inProviders(costCell(context as never)));
+
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  it("leaves a group blank when none of its rows has a price", () => {
+    const groupOf = (cost: number) =>
+      ({
+        ...contextOf({ aggregationKey: "cost" }),
+        table: { options: { meta: { aggregationMap: { "row-1": { cost } } } } },
+      }) as unknown as CellContext<Trace, string>;
+
+    const { container, rerender } = render(
+      inProviders(<CostCell.Aggregation {...groupOf(0)} />),
+    );
+    expect(container.textContent).toBe("");
+
+    rerender(inProviders(<CostCell.Aggregation {...groupOf(2)} />));
+    expect(container).toHaveTextContent("$2.00");
+  });
+
+  it("shows no dollars in the tooltip of a column that isn't a cost", async () => {
+    const row = {
+      id: "row-1",
+      original: {
+        experiment_items: [
+          {
+            id: "item-1",
+            experiment_id: "experiment-1",
+            trace_id: "trace-1",
+            output: {},
+            usage: 1234,
+          },
+        ],
+      },
+    };
+    const context = {
+      ...contextOf({
+        accessor: "usage",
+        experimentsIds: ["experiment-1"],
+        formatter: (value: number) => value.toLocaleString("en-US"),
+      }),
+      row,
+    } as unknown as React.ComponentProps<typeof CostCell.Compare>;
+    render(inProviders(<CostCell.Compare {...context} />));
+
+    fireEvent.pointerMove(screen.getByText("1,234"), { pointerType: "mouse" });
+
+    expect(
+      await screen.findByRole("tooltip", {}, { timeout: 2000 }),
+    ).toHaveTextContent("1,234");
+    expect(screen.queryByText("$1234")).not.toBeInTheDocument();
+  });
 });

@@ -134,7 +134,7 @@ import PageBodyStickyContainer from "@/shared/PageBodyStickyContainer/PageBodySt
 import PageBodyStickyTableWrapper from "@/v2/layout/PageBodyStickyTableWrapper/PageBodyStickyTableWrapper";
 import DataTableVirtualBody from "@/shared/DataTable/DataTableVirtualBody";
 import { formatDuration } from "@/lib/date";
-import { formatCost } from "@/lib/money";
+import { formatCostStat } from "@/lib/money";
 import TimeCell from "@/shared/DataTableCells/TimeCell";
 import useTracesOrSpansStatistic from "@/hooks/useTracesOrSpansStatistic";
 import { useDynamicColumnsCache } from "@/hooks/useDynamicColumnsCache";
@@ -275,9 +275,9 @@ const SHARED_COLUMNS: ColumnData<BaseTraceData>[] = [
     cell: CostCell as never,
     explainer: EXPLAINERS_MAP[EXPLAINER_ID.hows_the_cost_estimated],
     size: 160,
-    statisticDataFormater: formatCost,
+    statisticDataFormater: formatCostStat,
     statisticTooltipFormater: (value: number) =>
-      formatCost(value, { modifier: "full" }),
+      formatCostStat(value, { modifier: "full" }),
   },
 ];
 

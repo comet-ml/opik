@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatCost, formatExactCost } from "./money";
+import { formatCost, formatCostStat, formatExactCost } from "./money";
 
 describe("formatExactCost", () => {
   it("shows tiny costs in full, never as <$0.01 or e-notation", () => {
@@ -17,9 +17,9 @@ describe("formatExactCost", () => {
   });
 
   it("returns the fallback for a missing value", () => {
-    expect(formatExactCost(undefined)).toBe("-");
+    expect(formatExactCost(undefined)).toBe("N/A");
     expect(formatExactCost(null, "")).toBe("");
-    expect(formatExactCost("abc")).toBe("-");
+    expect(formatExactCost("abc")).toBe("N/A");
   });
 });
 
@@ -37,11 +37,27 @@ describe("formatCost", () => {
     expect(formatCost("3300")).toBe("$3300.00");
   });
 
-  it("keeps the small-value and missing-value displays", () => {
+  it("tells a zero cost from a missing one", () => {
+    expect(formatCost(0)).toBe("$0.00");
+    expect(formatCost("0")).toBe("$0.00");
+    expect(formatCost(0, { modifier: "full" })).toBe("$0");
+    expect(formatCost(0, { modifier: "kFormat" })).toBe("$0");
+    expect(formatCost(undefined)).toBe("N/A");
+    expect(formatCost(null, { modifier: "full" })).toBe("N/A");
+    expect(formatCost(undefined, { noValue: "$0" })).toBe("$0");
+  });
+
+  it("keeps the small-value and exact displays", () => {
     expect(formatCost(0.0099)).toBe("<$0.01");
     expect(formatCost(0.01)).toBe("$0.01");
-    expect(formatCost(0)).toBe("-");
-    expect(formatCost(undefined, { noValue: "$0" })).toBe("$0");
     expect(formatCost(0.123456, { modifier: "full" })).toBe("$0.123456");
+  });
+});
+
+describe("formatCostStat", () => {
+  it("shows a zero total as missing, because the API sends 0 when nothing has a price", () => {
+    expect(formatCostStat(0)).toBe("N/A");
+    expect(formatCostStat(0, { modifier: "full" })).toBe("N/A");
+    expect(formatCostStat(1.5)).toBe("$1.50");
   });
 });

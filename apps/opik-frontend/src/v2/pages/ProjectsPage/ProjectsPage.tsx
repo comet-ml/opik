@@ -144,7 +144,7 @@ const ProjectsPage: React.FunctionComponent = () => {
       },
       {
         id: "duration.p50",
-        label: `Avg duration${WINDOW_SUFFIX}`,
+        label: `Duration (p50)${WINDOW_SUFFIX}`,
         type: COLUMN_TYPE.duration,
         accessorFn: (row) => row.duration?.p50,
         cell: DurationCell as never,
@@ -167,6 +167,8 @@ const ProjectsPage: React.FunctionComponent = () => {
         id: "total_estimated_cost_sum",
         label: `Total cost${WINDOW_SUFFIX}`,
         type: COLUMN_TYPE.cost,
+        // The projects API sends 0 when no span has a price.
+        accessorFn: (row) => row.total_estimated_cost_sum || undefined,
         cell: CostCell as never,
       },
       {

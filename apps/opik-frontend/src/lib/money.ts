@@ -6,6 +6,7 @@ import { formatNumberInK } from "@/lib/utils";
 const MIN_DISPLAYED_COST = 0.01;
 const CURRENCY = "$";
 const PRECISION = 2;
+const NO_VALUE = "N/A";
 
 export type FormatCostOptions = {
   modifier?: "short" | "kFormat" | "full";
@@ -15,9 +16,13 @@ export type FormatCostOptions = {
 
 export const formatCost = (
   value: number | string | undefined | null,
-  { modifier, noValue = "-", precision = PRECISION }: FormatCostOptions = {},
+  {
+    modifier,
+    noValue = NO_VALUE,
+    precision = PRECISION,
+  }: FormatCostOptions = {},
 ) => {
-  if (isUndefined(value) || isNull(value) || value === 0 || value === "0") {
+  if (isUndefined(value) || isNull(value)) {
     return noValue;
   }
 
@@ -27,7 +32,7 @@ export const formatCost = (
     return `${CURRENCY}${value}`;
   }
 
-  if (numValue < MIN_DISPLAYED_COST) {
+  if (numValue !== 0 && numValue < MIN_DISPLAYED_COST) {
     return `<${CURRENCY}${MIN_DISPLAYED_COST}`;
   }
 
@@ -40,13 +45,17 @@ export const formatCost = (
   return `${CURRENCY}${round(numValue, precision).toFixed(precision)}`;
 };
 
+// The stats API sends 0 when nothing it counted has a price, so here a 0 is a missing cost, not a free one.
+export const formatCostStat = (value: number, options?: FormatCostOptions) =>
+  formatCost(value || undefined, options);
+
 const EXACT_COST_DIGITS = new Intl.NumberFormat("en-US", {
   maximumSignificantDigits: 6,
 });
 
 export const formatExactCost = (
   value: number | string | undefined | null,
-  noValue = "-",
+  noValue = NO_VALUE,
 ) => {
   const numValue = Number(value);
   if (isUndefined(value) || isNull(value) || !Number.isFinite(numValue)) {

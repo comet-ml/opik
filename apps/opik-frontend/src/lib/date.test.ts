@@ -44,9 +44,9 @@ describe("formatLocalTimeAsUtc / formatUtcTimeAsLocal roundtrip", () => {
 
 describe("formatDuration", () => {
   it("should return NA for missing or non-finite values", () => {
-    expect(formatDuration(null)).toBe("NA");
-    expect(formatDuration(undefined)).toBe("NA");
-    expect(formatDuration(NaN)).toBe("NA");
+    expect(formatDuration(null)).toBe("N/A");
+    expect(formatDuration(undefined)).toBe("N/A");
+    expect(formatDuration(NaN)).toBe("N/A");
   });
 
   it("should return rounded seconds by default", () => {

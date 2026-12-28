@@ -80,7 +80,7 @@ import {
   withQueueItemSources,
 } from "@/v2/pages-shared/annotation-queues/queueItemSourceColumn";
 import { formatDuration } from "@/lib/date";
-import { formatCost } from "@/lib/money";
+import { formatCostStat } from "@/lib/money";
 import TimeCell from "@/shared/DataTableCells/TimeCell";
 import useTraceThreadPanelsState from "@/v2/pages-shared/traces/useTraceThreadPanelsState";
 import useTracesStatistic from "@/api/traces/useTracesStatistic";
@@ -198,9 +198,9 @@ const TRACE_COLUMNS: ColumnData<Trace>[] = [
     type: COLUMN_TYPE.cost,
     cell: CostCell as never,
     size: 160,
-    statisticDataFormater: formatCost,
+    statisticDataFormater: formatCostStat,
     statisticTooltipFormater: (value: number) =>
-      formatCost(value, { modifier: "full" }),
+      formatCostStat(value, { modifier: "full" }),
   },
   {
     id: "llm_span_count",

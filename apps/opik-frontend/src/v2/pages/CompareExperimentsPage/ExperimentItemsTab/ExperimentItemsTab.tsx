@@ -59,7 +59,7 @@ import {
 } from "@/shared/DataTable/utils";
 import { calculateLineHeight } from "@/lib/experiments";
 import { formatDuration } from "@/lib/date";
-import { formatCost } from "@/lib/money";
+import { formatCostStat } from "@/lib/money";
 import SectionHeader from "@/shared/DataTableHeaders/SectionHeader";
 import CommentsCell from "@/shared/DataTableCells/CommentsCell";
 import PageBodyStickyContainer from "@/shared/PageBodyStickyContainer/PageBodyStickyContainer";
@@ -329,9 +329,9 @@ const ExperimentItemsTab: React.FunctionComponent<ExperimentItemsTabProps> = ({
         type: COLUMN_TYPE.cost,
         cell: CostCell.Compare as never,
         statisticKey: "total_estimated_cost",
-        statisticDataFormater: formatCost,
+        statisticDataFormater: formatCostStat,
         statisticTooltipFormater: (value: number) =>
-          formatCost(value, { modifier: "full" }),
+          formatCostStat(value, { modifier: "full" }),
         supportsPercentiles: true,
         customMeta: {
           experimentsIds,

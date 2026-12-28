@@ -86,8 +86,8 @@ Use the shared formatter, never format by hand. They live in `lib/date.ts`, `lib
 | Large number | K, M or B with 1 decimal | 12.3K | `formatNumberInK` |
 | Count with a noun | Number and singular or plural noun | 1 trace, 3 traces | `formatCount` |
 | Percentage | No space before %, up to 1 decimal, no trailing .0. Above zero but under 0.1% shows as <0.1%. Never rounds up to 100% | 50%, 12.5%, <0.1%, 99.9% | None yet |
-| Zero | 0, with the decimals the column uses | $0.00, 0, 0s | Cost formatter needs a change: it shows "-" today |
-| Missing value | N/A, for a value that does not exist or was not computed | N/A | Cost and duration need a change: they show "-" and "NA" today |
+| Zero | 0, with the decimals the column uses | $0.00, 0, 0s | `formatCost`. For totals and averages use `formatCostStat`: the stats API sends 0 when nothing has a price, so it shows N/A |
+| Missing value | N/A, for a value that does not exist or was not computed | N/A | `formatCost` and `formatDuration` already return it |
 
 ## Statuses from the API
 
