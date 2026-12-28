@@ -162,7 +162,7 @@ describe("IntegrationDetailsDialog", () => {
     expect(queryRunButton()).not.toBeInTheDocument();
   });
 
-  it.each(["openai", "gemini"])(
+  it.each(["openai", "gemini", "agentspec"])(
     "copies the %s code with the API key, set to log to the user's project",
     (id) => {
       renderDialog(id);

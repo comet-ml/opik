@@ -59,7 +59,7 @@ async def main():
     from opik.integrations.agentspec import AgentSpecInstrumentor  # HIGHLIGHTED_LINE
     from pyagentspec.adapters.langgraph import AgentSpecLoader
 
-    opik.configure()  # HIGHLIGHTED_LINE
+    opik.configure(project_name="PROJECT_NAME_PLACEHOLDER")  # HIGHLIGHTED_LINE
 
     agent = build_agentspec_agent()
     tool_registry = {
