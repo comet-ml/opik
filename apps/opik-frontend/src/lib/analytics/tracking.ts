@@ -8,6 +8,7 @@ export const OpikEvent = {
   ONBOARDING_SKIPPED: "opik_onboarding_skipped",
   ONBOARDING_PROMPT_ACTION: "opik_onboarding_prompt_action",
   ONBOARDING_API_KEY_COPIED: "opik_onboarding_api_key_copied",
+  ONBOARDING_CODE_COPIED: "opik_onboarding_code_copied",
   ONBOARDING_TAB_CHANGED: "opik_onboarding_tab_changed",
   ONBOARDING_BACK_CLICKED: "opik_onboarding_back_clicked",
   ONBOARDING_EXPLORE_CLICKED: "opik_onboarding_explore_clicked",
