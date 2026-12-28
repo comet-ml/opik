@@ -114,6 +114,14 @@ class ModelPricesResourceTest {
         this.client = client;
 
         ClientSupportUtils.config(client);
+        clear();
+    }
+
+    // The database is reused between test classes, and saving rows alone keeps the fields another class left.
+    private void clear() {
+        try (var response = put(Map.of("rows", List.of(), "fields", List.of()), false)) {
+            assertThat(response.getStatus()).isEqualTo(200);
+        }
     }
 
     private static String randomModel() {
