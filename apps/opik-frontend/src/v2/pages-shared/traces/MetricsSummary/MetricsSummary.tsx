@@ -4,7 +4,7 @@ import { Braces, AlertTriangle, Clock, Coins, LucideIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { formatDuration } from "@/lib/date";
-import { formatCost } from "@/lib/money";
+import { formatCostStat } from "@/lib/money";
 import { useObserveResizeNode } from "@/hooks/useObserveResizeNode";
 import MetricCard, { DeltaUnit } from "./MetricCard";
 import useProjectKpiCards, {
@@ -61,7 +61,7 @@ const METRIC_CARDS: MetricCardDef[] = [
     type: "total_cost",
     icon: Coins,
     label: TOTAL_COST_LABEL,
-    formatter: (v) => formatCost(v, { noValue: "$0" }),
+    formatter: formatCostStat,
     trend: "inverted",
   },
 ];
