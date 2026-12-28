@@ -541,7 +541,9 @@ class TraceDAOImpl implements TraceDAO {
      * {@code experiments_agg} is keyed on {@code trace_id} only, because {@code experiment_items.project_id} holds
      * the project the item named, which can differ from the trace's project.
      */
-    // join_algorithm='hash': the default parallel_hash preallocates one hash table per thread.
+    // join_algorithm='hash': the default parallel_hash preallocates a hash table per thread; on these joins a single hash
+    // table uses a fraction of the memory and less CPU (OPIK-9795). Trade-off: the planner no longer moves the filtered
+    // span-level authored scores to the build side, so batches and very large traces read and build all target_spans.
     private static final String SELECT_BY_IDS = """
             WITH <if(spans_partitioned)>trace_span_weeks AS (
                 <if(span_weeks_bound)>

@@ -126,7 +126,8 @@ class TraceThreadDAOImpl implements TraceThreadDAO {
             ;
             """;
 
-    // join_algorithm='hash': the default parallel_hash preallocates one hash table per thread.
+    // join_algorithm='hash': the default parallel_hash preallocates a hash table per thread; on these joins a single hash
+    // table uses a fraction of the memory and less CPU (OPIK-9795).
     private static final String SAVE_EXISTING_THREADS_SQL = """
             INSERT INTO trace_threads(workspace_id, project_id, thread_id, id, status, created_by, last_updated_by, created_at, last_updated_at, tags, sampling_per_rule, source, environment)
             SELECT
