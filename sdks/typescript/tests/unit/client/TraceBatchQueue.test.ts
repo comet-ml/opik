@@ -77,6 +77,23 @@ describe("TraceBatchQueue truncation wiring", () => {
     expect(asMarker(body.output).opik_truncated).toBe(true);
   });
 
+  it("keeps the batch sendable when one trace has metadata that can't be serialized", async () => {
+    const queue = makeQueue(LIMIT_MB);
+    queue.create(makeTrace({ id: "trace-1", metadata: { ok: 1 } }));
+    queue.create(makeTrace({ id: "trace-2", metadata: { rowId: BigInt(12) } }));
+    queue.create(makeTrace({ id: "trace-3", metadata: { ok: 3 } }));
+    await queue.flush();
+
+    expect(createTraces).toHaveBeenCalledTimes(1);
+    const [body] = createTraces.mock.calls[0] as [{ traces: SavedTrace[] }];
+    expect(() => JSON.stringify(body)).not.toThrow();
+    expect(body.traces.map((item) => item.metadata)).toEqual([
+      { ok: 1 },
+      expect.objectContaining({ opik_truncated: true }),
+      { ok: 3 },
+    ]);
+  });
+
   it("passes the payload through unchanged when the cap is disabled (0)", async () => {
     const queue = makeQueue(0);
     const output = bigValue(24);

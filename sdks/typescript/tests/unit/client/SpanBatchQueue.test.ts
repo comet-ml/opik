@@ -83,6 +83,23 @@ describe("SpanBatchQueue truncation wiring", () => {
     expect(asMarker(body.output).opik_truncated).toBe(true);
   });
 
+  it("keeps the batch sendable when one span has metadata that can't be serialized", async () => {
+    const queue = makeQueue(LIMIT_MB);
+    queue.create(makeSpan({ id: "span-1", metadata: { ok: 1 } }));
+    queue.create(makeSpan({ id: "span-2", metadata: { rowId: BigInt(12) } }));
+    queue.create(makeSpan({ id: "span-3", metadata: { ok: 3 } }));
+    await queue.flush();
+
+    expect(createSpans).toHaveBeenCalledTimes(1);
+    const [body] = createSpans.mock.calls[0] as [{ spans: SavedSpan[] }];
+    expect(() => JSON.stringify(body)).not.toThrow();
+    expect(body.spans.map((item) => item.metadata)).toEqual([
+      { ok: 1 },
+      expect.objectContaining({ opik_truncated: true }),
+      { ok: 3 },
+    ]);
+  });
+
   it("passes the payload through unchanged when the cap is disabled (0)", async () => {
     const queue = makeQueue(0);
     const output = bigValue(24);
