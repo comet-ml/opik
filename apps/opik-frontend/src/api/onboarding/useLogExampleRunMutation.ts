@@ -13,18 +13,19 @@ import { LOGS_SOURCE, SPAN_TYPE } from "@/types/traces";
 export const EXAMPLE_RUN_TAG = "example";
 export const EXAMPLE_RUN_CREATED_FROM = "opik_onboarding_example";
 
-// No usage, cost or duration: no model was called, so there is nothing to count.
+// No usage or cost: they would count in the totals of a user who made no call.
 export const buildExampleRunLogs = (
   exampleRun: ExampleRun,
   projectName: string,
 ) => {
-  const now = new Date().toISOString();
+  const endTime = new Date();
+  const startTime = new Date(endTime.getTime() - exampleRun.durationMs);
   const traceId = v7();
   const shared = {
     project_name: projectName,
     name: exampleRun.name,
-    start_time: now,
-    end_time: now,
+    start_time: startTime.toISOString(),
+    end_time: endTime.toISOString(),
     input: { messages: [{ role: "user", content: EXAMPLE_PROMPT }] },
     output: exampleRun.buildOutput(exampleRun.answer),
     metadata: { created_from: EXAMPLE_RUN_CREATED_FROM },

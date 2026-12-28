@@ -41,6 +41,21 @@ describe("buildExampleRunLogs", () => {
     },
   );
 
+  it("should give the trace and the span the recorded duration, ending now", () => {
+    const now = new Date("2026-01-01T00:00:10.000Z");
+    vi.useFakeTimers({ now });
+    const { trace, span } = buildExampleRunLogs(
+      { ...EXAMPLE_RUNS.openai, durationMs: 1234 },
+      "p",
+    );
+    vi.useRealTimers();
+
+    for (const log of [trace, span]) {
+      expect(log.start_time).toBe("2026-01-01T00:00:08.766Z");
+      expect(log.end_time).toBe(now.toISOString());
+    }
+  });
+
   it("should send nothing the backend could price", () => {
     const { trace, span } = buildExampleRunLogs(EXAMPLE_RUNS.openai, "p");
 

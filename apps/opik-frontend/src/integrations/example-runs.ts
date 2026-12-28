@@ -6,10 +6,18 @@ export type ExampleRun = {
   model: string;
   provider: PROVIDER_TYPE;
   answer: string;
+  durationMs: number;
   buildOutput: (answer: string) => object;
 };
 
 export const EXAMPLE_PROMPT = "In one sentence, why do AI agents need tracing?";
+
+const OPENAI_RECORDED_ANSWER =
+  "AI agents need tracing to make their multi-step decisions and tool interactions observable, so teams can debug failures and improve reliability.";
+const OPENAI_RECORDED_DURATION_MS = 1508;
+const ANTHROPIC_RECORDED_ANSWER =
+  "AI agents need tracing to observe, debug, and understand the sequence of decisions, tool calls, and data flows that occur during execution, since their multi-step reasoning can be opaque and difficult to diagnose without a structured record.";
+const ANTHROPIC_RECORDED_DURATION_MS = 2477;
 
 // Prompt, model and printed lines match the integration's Python snippet.
 export const EXAMPLE_RUNS = {
@@ -18,8 +26,8 @@ export const EXAMPLE_RUNS = {
     name: "chat_completion_create",
     model: "gpt-6-luna",
     provider: PROVIDER_TYPE.OPEN_AI,
-    answer:
-      "Because when an agent goes wrong, a trace shows you exactly which step, tool call or prompt caused it.",
+    answer: OPENAI_RECORDED_ANSWER,
+    durationMs: OPENAI_RECORDED_DURATION_MS,
     buildOutput: (answer) => ({
       choices: [
         {
@@ -35,8 +43,8 @@ export const EXAMPLE_RUNS = {
     name: "anthropic_messages_create",
     model: "claude-sonnet-4-6",
     provider: PROVIDER_TYPE.ANTHROPIC,
-    answer:
-      "Agents make dozens of hidden decisions per task, and tracing turns that black box into a step-by-step record you can debug, evaluate and improve.",
+    answer: ANTHROPIC_RECORDED_ANSWER,
+    durationMs: ANTHROPIC_RECORDED_DURATION_MS,
     buildOutput: (answer) => ({
       role: "assistant",
       stop_reason: "end_turn",

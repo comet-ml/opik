@@ -1,10 +1,11 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
+  cleanup,
   fireEvent,
   render,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -87,15 +88,24 @@ const renderDialog = (id: string) => {
       </TooltipProvider>
     </QueryClientProvider>
   );
-  const { rerender } = render(getUi());
-  return { ...integration, rerender: () => rerender(getUi()) };
+  const { rerender, unmount } = render(getUi());
+  return { ...integration, rerender: () => rerender(getUi()), unmount };
 };
 
 const queryRunButton = () => screen.queryByRole("button", { name: "Run" });
-const clickRun = () => fireEvent.click(queryRunButton()!);
+const { durationMs } = EXAMPLE_RUNS.openai;
+const advance = (ms: number) =>
+  act(() => vi.advanceTimersByTimeAsync(ms).then(() => {}));
+// Lets the mocked requests finish, long before the recorded time is over.
+const SAVE_MS = 10;
+const clickRun = async (waitMs = durationMs) => {
+  fireEvent.click(queryRunButton()!);
+  await advance(waitMs);
+};
 
 describe("IntegrationDetailsDialog", () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     vi.clearAllMocks();
     post.mockReset().mockResolvedValue({ data: undefined });
     isPhone = false;
@@ -107,6 +117,11 @@ describe("IntegrationDetailsDialog", () => {
       activeWorkspaceName: "test-workspace",
       user: { ...useAppStore.getState().user, apiKey: "test-api-key" },
     });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
   });
 
   it.each([
@@ -162,20 +177,18 @@ describe("IntegrationDetailsDialog", () => {
 
   it.each([EXAMPLE_RUNS.openai, EXAMPLE_RUNS.anthropic])(
     "saves the $integrationId example and shows what the code on screen prints",
-    async ({ integrationId, model, answer }) => {
+    async ({ integrationId, model, answer, durationMs }) => {
       const { code } = renderDialog(integrationId);
       expect(code).toContain(`prompt = "${EXAMPLE_PROMPT}"`);
       expect(code).toContain(`model="${model}"`);
       expect(code).toContain('print("Question:", prompt)');
       expect(code).toContain('print("Answer:", ');
 
-      clickRun();
+      await clickRun(durationMs);
 
       const console = within(screen.getByRole("log"));
-      expect(console.getByText(/does not execute this code/)).toBeVisible();
-      expect(
-        await console.findByText(`Question: ${EXAMPLE_PROMPT}`),
-      ).toBeVisible();
+      expect(console.getByText(/No code or model runs now/)).toBeVisible();
+      expect(console.getByText(`Question: ${EXAMPLE_PROMPT}`)).toBeVisible();
       expect(console.getByText(`Answer: ${answer}`)).toBeVisible();
       expect(
         console.getByRole("link", { name: "View it in test-project" }),
@@ -198,16 +211,63 @@ describe("IntegrationDetailsDialog", () => {
     },
   );
 
-  it("shows an error and no answer when the span is not saved, and a retry sends only the span", async () => {
+  it("saves at once and shows the answer only after the recorded time", async () => {
+    renderDialog("openai");
+
+    await clickRun(durationMs - 1);
+
+    const console = within(screen.getByRole("log"));
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(console.getByText("Running...")).toBeVisible();
+    expect(console.queryByText(/Answer:/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Running..." })).toBeDisabled();
+
+    await advance(1);
+
+    expect(console.getByText(/Answer:/)).toBeVisible();
+    expect(console.queryByText("Running...")).not.toBeInTheDocument();
+    expect(queryRunButton()).toBeEnabled();
+  });
+
+  it("waits for a save that takes longer than the recorded time", async () => {
+    let save: (value: unknown) => void = () => {};
+    post.mockReturnValueOnce(new Promise((resolve) => (save = resolve)));
+    renderDialog("openai");
+
+    await clickRun(durationMs * 2);
+    const console = within(screen.getByRole("log"));
+    expect(console.queryByText(/Answer:/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Running..." })).toBeDisabled();
+
+    save({ data: undefined });
+    await advance(SAVE_MS);
+    expect(console.getByText(/Answer:/)).toBeVisible();
+  });
+
+  it("still saves the run when the dialog closes during the replay", async () => {
+    const { unmount } = renderDialog("openai");
+
+    fireEvent.click(queryRunButton()!);
+    unmount();
+    await advance(SAVE_MS);
+
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(trackEvent).toHaveBeenCalledExactlyOnceWith(
+      "opik_onboarding_example_run",
+      expect.objectContaining({ status: "saved" }),
+    );
+  });
+
+  it("shows a failed save at once, and a retry replays the run but sends only the span", async () => {
     post
       .mockResolvedValueOnce({ data: undefined })
       .mockRejectedValueOnce(new Error("Network Error"));
     renderDialog("openai");
 
-    clickRun();
+    await clickRun(SAVE_MS);
 
     const console = within(screen.getByRole("log"));
-    expect(await console.findByText(/was not saved/)).toHaveTextContent(
+    expect(console.getByText(/was not saved/)).toHaveTextContent(
       "Network Error",
     );
     expect(console.queryByText(/Answer:/)).not.toBeInTheDocument();
@@ -217,28 +277,21 @@ describe("IntegrationDetailsDialog", () => {
       expect.objectContaining({ status: "failed" }),
     );
 
-    clickRun();
+    await clickRun(durationMs - 1);
+    expect(console.queryByText(/Answer:/)).not.toBeInTheDocument();
 
-    expect(await console.findByText(/Answer:/)).toBeVisible();
+    await advance(1);
+    expect(console.getByText(/Answer:/)).toBeVisible();
     expect(console.queryByText(/was not saved/)).not.toBeInTheDocument();
     // The failed attempt sent the trace and the span.
     expect(post.mock.calls.slice(2)).toEqual([post.mock.calls[1]]);
   });
 
-  it("disables Run while saving and logs a new example on the next click", async () => {
-    let save: (value: unknown) => void = () => {};
-    post.mockReturnValueOnce(new Promise((resolve) => (save = resolve)));
+  it("logs a new example on the next click", async () => {
     renderDialog("openai");
 
-    clickRun();
-    expect(
-      await screen.findByRole("button", { name: "Running..." }),
-    ).toBeDisabled();
-
-    save({ data: undefined });
-    await waitFor(() => expect(queryRunButton()).toBeEnabled());
-    clickRun();
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(4));
+    await clickRun();
+    await clickRun();
 
     const traceIds = [0, 2].map(
       (call) =>
@@ -251,10 +304,9 @@ describe("IntegrationDetailsDialog", () => {
     post.mockRejectedValueOnce(new Error("Network Error"));
     renderDialog("openai");
 
-    clickRun();
-    await screen.findByText(/was not saved/);
-    clickRun();
-    await screen.findByText(/Answer:/);
+    await clickRun(SAVE_MS);
+    expect(screen.getByText(/was not saved/)).toBeVisible();
+    await clickRun();
 
     expect(post.mock.calls.map(([url]) => url)).toEqual([
       "/v1/private/traces/batch",
@@ -278,10 +330,10 @@ describe("IntegrationDetailsDialog", () => {
     projectQuery = { isPending: true };
     renderDialog("openai");
 
-    clickRun();
+    await clickRun();
 
     expect(
-      await screen.findByRole("link", { name: "View it in my-ai-project" }),
+      screen.getByRole("link", { name: "View it in my-ai-project" }),
     ).toBeVisible();
     expect(post.mock.calls[0][1]).toMatchObject({
       traces: [{ project_name: "my-ai-project" }],
@@ -290,8 +342,7 @@ describe("IntegrationDetailsDialog", () => {
 
   it("links to the project the run was saved to", async () => {
     const { rerender } = renderDialog("openai");
-    clickRun();
-    await screen.findByText(/Answer:/);
+    await clickRun();
 
     projectQuery = { data: { name: "other-project" }, isPending: false };
     rerender();

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AxiosError } from "axios";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronUp } from "lucide-react";
@@ -35,6 +35,8 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
   highlightedLines,
 }) => {
   const [consoleIsOpened, setConsoleIsOpened] = useState(false);
+  const [isReplaying, setIsReplaying] = useState(false);
+  const replayTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const trackOnboardingEvent = useTrackOnboardingEvent();
   const { mutate, variables, error, isPending, isSuccess, isError } =
     useLogExampleRunMutation({
@@ -45,8 +47,19 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
         }),
     });
 
+  // A failed save ends the run at once; the answer waits for the recorded time.
+  const isRunning = isPending || (isReplaying && !isError);
+
+  useEffect(() => () => clearTimeout(replayTimer.current), []);
+
   const onRunCode = () => {
     setConsoleIsOpened(true);
+    setIsReplaying(true);
+    clearTimeout(replayTimer.current);
+    replayTimer.current = setTimeout(
+      () => setIsReplaying(false),
+      exampleRun.durationMs,
+    );
     // A retry sends the same run, so it completes a half-saved one.
     mutate(
       isError && variables
@@ -81,9 +94,9 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
             onClick={onRunCode}
             size="sm"
             className="h-7 gap-2 px-4"
-            disabled={isPending || isProjectNameLoading}
+            disabled={isRunning || isProjectNameLoading}
           >
-            <span>{isPending ? "Running..." : "Run"}</span>
+            <span>{isRunning ? "Running..." : "Run"}</span>
           </Button>
           <CopyButton
             message="Successfully copied code"
@@ -99,10 +112,12 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
           className="comet-body-s flex min-h-32 flex-col gap-2 break-words border-b border-b-border bg-background px-4 py-3 font-code text-foreground-secondary"
         >
           <div className="text-muted-slate">
-            Saved example: Run does not execute this code or call a model. It
-            adds an example trace to your project.
+            Recorded run: this replays a real answer from the model, with its
+            original timing. No code or model runs now. It adds an example trace
+            to your project.
           </div>
-          {isSuccess && (
+          {isRunning && <div>Running...</div>}
+          {isSuccess && !isRunning && (
             <>
               <div>Question: {EXAMPLE_PROMPT}</div>
               <div>Answer: {exampleRun.answer}</div>
@@ -119,7 +134,7 @@ const CodeExecutor: React.FC<CodeExecutorProps> = ({
               </div>
             </>
           )}
-          {isError && (
+          {isError && !isRunning && (
             <div className="text-destructive">
               OPIK: The example trace was not saved:{" "}
               <span>{extractErrorMessage(error as AxiosError)}</span>. Click Run
