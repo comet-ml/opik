@@ -33,11 +33,9 @@ class EvaluationStarterCandidateDAO {
     private static final int MAX_PER_SIGNAL = 15;
     // Lower where two signals come before 'recent', or they would fill the list between them.
     private static final int MAX_PER_TOOL_SIGNAL = 10;
-    // A long conversation would otherwise fill the list on its own.
-    private static final int MAX_PER_THREAD = 2;
 
     private static final String CANDIDATES = """
-            SELECT id, signal
+            SELECT id, signal<if(turns)>, thread_id<endif>
             FROM (
                 SELECT
                     id,
@@ -84,7 +82,7 @@ class EvaluationStarterCandidateDAO {
                 WHERE source IN ('sdk', 'unknown')
                 <if(turns)>AND thread_id != ''<endif>
             )
-            <if(turns)>WHERE turn > 1 AND turn_from_end \\<= :max_per_thread<endif>
+            <if(turns)>WHERE turn > 1 AND turn_from_end = 1<endif>
             ORDER BY indexOf(['error', 'failed_tool_call', 'tool_call', 'later_turn', 'recent'], signal) ASC, id DESC
             <if(mixed)>LIMIT :max_per_signal BY signal, if(signal = 'recent', toString(id), '')<endif>
             LIMIT :max_candidates
@@ -96,7 +94,8 @@ class EvaluationStarterCandidateDAO {
     Mono<List<Candidate>> find(@NonNull EvaluationStarter starter, @NonNull UUID projectId, @NonNull UUID idFrom,
             @NonNull UUID idTo) {
         boolean errors = starter == EvaluationStarter.FIND_AND_FIX;
-        boolean tools = starter == EvaluationStarter.RIGHT_TOOLS;
+        // For grounded: what a tool returned is what an answer is checked against.
+        boolean tools = starter == EvaluationStarter.RIGHT_TOOLS || starter == EvaluationStarter.GROUNDED;
         boolean turns = starter == EvaluationStarter.REMEMBERS;
         boolean mixed = errors || tools;
         return asyncTemplate.nonTransaction(connection -> makeMonoContextAware((userName, workspaceId) -> {
@@ -115,15 +114,13 @@ class EvaluationStarterCandidateDAO {
             if (mixed) {
                 statement.bind("max_per_signal", tools ? MAX_PER_TOOL_SIGNAL : MAX_PER_SIGNAL);
             }
-            if (turns) {
-                statement.bind("max_per_thread", MAX_PER_THREAD);
-            }
             Segment segment = startSegment("traces", "Clickhouse", "evaluationStarterCandidates");
             return Mono.from(statement.execute())
                     .doFinally(signalType -> endSegment(segment))
                     .flatMapMany(result -> result.map((row, metadata) -> Candidate.builder()
                             .traceId(row.get("id", UUID.class))
                             .signal(Signal.fromString(row.get("signal", String.class)))
+                            .threadId(turns ? row.get("thread_id", String.class) : null)
                             .build()))
                     .collectList();
         }));

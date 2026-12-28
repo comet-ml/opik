@@ -45,8 +45,8 @@ public enum EvaluationStarter {
     CORRECT_ANSWER("correct_answer", "Check answers against the correct answer", "tells_the_truth",
             DatasetType.DATASET,
             "Traces whose answer is a label or a fixed structure, and that a person rated. A trace holds only "
-                    + "the agent's own answer, so write each case out with flow 'code': the trace's input as "
-                    + "'input' and the answer a person confirmed as 'expected_output', without a 'trace_id'.",
+                    + "the agent's own answer, so write each case out: the trace's input as 'input' "
+                    + "and the answer a person confirmed as 'expected_output', without a 'trace_id'.",
             "The answer matches the expected one."),
     REMEMBERS("remembers", "Make sure agent remembers what was said earlier in the conversation",
             "handles_conversations", DatasetType.TEST_SUITE,
