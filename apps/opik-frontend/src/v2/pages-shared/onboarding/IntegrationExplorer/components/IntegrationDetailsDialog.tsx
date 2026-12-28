@@ -24,6 +24,7 @@ import { IntegrationStep } from "./IntegrationStep";
 import AdditionalIntegrationSteps from "@/shared/OnboardingIntegrationsPage/AdditionalIntegrationSteps";
 import { useFeatureFlagVariantKey } from "posthog-js/react";
 import CodeExecutor from "@/v2/pages-shared/onboarding/CodeExecutor/CodeExecutor";
+import CopyCodeButton from "@/v2/pages-shared/onboarding/CopyCodeButton";
 import { useTheme } from "@/contexts/theme-provider";
 import { THEME_MODE } from "@/constants/theme";
 import { usePermissions } from "@/contexts/PermissionsContext";
@@ -160,11 +161,15 @@ const IntegrationDetailsDialog: React.FunctionComponent<
               title={`2. Run the following code to get started with ${selectedIntegration.title}`}
               className="mb-6"
             >
+              <CopyCodeButton
+                code={codeWithConfigToCopy}
+                apiKey={apiKey}
+                integration={selectedIntegration.id}
+              />
               {exampleRun && canShowCodeExecutor ? (
                 <CodeExecutor
                   exampleRun={exampleRun}
                   data={codeWithConfig}
-                  copyData={codeWithConfigToCopy}
                   workspaceName={workspaceName}
                   projectName={projectName}
                   isProjectNameLoading={isProjectNameLoading}
@@ -173,9 +178,9 @@ const IntegrationDetailsDialog: React.FunctionComponent<
               ) : (
                 <CodeHighlighter
                   data={codeWithConfig}
-                  copyData={codeWithConfigToCopy}
                   highlightedLines={lines}
                   language={selectedIntegration.codeLanguage}
+                  hideCopy
                 />
               )}
             </IntegrationStep>

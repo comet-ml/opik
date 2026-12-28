@@ -93,10 +93,20 @@ export const putConfigInCode = ({
     projectName,
   );
 
-  const patchedCode = codeWithProjectName.replace(
-    OPIK_API_KEY_TEMPLATE,
-    configCode,
-  );
+  // Without a key, configure() asks for it when the code runs, or fails when
+  // nobody can type.
+  const credentials = apiKey
+    ? `api_key="${
+        shouldMaskApiKey ? maskAPIKey(apiKey) : apiKey
+      }", workspace="${workspaceName}", `
+    : "";
+
+  const patchedCode = codeWithProjectName
+    .replace(OPIK_API_KEY_TEMPLATE, configCode)
+    .replace(
+      "configure(project_name=",
+      `configure(${credentials}project_name=`,
+    );
 
   return {
     code: patchedCode.replaceAll(OPIK_HIGHLIGHT_LINE_TEMPLATE, ""),

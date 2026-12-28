@@ -162,15 +162,37 @@ describe("IntegrationDetailsDialog", () => {
     expect(queryRunButton()).not.toBeInTheDocument();
   });
 
-  it("copies the code, set to log to the user's project", () => {
-    const { title } = renderDialog("openai");
-    const step = screen.getByText(
-      `2. Run the following code to get started with ${title}`,
-    ).parentElement!.parentElement!;
+  it.each(["openai", "gemini", "agentspec"])(
+    "copies the %s code with the API key, set to log to the user's project",
+    (id) => {
+      renderDialog(id);
 
-    fireEvent.click(within(step).getAllByRole("button").at(-1)!);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Copy code with my API key" }),
+      );
 
-    expect(copy).toHaveBeenCalledWith(
+      expect(copy).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining(
+          'configure(api_key="test-api-key", workspace="test-workspace", project_name="test-project")',
+        ),
+      );
+      expect(screen.queryByText(/test-api-key/)).not.toBeInTheDocument();
+      expect(trackEvent).toHaveBeenCalledExactlyOnceWith(
+        "opik_onboarding_code_copied",
+        expect.objectContaining({ integration: id }),
+      );
+    },
+  );
+
+  it("copies the code without credentials when there is no API key", () => {
+    useAppStore.setState({
+      user: { ...useAppStore.getState().user, apiKey: "" },
+    });
+    renderDialog("openai");
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
+
+    expect(copy).toHaveBeenCalledExactlyOnceWith(
       expect.stringContaining('configure(project_name="test-project")'),
     );
   });
