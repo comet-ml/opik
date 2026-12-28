@@ -126,6 +126,7 @@ class TraceThreadDAOImpl implements TraceThreadDAO {
             ;
             """;
 
+    // join_algorithm='hash': the default parallel_hash preallocates one hash table per thread.
     private static final String SAVE_EXISTING_THREADS_SQL = """
             INSERT INTO trace_threads(workspace_id, project_id, thread_id, id, status, created_by, last_updated_by, created_at, last_updated_at, tags, sampling_per_rule, source, environment)
             SELECT
@@ -166,7 +167,7 @@ class TraceThreadDAOImpl implements TraceThreadDAO {
                 FROM (SELECT arrayJoin(arrayZip(CAST(:tag_ids AS Array(String)), CAST(:tags AS Array(String)))) AS item)
                 GROUP BY id
             ) AS new_tags ON tt.id = new_tags.id
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', join_algorithm = 'hash'
             ;
             """;
 
