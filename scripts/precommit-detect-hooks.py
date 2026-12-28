@@ -51,6 +51,7 @@ TOOLCHAIN_BY_ID = {
     "swagger-resolve": "java",
     "fe-lint": "node-fe",
     "fe-typecheck": "node-fe",
+    "fe-oort-lint": "node-fe",
     "no-private-fe-plugins": "none",  # plain bash, but gated to FE paths
     "ts-sdk-eslint": "node-ts",
     "ts-sdk-typecheck": "node-ts",
