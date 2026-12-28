@@ -34,19 +34,26 @@ const MARK_UTILITIES: OortUtility[] = [
 
 export const OORT_COLOR_TOKENS = Object.keys(colors.tokens) as OortColorToken[];
 
-export const OORT_COLOR_SOURCE = colors.source;
-
-export const oortGroup = (token: OortColorToken) => token.split("/")[0];
-
 export const oortHex = (token: OortColorToken, mode: OortMode) =>
   colors.tokens[token][mode];
 
-export const oortRef = (token: OortColorToken, mode: OortMode) =>
-  colors.tokens[token].ref[mode];
+export const oortCssVar = (token: OortColorToken) =>
+  `--oort-${token.replaceAll("/", "-")}`;
 
-export const oortKey = (token: OortColorToken) => token.replaceAll("/", "-");
+// Leaves out the word the utility already says: text/primary is text-oort-primary.
+// "oort-" has to stay while the old colors exist: bg-primary and text-primary are
+// brand blue today, so the short names would recolor every screen that uses them.
+export const oortKey = (token: OortColorToken) => {
+  const parts = token.split("/");
 
-export const oortCssVar = (token: OortColorToken) => `--oort-${oortKey(token)}`;
+  if (["background", "text", "border"].includes(parts[0])) {
+    parts.shift();
+  } else if (parts[parts.length - 1] === "text") {
+    parts.pop();
+  }
+
+  return `oort-${parts.join("-")}`;
+};
 
 export const oortUtilities = (token: OortColorToken): OortUtility[] => {
   const parts = token.split("/");

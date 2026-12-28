@@ -174,24 +174,36 @@ describe("Oort color tokens", () => {
   });
 
   it("registers each group only for its own utilities", () => {
-    expect(oortClassNames(t("text/primary"))).toEqual(["text-text-primary"]);
+    expect(oortClassNames(t("text/primary"))).toEqual(["text-oort-primary"]);
     expect(oortClassNames(t("background/primary"))).toEqual([
-      "bg-background-primary",
+      "bg-oort-primary",
     ]);
     expect(oortClassNames(t("border/focus"))).toEqual([
-      "border-border-focus",
-      "divide-border-focus",
-      "ring-border-focus",
-      "outline-border-focus",
+      "border-oort-focus",
+      "divide-oort-focus",
+      "ring-oort-focus",
+      "outline-oort-focus",
+    ]);
+    expect(oortClassNames(t("status/warning/text"))).toEqual([
+      "text-oort-status-warning",
     ]);
     expect(oortClassNames(t("status/warning/tile"))).toEqual([
-      "bg-status-warning-tile",
+      "bg-oort-status-warning-tile",
     ]);
     expect(oortClassNames(t("chart/series-1"))).toEqual([
-      "bg-chart-series-1",
-      "fill-chart-series-1",
-      "stroke-chart-series-1",
+      "bg-oort-chart-series-1",
+      "fill-oort-chart-series-1",
+      "stroke-oort-chart-series-1",
     ]);
+  });
+
+  it("gives every class to one token and repeats no word in it", () => {
+    const classes = OORT_COLOR_TOKENS.flatMap(oortClassNames);
+    expect(new Set(classes).size).toBe(classes.length);
+    classes.forEach((className) => {
+      const words = className.split("-");
+      expect(new Set(words).size, className).toBe(words.length);
+    });
   });
 
   it("meets design's contrast rule, apart from the known gaps", () => {
@@ -206,14 +218,14 @@ describe("Oort color tokens", () => {
   });
 
   it("keeps an Oort color next to a text size in cn()", () => {
-    expect(cn("text-sm", "text-text-secondary")).toBe(
-      "text-sm text-text-secondary",
+    expect(cn("text-sm", "text-oort-secondary")).toBe(
+      "text-sm text-oort-secondary",
     );
-    expect(cn("text-muted-slate", "text-text-secondary")).toBe(
-      "text-text-secondary",
+    expect(cn("text-muted-slate", "text-oort-secondary")).toBe(
+      "text-oort-secondary",
     );
-    expect(cn("border", "border-border-default")).toBe(
-      "border border-border-default",
+    expect(cn("border", "border-oort-default")).toBe(
+      "border border-oort-default",
     );
   });
 });
@@ -282,10 +294,10 @@ describe("Oort colors in the Tailwind config", () => {
 
   it("generates no class for a token outside its group's utilities", async () => {
     const misuse = await compile(
-      "bg-text-primary text-background-primary",
+      "bg-oort-placeholder text-oort-subtle",
       "@tailwind utilities;",
     );
-    expect(misuse).not.toContain(".bg-text-primary");
-    expect(misuse).not.toContain(".text-background-primary");
+    expect(misuse).not.toContain(".bg-oort-placeholder");
+    expect(misuse).not.toContain(".text-oort-subtle");
   });
 });
