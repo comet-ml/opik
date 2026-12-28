@@ -25,6 +25,11 @@ import AdditionalIntegrationSteps from "@/shared/OnboardingIntegrationsPage/Addi
 import { useFeatureFlagVariantKey } from "posthog-js/react";
 import CodeExecutor from "@/v2/pages-shared/onboarding/CodeExecutor/CodeExecutor";
 import CopyCodeButton from "@/v2/pages-shared/onboarding/CopyCodeButton";
+import OpenPromptButton from "@/v2/pages-shared/onboarding/OpenPromptButton";
+import { buildInstrumentPrompt } from "@/v2/pages-shared/onboarding/InstallWithAITab";
+import { useTrackOnboardingEvent } from "@/v2/pages-shared/onboarding/useOnboardingFlow";
+import ApiKeyCopyButton from "@/shared/ApiKeyCopyButton/ApiKeyCopyButton";
+import { OpikEvent } from "@/lib/analytics/tracking";
 import { useTheme } from "@/contexts/theme-provider";
 import { THEME_MODE } from "@/constants/theme";
 import { usePermissions } from "@/contexts/PermissionsContext";
@@ -59,6 +64,7 @@ const IntegrationDetailsDialog: React.FunctionComponent<
   const { projectName, isLoading: isProjectNameLoading } =
     useActiveProjectNameQuery();
   const { themeMode } = useTheme();
+  const trackOnboardingEvent = useTrackOnboardingEvent();
   const {
     permissions: { canLogTraceSpanThread },
   } = usePermissions();
@@ -132,6 +138,17 @@ const IntegrationDetailsDialog: React.FunctionComponent<
             in our docs.
           </div>
 
+          {selectedIntegration.code && (
+            <IntegrationStep
+              title="Set up with your coding agent"
+              className="mb-6"
+            >
+              <OpenPromptButton
+                prompt={buildInstrumentPrompt({ workspaceName, apiKey })}
+                integration={selectedIntegration.id}
+              />
+            </IntegrationStep>
+          )}
           <IntegrationStep
             title={
               selectedIntegration.installTitle ?? INSTALL_OPIK_DEFAULT_TITLE
@@ -143,7 +160,14 @@ const IntegrationDetailsDialog: React.FunctionComponent<
             className="mb-6"
           >
             <div className="min-h-7">
-              <CodeHighlighter data={selectedIntegration.installCommand} />
+              <CodeHighlighter
+                data={selectedIntegration.installCommand}
+                onCopy={() =>
+                  trackOnboardingEvent(OpikEvent.ONBOARDING_INSTALL_COPIED, {
+                    integration: selectedIntegration.id,
+                  })
+                }
+              />
             </div>
           </IntegrationStep>
           {selectedIntegration.additionalSteps && (
@@ -159,13 +183,26 @@ const IntegrationDetailsDialog: React.FunctionComponent<
           {selectedIntegration.code && (
             <IntegrationStep
               title={`2. Run the following code to get started with ${selectedIntegration.title}`}
+              description={
+                apiKey ? "The first run asks for your API key." : undefined
+              }
               className="mb-6"
             >
-              <CopyCodeButton
-                code={codeWithConfigToCopy}
-                apiKey={apiKey}
-                integration={selectedIntegration.id}
-              />
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <CopyCodeButton
+                  code={codeWithConfigToCopy}
+                  integration={selectedIntegration.id}
+                />
+                <ApiKeyCopyButton
+                  size="xs"
+                  onCopy={() =>
+                    trackOnboardingEvent(OpikEvent.ONBOARDING_API_KEY_COPIED, {
+                      location: "integration-dialog",
+                      integration: selectedIntegration.id,
+                    })
+                  }
+                />
+              </div>
               {exampleRun && canShowCodeExecutor ? (
                 <CodeExecutor
                   exampleRun={exampleRun}

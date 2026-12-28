@@ -8,6 +8,7 @@ import { useUserApiKey } from "@/store/AppStore";
 export type ApiKeyCopyButtonProps = {
   className?: string;
   label?: string;
+  onCopy?: () => void;
 } & Pick<ButtonProps, "variant" | "size" | "disabled">;
 
 const ApiKeyCopyButton: React.FunctionComponent<ApiKeyCopyButtonProps> = ({
@@ -16,6 +17,7 @@ const ApiKeyCopyButton: React.FunctionComponent<ApiKeyCopyButtonProps> = ({
   variant = "outline",
   size = "sm",
   disabled,
+  onCopy,
 }) => {
   const { toast } = useToast();
   const apiKey = useUserApiKey();
@@ -25,6 +27,7 @@ const ApiKeyCopyButton: React.FunctionComponent<ApiKeyCopyButtonProps> = ({
       return;
     }
     copy(apiKey);
+    onCopy?.();
     toast({ description: "API key copied to clipboard", duration: 2000 });
   };
 

@@ -19,11 +19,11 @@ const OPIK_INSTRUMENT_SKILL_URL =
 
 type InstrumentPromptSettings = {
   workspaceName: string;
-  projectName: string;
+  projectName?: string;
   apiKey?: string;
 };
 
-const buildInstrumentPrompt = ({
+export const buildInstrumentPrompt = ({
   workspaceName,
   projectName,
   apiKey,

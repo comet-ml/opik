@@ -1,14 +1,22 @@
 import React from "react";
-import ApiKeyCopyButton, {
-  ApiKeyCopyButtonProps,
-} from "@/shared/ApiKeyCopyButton/ApiKeyCopyButton";
+import ApiKeyCopyButton from "@/shared/ApiKeyCopyButton/ApiKeyCopyButton";
+import { OpikEvent } from "@/lib/analytics/tracking";
+import { useTrackOnboardingEvent } from "@/v2/pages-shared/onboarding/useOnboardingFlow";
+import { useIntegrationExplorer } from "./IntegrationExplorerContext";
 
-type IntegrationCopyApiKeyProps = ApiKeyCopyButtonProps;
+const IntegrationCopyApiKey: React.FunctionComponent = () => {
+  const { source } = useIntegrationExplorer();
+  const trackOnboardingEvent = useTrackOnboardingEvent();
 
-const IntegrationCopyApiKey: React.FunctionComponent<
-  IntegrationCopyApiKeyProps
-> = (props) => {
-  return <ApiKeyCopyButton {...props} />;
+  return (
+    <ApiKeyCopyButton
+      onCopy={() =>
+        trackOnboardingEvent(OpikEvent.ONBOARDING_API_KEY_COPIED, {
+          location: source,
+        })
+      }
+    />
+  );
 };
 
 export default IntegrationCopyApiKey;

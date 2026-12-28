@@ -8,13 +8,11 @@ import { useTrackOnboardingEvent } from "./useOnboardingFlow";
 
 type CopyCodeButtonProps = {
   code: string;
-  apiKey?: string;
   integration: string;
 };
 
 const CopyCodeButton: React.FC<CopyCodeButtonProps> = ({
   code,
-  apiKey,
   integration,
 }) => {
   const { toast } = useToast();
@@ -27,13 +25,9 @@ const CopyCodeButton: React.FC<CopyCodeButtonProps> = ({
   };
 
   return (
-    <Button size="sm" className="mb-3" onClick={handleCopy}>
+    <Button size="xs" onClick={handleCopy}>
       <Copy className="mr-1.5 size-3.5" />
-      <span>
-        {apiKey && code.includes(apiKey)
-          ? "Copy code with my API key"
-          : "Copy code"}
-      </span>
+      <span>Copy code</span>
     </Button>
   );
 };
