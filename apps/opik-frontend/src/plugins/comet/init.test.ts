@@ -5,15 +5,6 @@ vi.mock("@sentry/react", () => ({
   init: vi.fn(),
   browserTracingIntegration: vi.fn(),
 }));
-const build = vi.hoisted(() => ({ sentryEnabled: true }));
-
-vi.mock("@/config", () => ({
-  get IS_SENTRY_ENABLED() {
-    return build.sentryEnabled;
-  },
-  SENTRY_DSN: "https://key@sentry.example/1",
-  SENTRY_MODE: "test",
-}));
 vi.mock("@/plugins/comet/analytics/gtm", () => ({ initGTM: vi.fn() }));
 vi.mock("@/plugins/comet/analytics/reo", () => ({ initReo: vi.fn() }));
 vi.mock("@/plugins/comet/posthog", () => ({ initPosthog: vi.fn() }));
@@ -23,8 +14,9 @@ vi.mock("@/plugins/comet/utils", async (importOriginal) => ({
   loadScript: vi.fn(() => Promise.resolve()),
 }));
 
-const startWithConfig = async (config?: {
+const startWithConfig = async (config: {
   PRODUCTION: boolean;
+  OPIK_FE_SENTRY_DSN?: string;
   ON_PREMISE?: boolean;
 }) => {
   window.environmentVariablesOverwrite =
@@ -33,11 +25,12 @@ const startWithConfig = async (config?: {
   await Promise.resolve();
 };
 
+const DSN = "https://key@sentry.example/1";
+
 describe("Sentry startup", () => {
   beforeEach(() => {
     vi.resetModules();
     vi.mocked(Sentry.init).mockClear();
-    build.sentryEnabled = true;
   });
 
   afterEach(() => {
@@ -45,23 +38,28 @@ describe("Sentry startup", () => {
   });
 
   it("starts on Comet Cloud", async () => {
-    await startWithConfig({ PRODUCTION: true });
-    expect(Sentry.init).toHaveBeenCalledOnce();
+    await startWithConfig({ PRODUCTION: true, OPIK_FE_SENTRY_DSN: DSN });
+    expect(Sentry.init).toHaveBeenCalledWith(
+      expect.objectContaining({ dsn: DSN }),
+    );
   });
 
-  it("does not start when the build has Sentry off", async () => {
-    build.sentryEnabled = false;
+  it("does not start without a DSN in config.js", async () => {
     await startWithConfig({ PRODUCTION: true });
     expect(Sentry.init).not.toHaveBeenCalled();
   });
 
   it("does not start on an on-premise install", async () => {
-    await startWithConfig({ PRODUCTION: true, ON_PREMISE: true });
+    await startWithConfig({
+      PRODUCTION: true,
+      ON_PREMISE: true,
+      OPIK_FE_SENTRY_DSN: DSN,
+    });
     expect(Sentry.init).not.toHaveBeenCalled();
   });
 
-  it("does not start when config.js sets nothing", async () => {
-    await startWithConfig();
+  it("does not start outside production", async () => {
+    await startWithConfig({ PRODUCTION: false, OPIK_FE_SENTRY_DSN: DSN });
     expect(Sentry.init).not.toHaveBeenCalled();
   });
 });

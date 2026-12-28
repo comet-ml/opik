@@ -1,7 +1,6 @@
 /// <reference types="@types/segment-analytics" />
 
 import * as Sentry from "@sentry/react";
-import { IS_SENTRY_ENABLED, SENTRY_DSN, SENTRY_MODE } from "@/config";
 import { APP_VERSION } from "@/constants/app";
 import { initGTM } from "@/plugins/comet/analytics/gtm";
 import { initReo } from "@/plugins/comet/analytics/reo";
@@ -13,6 +12,7 @@ type EnvironmentVariablesOverwrite = {
   OPIK_SEGMENT_ID?: string;
   OPIK_ANALYTICS_ID?: string;
   OPIK_REO_CLIENT_ID?: string;
+  OPIK_FE_SENTRY_DSN?: string;
   OPIK_POSTHOG_KEY: string;
   OPIK_POSTHOG_HOST: string;
   OPIK_ANALYTICS_ENVIRONMENT?: string;
@@ -30,12 +30,12 @@ declare global {
 
 loadScript(location.origin + `/config.js?version=${new Date().getTime()}`).then(
   () => {
-    if (IS_SENTRY_ENABLED && isProduction() && !isOnPremise()) {
+    const sentryDsn = window.environmentVariablesOverwrite?.OPIK_FE_SENTRY_DSN;
+    if (sentryDsn && isProduction() && !isOnPremise()) {
       Sentry.init({
-        dsn: SENTRY_DSN,
+        dsn: sentryDsn,
         integrations: [Sentry.browserTracingIntegration()],
         tracesSampleRate: 1.0,
-        environment: SENTRY_MODE,
         release: APP_VERSION,
       });
     }
