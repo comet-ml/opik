@@ -4022,7 +4022,7 @@ class AlertResourceTest {
 
         // Mock the workspace name endpoint for AlertWebhookSender
         wireMock.server().stubFor(
-                get(urlPathEqualTo("/workspaces/workspace-name"))
+                get(urlPathEqualTo("/internal/workspaces/workspace-name"))
                         .withQueryParam("id", equalTo(workspaceId))
                         .willReturn(aResponse()
                                 .withStatus(200)
