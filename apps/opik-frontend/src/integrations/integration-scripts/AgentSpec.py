@@ -79,7 +79,6 @@ async def main():
         messages.append({"role": "user", "content": user_input})
 
         with AgentSpecInstrumentor().instrument_context(  # HIGHLIGHTED_LINE
-            project_name="calculator-agent-trace",  # HIGHLIGHTED_LINE
             mask_sensitive_information=False,  # HIGHLIGHTED_LINE
             thread_id=thread_id,  # HIGHLIGHTED_LINE
         ):  # HIGHLIGHTED_LINE

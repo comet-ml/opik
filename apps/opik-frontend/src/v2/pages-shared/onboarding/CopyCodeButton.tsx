@@ -29,9 +29,11 @@ const CopyCodeButton: React.FC<CopyCodeButtonProps> = ({
   return (
     <Button size="sm" className="mb-3" onClick={handleCopy}>
       <Copy className="mr-1.5 size-3.5" />
-      {apiKey && code.includes(apiKey)
-        ? "Copy code with my API key"
-        : "Copy code"}
+      <span>
+        {apiKey && code.includes(apiKey)
+          ? "Copy code with my API key"
+          : "Copy code"}
+      </span>
     </Button>
   );
 };
