@@ -125,11 +125,7 @@ module.exports = {
       from: { path: "^src/constants/" },
       to: {
         path: "^src/(ui|shared|v2|api|store|hooks)/",
-        pathNot: [
-          "\\.py$",
-          "integration-logs\\.ts$",
-          "^src/ui/tag\\.tsx$",
-        ],
+        pathNot: ["\\.py$", "^src/ui/tag\\.tsx$"],
       },
     },
 
