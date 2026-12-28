@@ -8,8 +8,7 @@ import pytest
 
 from opik_optimizer import ChatPrompt
 from opik_optimizer.base_optimizer import BaseOptimizer
-from opik_optimizer.core import runtime
-from opik_optimizer.core.results import OptimizationResult
+from opik_optimizer.core import results, runtime
 from tests.unit.test_helpers import make_optimization_context
 
 
@@ -121,7 +120,7 @@ def test_candidate_first_aliases_use_history_builder(
 def test_log_final_state_redacts_credentials(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    result = OptimizationResult(
+    result = results.OptimizationResult(
         optimizer="dummy",
         prompt=ChatPrompt(system="sys", user="{question}"),
         score=1.0,
