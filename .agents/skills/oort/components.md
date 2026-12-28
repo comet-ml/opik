@@ -113,7 +113,7 @@ One spec covers every badge type: `components/Badge.md`, a draft that is not in 
 
 | Use when | Today | Becomes | Don't use |
 | --- | --- | --- | --- |
-| Where a run or job is: queued, running, ready, done, partially failed, failed, canceled, discarded | `StatusDotPill` with the label from `glossary.md` | `StatusBadge` | A `Tag` with a status color, a raw status value with `capitalize`, skeleton cells for a running row |
+| Where a run or job is: queued, running, ready, done, partially failed, failed, canceled, discarded | `StatusDotPill` with the label from `glossary.md` and the dot color `OptimizationStatusTag` uses for the same status | `StatusBadge` | A `Tag` with a status color, a raw status value with `capitalize`, skeleton cells for a running row |
 | How a check came out: passed, failed, skipped, scoring error | `StatusTag` in `PassedCell` | `StatusBadge` | `PassFailBadge`, a colored dot with the raw value |
 | How serious a Diagnostics issue is | `SeverityTag` | `SeverityBadge` | `IssueSeverityBadge`, hex colors |
 | Whether something is enabled or connected | `StatusCell` | `StateBadge` | `RuleEnabledCell`, plain text |

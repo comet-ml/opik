@@ -11,9 +11,9 @@ What a reviewer, person or agent, checks in a change to Opik's UI. `/oort-review
 
 ## Automatic checks
 
-Run these as Perl-style searches (`perl -ne` or `rg -P`; macOS `grep` has no `-P`) on the added lines in `apps/opik-frontend/src`, leaving out `src/ui/`, tests and stories. Each one is a Must. Once a lint rule enforces a check, move it to "Enforced by lint" below and stop running it here.
+Run these as Perl-style searches (`perl -ne` or `rg -P`; macOS `grep` has no `-P`) on the added lines in `apps/opik-frontend/src`, leaving out `src/ui/`, `src/main.scss` (colors are defined there), tests and stories. Each one is a Must. Once a lint rule enforces a check, move it to "Enforced by lint" below and stop running it here.
 
-- **hex-color: hand-written color.** A hex value in a class or style, outside `src/main.scss`, where colors are defined. Pattern: `#[0-9a-fA-F]{3,8}\b`. Fix: a token from `tokens.md`.
+- **hex-color: hand-written color.** A hex value in a class or style. Pattern: `#[0-9a-fA-F]{3,8}\b`. Fix: a token from `tokens.md`.
 - **arbitrary-value: one-off Tailwind value.** Pattern: `\b(text|bg|border|fill|stroke|w|h|min-w|max-w|p[xytrbl]?|m[xytrbl]?|gap|rounded|leading)-\[(?!var\(|calc\(|min\()`. Values built from var(), calc() or min() are allowed, since Radix sizes need them. Fix: a token or a value from the scale, see `tokens.md`.
 - **raw-element: HTML element instead of a component.** Pattern: `<(button|table)(?:[ >]|$)`. Fix: `Button` or `DataTable`.
 - **removed-component: component that is no longer used.** An import of a component in the "No longer used" list in `components.md`. Fix: the component in its "Use when" row.
