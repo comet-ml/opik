@@ -840,15 +840,36 @@ describe("trackOpenAI non-model-call methods", () => {
     return { tracked, parent };
   };
 
+  // The call is still traced: one closed span with an empty input, no model and
+  // no error. (These responses are not model outputs, so no output is parsed.)
+  const expectRecordedSpan = (
+    parent: ReturnType<typeof makeTracked>["parent"],
+    name: string
+  ) => {
+    expect(parent.span).toHaveBeenCalledTimes(1);
+    const span = parent.span.mock.calls[0][0];
+    expect(span).toMatchObject({
+      name,
+      input: {},
+      type: "llm",
+      provider: "openai",
+    });
+    expect(span.model).toBeUndefined();
+    expect(span.errorInfo).toBeUndefined();
+    expect(span.endTime).toBeInstanceOf(Date);
+  };
+
   it("resolves a no-argument call such as models.list() without throwing", async () => {
-    const { tracked } = makeTracked();
+    const { tracked, parent } = makeTracked();
     await expect(tracked.models.list()).resolves.toEqual({ data: [] });
+    expectRecordedSpan(parent, "Object.models");
   });
 
   it("resolves a string-id call such as responses.retrieve(id) without throwing", async () => {
-    const { tracked } = makeTracked();
+    const { tracked, parent } = makeTracked();
     await expect(tracked.responses.retrieve("resp_1")).resolves.toEqual({
       id: "resp_1",
     });
+    expectRecordedSpan(parent, "Object.responses");
   });
 });
