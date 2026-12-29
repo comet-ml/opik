@@ -22,6 +22,7 @@ import com.comet.opik.api.resources.v1.jobs.TopicVectorsJob;
 import com.comet.opik.api.resources.v1.jobs.TopicsDiscoveryJob;
 import com.comet.opik.api.resources.v1.jobs.TopicsSweepJob;
 import com.comet.opik.api.resources.v1.jobs.TraceThreadsClosingJob;
+import com.comet.opik.domain.ailabels.AiLabelWorkspaceService;
 import com.comet.opik.infrastructure.AnnotationQueueRoutingConfig;
 import com.comet.opik.infrastructure.ExperimentDenormalizationConfig;
 import com.comet.opik.infrastructure.LlmModelRegistryConfig;
@@ -205,6 +206,8 @@ public class OpikGuiceyLifecycleEventListener implements GuiceyLifecycleListener
             return;
         }
 
+        injector.get().getInstance(AiLabelWorkspaceService.class).warnAboutUnlistedRows();
+
         scheduleRepeatingJob(AiLabelsJob.class, aiLabelsConfig.getTickInterval().toJavaDuration(), null);
     }
 
@@ -340,14 +343,17 @@ public class OpikGuiceyLifecycleEventListener implements GuiceyLifecycleListener
     private void setAgentInsightsJobs() {
         var serviceToggles = injector.get().getInstance(OpikConfiguration.class).getServiceToggles();
 
-        if (!serviceToggles.isAgentInsightsActive()) {
-            log.info("Agent Insights is disabled, skipping report and auto-first-run job setup");
+        // The daily sweep also enqueues the skill reviews runs, so either feature schedules it.
+        if (!serviceToggles.isAgentInsightsActive() && !serviceToggles.isSkillReviewsActive()) {
+            log.info("Agent Insights and skill reviews are disabled, skipping report and auto-first-run job setup");
             return;
         }
 
         var reportConfig = injector.get().getInstance(OpikConfiguration.class).getAgentInsightsReport();
         scheduleCronJob(AgentInsightsReportJob.class, reportConfig.getSchedule());
-        scheduleCronJob(AgentInsightsAutoFirstRunJob.class, reportConfig.getAutoFirstRunSchedule());
+        if (serviceToggles.isAgentInsightsActive()) {
+            scheduleCronJob(AgentInsightsAutoFirstRunJob.class, reportConfig.getAutoFirstRunSchedule());
+        }
     }
 
     private void scheduleCronJob(Class<? extends org.quartz.Job> jobClass, String cronExpression) {

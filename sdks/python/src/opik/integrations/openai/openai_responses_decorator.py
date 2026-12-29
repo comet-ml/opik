@@ -17,9 +17,10 @@ import opik.dict_utils as dict_utils
 import opik.llm_usage as llm_usage
 from opik.api_objects import span
 from opik.decorator import arguments_helpers, base_track_decorator
+from opik.integrations import _credential_arguments
 from openai.types import responses as openai_responses
 
-from . import stream_patchers
+from . import raw_response, stream_patchers, web_search_usage
 
 LOGGER = logging.getLogger(__name__)
 
@@ -66,6 +67,7 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
         input, new_metadata = dict_utils.split_dict_by_keys(
             kwargs, keys=KWARGS_KEYS_TO_LOG_AS_INPUTS
         )
+        new_metadata = _credential_arguments.remove_credentials(new_metadata)
         metadata = dict_utils.deepmerge(metadata, new_metadata)
         metadata.update(
             {
@@ -96,6 +98,8 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
         capture_output: bool,
         current_span_data: span.SpanData,
     ) -> arguments_helpers.EndSpanParameters:
+        output = raw_response.parse(output)
+
         assert isinstance(output, openai_responses.Response)
 
         result_dict = output.model_dump(mode="json")
@@ -103,6 +107,8 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
         output_data, metadata = dict_utils.split_dict_by_keys(
             result_dict, RESPONSE_KEYS_TO_LOG_AS_OUTPUT
         )
+        # The response repeats the request's tools, MCP server options included.
+        metadata = _credential_arguments.remove_credentials(metadata)
 
         opik_usage = None
         if result_dict.get("usage") is not None:
@@ -111,7 +117,9 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
             # may be overridden when the client targets an OpenAI-compatible API).
             opik_usage = llm_usage.try_build_opik_usage_or_log_error(
                 provider=LLMProvider.OPENAI,
-                usage=result_dict["usage"],
+                usage=web_search_usage.with_web_search_requests(
+                    result_dict["usage"], result_dict
+                ),
                 logger=LOGGER,
                 error_message="Failed to log token usage from openai responses call",
             )
@@ -139,25 +147,31 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
             "OpenAI decorator will always get aggregator function as input"
         )
 
-        if isinstance(output, openai.Stream):
-            span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
-            return stream_patchers.patch_sync_stream(
-                stream=output,
-                span_to_end=span_to_end,
-                trace_to_end=trace_to_end,
-                generations_aggregator=generations_aggregator,
-                finally_callback=self._after_call,
-            )
+        # The stream is patched in place, so returning `output` gives the caller the
+        # patched stream, or the raw response that holds it.
+        stream = raw_response.try_parse(output)
 
-        if isinstance(output, openai.AsyncStream):
+        if isinstance(stream, openai.Stream):
             span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
-            return stream_patchers.patch_async_stream(
-                stream=output,
+            stream_patchers.patch_sync_stream(
+                stream=stream,
                 span_to_end=span_to_end,
                 trace_to_end=trace_to_end,
                 generations_aggregator=generations_aggregator,
                 finally_callback=self._after_call,
             )
+            return output
+
+        if isinstance(stream, openai.AsyncStream):
+            span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
+            stream_patchers.patch_async_stream(
+                stream=stream,
+                span_to_end=span_to_end,
+                trace_to_end=trace_to_end,
+                generations_aggregator=generations_aggregator,
+                finally_callback=self._after_call,
+            )
+            return output
 
         NOT_A_STREAM = None
         return NOT_A_STREAM

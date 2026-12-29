@@ -2,6 +2,7 @@ package com.comet.opik.api.resources.utils.alerts;
 
 import com.comet.opik.api.Alert;
 import com.comet.opik.api.AlertTrigger;
+import com.comet.opik.utils.MaskedValues;
 
 import java.util.Comparator;
 import java.util.Optional;
@@ -14,7 +15,8 @@ public class AlertAssertions {
 
     public static final String[] ALERT_IGNORED_FIELDS = {
             "createdAt", "lastUpdatedAt", "createdBy",
-            "lastUpdatedBy", "workspaceId", "webhook.name", "webhook.secretToken", "webhook.createdAt",
+            "lastUpdatedBy", "workspaceId", "webhook.name", "webhook.secretToken", "webhook.headers",
+            "webhook.createdAt",
             "webhook.lastUpdatedAt",
             "webhook.createdBy", "webhook.lastUpdatedBy", "triggers"};
 
@@ -45,8 +47,10 @@ public class AlertAssertions {
         if (decryptSecretToken) {
             assertThat(decrypt(actual.webhook().secretToken()))
                     .isEqualTo(maskApiKey(expected.webhook().secretToken()));
+            assertThat(actual.webhook().headers()).isEqualTo(MaskedValues.mask(expected.webhook().headers()));
         } else {
             assertThat(actual.webhook().secretToken()).isEqualTo(expected.webhook().secretToken());
+            assertThat(actual.webhook().headers()).isEqualTo(expected.webhook().headers());
         }
 
         for (int i = 0; i < preparedActual.triggers().size(); i++) {

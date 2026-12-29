@@ -6,6 +6,8 @@ import com.comet.opik.api.LlmProvider;
 import com.comet.opik.api.ModelParams;
 import com.comet.opik.api.ModelParams.NumberParam;
 import com.comet.opik.api.ProviderApiKey;
+import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchema;
+import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchemaType;
 import com.comet.opik.domain.LlmProviderApiKeyService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.LlmProviderService;
@@ -37,8 +39,12 @@ import com.comet.opik.infrastructure.llm.vertexai.LlmProviderVertexAI;
 import com.comet.opik.infrastructure.llm.vertexai.VertexAIClientGenerator;
 import com.comet.opik.infrastructure.llm.vertexai.VertexAIModelName;
 import com.comet.opik.infrastructure.llm.vertexai.VertexAIModule;
+import com.comet.opik.infrastructure.net.AllowedCidrs;
 import com.comet.opik.infrastructure.net.DestinationGuard;
 import com.comet.opik.podam.PodamFactoryUtils;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import jakarta.ws.rs.BadRequestException;
 import org.apache.commons.lang3.EnumUtils;
 import org.junit.jupiter.api.BeforeAll;
@@ -74,6 +80,7 @@ class LlmProviderFactoryTest {
     private static final ProviderBaseUrlGuard RELAXED_GUARD = ProviderBaseUrlGuard.builder()
             .mode(DestinationGuard.Mode.RELAXED)
             .scheme(DestinationGuard.Scheme.PLAINTEXT_OR_TLS)
+            .allowedCidrs(AllowedCidrs.NONE)
             .build();
 
     private LlmProviderClientConfig llmProviderClientConfig;
@@ -573,6 +580,24 @@ class LlmProviderFactoryTest {
         var strategy = llmProviderFactory.getStructuredOutputStrategy("claude-sonnet-4-6");
 
         assertThat(strategy).isInstanceOf(InstructionStrategy.class);
+    }
+
+    @Test
+    @DisplayName("getStructuredOutputStrategy for a custom provider model sends the output format as a system message")
+    void testGetStructuredOutputStrategy_putsOutputFormatInSystemMessage_forCustomLlmModel() {
+        var llmProviderFactory = new LlmProviderFactoryImpl(mock(LlmProviderApiKeyService.class),
+                createMockConfigWithFreeModel(false, "gpt-4o-mini", "openai"), registryService, RELAXED_GUARD);
+        var userMessage = UserMessage.from("Is Paris the capital of France?");
+        var schema = List.of(
+                new LlmAsJudgeOutputSchema("Correctness", LlmAsJudgeOutputSchemaType.BOOLEAN, "True if correct"));
+
+        var messages = llmProviderFactory.getStructuredOutputStrategy("custom-llm/gateway/gateway-model")
+                .apply(ChatRequest.builder(), List.of(userMessage), schema)
+                .build()
+                .messages();
+
+        assertThat(messages.getFirst()).isInstanceOf(SystemMessage.class);
+        assertThat(messages.subList(1, messages.size())).isEqualTo(List.of(userMessage));
     }
 
     @ParameterizedTest

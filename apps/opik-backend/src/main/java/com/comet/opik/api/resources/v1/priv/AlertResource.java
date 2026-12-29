@@ -155,7 +155,7 @@ public class AlertResource {
 
         log.info("Got alerts on workspace_id '{}', count '{}'", workspaceId, alertPage.size());
 
-        return Response.ok(alertPage).build();
+        return Response.ok(alertPage.withMaskedHeaderValues()).build();
     }
 
     @GET
@@ -175,7 +175,7 @@ public class AlertResource {
 
         log.info("Found Alert by id '{}' on workspaceId '{}'", id, workspaceId);
 
-        return Response.ok().entity(alert).build();
+        return Response.ok().entity(alert.withMaskedHeaderValues()).build();
     }
 
     @POST
@@ -205,9 +205,11 @@ public class AlertResource {
     @Path("/webhooks/tests")
     @Operation(operationId = "testWebhook", summary = "Test alert webhook", description = "Test alert webhook", responses = {
             @ApiResponse(responseCode = "200", description = "Webhook test", content = @Content(schema = @Schema(implementation = WebhookTestResult.class))),
-            @ApiResponse(responseCode = "422", description = "Unprocessable Content", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
+            @ApiResponse(responseCode = "422", description = "Unprocessable Content", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "429", description = "Too Many Requests", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RequiredPermissions(WorkspaceUserPermission.ALERT_UPDATE)
+    @RateLimited(value = "webhookTest:{workspaceId}", shouldAffectWorkspaceLimit = false, shouldAffectUserGeneralLimit = false)
     public Response testWebhook(
             @RequestBody(content = @Content(schema = @Schema(implementation = Alert.class))) @JsonView(Alert.View.Write.class) @Valid @NotNull Alert alert) {
 

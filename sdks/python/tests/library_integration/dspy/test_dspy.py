@@ -42,7 +42,7 @@ def test_dspy__happyflow(
 ):
     lm = dspy.LM(
         cache=False,
-        model=llm_constants.LITELLM_OPENAI_GPT_NANO,
+        model=llm_constants.LITELLM_OPENAI_GPT_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         temperature=1.0,
     )
@@ -83,7 +83,7 @@ def test_dspy__happyflow(
         assert lm_span.name == ANY_STRING.starting_with("LM")
         assert lm_span.type == "llm"
         assert lm_span.provider == "openai"
-        assert lm_span.model == ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO)
+        assert lm_span.model == ANY_STRING.starting_with(llm_constants.OPENAI_GPT_LUNA)
         assert lm_span.usage == ANY_USAGE_DICT
         assert lm_span.total_cost is not None
         assert lm_span.metadata == ANY_METADATA_WITH_CREATED_FROM
@@ -98,7 +98,7 @@ def test_dspy__openai_llm_is_used__error_occurred_during_openai_call__error_info
 ):
     lm = dspy.LM(
         cache=False,
-        model=llm_constants.LITELLM_OPENAI_GPT_NANO,
+        model=llm_constants.LITELLM_OPENAI_GPT_LUNA,
         api_key="incorrect-api-key",
     )
     dspy.configure(lm=lm)
@@ -143,7 +143,7 @@ def test_dspy__openai_llm_is_used__error_occurred_during_openai_call__error_info
     for llm_span in llm_spans:
         assert llm_span.name.startswith("LM: ")
         assert llm_span.provider == "openai"
-        assert llm_span.model.startswith(llm_constants.OPENAI_GPT_NANO)
+        assert llm_span.model.startswith(llm_constants.OPENAI_GPT_LUNA)
         assert llm_span.error_info is not None
         assert llm_span.error_info["exception_type"]
 
@@ -157,7 +157,7 @@ def test_dspy_callback__used_inside_another_track_function__data_attached_to_exi
     def f(x):
         lm = dspy.LM(
             cache=False,
-            model=llm_constants.LITELLM_OPENAI_GPT_NANO,
+            model=llm_constants.LITELLM_OPENAI_GPT_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
             temperature=1.0,
         )
@@ -215,7 +215,7 @@ def test_dspy_callback__used_inside_another_track_function__data_attached_to_exi
     assert lm_span.name == ANY_STRING.starting_with("LM: openai")
     assert lm_span.type == "llm"
     assert lm_span.provider == "openai"
-    assert lm_span.model == ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO)
+    assert lm_span.model == ANY_STRING.starting_with(llm_constants.OPENAI_GPT_LUNA)
     assert lm_span.usage == ANY_USAGE_DICT
     assert lm_span.metadata == ANY_METADATA_WITH_CREATED_FROM
     assert lm_span.project_name == project_name
@@ -227,7 +227,7 @@ def test_dspy_callback__used_when_there_was_already_existing_trace_without_span_
     def f():
         lm = dspy.LM(
             cache=False,
-            model=llm_constants.LITELLM_OPENAI_GPT_NANO,
+            model=llm_constants.LITELLM_OPENAI_GPT_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
             temperature=1.0,
         )
@@ -297,7 +297,7 @@ def test_dspy_callback__used_when_there_was_already_existing_trace_without_span_
     assert llm_span.name == ANY_STRING.starting_with("LM: openai")
     assert llm_span.type == "llm"
     assert llm_span.provider == "openai"
-    assert llm_span.model == ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO)
+    assert llm_span.model == ANY_STRING.starting_with(llm_constants.OPENAI_GPT_LUNA)
     assert llm_span.usage == ANY_USAGE_DICT
     assert llm_span.metadata == ANY_METADATA_WITH_CREATED_FROM
 
@@ -308,7 +308,7 @@ def test_dspy_callback__used_when_there_was_already_existing_span_without_trace_
     def f():
         lm = dspy.LM(
             cache=False,
-            model=llm_constants.LITELLM_OPENAI_GPT_NANO,
+            model=llm_constants.LITELLM_OPENAI_GPT_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
             temperature=1.0,
         )
@@ -371,7 +371,7 @@ def test_dspy_callback__used_when_there_was_already_existing_span_without_trace_
     assert lm_span.name == ANY_STRING.starting_with("LM: openai")
     assert lm_span.type == "llm"
     assert lm_span.provider == "openai"
-    assert lm_span.model == ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO)
+    assert lm_span.model == ANY_STRING.starting_with(llm_constants.OPENAI_GPT_LUNA)
     assert lm_span.usage == ANY_USAGE_DICT
     assert lm_span.metadata == ANY_METADATA_WITH_CREATED_FROM
 
@@ -381,7 +381,7 @@ def test_dspy_log_graph(
 ):
     lm = dspy.LM(
         cache=False,
-        model=llm_constants.LITELLM_OPENAI_GPT_NANO,
+        model=llm_constants.LITELLM_OPENAI_GPT_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         temperature=1.0,
     )
@@ -413,7 +413,7 @@ def test_dspy_no_log_graph(
 ):
     lm = dspy.LM(
         cache=False,
-        model=llm_constants.LITELLM_OPENAI_GPT_NANO,
+        model=llm_constants.LITELLM_OPENAI_GPT_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         temperature=1.0,
     )
@@ -436,13 +436,13 @@ def test_dspy_log_graph__nested_modules__spans_carry_their_graph_node_ids(
 ):
     lm = dspy.LM(
         cache=False,
-        model=llm_constants.LITELLM_OPENAI_GPT_NANO,
+        model=llm_constants.LITELLM_OPENAI_GPT_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         temperature=1.0,
     )
     draft_lm = dspy.LM(
         cache=False,
-        model=llm_constants.LITELLM_OPENAI_GPT_NANO,
+        model=llm_constants.LITELLM_OPENAI_GPT_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         temperature=1.0,
     )
@@ -511,7 +511,7 @@ def test_dspy__cache_enabled_and_response_cached__no_usage_and_cache_hit_true(
     """
     lm = dspy.LM(
         cache=True,  # Enable caching
-        model=llm_constants.LITELLM_OPENAI_GPT_NANO,
+        model=llm_constants.LITELLM_OPENAI_GPT_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         temperature=1.0,
     )
@@ -583,7 +583,7 @@ def test_dspy_callback__opik_context_api_accessible_during_execution(
     try:
         lm = dspy.LM(
             cache=False,
-            model=llm_constants.LITELLM_OPENAI_GPT_NANO,
+            model=llm_constants.LITELLM_OPENAI_GPT_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
             temperature=1.0,
         )

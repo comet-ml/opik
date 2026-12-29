@@ -4,6 +4,7 @@ import type * as OpikApi from "../../api/index.js";
 import * as core from "../../core/index.js";
 import type * as serializers from "../index.js";
 import { CustomModelPriceCatalogEntry } from "./CustomModelPriceCatalogEntry.js";
+import { CustomModelPriceField } from "./CustomModelPriceField.js";
 
 export const CustomModelPriceCatalog: core.serialization.ObjectSchema<
     serializers.CustomModelPriceCatalog.Raw,
@@ -11,11 +12,20 @@ export const CustomModelPriceCatalog: core.serialization.ObjectSchema<
 > = core.serialization.object({
     version: core.serialization.number().optional(),
     entries: core.serialization.list(CustomModelPriceCatalogEntry).optional(),
+    fields: core.serialization.list(CustomModelPriceField).optional(),
+    builtInFields: core.serialization.property(
+        "built_in_fields",
+        core.serialization.list(CustomModelPriceField).optional(),
+    ),
+    customRatesEnabled: core.serialization.property("custom_rates_enabled", core.serialization.boolean().optional()),
 });
 
 export declare namespace CustomModelPriceCatalog {
     export interface Raw {
         version?: number | null;
         entries?: CustomModelPriceCatalogEntry.Raw[] | null;
+        fields?: CustomModelPriceField.Raw[] | null;
+        built_in_fields?: CustomModelPriceField.Raw[] | null;
+        custom_rates_enabled?: boolean | null;
     }
 }

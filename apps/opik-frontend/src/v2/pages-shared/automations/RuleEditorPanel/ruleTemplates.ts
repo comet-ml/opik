@@ -74,7 +74,7 @@ export const isBlankContent = (
     toComparable(content, uiType),
     toComparable(
       {
-        messages: createInitialRulePrompt(uiType),
+        messages: createInitialRulePrompt(uiType, scope),
         schema: getDefaultJudgeData(uiType)[scope].schema,
       },
       uiType,

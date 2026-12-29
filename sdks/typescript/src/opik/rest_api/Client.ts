@@ -16,6 +16,8 @@ import { DashboardSavedQueriesClient } from "./api/resources/dashboardSavedQueri
 import { DashboardsClient } from "./api/resources/dashboards/client/Client.js";
 import { DatasetsClient } from "./api/resources/datasets/client/Client.js";
 import { EnvironmentsClient } from "./api/resources/environments/client/Client.js";
+import { EvaluationStarterBuildReportsClient } from "./api/resources/evaluationStarterBuildReports/client/Client.js";
+import { EvaluationStartersClient } from "./api/resources/evaluationStarters/client/Client.js";
 import { ExperimentsClient } from "./api/resources/experiments/client/Client.js";
 import { FeedbackDefinitionsClient } from "./api/resources/feedbackDefinitions/client/Client.js";
 import { GuardrailModelsClient } from "./api/resources/guardrailModels/client/Client.js";
@@ -42,6 +44,7 @@ import { RunnersClient } from "./api/resources/runners/client/Client.js";
 import { ServiceTogglesClient } from "./api/resources/serviceToggles/client/Client.js";
 import { SpansClient } from "./api/resources/spans/client/Client.js";
 import { SystemAnalyticsQueriesClient } from "./api/resources/systemAnalyticsQueries/client/Client.js";
+import { SystemDashboardSavedQueriesClient } from "./api/resources/systemDashboardSavedQueries/client/Client.js";
 import { SystemUsageClient } from "./api/resources/systemUsage/client/Client.js";
 import { TopicsClient } from "./api/resources/topics/client/Client.js";
 import { TracesClient } from "./api/resources/traces/client/Client.js";
@@ -68,7 +71,8 @@ export class OpikApiClient {
     protected _mcpOAuth: McpOAuthClient | undefined;
     protected _agentInsightsEnrollment: AgentInsightsEnrollmentClient | undefined;
     protected _systemAnalyticsQueries: SystemAnalyticsQueriesClient | undefined;
-    protected _dashboardSavedQueries: DashboardSavedQueriesClient | undefined;
+    protected _systemDashboardSavedQueries: SystemDashboardSavedQueriesClient | undefined;
+    protected _evaluationStarterBuildReports: EvaluationStarterBuildReportsClient | undefined;
     protected _topics: TopicsClient | undefined;
     protected _systemUsage: SystemUsageClient | undefined;
     protected _agentConfigs: AgentConfigsClient | undefined;
@@ -82,9 +86,11 @@ export class OpikApiClient {
     protected _check: CheckClient | undefined;
     protected _automationRuleEvaluators: AutomationRuleEvaluatorsClient | undefined;
     protected _chatCompletions: ChatCompletionsClient | undefined;
+    protected _dashboardSavedQueries: DashboardSavedQueriesClient | undefined;
     protected _dashboards: DashboardsClient | undefined;
     protected _datasets: DatasetsClient | undefined;
     protected _environments: EnvironmentsClient | undefined;
+    protected _evaluationStarters: EvaluationStartersClient | undefined;
     protected _experiments: ExperimentsClient | undefined;
     protected _feedbackDefinitions: FeedbackDefinitionsClient | undefined;
     protected _guardrailModels: GuardrailModelsClient | undefined;
@@ -131,8 +137,12 @@ export class OpikApiClient {
         return (this._systemAnalyticsQueries ??= new SystemAnalyticsQueriesClient(this._options));
     }
 
-    public get dashboardSavedQueries(): DashboardSavedQueriesClient {
-        return (this._dashboardSavedQueries ??= new DashboardSavedQueriesClient(this._options));
+    public get systemDashboardSavedQueries(): SystemDashboardSavedQueriesClient {
+        return (this._systemDashboardSavedQueries ??= new SystemDashboardSavedQueriesClient(this._options));
+    }
+
+    public get evaluationStarterBuildReports(): EvaluationStarterBuildReportsClient {
+        return (this._evaluationStarterBuildReports ??= new EvaluationStarterBuildReportsClient(this._options));
     }
 
     public get topics(): TopicsClient {
@@ -187,6 +197,10 @@ export class OpikApiClient {
         return (this._chatCompletions ??= new ChatCompletionsClient(this._options));
     }
 
+    public get dashboardSavedQueries(): DashboardSavedQueriesClient {
+        return (this._dashboardSavedQueries ??= new DashboardSavedQueriesClient(this._options));
+    }
+
     public get dashboards(): DashboardsClient {
         return (this._dashboards ??= new DashboardsClient(this._options));
     }
@@ -197,6 +211,10 @@ export class OpikApiClient {
 
     public get environments(): EnvironmentsClient {
         return (this._environments ??= new EnvironmentsClient(this._options));
+    }
+
+    public get evaluationStarters(): EvaluationStartersClient {
+        return (this._evaluationStarters ??= new EvaluationStartersClient(this._options));
     }
 
     public get experiments(): ExperimentsClient {

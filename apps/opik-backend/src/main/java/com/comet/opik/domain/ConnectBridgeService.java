@@ -7,6 +7,8 @@ import com.comet.opik.api.runner.BridgeCommandResultRequest;
 import com.comet.opik.api.runner.BridgeCommandStatus;
 import com.comet.opik.api.runner.BridgeCommandSubmitRequest;
 import com.comet.opik.api.runner.BridgeCommandType;
+import com.comet.opik.api.runner.RunnerType;
+import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.LocalRunnerConfig;
 import com.comet.opik.infrastructure.redis.StringRedisClient;
 import com.comet.opik.utils.JsonUtils;
@@ -113,20 +115,23 @@ class ConnectBridgeServiceImpl implements ConnectBridgeService {
     private final @NonNull IdGenerator idGenerator;
     private final @NonNull RunnerService runnerService;
     private final @NonNull LocalRunnerConfig runnerConfig;
+    private final @NonNull FeatureFlags featureFlags;
 
     @Inject
     ConnectBridgeServiceImpl(@NonNull StringRedisClient redisClient, @NonNull IdGenerator idGenerator,
-            @NonNull RunnerService runnerService, @NonNull LocalRunnerConfig runnerConfig) {
+            @NonNull RunnerService runnerService, @NonNull LocalRunnerConfig runnerConfig,
+            @NonNull FeatureFlags featureFlags) {
         this.redisClient = redisClient;
         this.idGenerator = idGenerator;
         this.runnerService = runnerService;
         this.runnerConfig = runnerConfig;
+        this.featureFlags = featureFlags;
     }
 
     @Override
     public UUID createBridgeCommand(@NonNull UUID runnerId, @NonNull String workspaceId, @NonNull String userName,
             @NonNull BridgeCommandSubmitRequest request) {
-        runnerService.validateRunnerOwnership(runnerId, workspaceId, userName);
+        validateBridgeRunner(runnerId, workspaceId, userName, Response.Status.FORBIDDEN);
 
         if (!runnerService.isRunnerAlive(runnerId)) {
             throw new NotFoundException(Response.status(Response.Status.NOT_FOUND)
@@ -179,7 +184,8 @@ class ConnectBridgeServiceImpl implements ConnectBridgeService {
     @Override
     public Mono<BridgeCommandBatchResponse> nextBridgeCommands(@NonNull UUID runnerId, @NonNull String workspaceId,
             @NonNull String userName, int maxCommands) {
-        runnerService.validateRunnerOwnership(runnerId, workspaceId, userName);
+        // The daemon's poll loop stops on 410 and retries anything else.
+        validateBridgeRunner(runnerId, workspaceId, userName, Response.Status.GONE);
 
         String pendingKey = bridgePendingKey(runnerId);
         String activeKey = bridgeActiveKey(runnerId);
@@ -273,7 +279,7 @@ class ConnectBridgeServiceImpl implements ConnectBridgeService {
         String resultJson = validateAndSerializePayload(request.result(), "result");
         String errorJson = validateAndSerializePayload(request.error(), "error");
 
-        runnerService.validateRunnerOwnership(runnerId, workspaceId, userName);
+        validateBridgeRunner(runnerId, workspaceId, userName, Response.Status.FORBIDDEN);
 
         Map<String, String> fields = loadValidatedBridgeCommand(runnerId, workspaceId, commandId);
 
@@ -320,7 +326,7 @@ class ConnectBridgeServiceImpl implements ConnectBridgeService {
     @Override
     public BridgeCommand getBridgeCommand(@NonNull UUID runnerId, @NonNull String workspaceId,
             @NonNull String userName, @NonNull UUID commandId) {
-        runnerService.validateRunnerOwnership(runnerId, workspaceId, userName);
+        validateBridgeRunner(runnerId, workspaceId, userName, Response.Status.FORBIDDEN);
 
         Map<String, String> fields = loadValidatedBridgeCommand(runnerId, workspaceId, commandId);
 
@@ -332,7 +338,7 @@ class ConnectBridgeServiceImpl implements ConnectBridgeService {
             @NonNull String userName, @NonNull UUID commandId, int timeoutSeconds) {
         int effectiveTimeout = Math.min(Math.max(timeoutSeconds, 1),
                 (int) runnerConfig.getBridgeMaxCommandTimeout().toSeconds());
-        runnerService.validateRunnerOwnership(runnerId, workspaceId, userName);
+        validateBridgeRunner(runnerId, workspaceId, userName, Response.Status.FORBIDDEN);
 
         Map<String, String> fields = loadValidatedBridgeCommand(runnerId, workspaceId, commandId);
 
@@ -413,6 +419,18 @@ class ConnectBridgeServiceImpl implements ConnectBridgeService {
     }
 
     // --- Private methods ---
+
+    // Only Opik Connect runners take bridge commands, by the type stored at pairing.
+    private void validateBridgeRunner(UUID runnerId, String workspaceId, String userName,
+            Response.Status statusWhenConnectOff) {
+        featureFlags.checkOpikConnectEnabled(statusWhenConnectOff);
+        runnerService.validateRunnerOwnership(runnerId, workspaceId, userName);
+        if (runnerService.getRunnerType(runnerId) != RunnerType.CONNECT) {
+            throw new ClientErrorException(Response.status(Response.Status.CONFLICT)
+                    .entity(new ErrorMessage(List.of("Runner does not support bridge commands")))
+                    .build());
+        }
+    }
 
     private void timeoutBridgeCommand(UUID commandId) {
         RMap<String, String> cmdMap = redisClient.getMap(bridgeCommandKey(commandId));

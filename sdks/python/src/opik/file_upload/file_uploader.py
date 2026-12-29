@@ -1,3 +1,5 @@
+import base64
+import binascii
 import logging
 import os
 from typing import Optional
@@ -6,7 +8,7 @@ import httpx
 
 from . import upload_client, file_upload_monitor
 from . import upload_options as file_upload_options
-from .. import format_helpers, s3_httpx_client
+from .. import format_helpers, s3_httpx_client, url_helpers
 from .s3_multipart_upload import file_parts_strategy, s3_file_uploader
 from ..rest_api import client as rest_api_client
 from ..rest_api import types as rest_api_types
@@ -105,15 +107,35 @@ def _do_upload_attachment(
         LOGGER.debug(
             f"Starting attachment upload `{upload_options.file_name}` to backend."
         )
+        upload_url = upload_metadata.urls[0]
+        send_credentials = url_helpers.is_same_origin(
+            upload_url, _decode_url(upload_options.encoded_url_override)
+        )
+        if not send_credentials:
+            LOGGER.warning(
+                "Upload URL for attachment '%s' does not point to the configured Opik URL, "
+                "uploading it without Opik credentials",
+                upload_options.file_name,
+            )
         upload_rest_client.upload_file_local(
-            upload_url=upload_metadata.urls[0],
+            upload_url=upload_url,
             file_path=upload_options.file_path,
             chunk_size=UPLOAD_CHUNK_SIZE,
             monitor=monitor,
+            send_credentials=send_credentials,
         )
         LOGGER.debug(
             f"Attachment '{upload_options.file_name}' [{upload_options.file_size} bytes] is uploaded to backend."
         )
+
+
+def _decode_url(encoded_url: str) -> str:
+    # The backend builds the local upload URL from this value, so it is the
+    # origin the URL is expected to have.
+    try:
+        return base64.b64decode(encoded_url, validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError):
+        return ""
 
 
 def upload_to_s3_directly(

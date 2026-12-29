@@ -14,7 +14,7 @@ import opik.semantic_version as semantic_version
 import opik.config as opik_config
 
 from .. import base_model, model_name_helper
-from . import warning_filters, response_parser, util
+from . import installation, warning_filters, response_parser, util
 from opik import exceptions
 
 LOGGER = logging.getLogger(__name__)
@@ -70,8 +70,6 @@ class LiteLLMChatModel(base_model.OpikBaseModel):
         track: bool = True,
         **completion_kwargs: Any,
     ) -> None:
-        import litellm
-
         """
         Initializes the base model with a given model name.
         You can find all possible completion_kwargs parameters here: https://docs.litellm.ai/docs/completion/input.
@@ -88,6 +86,8 @@ class LiteLLMChatModel(base_model.OpikBaseModel):
                 Defaults to True.
             completion_kwargs: key-value arguments to always pass additionally into `litellm.completion` function.
         """
+        litellm = installation.import_litellm()
+
         super().__init__(model_name=model_name)
 
         self._check_model_name()

@@ -43,10 +43,9 @@ import static org.mockito.Mockito.when;
  *
  * <p>What is worth testing here is the framing, because JSONEachRow is newline-delimited and a
  * missing separator or an unflushed buffer would merge two rows into one malformed document — a
- * failure that shows up as a server-side parse error far from its cause. That hazard is live in this
- * implementation rather than hypothetical: rows go through the generator's buffer while the row
- * separator is written straight to the {@code BufferedWriter}, so the two have to be ordered against
- * each other, and only the byte-level assertions below can see when they are not. The row content itself is
+ * failure that shows up as a server-side parse error far from its cause. Rows and their separators share
+ * the generator's buffer and are flushed only once, at the end of the batch, so only the byte-level
+ * assertions below can see a separator out of place or a buffer left unflushed. The row content itself is
  * the caller's business, and the type-level questions (quoted decimals, NaN, omitted defaults) can
  * only be answered by a real server, so they live in the integration tests instead.
  */

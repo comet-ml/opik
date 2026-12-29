@@ -17,8 +17,8 @@ const SentryErrorFallback: FallbackRender = ({ resetError }) => {
 
       <div className="comet-body-s flex max-w-xl flex-col gap-4 text-center text-muted-slate">
         <p>
-          We are sorry for the inconvenience. This error has been reported. If
-          you have any urgent issues, please{" "}
+          We are sorry for the inconvenience. If you have any urgent issues,
+          please{" "}
           <Button variant="link" size="sm" asChild className="inline px-0">
             <a href="mailto:support@comet.com">contact us</a>
           </Button>{" "}

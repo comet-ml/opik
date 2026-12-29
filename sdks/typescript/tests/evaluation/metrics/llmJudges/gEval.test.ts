@@ -21,7 +21,9 @@ import {
   ComplianceRiskJudge,
 } from "@/evaluation/metrics/llmJudges/gEval/judges";
 import { OpikBaseModel } from "@/evaluation/models/OpikBaseModel";
+import { MetricComputationError } from "@/evaluation/metrics/errors";
 import * as modelsFactory from "@/evaluation/models/modelsFactory";
+import { openAILogprobResponse } from "./gEval.fixtures";
 
 vi.mock("@/evaluation/models/modelsFactory", () => ({
   resolveModel: vi.fn(),
@@ -215,6 +217,62 @@ describe("GEval Metric", () => {
 
       expect(result.value).toBeCloseTo(0.6);
       expect(result.reason).toBe("Fallback");
+      expect(mockGenerateString).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("Score method with logprobs", () => {
+    it("should score a perfect reply 1.0 without a second, text-only call", async () => {
+      // At logprob -0.012 the weighted mean rounds to 10.000000000000002.
+      mockGenerateProviderResponse.mockResolvedValueOnce(
+        openAILogprobResponse(
+          JSON.stringify({ score: 10, reason: "Judged" }),
+          "10",
+          [["10", -0.012]]
+        )
+      );
+
+      const metric = new GEval({
+        taskIntroduction: "Evaluate a perfect reply.",
+        evaluationCriteria: "Score from 0 to 10.",
+        trackMetric: false,
+      });
+
+      const result = await metric.score({ output: "Test output" });
+
+      expect(result.value).toBe(1.0);
+      expect(result.reason).toBe("Judged");
+      // Only the chain-of-thought call.
+      expect(mockGenerateString).toHaveBeenCalledTimes(1);
+    });
+
+    it("should not score an off-scale reply from its in-range candidates", async () => {
+      // Before the text score was checked this scored 0.96.
+      mockGenerateProviderResponse.mockResolvedValueOnce(
+        openAILogprobResponse(
+          JSON.stringify({ score: 15, reason: "Judged" }),
+          "15",
+          [
+            ["15", Math.log(0.9)],
+            ["10", Math.log(0.06)],
+            ["9", Math.log(0.04)],
+          ]
+        )
+      );
+      mockGenerateString
+        .mockResolvedValueOnce("CoT steps")
+        .mockResolvedValueOnce(JSON.stringify({ score: 15, reason: "Again" }));
+
+      const metric = new GEval({
+        taskIntroduction: "Evaluate an off-scale reply.",
+        evaluationCriteria: "Score from 0 to 10.",
+        trackMetric: false,
+      });
+
+      await expect(metric.score({ output: "Test output" })).rejects.toThrow(
+        MetricComputationError
+      );
+      // The rejected reply goes to the existing text-only retry.
       expect(mockGenerateString).toHaveBeenCalledTimes(2);
     });
   });

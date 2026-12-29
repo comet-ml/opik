@@ -3,7 +3,9 @@
 import type * as OpikApi from "../../api/index.js";
 import * as core from "../../core/index.js";
 import type * as serializers from "../index.js";
+import { CustomModelPriceField } from "./CustomModelPriceField.js";
 import { CustomModelPriceHistoryEntryAction } from "./CustomModelPriceHistoryEntryAction.js";
+import { CustomModelPriceHistoryEntryEntity } from "./CustomModelPriceHistoryEntryEntity.js";
 import { CustomModelPriceRow } from "./CustomModelPriceRow.js";
 
 export const CustomModelPriceHistoryEntry: core.serialization.ObjectSchema<
@@ -13,8 +15,11 @@ export const CustomModelPriceHistoryEntry: core.serialization.ObjectSchema<
     listVersion: core.serialization.property("list_version", core.serialization.number().optional()),
     rowId: core.serialization.property("row_id", core.serialization.string().optional()),
     action: CustomModelPriceHistoryEntryAction.optional(),
+    entity: CustomModelPriceHistoryEntryEntity.optional(),
     before: CustomModelPriceRow.optional(),
     after: CustomModelPriceRow.optional(),
+    beforeField: core.serialization.property("before_field", CustomModelPriceField.optional()),
+    afterField: core.serialization.property("after_field", CustomModelPriceField.optional()),
     createdAt: core.serialization.property("created_at", core.serialization.date().optional()),
     createdBy: core.serialization.property("created_by", core.serialization.string().optional()),
 });
@@ -24,8 +29,11 @@ export declare namespace CustomModelPriceHistoryEntry {
         list_version?: number | null;
         row_id?: string | null;
         action?: CustomModelPriceHistoryEntryAction.Raw | null;
+        entity?: CustomModelPriceHistoryEntryEntity.Raw | null;
         before?: CustomModelPriceRow.Raw | null;
         after?: CustomModelPriceRow.Raw | null;
+        before_field?: CustomModelPriceField.Raw | null;
+        after_field?: CustomModelPriceField.Raw | null;
         created_at?: string | null;
         created_by?: string | null;
     }

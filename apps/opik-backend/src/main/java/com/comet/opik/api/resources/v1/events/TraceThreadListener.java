@@ -4,6 +4,7 @@ import com.comet.opik.api.ThreadTimestamps;
 import com.comet.opik.api.TraceUpdate;
 import com.comet.opik.api.events.TracesCreated;
 import com.comet.opik.api.events.TracesUpdated;
+import com.comet.opik.domain.TagOperations;
 import com.comet.opik.domain.threads.TraceThreadService;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.google.common.eventbus.Subscribe;
@@ -19,6 +20,7 @@ import ru.vyarus.dropwizard.guice.module.installer.feature.eager.EagerSingleton;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -63,6 +65,7 @@ public class TraceThreadListener {
                     Instant lastUpdatedAt = Optional.ofNullable(trace.lastUpdatedAt())
                             .orElseGet(Instant::now);
                     UUID traceId = trace.id();
+                    var traceThreadTags = event.threadTagsByTraceId().getOrDefault(traceId, Set.of());
 
                     if (existing == null) {
                         return ThreadTimestamps.builder()
@@ -70,6 +73,7 @@ public class TraceThreadListener {
                                 .maxLastUpdatedAt(lastUpdatedAt)
                                 .firstTraceSource(trace.source())
                                 .firstTraceEnvironment(trace.environment())
+                                .tags(mergeThreadTags(null, traceThreadTags))
                                 .build();
                     }
 
@@ -96,6 +100,7 @@ public class TraceThreadListener {
                             .maxLastUpdatedAt(maxLastUpdatedAt)
                             .firstTraceSource(earliestSource)
                             .firstTraceEnvironment(earliestEnvironment)
+                            .tags(mergeThreadTags(existing.tags(), traceThreadTags))
                             .build();
                 });
             }
@@ -173,6 +178,16 @@ public class TraceThreadListener {
                 .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, event.workspaceId())
                         .put(RequestContext.USER_NAME, event.userName()))
                 .subscribe();
+    }
+
+    /** The thread's tags with the trace's, at most one past the limit; null when there are none. */
+    private static Set<String> mergeThreadTags(Set<String> threadTags, Set<String> traceThreadTags) {
+        if (traceThreadTags.isEmpty()) {
+            return threadTags;
+        }
+        var merged = threadTags == null ? new LinkedHashSet<String>() : new LinkedHashSet<>(threadTags);
+        TagOperations.addTagsUpToOverLimit(merged, traceThreadTags);
+        return merged;
     }
 
     private Flux<Void> processEvent(TracesCreated event,

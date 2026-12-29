@@ -11,6 +11,9 @@ import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
 import jakarta.ws.rs.core.UriInfo;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
+
+import java.util.Optional;
 
 import static com.comet.opik.infrastructure.metrics.ErrorMetricsResolver.ENDPOINT_KEY;
 import static com.comet.opik.infrastructure.metrics.ErrorMetricsResolver.UNKNOWN;
@@ -38,6 +41,10 @@ public class IngestionSizeGuardMetrics {
 
     public static final String COMPONENT_REQUEST_FILTER = "request_filter";
     public static final String COMPONENT_JSON_PARSER = "json_parser";
+    public static final String COMPONENT_PROTOBUF_PARSER = "protobuf_parser";
+
+    /** The 413 text of the parse-time size guards, the same for every encoding. */
+    public static final String PAYLOAD_TOO_LARGE_MESSAGE = "Request payload exceeds the maximum allowed size.";
 
     private final LongCounter rejectionCounter;
 
@@ -46,8 +53,8 @@ public class IngestionSizeGuardMetrics {
         this.rejectionCounter = meter
                 .counterBuilder("%s_rejections_total".formatted(METRIC_NAMESPACE))
                 .setDescription("Ingestion requests rejected by a server-side size guard, by component "
-                        + "(request_filter|json_parser), guard (request_size|document_length|string_length), "
-                        + "endpoint and workspace.")
+                        + "(request_filter|json_parser|protobuf_parser), guard "
+                        + "(request_size|document_length|string_length), endpoint and workspace.")
                 .build();
     }
 
@@ -64,6 +71,12 @@ public class IngestionSizeGuardMetrics {
                 ErrorMetricsResolver.workspaceName(requestContext));
     }
 
+    public void recordProtobufDocumentLengthRejection(UriInfo uriInfo, Provider<RequestContext> requestContext) {
+        record(COMPONENT_PROTOBUF_PARSER, GUARD_DOCUMENT_LENGTH, ErrorMetricsResolver.endpoint(uriInfo),
+                ErrorMetricsResolver.workspaceId(requestContext),
+                ErrorMetricsResolver.workspaceName(requestContext));
+    }
+
     public void record(String component, String guard, String endpoint, String workspaceId, String workspaceName) {
         var resolvedWorkspaceId = StringUtils.defaultIfBlank(workspaceId, UNKNOWN);
         rejectionCounter.add(1, Attributes.builder()
@@ -73,6 +86,14 @@ public class IngestionSizeGuardMetrics {
                 .put(WORKSPACE_ID_KEY, resolvedWorkspaceId)
                 .put(WORKSPACE_NAME_KEY, StringUtils.defaultIfBlank(workspaceName, resolvedWorkspaceId))
                 .build());
+    }
+
+    /** Jackson often wraps a stream-read limit while binding; getThrowableList is cycle-safe. */
+    public static Optional<StreamConstraintsException> findStreamConstraint(Throwable throwable) {
+        return ExceptionUtils.getThrowableList(throwable).stream()
+                .filter(StreamConstraintsException.class::isInstance)
+                .map(StreamConstraintsException.class::cast)
+                .findFirst();
     }
 
     // Classifies via Jackson's message text (the only signal it exposes): version-dependent, guarded by

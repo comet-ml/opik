@@ -30,9 +30,15 @@ const useModelPricesReplaceMutation = () => {
     },
     onSuccess: (result) => {
       if (!result.saved) return;
-      queryClient.invalidateQueries({ queryKey: [MODEL_PRICE_CATALOG_KEY] });
+      const reloaded = queryClient.invalidateQueries({
+        queryKey: [MODEL_PRICE_CATALOG_KEY],
+      });
       queryClient.invalidateQueries({ queryKey: [MODEL_PRICE_HISTORY_KEY] });
       queryClient.invalidateQueries({ queryKey: [MODEL_PRICE_RESOLVE_KEY] });
+      // Returned, so the save stays pending until the catalog is reloaded: a save started before then would send the
+      // old version and be refused as a conflict. The response has the new version but not the rows, and a fresh
+      // version on the old rows would undo this save.
+      return reloaded;
     },
     onError: (error) => {
       if ((error as AxiosError).response?.status !== 409) return;

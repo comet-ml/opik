@@ -9,6 +9,7 @@ export const COST_LINE_NAMES: CostLineName[] = [
 
 export type UsageHint =
   | "audio"
+  | "image"
   | "reasoning"
   | "one_hour_cache_write"
   | "long_prompt";
@@ -105,6 +106,34 @@ const ONE_HOUR_WRITES = [
   "cache_creation_ephemeral_1h_input_tokens",
   "cache_details.1h.input_tokens",
 ];
+
+// The semconv per-modality counts: each a part of the input or the output, the input ones with their cache reads.
+const SEMCONV_AUDIO = [
+  "audio.input_tokens",
+  "audio.cache_read.input_tokens",
+  "audio.output_tokens",
+];
+const SEMCONV_IMAGE = [
+  "image.input_tokens",
+  "image.cache_read.input_tokens",
+  "image.output_tokens",
+];
+
+interface ModalityNames {
+  audio: string[];
+  image: string[];
+}
+
+const ALL_MODALITIES: ModalityNames = {
+  audio: SEMCONV_AUDIO,
+  image: SEMCONV_IMAGE,
+};
+
+// Bedrock has rates for neither image output nor cached modalities.
+const BEDROCK_MODALITIES: ModalityNames = {
+  audio: ["audio.input_tokens", "audio.output_tokens"],
+  image: ["image.input_tokens"],
+};
 
 const toLiteLlmName = (name: string) => {
   const normalized = name.trim().toLowerCase();
@@ -251,6 +280,17 @@ const usageKeysOf = (original: OriginalUsage): UsageKeys => {
   };
 };
 
+// The backend bills these at the modality's own rates, which the price explanation doesn't return.
+const modalityHints = (
+  keys: UsageKeys,
+  names: ModalityNames = ALL_MODALITIES,
+): UsageHint[] => {
+  const hints: UsageHint[] = [];
+  if (names.audio.some((name) => keys.get(name) > 0)) hints.push("audio");
+  if (names.image.some((name) => keys.get(name) > 0)) hints.push("image");
+  return hints;
+};
+
 const cacheInsideInput = (
   variant: VariantInput,
   input: number,
@@ -333,6 +373,8 @@ interface OpenAiCounts {
   completionName: string;
   reasoningTokens: number;
   audioCompletionTokens: number;
+  // gpt-image-1 reports its image tokens under its own details keys
+  imageTokens?: number;
   textPromptTokens: number | null;
   textPromptName: string;
   textCompletionTokens: number | null;
@@ -361,9 +403,17 @@ const openAiBuckets = (variant: VariantInput, counts: OpenAiCounts) => {
     0,
     counts.textCompletionTokens ?? counts.completionTokens,
   );
+  const modalities = modalityHints(variant.keys);
   const hints: UsageHint[] = [];
-  if (counts.audioPromptTokens > 0 || counts.audioCompletionTokens > 0) {
+  if (
+    counts.audioPromptTokens > 0 ||
+    counts.audioCompletionTokens > 0 ||
+    modalities.includes("audio")
+  ) {
     hints.push("audio");
+  }
+  if (modalities.includes("image") || (counts.imageTokens ?? 0) > 0) {
+    hints.push("image");
   }
   if (counts.reasoningTokens > 0) hints.push("reasoning");
   if (counts.writes.oneHour > 0) hints.push("one_hour_cache_write");
@@ -406,6 +456,7 @@ const OPENAI_CACHE_WRITES = [
   "prompt_tokens_details.cache_creation_tokens",
   "cache_creation_input_tokens",
   "cache_creation.input_tokens",
+  "cache_write.input_tokens",
   "cache_write_tokens",
   "cache_creation_tokens",
 ];
@@ -479,6 +530,7 @@ const OPENAI_VARIANTS: InputVariant[] = [
       ];
       const writeNames = [
         "cache_creation.input_tokens",
+        "cache_write.input_tokens",
         "cache_creation_input_tokens",
       ];
       return openAiBuckets(variant, {
@@ -500,6 +552,9 @@ const OPENAI_VARIANTS: InputVariant[] = [
           "reasoning_tokens",
         ),
         audioCompletionTokens: keys.get("output_tokens_details.audio_tokens"),
+        imageTokens:
+          keys.get("input_tokens_details.image_tokens") +
+          keys.get("output_tokens_details.image_tokens"),
         textPromptTokens: keys.find("input_tokens_details.text_tokens"),
         textPromptName: "input_tokens_details.text_tokens",
         textCompletionTokens: keys.find("output_tokens_details.text_tokens"),
@@ -582,17 +637,21 @@ const totalsOnly = (variant: VariantInput) =>
     outputSource: "completion_tokens",
   });
 
+const LITELLM_PROMPT_DETAILS = [
+  "prompt_tokens_details.cached_tokens",
+  "prompt_tokens_details.cache_creation_tokens",
+];
+
 const fromLiteLlmCacheOutside = (
   variant: VariantInput,
   cacheRead: number,
   cacheReadSource: string | undefined,
   writes: CacheWrites,
+  promptDetailNames: string[],
 ) => {
   const { keys } = variant;
   const promptTokens = keys.get("prompt_tokens");
-  const detailed =
-    keys.has("prompt_tokens_details.cached_tokens") ||
-    keys.has("prompt_tokens_details.cache_creation_tokens");
+  const detailed = promptDetailNames.some(keys.has);
   const cacheTokens = cacheRead + writes.fiveMinutes + writes.oneHour;
   const input = detailed
     ? excludingCache(
@@ -616,47 +675,56 @@ const fromLiteLlmCacheOutside = (
   });
 };
 
+// OTel GenAI usage, whose input counts the cache inside, for formats whose own input excludes it.
+const fromOtelGenAi = (variant: VariantInput) => {
+  const { keys } = variant;
+  const writeNames = [
+    "cache_creation.input_tokens",
+    "cache_write.input_tokens",
+  ];
+  const cacheRead = keys.get("cache_read.input_tokens");
+  const cacheWrite = keys.first(...writeNames);
+  const cacheWriteName =
+    keys.firstName(...writeNames) ?? "cache_creation.input_tokens";
+  const inputName = keys.firstName("input_tokens", "prompt_tokens") ?? "";
+  const reportedInput = keys.first("input_tokens", "prompt_tokens");
+  const output = keys.first("output_tokens", "completion_tokens");
+  const input = excludingCache(
+    variant,
+    reportedInput,
+    cacheRead + cacheWrite,
+    output,
+  );
+  return cacheOutsideBuckets({
+    input,
+    inputSource:
+      input === reportedInput
+        ? inputName
+        : minus(inputName, [
+            cacheRead > 0 && "cache_read.input_tokens",
+            cacheWrite > 0 && cacheWriteName,
+          ]),
+    cacheRead,
+    cacheReadSource: "cache_read.input_tokens",
+    writes: {
+      fiveMinutes: cacheWrite,
+      oneHour: 0,
+      source: cacheWriteName,
+    },
+    output,
+    outputSource:
+      keys.firstName("output_tokens", "completion_tokens") ?? "output_tokens",
+  });
+};
+
 const ANTHROPIC_VARIANTS: InputVariant[] = [
   {
     matches: (keys) =>
       (keys.has("input_tokens") || keys.has("prompt_tokens")) &&
       (keys.has("cache_read.input_tokens") ||
-        keys.has("cache_creation.input_tokens")),
-    read: (variant) => {
-      const { keys } = variant;
-      const cacheRead = keys.get("cache_read.input_tokens");
-      const cacheWrite = keys.get("cache_creation.input_tokens");
-      const inputName = keys.firstName("input_tokens", "prompt_tokens") ?? "";
-      const reportedInput = keys.first("input_tokens", "prompt_tokens");
-      const output = keys.first("output_tokens", "completion_tokens");
-      const input = excludingCache(
-        variant,
-        reportedInput,
-        cacheRead + cacheWrite,
-        output,
-      );
-      return cacheOutsideBuckets({
-        input,
-        inputSource:
-          input === reportedInput
-            ? inputName
-            : minus(inputName, [
-                cacheRead > 0 && "cache_read.input_tokens",
-                cacheWrite > 0 && "cache_creation.input_tokens",
-              ]),
-        cacheRead,
-        cacheReadSource: "cache_read.input_tokens",
-        writes: {
-          fiveMinutes: cacheWrite,
-          oneHour: 0,
-          source: "cache_creation.input_tokens",
-        },
-        output,
-        outputSource:
-          keys.firstName("output_tokens", "completion_tokens") ??
-          "output_tokens",
-      });
-    },
+        keys.has("cache_creation.input_tokens") ||
+        keys.has("cache_write.input_tokens")),
+    read: fromOtelGenAi,
   },
   {
     matches: (keys) =>
@@ -737,6 +805,7 @@ const ANTHROPIC_VARIANTS: InputVariant[] = [
       [
         "cache_read_input_tokens",
         "prompt_tokens_details.cached_tokens",
+        "prompt_tokens_details.cache_write_tokens",
         "cache_creation_input_tokens",
         "cache_read_tokens",
         "cache_write_tokens",
@@ -755,6 +824,7 @@ const ANTHROPIC_VARIANTS: InputVariant[] = [
         "cache_creation_input_tokens",
         "cache_write_tokens",
         "cache_creation_tokens",
+        "prompt_tokens_details.cache_write_tokens",
       ];
       return fromLiteLlmCacheOutside(
         variant,
@@ -767,6 +837,7 @@ const ANTHROPIC_VARIANTS: InputVariant[] = [
           keys.first(...writeNames),
           keys.firstName(...writeNames),
         ),
+        [...LITELLM_PROMPT_DETAILS, "prompt_tokens_details.cache_write_tokens"],
       );
     },
   },
@@ -811,7 +882,32 @@ const ANTHROPIC_VARIANTS: InputVariant[] = [
   },
 ];
 
-const BEDROCK_VARIANTS: InputVariant[] = [
+// The backend reads the semconv per-modality counts next to every variant of these formats.
+const withModalityHints = (
+  names: ModalityNames,
+  variants: InputVariant[],
+): InputVariant[] =>
+  variants.map((variant) => ({
+    matches: variant.matches,
+    read: (input) => {
+      const read = variant.read(input);
+      return {
+        ...read,
+        hints: [...modalityHints(input.keys, names), ...read.hints],
+      };
+    },
+  }));
+
+const BEDROCK_VARIANTS: InputVariant[] = withModalityHints(BEDROCK_MODALITIES, [
+  // Checked first: it shares input_tokens with Converse but counts the cache inside it.
+  {
+    matches: (keys) =>
+      (keys.has("input_tokens") || keys.has("prompt_tokens")) &&
+      (keys.has("cache_read.input_tokens") ||
+        keys.has("cache_creation.input_tokens") ||
+        keys.has("cache_write.input_tokens")),
+    read: fromOtelGenAi,
+  },
   {
     matches: (keys) => keys.has("input_tokens") || keys.has("output_tokens"),
     read: (variant) => {
@@ -863,6 +959,7 @@ const BEDROCK_VARIANTS: InputVariant[] = [
           keys.get("cache_creation_input_tokens"),
           "cache_creation_input_tokens",
         ),
+        LITELLM_PROMPT_DETAILS,
       );
     },
   },
@@ -871,7 +968,7 @@ const BEDROCK_VARIANTS: InputVariant[] = [
       keys.has("prompt_tokens") || keys.has("completion_tokens"),
     read: totalsOnly,
   },
-];
+]);
 
 interface GeminiCounts {
   promptTokenCount: number;
@@ -950,7 +1047,7 @@ const geminiWithReasoning = (
   });
 };
 
-const GEMINI_VARIANTS: InputVariant[] = [
+const GEMINI_VARIANTS: InputVariant[] = withModalityHints(ALL_MODALITIES, [
   {
     matches: (keys) =>
       keys.has("prompt_token_count") || keys.has("candidates_token_count"),
@@ -1042,7 +1139,7 @@ const GEMINI_VARIANTS: InputVariant[] = [
       );
     },
   },
-];
+]);
 
 const VARIANTS_BY_FORMAT: Record<UsageFormatName, InputVariant[]> = {
   openai: OPENAI_VARIANTS,

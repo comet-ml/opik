@@ -39,6 +39,15 @@ public record OriginalUsage(
         return new OriginalUsage(merged, Map.of(), false);
     }
 
+    /** Where the name starts after every leading {@code original_usage.} prefix, found without copying the key. */
+    public static int nameStart(@NonNull String key) {
+        int start = 0;
+        while (key.startsWith(ORIGINAL_USAGE_PREFIX, start)) {
+            start += ORIGINAL_USAGE_PREFIX.length();
+        }
+        return start;
+    }
+
     public static OriginalUsage from(@Nullable Map<String, Integer> usage) {
         if (usage == null || usage.isEmpty()) {
             return EMPTY;
@@ -49,13 +58,8 @@ public record OriginalUsage(
             if (key == null || value == null) {
                 return;
             }
-            // One substring at the end: stripping one prefix at a time copies the rest of the key every time.
-            int depth = 0;
-            int nameStart = 0;
-            while (key.startsWith(ORIGINAL_USAGE_PREFIX, nameStart)) {
-                nameStart += ORIGINAL_USAGE_PREFIX.length();
-                depth++;
-            }
+            int nameStart = nameStart(key);
+            int depth = nameStart / ORIGINAL_USAGE_PREFIX.length();
             String name = key.substring(nameStart);
             if (name.isEmpty()) {
                 return;

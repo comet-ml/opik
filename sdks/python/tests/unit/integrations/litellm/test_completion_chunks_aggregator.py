@@ -123,3 +123,120 @@ def test_aggregate__text_only_stream__has_no_tool_calls():
     message = _message([_chunk(content=text_parts[0]), _chunk(content=text_parts[1])])
 
     assert message == _expected_message("".join(text_parts), None)
+
+
+def test_aggregate__streamed_reasoning_content__is_joined_into_the_message():
+    reasoning_parts = [_random("reasoning"), _random("reasoning")]
+    text = _random("text")
+    chunks = [
+        litellm.types.utils.ModelResponseStream(
+            id="chatcmpl-1",
+            model="deepseek-reasoner",
+            choices=[
+                litellm.types.utils.StreamingChoices(
+                    index=0,
+                    delta=Delta(role="assistant", reasoning_content=part),
+                )
+            ],
+        )
+        for part in reasoning_parts
+    ]
+    chunks.append(_chunk(content=text, finish_reason="stop"))
+
+    message = _message(chunks)
+
+    assert message["content"] == text
+    assert message["reasoning_content"] == "".join(reasoning_parts)
+
+
+def _choice_chunk(
+    index: int,
+    *tool_calls: ChatCompletionDeltaToolCall,
+    content: Optional[str] = None,
+    reasoning_content: Optional[str] = None,
+    finish_reason: Optional[str] = None,
+) -> litellm.types.utils.ModelResponseStream:
+    return litellm.types.utils.ModelResponseStream(
+        id="chatcmpl-1",
+        model="gpt-4o-mini",
+        choices=[
+            litellm.types.utils.StreamingChoices(
+                index=index,
+                delta=Delta(
+                    role="assistant",
+                    content=content,
+                    reasoning_content=reasoning_content,
+                    tool_calls=list(tool_calls) if tool_calls else None,
+                ),
+                finish_reason=finish_reason,
+            )
+        ],
+    )
+
+
+def test_aggregate__stream_with_two_choices__keeps_each_choice_apart():
+    """With `n=2` each chunk carries one choice's delta, named by its index."""
+    aggregated = completion_chunks_aggregator.aggregate(
+        [
+            _choice_chunk(1, content="Hi"),
+            _choice_chunk(0, reasoning_content="think "),
+            _choice_chunk(0, content="Hello"),
+            _choice_chunk(1, content=" there"),
+            _choice_chunk(0, reasoning_content="more"),
+            _choice_chunk(0, content=" world"),
+            _choice_chunk(0, finish_reason="stop"),
+            _choice_chunk(1, finish_reason="length"),
+        ]
+    )
+
+    assert aggregated is not None
+    first, second = aggregated.choices
+    assert (first.index, first.finish_reason) == (0, "stop")
+    assert first.message.content == "Hello world"
+    assert first.message.reasoning_content == "think more"
+    assert (second.index, second.finish_reason) == (1, "length")
+    assert second.message.model_dump() == _expected_message("Hi there", None)
+
+
+def test_aggregate__two_choices_with_tool_calls__each_keeps_its_own_call():
+    """Tool call index 0 of choice 1 is a different call from index 0 of choice 0."""
+    id_a, id_b = _random("call"), _random("call")
+    name = _random("tool")
+    aggregated = completion_chunks_aggregator.aggregate(
+        [
+            _choice_chunk(0, _call(0, "", id=id_a, name=name)),
+            _choice_chunk(1, _call(0, "", id=id_b, name=name)),
+            _choice_chunk(0, _call(0, '{"city": ')),
+            _choice_chunk(1, _call(0, '{"city": ')),
+            _choice_chunk(0, _call(0, '"Paris"}'), finish_reason="tool_calls"),
+            _choice_chunk(1, _call(0, '"Rome"}'), finish_reason="tool_calls"),
+        ]
+    )
+
+    assert aggregated is not None
+    assert [choice.message.model_dump() for choice in aggregated.choices] == [
+        _expected_message("", [_expected_call(id_a, name, '{"city": "Paris"}')]),
+        _expected_message("", [_expected_call(id_b, name, '{"city": "Rome"}')]),
+    ]
+
+
+def test_aggregate__one_chunk_with_several_choices__all_are_kept():
+    aggregated = completion_chunks_aggregator.aggregate(
+        [
+            litellm.types.utils.ModelResponseStream(
+                id="chatcmpl-1",
+                model="gpt-4o-mini",
+                choices=[
+                    litellm.types.utils.StreamingChoices(
+                        index=index,
+                        delta=Delta(role="assistant", content=text),
+                        finish_reason="stop",
+                    )
+                    for index, text in enumerate(["Hello", "Hi"])
+                ],
+            )
+        ]
+    )
+
+    assert aggregated is not None
+    assert [choice.message.content for choice in aggregated.choices] == ["Hello", "Hi"]

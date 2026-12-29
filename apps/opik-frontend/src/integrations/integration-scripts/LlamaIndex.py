@@ -7,6 +7,7 @@ from llama_index.core import (
     global_handler,
     set_global_handler,
 )
+from llama_index.llms.openai import OpenAI
 from opik import configure  # HIGHLIGHTED_LINE
 
 configure(project_name="PROJECT_NAME_PLACEHOLDER")  # HIGHLIGHTED_LINE
@@ -23,6 +24,7 @@ path.write_bytes(response.content)
 
 documents = SimpleDirectoryReader("./data/paul_graham").load_data()
 index = VectorStoreIndex.from_documents(documents)
-query_engine = index.as_query_engine()
+llm = OpenAI(model="gpt-6-luna")
+query_engine = index.as_query_engine(llm=llm)
 response = query_engine.query("What did the author do growing up?")
 print(response)

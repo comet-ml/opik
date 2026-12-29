@@ -10,14 +10,14 @@ def parse_evaluation_response(
     try:
         parsed_content = parsing_helpers.extract_json_content_or_raise(content)
 
-        score = float(parsed_content["score"])
-        explanation = str(parsed_content["explanation"])
+        score = parsing_helpers.read_judge_score(parsed_content["score"])
+        explanation = parsed_content["explanation"]
 
         if not (0.0 <= score <= 1.0):
             raise ValueError(f"Score {score} outside valid range [0.0, 1.0]")
 
-        if not explanation.strip():
-            raise ValueError("Explanation cannot be empty")
+        if not isinstance(explanation, str) or not explanation.strip():
+            raise ValueError("Explanation must be a non-empty string")
 
         return score_result.ScoreResult(
             name=metric_name, value=score, reason=explanation

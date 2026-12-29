@@ -3,6 +3,7 @@ import { SPAN_TYPE } from "@/types/traces";
 import {
   isUnpricedLlmSpan,
   noPriceSpansOf,
+  rowProvidersReason,
   unpricedModelLabel,
   unpricedModelsOf,
   unpricedReason,
@@ -127,6 +128,14 @@ describe("unpricedModelsOf, unpricedModelLabel and unpricedSpansLabel", () => {
     );
     expect(unpricedModelLabel({ model: "gpt-4o-mini", provider: "" })).toBe(
       "gpt-4o-mini (no provider, so Opik can't look up a built-in price)",
+    );
+  });
+
+  it("names every provider the organization's rows for a model are on", () => {
+    expect(
+      rowProvidersReason("gpt-4o-mini", ["azure", "openai", "vertex_ai"]),
+    ).toBe(
+      "Your organization's gpt-4o-mini rows are for azure, openai and vertex_ai, but only an Any provider row prices spans with no provider.",
     );
   });
 

@@ -258,6 +258,7 @@ class BaseTrackDecorator(abc.ABC):
         @functools.wraps(func)
         def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
+                _remove_tracking_kwargs(func, kwargs)
                 return func(*args, **kwargs)
 
             track_start_options = self._prepare_tracking_start_options(
@@ -297,6 +298,7 @@ class BaseTrackDecorator(abc.ABC):
         @functools.wraps(func)
         def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
+                _remove_tracking_kwargs(func, kwargs)
                 return func(*args, **kwargs)
 
             track_start_options = self._prepare_tracking_start_options(
@@ -336,6 +338,7 @@ class BaseTrackDecorator(abc.ABC):
         @functools.wraps(func)
         def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
+                _remove_tracking_kwargs(func, kwargs)
                 return func(*args, **kwargs)
             should_process_span_data = self._before_call(
                 func=func,
@@ -368,6 +371,13 @@ class BaseTrackDecorator(abc.ABC):
             if stream_or_stream_manager is not None:
                 return stream_or_stream_manager
 
+            if func_exception is None:
+                tracked_generator = self._track_returned_generator(
+                    result, track_options, should_process_span_data
+                )
+                if tracked_generator is not None:
+                    return tracked_generator
+
             self._after_call(
                 output=result,
                 error_info=error_info,
@@ -391,6 +401,7 @@ class BaseTrackDecorator(abc.ABC):
         @functools.wraps(func)
         async def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
+                _remove_tracking_kwargs(func, kwargs)
                 return await func(*args, **kwargs)
             should_process_span_data = self._before_call(
                 func=func,
@@ -422,6 +433,13 @@ class BaseTrackDecorator(abc.ABC):
             if stream_or_stream_manager is not None:
                 return stream_or_stream_manager
 
+            if func_exception is None:
+                tracked_generator = self._track_returned_generator(
+                    result, track_options, should_process_span_data
+                )
+                if tracked_generator is not None:
+                    return tracked_generator
+
             self._after_call(
                 output=result,
                 error_info=error_info,
@@ -435,6 +453,123 @@ class BaseTrackDecorator(abc.ABC):
 
         wrapper.opik_tracked = True  # type: ignore
         return wrapper
+
+    def _track_returned_generator(
+        self,
+        result: Any,
+        track_options: arguments_helpers.TrackOptions,
+        should_process_span_data: bool = True,
+    ) -> Optional[Any]:
+        """
+        Hand the span started for this call to a generator the function returned.
+
+        A generator function behind `functools.wraps` is decorated as a regular
+        function, so the span would otherwise end when the wrapper returns the
+        generator object and log `<generator object ...>`. Detecting at call time
+        (after `_streams_handler`) keeps context managers and stream wrappers
+        unchanged: they do not return a raw generator.
+
+        Returns None when `result` is not a generator, or when this call owns
+        nothing to hand over; the call is then ended as a regular call. A tracking
+        failure is logged, and the raw `result` is returned.
+        """
+        if not inspect.isgenerator(result) and not inspect.isasyncgen(result):
+            return None
+
+        span_before = context_storage.top_span_data()
+        trace_before = context_storage.get_trace_data()
+        try:
+            return self.__track_returned_generator_unsafe(
+                result, track_options, should_process_span_data
+            )
+        except Exception as exception:
+            LOGGER.error(
+                logging_messages.UNEXPECTED_EXCEPTION_ON_SPAN_FINALIZATION_FOR_TRACKED_FUNCTION,
+                result,
+                str(exception),
+                exc_info=True,
+            )
+            self._release_context_after_failed_generator_handover(
+                should_process_span_data, span_before, trace_before
+            )
+            return result
+
+    def _release_context_after_failed_generator_handover(
+        self,
+        should_process_span_data: bool,
+        span_before: Optional[span.SpanData],
+        trace_before: Optional[trace.TraceData],
+    ) -> None:
+        """Take this call's span/trace off the context if the failed handover left it there."""
+        try:
+            if should_process_span_data:
+                if (
+                    span_before is not None
+                    and context_storage.top_span_data() is span_before
+                ):
+                    context_storage.pop_span_data(ensure_id=span_before.id)
+                    context_storage.release_context_project_name_if_owner(
+                        span_before.id
+                    )
+                    if trace_before is not None:
+                        _pop_decorator_owned_trace(trace_before)
+            else:
+                if trace_before is not None:
+                    _pop_decorator_owned_trace(trace_before)
+        except Exception as exception:
+            LOGGER.error(
+                logging_messages.UNEXPECTED_EXCEPTION_ON_SPAN_FINALIZATION_FOR_TRACKED_FUNCTION,
+                None,
+                str(exception),
+                exc_info=True,
+            )
+
+    def __track_returned_generator_unsafe(
+        self,
+        result: Any,
+        track_options: arguments_helpers.TrackOptions,
+        should_process_span_data: bool,
+    ) -> Optional[generator_wrappers.BaseTrackedGenerator]:
+        span_data: Optional[span.SpanData]
+        if should_process_span_data:
+            span_data, trace_data = pop_end_candidates()
+        else:
+            # Top-level call with create_duplicate_root_span=False: only the trace is
+            # on the context, the root span was never added and must not be logged.
+            # The generator ends the trace when it finishes, without a span.
+            span_data = None
+            trace_data = pop_end_candidate_trace_data()
+            if trace_data is None:
+                # Nothing of this call is owned here; end it as a regular call.
+                return None
+
+        # Once a span or trace is attached, the wrapper never reads these arguments.
+        start_span_arguments = arguments_helpers.StartSpanParameters(
+            name=track_options.name or "",
+            type=track_options.type,
+        )
+        tracked: generator_wrappers.BaseTrackedGenerator
+        if inspect.isgenerator(result):
+            tracked = generator_wrappers.SyncTrackedGenerator(
+                generator=result,
+                start_span_arguments=start_span_arguments,
+                opik_distributed_trace_headers=None,
+                track_options=track_options,
+                finally_callback=self._after_call,
+            )
+        else:
+            tracked = generator_wrappers.AsyncTrackedGenerator(
+                generator=result,
+                start_span_arguments=start_span_arguments,
+                opik_distributed_trace_headers=None,
+                track_options=track_options,
+                finally_callback=self._after_call,
+            )
+        if span_data is None:
+            tracked.attach_started_trace(trace_data)
+        else:
+            tracked.attach_started_span(span_data, trace_data)
+        return tracked
 
     def _before_call(
         self,
@@ -492,6 +627,8 @@ class BaseTrackDecorator(abc.ABC):
         generators_trace_to_end: Optional[trace.TraceData] = None,
         flush: bool = False,
         should_process_span_data: bool = True,
+        *,
+        end_handed_over_trace_only: bool = False,
     ) -> None:
         try:
             self.__after_call_unsafe(
@@ -502,6 +639,7 @@ class BaseTrackDecorator(abc.ABC):
                 generators_trace_to_end=generators_trace_to_end,
                 flush=flush,
                 should_process_span_data=should_process_span_data,
+                end_handed_over_trace_only=end_handed_over_trace_only,
             )
         except Exception as exception:
             LOGGER.error(
@@ -520,9 +658,19 @@ class BaseTrackDecorator(abc.ABC):
         generators_trace_to_end: Optional[trace.TraceData],
         flush: bool,
         should_process_span_data: bool,
+        *,
+        end_handed_over_trace_only: bool = False,
     ) -> None:
         span_data_to_end: Optional[span.SpanData] = None
-        if generators_span_to_end is None:
+        if end_handed_over_trace_only:
+            # A generator that owns only its trace (top-level call with
+            # create_duplicate_root_span=False) hands over no span.
+            span_data_to_end, trace_data_to_end = (
+                generators_span_to_end,
+                generators_trace_to_end,
+            )
+            should_process_span_data = span_data_to_end is not None
+        elif generators_span_to_end is None:
             if should_process_span_data:
                 # the span data must be present in the context stack, otherwise something is wrong
                 span_data_to_end, trace_data_to_end = pop_end_candidates()
@@ -659,6 +807,20 @@ def _apply_entrypoint(
     activate_runner()
 
 
+def _remove_tracking_kwargs(func: Callable, kwargs: Dict[str, Any]) -> None:
+    # With tracing disabled nothing reads these keyword arguments, so they are
+    # dropped without parsing; opik_args stays when the tracked function declares it.
+    arguments_helpers.extract_distributed_trace_headers(kwargs)
+    if "opik_args" not in kwargs:
+        return
+    try:
+        declares_opik_args = "opik_args" in inspect.signature(func).parameters
+    except (ValueError, TypeError):
+        declares_opik_args = False
+    if not declares_opik_args:
+        kwargs.pop("opik_args", None)
+
+
 def pop_end_candidates() -> Tuple[span.SpanData, Optional[trace.TraceData]]:
     """
     Pops span and trace (if trace exists) data created by @track decorator
@@ -678,6 +840,26 @@ def pop_end_candidates() -> Tuple[span.SpanData, Optional[trace.TraceData]]:
     return span_data_to_end, trace_data_to_end
 
 
+def _pop_decorator_owned_trace(
+    expected_trace: Optional[trace.TraceData] = None,
+) -> Optional[trace.TraceData]:
+    # Pops the current trace if the decorator created it and no span is on the context;
+    # if `expected_trace` is given, the current trace must be that very object.
+    current_trace = context_storage.get_trace_data()
+    if (
+        context_storage.span_data_stack_empty()
+        and current_trace is not None
+        and (expected_trace is None or current_trace is expected_trace)
+        and current_trace.id in TRACES_CREATED_BY_DECORATOR
+    ):
+        trace_data_to_end = context_storage.pop_trace_data(ensure_id=current_trace.id)
+        TRACES_CREATED_BY_DECORATOR.discard(current_trace.id)
+        context_storage.release_context_project_name_if_owner(current_trace.id)
+        return trace_data_to_end
+
+    return None
+
+
 def pop_end_candidate_trace_data() -> Optional[trace.TraceData]:
     """
     Pops the most recently created trace data from the stack if it meets specific criteria.
@@ -694,22 +876,7 @@ def pop_end_candidate_trace_data() -> Optional[trace.TraceData]:
         The trace data popped from the stack if the criteria are met;
         otherwise, None.
     """
-    possible_trace_data_to_end = context_storage.get_trace_data()
-    if (
-        context_storage.span_data_stack_empty()
-        and possible_trace_data_to_end is not None
-        and possible_trace_data_to_end.id in TRACES_CREATED_BY_DECORATOR
-    ):
-        trace_data_to_end = context_storage.pop_trace_data(
-            ensure_id=possible_trace_data_to_end.id
-        )
-        TRACES_CREATED_BY_DECORATOR.discard(possible_trace_data_to_end.id)
-        context_storage.release_context_project_name_if_owner(
-            possible_trace_data_to_end.id
-        )
-        return trace_data_to_end
-
-    return None
+    return _pop_decorator_owned_trace()
 
 
 def _try_acquire_project_name(
@@ -775,8 +942,9 @@ def add_start_candidates(
             client = opik_client.get_global_client()
 
             if client.config.log_start_trace_span:
-                client.__internal_api__span__(
-                    **span_creation_result.span_data.as_start_parameters
+                _send_start_message(
+                    client.__internal_api__span__,
+                    span_creation_result.span_data.as_start_parameters,
                 )
     else:
         _show_root_span_not_created_warning_if_needed(
@@ -830,7 +998,25 @@ def add_start_trace_candidate(
 
     client = opik_client.get_global_client()
     if client.config.log_start_trace_span:
-        client.__internal_api__trace__(**trace_data.as_start_parameters)
+        _send_start_message(
+            client.__internal_api__trace__, trace_data.as_start_parameters
+        )
+
+
+def _send_start_message(
+    send: Callable[..., Any], start_parameters: Dict[str, Any]
+) -> None:
+    # The span or trace is already on the context, so a failed start message must not
+    # escape. Raising here would skip _after_call and leave it there for later calls.
+    try:
+        send(**start_parameters)
+    except Exception as exception:
+        LOGGER.error(
+            logging_messages.UNEXPECTED_EXCEPTION_ON_START_MESSAGE,
+            start_parameters.get("name"),
+            str(exception),
+            exc_info=True,
+        )
 
 
 def _show_root_span_not_created_warning_if_needed(

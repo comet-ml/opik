@@ -19,7 +19,7 @@ from ...testlib import (
 def test__langchain_chat_model__happyflow():
     tested = langchain_chat_model.LangchainChatModel(
         chat_model=langchain_openai.ChatOpenAI(
-            model_name=llm_constants.OPENAI_GPT_NANO,
+            model_name=llm_constants.OPENAI_GPT_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         ),
         track=False,
@@ -41,7 +41,7 @@ def test__langchain_chat_model__happyflow():
 def test__langchain_chat_model__response_format_is_used():
     tested = langchain_chat_model.LangchainChatModel(
         chat_model=langchain_openai.ChatOpenAI(
-            model_name=llm_constants.OPENAI_GPT_NANO,
+            model_name=llm_constants.OPENAI_GPT_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         ),
         track=False,
@@ -62,7 +62,7 @@ def test__langchain_chat_model__generate_chat_completion__happyflow():
     """``generate_chat_completion`` returns a typed assistant ``ConversationDict``."""
     tested = langchain_chat_model.LangchainChatModel(
         chat_model=langchain_openai.ChatOpenAI(
-            model_name=llm_constants.OPENAI_GPT_NANO,
+            model_name=llm_constants.OPENAI_GPT_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         ),
         track=False,
@@ -85,7 +85,7 @@ async def test__langchain_chat_model__agenerate_chat_completion__happyflow():
     """Async ``agenerate_chat_completion`` returns the same shape as the sync path."""
     tested = langchain_chat_model.LangchainChatModel(
         chat_model=langchain_openai.ChatOpenAI(
-            model_name=llm_constants.OPENAI_GPT_NANO,
+            model_name=llm_constants.OPENAI_GPT_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         ),
         track=False,
@@ -108,7 +108,7 @@ def test__langchain_chat_model__track_enabled__span_and_trace_created_by_OpikTra
 ):
     tested = langchain_chat_model.LangchainChatModel(
         chat_model=langchain_openai.ChatOpenAI(
-            model_name=llm_constants.OPENAI_GPT_NANO,
+            model_name=llm_constants.OPENAI_GPT_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         ),
         track=True,
@@ -141,7 +141,7 @@ def test__langchain_chat_model__track_enabled__span_and_trace_created_by_OpikTra
                 last_updated_at=ANY_BUT_NONE,
                 spans=[],
                 provider="openai",
-                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_LUNA),
                 source="sdk",
             ),
         ],

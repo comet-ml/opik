@@ -16,7 +16,7 @@ import java.util.UUID;
 @Builder(toBuilder = true)
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 record AgentInsightsTriggerRequest(
-        @NonNull String reportType,
+        @NonNull AgentInsightsReportType reportType,
         @NonNull String reportId,
         @NonNull UUID projectId,
         @NonNull String workspaceId,

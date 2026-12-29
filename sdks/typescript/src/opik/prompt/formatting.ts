@@ -42,6 +42,17 @@ function isUnsafeInheritedKey(key: string | number): boolean {
   return name.startsWith("__") || name === "constructor" || name === "prototype";
 }
 
+// Engine objects (environment, render context, templates) expose no members.
+const nunjucksObjPrototype: object = Object.getPrototypeOf(
+  nunjucks.Template.prototype
+);
+function isEngineObject(obj: unknown): boolean {
+  return (
+    obj instanceof nunjucks.Environment ||
+    Object.prototype.isPrototypeOf.call(nunjucksObjPrototype, obj as object)
+  );
+}
+
 // Resolve `obj[key]` without exposing members that escape the supplied data.
 // Own properties always resolve, so genuine fields such as `_id` or a field
 // literally named `constructor` render. Inherited members resolve too — ordinary
@@ -55,7 +66,7 @@ function resolveSafeProperty<T>(
   key: string | number,
   resolve: (target: unknown, key: string | number) => T
 ): T | undefined {
-  if (obj === undefined || obj === null) {
+  if (obj === undefined || obj === null || isEngineObject(obj)) {
     return undefined;
   }
   if (!hasOwn(obj as object, key) && isUnsafeInheritedKey(key)) {
@@ -81,6 +92,14 @@ function resolveFilterAttr(obj: unknown, key: string | number): unknown {
 // through the same safe-property guard as the member lookups in
 // renderJinja2Template.
 const jinja2Env = new nunjucks.Environment([], { autoescape: false });
+// Only registered filter and test names resolve.
+const jinja2Tables = jinja2Env as unknown as Record<
+  "filters" | "tests",
+  object
+>;
+for (const table of ["filters", "tests"] as const) {
+  jinja2Tables[table] = Object.assign(Object.create(null), jinja2Tables[table]);
+}
 jinja2Env.addFilter("selectattr", (arr: unknown[], attr: string) =>
   arr.filter((item) => Boolean(resolveFilterAttr(item, attr)))
 );

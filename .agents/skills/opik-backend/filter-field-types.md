@@ -31,20 +31,7 @@ Add an entry to `FIELD_TYPE_VALIDATION_MAP`. Without this, `validateFieldType()`
 .put(FieldType.STRING_EXACT, filter -> StringUtils.isNotBlank(filter.value()))
 ```
 
-### 3. `FiltersFactory.java` — URL Decoding
-
-If the new type represents values already decoded during JSON deserialization (like strings and IDs), add it to the skip-decode condition in `toValidAndDecoded()`:
-
-```java
-if (filter.field().getType() != FieldType.STRING
-        && filter.field().getType() != FieldType.STRING_EXACT) {
-    // URL decode...
-}
-```
-
-Without this, values containing `+` or `%` get corrupted by double-decoding.
-
-### 4. `FilterQueryBuilder.java` — All Operator Maps
+### 3. `FilterQueryBuilder.java` — All Operator Maps
 
 Add entries for the new type in `ANALYTICS_DB_OPERATOR_MAP` for **every operator** the type should support:
 
@@ -59,7 +46,7 @@ Add entries for the new type in `ANALYTICS_DB_OPERATOR_MAP` for **every operator
 
 Missing an operator entry causes `toAnalyticsDbOperator()` to return null, which results in a 400 error when that operator is used.
 
-### 5. Field Enum Classes
+### 4. Field Enum Classes
 
 Update the specific field enum to use the new type:
 
@@ -76,7 +63,6 @@ Update the specific field enum to use the new type:
 
 - **Forgetting the validation map entry** — causes `NullPointerException` in `validateFieldType()` at runtime (500 error)
 - **Forgetting operator entries** — causes 400 "Invalid operator" errors for specific operator/type combinations
-- **Forgetting URL-decode skip** — corrupts filter values containing `+` or `%` characters
 - **Only adding EQUAL/NOT_EQUAL** — the UI exposes contains, starts with, ends with operators too; all need entries
 
 ## Testing

@@ -3,6 +3,7 @@
 import csv
 import dataclasses
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -100,23 +101,51 @@ def should_skip_file(file_path: Path, force: bool) -> bool:
     return file_path.exists() and not force
 
 
+# Spreadsheets read a cell that starts with one of these as a formula, so a leading
+# quote keeps it text. Some also skip leading spaces or read a full-width "=".
+# Quotes already in front are counted, so removing one quote gives back the exact
+# value. Plain numbers such as "-0.5" stay as they are: a spreadsheet reads them
+# as the same number.
+_FORMULA_START = re.compile(r"'*([=+\-@\t\r]|[\s\u200b]*[=\uff1d])")
+_PLAIN_NUMBER = re.compile(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?\s*")
+
+
+def _as_spreadsheet_text(value: Any) -> Any:
+    if (
+        isinstance(value, str)
+        and _FORMULA_START.match(value)
+        and not _PLAIN_NUMBER.fullmatch(value)
+    ):
+        return f"'{value}"
+    return value
+
+
 def write_csv_data(
     data: Dict[str, Any],
     file_path: Path,
     csv_row_converter_func: Callable[[Dict[str, Any]], List[Dict]],
+    *,
+    empty_fieldnames: tuple[str, ...] = (),
 ) -> None:
     """Write data to CSV file using the provided row converter function."""
     try:
         csv_rows = csv_row_converter_func(data)
-        if not csv_rows:
+        if not csv_rows and not empty_fieldnames:
             raise ValueError(f"CSV row converter returned empty list for {file_path}")
         with open(file_path, "w", newline="", encoding="utf-8") as csv_file_handle:
             # Rows can have different keys (dataset items, span input/metadata),
             # so the header is the union of all keys in first-seen order.
-            csv_fieldnames = list(dict.fromkeys(key for row in csv_rows for key in row))
+            csv_fieldnames = (
+                list(dict.fromkeys(key for row in csv_rows for key in row))
+                if csv_rows
+                else empty_fieldnames
+            )
             csv_writer = csv.DictWriter(csv_file_handle, fieldnames=csv_fieldnames)
             csv_writer.writeheader()
-            csv_writer.writerows(csv_rows)
+            csv_writer.writerows(
+                {key: _as_spreadsheet_text(value) for key, value in row.items()}
+                for row in csv_rows
+            )
     except Exception as e:
         # Re-raise with more context
         raise RuntimeError(f"Failed to write CSV file {file_path}: {e}") from e
@@ -287,6 +316,12 @@ def dataset_to_csv_rows(dataset_data: dict) -> List[Dict]:
         rows.append(row)
 
     return rows
+
+
+def write_dataset_csv_data(dataset_data: dict, file_path: Path) -> None:
+    write_csv_data(
+        dataset_data, file_path, dataset_to_csv_rows, empty_fieldnames=("item_index",)
+    )
 
 
 def prompt_to_csv_rows(prompt_data: dict) -> List[Dict]:

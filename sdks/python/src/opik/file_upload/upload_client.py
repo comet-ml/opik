@@ -3,6 +3,7 @@ from typing import List, Optional, Iterable
 
 import httpx
 
+from .. import httpx_client
 from ..rest_api import client as rest_api_client
 from ..rest_api import types as rest_api_types
 from ..rest_api.core import api_error as rest_api_error
@@ -85,13 +86,22 @@ class RestFileUploadClient:
         file_path: str,
         monitor: Optional[file_upload_monitor.FileUploadMonitor],
         chunk_size: int = -1,
+        send_credentials: bool = True,
     ) -> None:
         """Invoked to upload a file to the local backend using httpx client configured with necessary authorization
-        headers. Raises the `HTTPStatusError` if one occurred."""
-        response = self.httpx_client.put(
-            url=upload_url,
+        headers, which are left out when `send_credentials` is False. Raises the `HTTPStatusError` if one occurred.
+        """
+        request = self.httpx_client.build_request(
+            "PUT",
+            upload_url,
             content=_data_generator(file_path, chunk_size=chunk_size, monitor=monitor),
         )
+        if send_credentials:
+            response = self.httpx_client.send(request)
+        else:
+            response = httpx_client.send_without_opik_credentials(
+                self.httpx_client, request
+            )
         if response.status_code >= 400:
             # reset monitor to avoid multiplication of sent bytes count on retries
             if monitor is not None:

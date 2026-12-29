@@ -1,5 +1,7 @@
 import unittest.mock as mock
 
+import pytest
+
 import opik
 from opik import url_helpers
 from opik.api_objects import opik_client
@@ -89,3 +91,35 @@ def test_run_multi_turn_tests__agent_calls_in_task__logged_as_turns_of_one_threa
         "search",
         "search",
     ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("يسمح العقد باسترداد المبلغ", id="arabic"),
+        pytest.param("合同允许退款", id="chinese"),
+        pytest.param("Le contrat prévoit un délai", id="french"),
+    ],
+)
+def test_run_multi_turn_tests__non_ascii_dict_values__messages_are_readable(
+    fake_backend, text
+):
+    @opik.track
+    def agent(message, language, thread_id):
+        return {"answer": message, "sources": [message]}
+
+    def conversation(data, thread_id):
+        agent(data["question"], "x", thread_id=thread_id)
+
+    _run_multi_turn_tests(
+        items=[dataset_item.DatasetItem(id="item-1", question=text)],
+        task=conversation,
+        emulator=fake_backend,
+    )
+    opik.flush_tracker()
+
+    (trace,) = fake_backend.trace_trees
+    (user,) = trace.output["input"]["messages"]
+    (assistant,) = trace.output["output"]["messages"]
+    assert user["content"] == f'{{"message": "{text}", "language": "x"}}'
+    assert assistant["content"] == f'{{"answer": "{text}", "sources": ["{text}"]}}'

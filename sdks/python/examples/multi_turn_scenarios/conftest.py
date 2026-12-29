@@ -5,7 +5,7 @@ fake that follows each test case's `world`.
 
 Run the tests from this folder. The agent calls Anthropic, and the default
 LLM judge and simulated user call OpenAI:
-    pip install opik anthropic pyyaml pytest
+    pip install "opik[evaluation]" anthropic pyyaml pytest
     export ANTHROPIC_API_KEY=... OPENAI_API_KEY=...
     pytest -s
 """

@@ -105,7 +105,7 @@ def test_batch_upload_items__generator_source__every_item_lands_exactly_once(
 ):
     """A one-shot generator uploaded to a real backend, across several requests.
 
-    This is the streaming upload end to end: the envelope built around orjson
+    This is the streaming upload end to end: the envelope built around meteorjson
     fragments, the explicit gzip and the `Content-Encoding` that labels it, and the
     auth headers `wrapper_headers` supplies are only ever asserted against a captured
     body in the unit tests, so a body the backend rejects would not fail any of them.
@@ -204,7 +204,7 @@ def _content_records(
 ) -> List[opik.ExperimentItemBulkRecord]:
     """One record per shape the backend accepts, with non-ASCII text throughout.
 
-    With orjson installed, non-ASCII goes out as raw UTF-8, and that form only survives
+    With meteorjson installed, non-ASCII goes out as raw UTF-8, and that form only survives
     if the body's charset is declared and decoded the way it was written. The
     standard-library fallback escapes it as `\\u` sequences instead. Either way the text
     must come back intact.

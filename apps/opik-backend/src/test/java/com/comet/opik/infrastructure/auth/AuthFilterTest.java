@@ -88,6 +88,7 @@ class AuthFilterTest {
                     arguments(templates("/v1/private/projects", "/{id}")),
                     arguments(templates("/v1/internal/analytics-queries")),
                     arguments(templates("/v1/internal/analytics-queries", "/projects/{projectId}")),
+                    arguments(templates("/v1/internal/evaluation-starters/builds", "/{id}/report")),
                     arguments(List.of()));
         }
 

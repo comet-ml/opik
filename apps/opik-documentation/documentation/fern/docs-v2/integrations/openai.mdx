@@ -80,7 +80,7 @@ Write a short two sentence story about Opik.
 """
 
 completion = openai_client.chat.completions.create(
-    model="gpt-3.5-turbo",
+    model="gpt-5.6-terra",
     messages=[{"role": "user", "content": prompt}]
 )
 
@@ -110,7 +110,7 @@ openai_client = track_openai(client)
 @track
 def generate_story(prompt):
     res = openai_client.chat.completions.create(
-        model="gpt-3.5-turbo", messages=[{"role": "user", "content": prompt}]
+        model="gpt-5.6-terra", messages=[{"role": "user", "content": prompt}]
     )
     return res.choices[0].message.content
 
@@ -118,7 +118,7 @@ def generate_story(prompt):
 def generate_topic():
     prompt = "Generate a topic for a story about Opik."
     res = openai_client.chat.completions.create(
-        model="gpt-3.5-turbo", messages=[{"role": "user", "content": prompt}]
+        model="gpt-5.6-terra", messages=[{"role": "user", "content": prompt}]
     )
     return res.choices[0].message.content
 

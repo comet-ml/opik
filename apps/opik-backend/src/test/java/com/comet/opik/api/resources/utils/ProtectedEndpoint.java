@@ -4,7 +4,6 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.utils.JsonUtils;
 import com.github.tomakehurst.wiremock.WireMockServer;
-import com.github.tomakehurst.wiremock.client.WireMock;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
@@ -20,8 +19,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 
-import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
-import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,24 +29,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * so the permission checks hold whatever the resource would answer.
  */
 public record ProtectedEndpoint(
-        String method, String path, Entity<?> entity, List<WorkspaceUserPermission> permissions,
-        boolean publicFallback) {
+        String method, String path, Entity<?> entity, List<WorkspaceUserPermission> permissions) {
 
     private static final String USER = RandomStringUtils.secure().nextAlphanumeric(10);
-
-    public ProtectedEndpoint(String method, String path, Entity<?> entity,
-            List<WorkspaceUserPermission> permissions) {
-        this(method, path, entity, permissions, false);
-    }
-
-    /**
-     * Marks an endpoint that RemoteAuthService also serves to unauthenticated callers of public workspaces.
-     * A denied caller is then retried as a public visitor, which looks the workspace up by name, so these
-     * endpoints are checked by {@link #assertPublicFallbackRejectedWhenDenied} instead of the 403 check.
-     */
-    public ProtectedEndpoint withPublicFallback() {
-        return new ProtectedEndpoint(method, path, entity, permissions, true);
-    }
 
     public static ProtectedEndpoint get(String path, WorkspaceUserPermission... permissions) {
         return new ProtectedEndpoint("GET", path, null, List.of(permissions));
@@ -81,17 +63,8 @@ public record ProtectedEndpoint(
         return new ProtectedEndpoint(method, path, Entity.json(Map.of()), List.of(permissions));
     }
 
-    /** One argument pair per (endpoint, required permission) for endpoints that answer a denial with 403. */
+    /** One argument pair per (endpoint, required permission). */
     public static Stream<Arguments> permissionDenials(Stream<ProtectedEndpoint> endpoints) {
-        return denials(endpoints.filter(endpoint -> !endpoint.publicFallback()));
-    }
-
-    /** One argument pair per (endpoint, required permission) for endpoints with the public-visitor fallback. */
-    public static Stream<Arguments> publicFallbackDenials(Stream<ProtectedEndpoint> endpoints) {
-        return denials(endpoints.filter(ProtectedEndpoint::publicFallback));
-    }
-
-    private static Stream<Arguments> denials(Stream<ProtectedEndpoint> endpoints) {
         return endpoints.flatMap(endpoint -> endpoint.permissions().stream()
                 .map(permission -> Arguments.of(endpoint, permission)));
     }
@@ -124,21 +97,6 @@ public record ProtectedEndpoint(
 
         try (var response = send(client, baseUri, apiKey, workspaceName)) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
-        }
-    }
-
-    public void assertPublicFallbackRejectedWhenDenied(WireMockServer wireMock, ClientSupport client,
-            String baseUri, WorkspaceUserPermission deniedPermission) {
-        String apiKey = UUID.randomUUID().toString();
-        String workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
-        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock, apiKey, workspaceName,
-                deniedPermission.getValue());
-        wireMock.stubFor(WireMock.get(urlPathEqualTo("/workspaces/workspace-id"))
-                .withQueryParam("name", equalTo(workspaceName))
-                .willReturn(aResponse().withStatus(HttpStatus.SC_BAD_REQUEST)));
-
-        try (var response = send(client, baseUri, apiKey, workspaceName)) {
-            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
         }
     }
 

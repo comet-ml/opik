@@ -47,6 +47,7 @@ public class VideoMimeTypeUtils {
         this.destinationGuard = DestinationGuard.builder()
                 .mode(config.getVideoUrlDestinationGuard())
                 .scheme(config.getMediaUrlDestinationScheme())
+                .allowedCidrs(config.getVideoUrlDestinationGuardAllowedCidrs())
                 .build();
     }
 

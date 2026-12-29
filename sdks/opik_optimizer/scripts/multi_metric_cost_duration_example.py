@@ -70,7 +70,7 @@ prompt = ChatPrompt(
 )
 
 optimizer = HRPO(
-    model="openai/gpt-5-nano",
+    model="openai/gpt-6-luna",
     model_parameters={
         "temperature": 1.0,
         "max_completion_tokens": 20000,

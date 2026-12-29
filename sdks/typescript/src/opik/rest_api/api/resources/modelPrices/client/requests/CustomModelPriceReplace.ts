@@ -14,6 +14,8 @@ export interface CustomModelPriceReplace {
     dryRun?: boolean;
     /** The whole list after the change; rows left out are deleted */
     rows: OpikApi.JsonNode[];
+    /** The whole list of priced fields after the change; absent keeps the saved fields, empty deletes them */
+    fields?: OpikApi.JsonNode[];
     /** The version the rows were read at; a newer list answers 409 and saves nothing */
     expectedVersion?: number;
 }

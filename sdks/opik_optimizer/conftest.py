@@ -15,6 +15,7 @@ if str(ROOT_DIR) not in sys.path:
 PYTEST_PLUGIN_PREFIX = "sdks.opik_optimizer.tests.unit.fixtures"
 
 pytest_plugins = [
+    "pytester",
     f"{PYTEST_PLUGIN_PREFIX}.display_fixtures",
     f"{PYTEST_PLUGIN_PREFIX}.llm_fixtures",
     f"{PYTEST_PLUGIN_PREFIX}.llm_sequence_fixtures",

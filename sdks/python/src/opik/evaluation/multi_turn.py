@@ -1,7 +1,6 @@
 """Multi-turn test suites: the task runs a whole conversation with the agent
 under test, and the suite assertions judge it."""
 
-import json
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Union
 
 from opik import context_storage, id_helpers, opik_context
@@ -10,6 +9,7 @@ from opik.api_objects.dataset.test_suite import test_suite as test_suite_module
 from opik.api_objects.prompt import base_prompt
 from opik.decorator import error_info_collector
 from opik.evaluation import evaluator
+from opik.evaluation.suite_evaluators import prompt_json
 from opik.evaluation.suite_evaluators.llm_judge import (
     strategy_selector as suite_evaluators_strategy,
 )
@@ -213,7 +213,7 @@ def _text(value: Any) -> str:
             value = next(iter(value.values()))
     if isinstance(value, str):
         return value
-    return json.dumps(value, default=str)
+    return prompt_json.dumps(value)
 
 
 def _split_last_reply(

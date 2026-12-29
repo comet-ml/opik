@@ -90,3 +90,62 @@ class TestChatPromptEdgeCases:
         messages = prompt.get_messages(dataset_item={"code": "{x: 1}"})
 
         assert messages[0]["content"] == "Code: {x: 1}"
+
+    @pytest.mark.parametrize(
+        "columns", [("question", "answer"), ("answer", "question")]
+    )
+    def test_placeholder_inside_a_value_is_not_substituted(
+        self, columns: tuple[str, str]
+    ) -> None:
+        """A dataset value that mentions another column should be left as is."""
+        item = {
+            "question": "What does f'Result: {answer}' print?",
+            "answer": "REFERENCE",
+        }
+        dataset_item = {column: item[column] for column in columns}
+        prompt = ChatPrompt(
+            messages=[
+                user_message("Answer: {question}"),
+                user_message(
+                    [
+                        {"type": "text", "text": "Q: {question}"},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": "https://example.com/?q={question}"},
+                        },
+                    ]
+                ),
+            ],
+        )
+
+        text_only, multimodal = prompt.get_messages(dataset_item=dataset_item)
+
+        assert text_only["content"] == f"Answer: {item['question']}"
+        assert multimodal["content"][0]["text"] == f"Q: {item['question']}"
+        assert (
+            multimodal["content"][1]["image_url"]["url"]
+            == f"https://example.com/?q={item['question']}"
+        )
+
+    def test_replaces_every_placeholder_of_the_template(self) -> None:
+        """Should fill repeated and adjacent placeholders, and keep unknown ones."""
+        prompt = ChatPrompt(user="{a}{b} {a} {unknown}")
+
+        messages = prompt.get_messages(dataset_item={"a": r"\1", "b": None})
+
+        assert messages[0]["content"] == r"\1None \1 {unknown}"
+
+    def test_strips_braces_around_data_uri(self) -> None:
+        """Should strip the braces some datasets put around data URIs."""
+        prompt = ChatPrompt(
+            messages=[
+                user_message([{"type": "image_url", "image_url": {"url": "{image}"}}])
+            ]
+        )
+
+        messages = prompt.get_messages(
+            dataset_item={"image": "{data:image/png;base64,abc}"}
+        )
+
+        url = messages[0]["content"][0]["image_url"]["url"]
+        assert url == "data:image/png;base64,abc"

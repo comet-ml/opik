@@ -13,9 +13,21 @@ const topics = vi.hoisted(() => ({
   options: undefined as { enabled?: boolean } | undefined,
 }));
 const seen = vi.hoisted(() => ({ current: false }));
+const project = vi.hoisted(() => ({ id: "project-1" }));
+const route = vi.hoisted(() => ({ pathname: "/ws/projects/p/logs" }));
+const trackEvent = vi.hoisted(() => vi.fn());
+
+vi.mock("@tanstack/react-router", () => ({
+  useRouterState: ({ select }: { select: (s: unknown) => boolean }) =>
+    select({ location: { pathname: route.pathname } }),
+}));
+vi.mock("@/lib/analytics/tracking", () => ({
+  OpikEvent: { TOPICS_NAV_BADGE_SHOWN: "nav_badge_shown" },
+  trackEvent,
+}));
 
 vi.mock("@/store/AppStore", () => ({
-  useActiveProjectId: () => "project-1",
+  useActiveProjectId: () => project.id,
 }));
 vi.mock("@/api/topics/useProjectTopics", () => ({
   default: (_params: unknown, options: { enabled?: boolean }) => {
@@ -33,6 +45,8 @@ describe("TopicsNavBadge", () => {
   beforeEach(() => {
     topics.data = makeProjectTopics();
     seen.current = false;
+    route.pathname = "/ws/projects/p/logs";
+    trackEvent.mockClear();
   });
 
   it("shows Ready once the first map is built and not yet seen", () => {
@@ -59,5 +73,22 @@ describe("TopicsNavBadge", () => {
     const { container } = render(<TopicsNavBadge collapsed={false} />);
     expect(container).toBeEmptyDOMElement();
     expect(topics.options?.enabled).toBe(false);
+  });
+
+  it("reports the badge once per project, whatever remounts it", () => {
+    project.id = "reported-once";
+    const { unmount } = render(<TopicsNavBadge collapsed />);
+    unmount();
+    render(<TopicsNavBadge collapsed={false} />);
+    expect(trackEvent.mock.calls).toEqual([
+      ["nav_badge_shown", { project_id: "reported-once", collapsed: true }],
+    ]);
+  });
+
+  it("reports nothing when the map gets ready on the Topics page", () => {
+    project.id = "on-topics";
+    route.pathname = "/ws/projects/on-topics/topics";
+    render(<TopicsNavBadge collapsed={false} />);
+    expect(trackEvent).not.toHaveBeenCalled();
   });
 });

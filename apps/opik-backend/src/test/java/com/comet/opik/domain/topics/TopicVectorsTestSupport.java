@@ -1,11 +1,11 @@
 package com.comet.opik.domain.topics;
 
+import com.comet.opik.api.resources.utils.AiLabelsTestUtils;
 import com.comet.opik.api.resources.utils.TopicsReadTestUtils;
 import com.comet.opik.api.resources.utils.TopicsReadTestUtils.Caller;
 import com.comet.opik.domain.ailabels.AiLabelStatus;
 import com.comet.opik.domain.ailabels.AiLabelStatusDAO;
 import com.comet.opik.domain.ailabels.AiLabelTaskRegistry;
-import com.comet.opik.domain.ailabels.AiLabelWorkspaceDAO;
 import com.comet.opik.domain.ailabels.AiLabelsDAO;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.TopicsConfig;
@@ -53,8 +53,6 @@ import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
  */
 @RequiredArgsConstructor
 public final class TopicVectorsTestSupport {
-
-    private static final String USER = RandomStringUtils.secure().nextAlphanumeric(20);
 
     private final @NonNull OpikConfiguration opikConfig;
     private final @NonNull TransactionTemplate template;
@@ -104,7 +102,7 @@ public final class TopicVectorsTestSupport {
         return workspaceWith(true, true);
     }
 
-    /** Enabled in ai_label_workspaces or not, and listed in topics.enabledWorkspaces or not. */
+    /** Listed in aiLabels.enabledWorkspaces or not, and listed in topics.enabledWorkspaces or not. */
     public Caller workspaceWith(boolean aiLabels, boolean listed) {
         var caller = readUtils.caller();
         setAiLabels(caller.workspaceId(), aiLabels);
@@ -114,29 +112,18 @@ public final class TopicVectorsTestSupport {
         return caller;
     }
 
-    /** Takes the workspace off ai-labels, as its admin does, with no deploy. */
+    /** Takes the workspace off aiLabels.enabledWorkspaces. */
     public void workspaceOptOut(String workspaceId) {
         setAiLabels(workspaceId, false);
     }
 
-    /** The workspace's ai_label_workspaces row, as its admin's opt-in or opt-out writes it. */
     private void setAiLabels(String workspaceId, boolean enabled) {
-        template.inTransaction(WRITE, handle -> {
-            handle.attach(AiLabelWorkspaceDAO.class).upsert(workspaceId, enabled, USER);
-            return null;
-        });
+        AiLabelsTestUtils.setEnabled(opikConfig.getAiLabels(), workspaceId, enabled);
     }
 
     /** The workspace's vectors watermark, {@code null} before its first workspace read. */
     public Instant watermark(String workspaceId) {
         return workspaceService.vectorsWatermarks(List.of(workspaceId)).get(workspaceId);
-    }
-
-    /** Listed in topics.enabledWorkspaces only, with no ai_label_workspaces row at all. */
-    public Caller listedWithoutAiLabelsRow() {
-        var caller = readUtils.caller();
-        setListed(caller.workspaceId(), true);
-        return caller;
     }
 
     /**

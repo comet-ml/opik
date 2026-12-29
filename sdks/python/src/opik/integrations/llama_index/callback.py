@@ -1,5 +1,6 @@
 import contextvars
 import logging
+import threading
 from typing import Optional, Dict, Any, List, Union
 import uuid
 
@@ -67,7 +68,13 @@ class LlamaIndexCallbackHandler(base_handler.BaseCallbackHandler):
 
         # Event tracking - shared across contexts, but events have unique IDs
         self._map_event_id_to_span_data: Dict[str, span.SpanData] = {}
+        self._map_event_id_to_llm_class_name: Dict[str, str] = {}
         self._map_event_id_to_output: Dict[str, Any] = {}
+        # Events whose output is stored, per active root, so that end_trace can drop
+        # them once it has read the output it needs. A root's entry exists from
+        # start_trace to end_trace; events ending after that store nothing.
+        self._map_root_id_to_event_ids: Dict[str, List[str]] = {}
+        self._event_outputs_lock = threading.Lock()
 
         # For streaming: end_trace may be called before event_end, so we need to
         # defer the trace output update until the event output is available
@@ -115,24 +122,36 @@ class LlamaIndexCallbackHandler(base_handler.BaseCallbackHandler):
             self._opik_client.__internal_api__trace__(
                 **span_creation_result.trace_data.as_start_parameters
             )
-            _llama_root.set(span_creation_result.trace_data)
+            root: Union[span.SpanData, trace.TraceData] = (
+                span_creation_result.trace_data
+            )
         else:
             self._opik_context_storage.add_span_data(span_creation_result.span_data)
             self._opik_client.__internal_api__span__(
                 **span_creation_result.span_data.as_start_parameters
             )
-            _llama_root.set(span_creation_result.span_data)
+            root = span_creation_result.span_data
+
+        _llama_root.set(root)
+        with self._event_outputs_lock:
+            self._map_root_id_to_event_ids[root.id] = []
+
+    def _release_event_outputs(self, root_id: str) -> None:
+        with self._event_outputs_lock:
+            for event_id in self._map_root_id_to_event_ids.pop(root_id, []):
+                self._map_event_id_to_output.pop(event_id, None)
 
     def end_trace(
         self,
         trace_id: Optional[str] = None,
         trace_map: Optional[Dict[str, List[str]]] = None,
     ) -> None:
-        if not trace_map:
-            return
-
         root = _llama_root.get()
         if root is None:
+            return
+
+        if not trace_map:
+            self._release_event_outputs(root.id)
             return
 
         last_event = _get_last_event(trace_map)
@@ -154,6 +173,8 @@ class LlamaIndexCallbackHandler(base_handler.BaseCallbackHandler):
             # Note: We don't set end_time here because the actual end is when
             # the last event ends, not when LlamaIndex calls end_trace().
             self._pending_root_output_updates[last_event] = root
+
+        self._release_event_outputs(root.id)
 
         # Clean up context storage
         if isinstance(root, span.SpanData):
@@ -220,6 +241,9 @@ class LlamaIndexCallbackHandler(base_handler.BaseCallbackHandler):
         )
         span_data = span_creation_result.span_data
         self._map_event_id_to_span_data[event_id] = span_data
+        llm_class_name = event_parsing_utils.get_llm_class_name(event_type, payload)
+        if llm_class_name is not None:
+            self._map_event_id_to_llm_class_name[event_id] = llm_class_name
         self._opik_context_storage.add_span_data(span_data)
 
         if (
@@ -249,8 +273,16 @@ class LlamaIndexCallbackHandler(base_handler.BaseCallbackHandler):
         if not event_id:
             return
 
-        # Store output for end_trace
-        self._map_event_id_to_output[event_id] = span_output
+        # Store output for end_trace, only while the root is active. An event that
+        # ends after end_trace (a streamed last event, possibly in a task whose
+        # context still holds the ended root) is handled by the pending update below.
+        current_root = _llama_root.get()
+        if current_root is not None:
+            with self._event_outputs_lock:
+                root_event_ids = self._map_root_id_to_event_ids.get(current_root.id)
+                if root_event_ids is not None:
+                    root_event_ids.append(event_id)
+                    self._map_event_id_to_output[event_id] = span_output
 
         # Check if there's a pending root trace/span output update for this event.
         # This happens when end_trace() was called before event_end() (streaming scenario).
@@ -266,7 +298,10 @@ class LlamaIndexCallbackHandler(base_handler.BaseCallbackHandler):
         if event_id in self._map_event_id_to_span_data:
             span_data = self._map_event_id_to_span_data[event_id]
 
-            llm_usage_info = event_parsing_utils.get_usage_data(payload)
+            llm_usage_info = event_parsing_utils.get_usage_data(
+                payload,
+                llm_class_name=self._map_event_id_to_llm_class_name.pop(event_id, None),
+            )
             span_data.update(**llm_usage_info.__dict__)
             span_data.update(output=span_output, error_info=error_info).init_end_time()
 

@@ -19,6 +19,18 @@ def registry():
 
 
 class TestSharedCacheRegistry:
+    def test_get__other_server_or_workspace__returns_different_instances(
+        self, registry
+    ):
+        a = registry.get("proj", "prod", None, server_url="http://a", workspace="w1")
+        b = registry.get("proj", "prod", None, server_url="http://a", workspace="w2")
+        c = registry.get("proj", "prod", None, server_url="http://b", workspace="w1")
+        assert len({id(a), id(b), id(c)}) == 3
+        assert (
+            registry.get("proj", "prod", None, server_url="http://a", workspace="w1")
+            is a
+        )
+
     def test_get__same_key__returns_same_instance(self, registry):
         a = registry.get("proj", None, None)
         b = registry.get("proj", None, None)

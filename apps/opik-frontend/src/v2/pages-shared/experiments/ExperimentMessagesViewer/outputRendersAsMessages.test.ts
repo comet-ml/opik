@@ -133,6 +133,54 @@ describe("getHiddenOutputKeys", () => {
     expect(getHiddenOutputKeys(output)).toEqual([]);
   });
 
+  it.each([
+    [
+      "an Anthropic message",
+      {
+        id: "msg_01",
+        type: "message",
+        role: "assistant",
+        model: "claude-sonnet-4-5",
+        content: [{ type: "text", text: "Yes" }],
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage: { input_tokens: 10, output_tokens: 1 },
+        context: ["policy.md"],
+      },
+    ],
+    [
+      "a Gemini response",
+      {
+        candidates: [
+          {
+            content: { role: "model", parts: [{ text: "Yes" }] },
+            finish_reason: "STOP",
+          },
+        ],
+        usage_metadata: { total_token_count: 3 },
+        model_version: "gemini-2.5-flash",
+        response_id: "r1",
+        context: ["policy.md"],
+      },
+    ],
+    [
+      "a Bedrock Converse response",
+      {
+        output: { message: { role: "assistant", content: [{ text: "Yes" }] } },
+        stopReason: "end_turn",
+        usage: { inputTokens: 10, outputTokens: 1, totalTokens: 11 },
+        metrics: { latencyMs: 300 },
+        context: ["policy.md"],
+      },
+    ],
+  ])(
+    "reports only the extra keys beside %s",
+    (_, output: Record<string, unknown>) => {
+      expect(outputRendersAsMessages(output)).toBe(true);
+      expect(getHiddenOutputKeys(output)).toEqual(["context"]);
+    },
+  );
+
   it("reports the keys beside a playground-style output", () => {
     expect(
       getHiddenOutputKeys({ output: "Yes", context: ["policy.md"] }),

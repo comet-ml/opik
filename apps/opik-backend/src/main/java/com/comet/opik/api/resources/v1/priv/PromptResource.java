@@ -102,7 +102,10 @@ public class PromptResource {
         String workspaceId = requestContext.get().getWorkspaceId();
 
         log.info("Creating prompt with name '{}', on workspace_id '{}'", prompt.name(), workspaceId);
-        prompt = promptService.create(prompt);
+        prompt = promptService.create(prompt)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> setRequestContext(ctx, requestContext))
+                .block();
         log.info("Prompt created with id '{}' name '{}', on workspace_id '{}'", prompt.id(), prompt.name(),
                 workspaceId);
 
@@ -445,7 +448,10 @@ public class PromptResource {
         String workspaceId = requestContext.get().getWorkspaceId();
         log.info("Setting environments '{}' on prompt version '{}' on workspace_id '{}'",
                 request.environments(), versionId, workspaceId);
-        promptService.setVersionEnvironment(versionId, request.environments());
+        promptService.setVersionEnvironment(versionId, request.environments())
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> setRequestContext(ctx, requestContext))
+                .block();
         log.info("Successfully set environments '{}' on prompt version '{}' on workspace_id '{}'",
                 request.environments(), versionId, workspaceId);
         return Response.noContent().build();
@@ -505,7 +511,10 @@ public class PromptResource {
         log.info("Restoring prompt version with id '{}' for prompt id '{}' on workspace_id '{}'",
                 versionId, promptId, workspaceId);
 
-        PromptVersion restoredVersion = promptService.restorePromptVersion(promptId, versionId);
+        PromptVersion restoredVersion = promptService.restorePromptVersion(promptId, versionId)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> setRequestContext(ctx, requestContext))
+                .block();
 
         log.info("Successfully restored prompt version with id '{}' for prompt id '{}' on workspace_id '{}'",
                 versionId, promptId, workspaceId);

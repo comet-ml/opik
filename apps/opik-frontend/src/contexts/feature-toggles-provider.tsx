@@ -37,9 +37,10 @@ const DEFAULT_STATE: FeatureToggles = {
   [FeatureToggleKeys.AGENT_INSIGHTS_GUIDANCE_ENABLED]: false,
   [FeatureToggleKeys.PROJECT_HOMEPAGE_ENABLED]: false,
   [FeatureToggleKeys.ANNOTATION_QUEUE_AUTOMATION_ENABLED]: false,
+  // Matches the backend default, so a backend that omits the key never shows the Studio as limited.
+  [FeatureToggleKeys.OPTIMIZATION_STUDIO_RUNS_ENABLED]: true,
   [FeatureToggleKeys.EVENT_BRIDGE_ALERTS_ENABLED]: false,
   [FeatureToggleKeys.COST_INTELLIGENCE_ENABLED]: false,
-  [FeatureToggleKeys.MODEL_PRICES_ENABLED]: false,
   [FeatureToggleKeys.TOPICS_ENABLED]: false,
   [FeatureToggleKeys.SPAN_LLM_AS_JUDGE_ENABLED]: false,
   [FeatureToggleKeys.SPAN_USER_DEFINED_METRIC_PYTHON_ENABLED]: false,

@@ -7,6 +7,8 @@ import com.comet.opik.api.runner.RunnerType;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.RunnerService;
+import com.comet.opik.infrastructure.FeatureFlags;
+import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.redis.StringRedisClient;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ClientErrorException;
@@ -135,7 +137,8 @@ class PairingServiceImplTest {
         @BeforeEach
         @SuppressWarnings("unchecked")
         void setUp() {
-            service = new PairingServiceImpl(redisClient, idGenerator, projectService, runnerService);
+            service = new PairingServiceImpl(redisClient, idGenerator, projectService, runnerService,
+                    connectEnabledFeatureFlags());
             lenient().when(redisClient.createBatch()).thenReturn(batch);
             lenient().when(batch.<String, String>getMap(anyString(), any())).thenReturn(batchMap);
             lenient().when(batchMap.putAllAsync(any(Map.class))).thenReturn(null);
@@ -297,7 +300,8 @@ class PairingServiceImplTest {
 
         @BeforeEach
         void setUp() {
-            service = new PairingServiceImpl(redisClient, idGenerator, projectService, runnerService);
+            service = new PairingServiceImpl(redisClient, idGenerator, projectService, runnerService,
+                    connectEnabledFeatureFlags());
         }
 
         @Test
@@ -470,5 +474,11 @@ class PairingServiceImplTest {
                     "created_at", "2026-01-01T00:00:00Z",
                     "type", RunnerType.ENDPOINT.getValue());
         }
+    }
+
+    private static FeatureFlags connectEnabledFeatureFlags() {
+        OpikConfiguration configuration = new OpikConfiguration();
+        configuration.getServiceToggles().setOpikConnectEnabled(true);
+        return new FeatureFlags(configuration);
     }
 }

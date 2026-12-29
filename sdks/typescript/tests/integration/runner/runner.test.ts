@@ -5,11 +5,13 @@
  * Test 2 (mask):  register echo_config agent, create mask, create job with
  *                 mask_id, verify the mask value appears in the job result and trace output.
  *
- * Requires a running Opik backend (local or cloud).
+ * Requires a running Opik backend (local or cloud) and a built SDK
+ * (`npm run build`): the agent app runs on plain node against `dist`.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { Opik } from "@/index";
 import { ConfigManager } from "@/agent-config";
@@ -19,7 +21,9 @@ import {
 } from "../api/shouldRunIntegrationTests";
 
 const shouldRunApiTests = shouldRunIntegrationTests();
-const ECHO_APP = path.join(__dirname, "echo_app.ts");
+const SDK_ROOT = path.resolve(__dirname, "../../..");
+const SDK_BUILD = path.join(SDK_ROOT, "dist/index.js");
+const ECHO_APP = path.join(__dirname, "echo_app.mjs");
 const PROJECT_NAME = `ts-runner-e2e-${Date.now()}`;
 
 const JOB_COMPLETION_TIMEOUT = 30_000;
@@ -55,6 +59,10 @@ describe.skipIf(!shouldRunApiTests)("Runner Integration Tests", () => {
   beforeAll(async () => {
     console.log(getIntegrationTestStatus());
     if (!shouldRunApiTests) return;
+
+    if (!fs.existsSync(SDK_BUILD)) {
+      throw new Error(`${SDK_BUILD} not found: run "npm run build" before the runner tests`);
+    }
 
     client = new Opik({ projectName: PROJECT_NAME });
 
@@ -112,11 +120,10 @@ describe.skipIf(!shouldRunApiTests)("Runner Integration Tests", () => {
       env.OPIK_WORKSPACE = process.env.OPIK_WORKSPACE;
     }
 
-    // Spawn echo_app.ts with tsx
     outputLines = [];
-    runnerProcess = spawn("npx", ["tsx", ECHO_APP], {
+    runnerProcess = spawn(process.execPath, [ECHO_APP], {
       env,
-      cwd: path.resolve(__dirname, "../../.."),
+      cwd: SDK_ROOT,
       stdio: ["pipe", "pipe", "pipe"],
     });
 
@@ -151,7 +158,9 @@ describe.skipIf(!shouldRunApiTests)("Runner Integration Tests", () => {
         return true;
       }
       return null;
-    }, AGENT_REGISTRATION_TIMEOUT);
+    }, AGENT_REGISTRATION_TIMEOUT).catch((error: Error) => {
+      throw new Error(`${error.message}\nAgent app output:\n${outputLines.join("\n")}`);
+    });
   }, RUNNER_STARTUP_TIMEOUT + AGENT_REGISTRATION_TIMEOUT + 5_000);
 
   afterAll(async () => {

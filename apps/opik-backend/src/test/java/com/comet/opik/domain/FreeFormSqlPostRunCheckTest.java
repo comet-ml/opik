@@ -72,6 +72,8 @@ class FreeFormSqlPostRunCheckTest {
             .getDatabaseAnalyticsReadOnlyFreeFormSql();
     private static final DatabaseAnalyticsReadOnlyFreeFormSqlConfig EXTENDED = TestConfigUtils.loadConfigTest()
             .getDatabaseAnalyticsReadOnlyFreeFormExtendedSql();
+    private static final DatabaseAnalyticsReadOnlyFreeFormSqlConfig COST_INTELLIGENCE = TestConfigUtils
+            .loadConfigTest().getDatabaseAnalyticsReadOnlyCostIntelligenceSql();
     /** A SQL-created account whose authored_feedback_scores policy, and local-table policies, were never created. */
     private static final String PARTIAL_USER = "ro_partial_policies";
     private static final int ROWS = FreeFormSqlTestData.PER_PROJECT;
@@ -111,6 +113,7 @@ class FreeFormSqlPostRunCheckTest {
     private Client admin;
     private Client standard;
     private Client extended;
+    private Client costIntelligence;
     private Client partial;
     /** The scope every case runs in: workspace A, project A1. */
     private String workspaceA;
@@ -133,6 +136,7 @@ class FreeFormSqlPostRunCheckTest {
         }
         standard = client(STANDARD.getUsername());
         extended = client(EXTENDED.getUsername());
+        costIntelligence = client(COST_INTELLIGENCE.getUsername());
         partial = client(PARTIAL_USER);
     }
 
@@ -147,6 +151,17 @@ class FreeFormSqlPostRunCheckTest {
         var data = FreeFormSqlTestData.seed(client, wireMock, admin);
         workspaceA = data.a1().workspace().id();
         projectA = data.a1().id();
+        seedSkillFlags();
+    }
+
+    /** One flag per trace, in the trace's own project. Written here because only cost-api writes this table. */
+    private void seedSkillFlags() {
+        admin.queryAll("""
+                INSERT INTO %1$s.cipx_session_skill_flags
+                    (workspace_id, project_id, skill, flag, session_id, turn, trace_id, pass_version)
+                SELECT DISTINCT workspace_id, project_id, 'skill', 'workaround', toString(id), 1, id, 1
+                FROM %1$s.traces WHERE workspace_id = '%2$s'
+                """.formatted(DATABASE_NAME, workspaceA));
     }
 
     @AfterAll
@@ -158,6 +173,7 @@ class FreeFormSqlPostRunCheckTest {
                 var a = admin;
                 var s = standard;
                 var e = extended;
+                var c = costIntelligence;
                 var p = partial) {
             // WireMock is this suite's own; Redis and MySQL are the shared reusable containers, left for the rest.
             wireMock.server().stop();
@@ -179,12 +195,14 @@ class FreeFormSqlPostRunCheckTest {
         standardConfig.setUsername(standardUser);
         var extendedConfig = new DatabaseAnalyticsReadOnlyFreeFormSqlConfig();
         extendedConfig.setUsername(EXTENDED.getUsername());
+        var costIntelligenceConfig = new DatabaseAnalyticsReadOnlyFreeFormSqlConfig();
+        costIntelligenceConfig.setUsername(COST_INTELLIGENCE.getUsername());
         var dao = flushingDao(standardClient);
         var postRunCheck = FreeFormSqlQueryServiceTest.postRunCheck(FreeFormSqlPostRunCheckConfig.Mode.ENFORCE);
         // Names are presentation, out of scope here: the enricher hands the extended account's rows back as they are.
         return new FreeFormSqlQueryService(dao, mock(FreeFormSqlEntityNameEnricher.class,
                 invocation -> invocation.getArgument(0)), new FreeFormSqlQueryLogReader(dao, postRunCheck),
-                postRunCheck, analytics, standardConfig, extendedConfig);
+                postRunCheck, analytics, standardConfig, extendedConfig, costIntelligenceConfig);
     }
 
     /**
@@ -192,7 +210,7 @@ class FreeFormSqlPostRunCheckTest {
      * ClickHouse's own flush interval, so a case takes milliseconds rather than the configured delay.
      */
     private FreeFormSqlQueryDAO flushingDao(Client standardClient) {
-        return new FreeFormSqlQueryDAOImpl(standardClient, extended, admin) {
+        return new FreeFormSqlQueryDAOImpl(standardClient, extended, costIntelligence, admin) {
             @Override
             public CompletableFuture<List<FreeFormSqlQueryLogEntry>> fetchQueryLog(String queryId, String user) {
                 admin.queryAll("SYSTEM FLUSH LOGS ON CLUSTER '{cluster}' query_log");
@@ -217,26 +235,34 @@ class FreeFormSqlPostRunCheckTest {
     }
 
     static Stream<Arguments> verifiedShapes() {
+        return verifiedShapes("authored_feedback_scores", "entity_id");
+    }
+
+    /** @param table one that is never Distributed and holds a row per trace, whose id is in {@code traceId} */
+    private static Stream<Arguments> verifiedShapes(String table, String traceId) {
         return Stream.of(
                 arguments("top-level read", count("traces"), ROWS),
                 arguments("JOIN", count("traces AS t INNER JOIN traces AS u ON t.id = u.id"), ROWS),
                 arguments("CTE", "WITH c AS (SELECT id FROM traces) %s".formatted(count("c")), ROWS),
                 arguments("CTE over a table that is never Distributed",
-                        "WITH c AS (SELECT entity_id FROM authored_feedback_scores) %s".formatted(count("c")), ROWS),
+                        "WITH c AS (SELECT %s FROM %s) %s".formatted(traceId, table, count("c")), ROWS),
                 arguments("derived table", count("(SELECT id FROM spans)"), ROWS),
                 arguments("UNION", count("(SELECT id FROM traces UNION ALL SELECT id FROM spans)"), 2 * ROWS),
                 arguments("IN subquery", count("traces WHERE id IN (SELECT id FROM traces)"), ROWS),
                 arguments("IN over a table read nowhere else",
                         count("spans WHERE trace_id IN (SELECT id FROM traces)"), ROWS),
                 arguments("IN over a table that is never Distributed",
-                        count("traces WHERE id IN (SELECT entity_id FROM authored_feedback_scores)"), ROWS),
-                arguments("EXISTS", count("traces WHERE EXISTS (SELECT 1 FROM authored_feedback_scores)"), ROWS));
+                        count("traces WHERE id IN (SELECT %s FROM %s)".formatted(traceId, table)), ROWS),
+                arguments("EXISTS", count("traces WHERE EXISTS (SELECT 1 FROM %s)".formatted(table)), ROWS));
     }
 
-    /** Every shape as each account: the extended one runs on its own client and is checked as its own user. */
+    /** Every shape as each account, on its own client, checked as its own user and over tables it may read. */
     static Stream<Arguments> verifiedShapesAsEachAccount() {
-        return verifiedShapes().flatMap(shape -> Stream.of(FreeFormSqlAccount.values())
-                .map(account -> arguments(shape.get()[0], account, shape.get()[1], shape.get()[2])));
+        return Stream.of(FreeFormSqlAccount.values())
+                .flatMap(account -> (switch (account) {
+                    case STANDARD, EXTENDED -> verifiedShapes();
+                    case COST_INTELLIGENCE -> verifiedShapes("cipx_session_skill_flags", "trace_id");
+                }).map(shape -> arguments(shape.get()[0], account, shape.get()[1], shape.get()[2])));
     }
 
     @ParameterizedTest(name = "{0} as {1}")
@@ -244,6 +270,16 @@ class FreeFormSqlPostRunCheckTest {
     @DisplayName("results of every verifiable shape are returned, and scoped, as each account")
     void verifiedShapes(String name, FreeFormSqlAccount account, String query, int expected) {
         assertThat(run(account, query)).isEqualTo(String.valueOf(expected));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("verifiedShapes")
+    @DisplayName("with no project, the extended account's results cover every project of the workspace and are verified")
+    void verifiedShapesOverEveryProject(String name, String query, int expectedPerProject) {
+        // Workspace A holds projects A1 and A2, so every shape counts twice what one project does.
+        assertThat(service(standard, STANDARD.getUsername())
+                .executeQuery(FreeFormSqlAccount.EXTENDED, workspaceA, null, query)
+                .join().results().getFirst().get("n").asText()).isEqualTo(String.valueOf(2 * expectedPerProject));
     }
 
     static Stream<Arguments> scalarSubqueryReadingATableIsRejected() {
@@ -293,6 +329,95 @@ class FreeFormSqlPostRunCheckTest {
                 .cause().satisfies(FreeFormSqlQueryServiceTest.withheld(500));
     }
 
+    /** The log entries of {@code query} run in workspace A and project A1, straight through the DAO. */
+    private List<FreeFormSqlQueryLogEntry> logEntriesOf(String query) {
+        var dao = flushingDao(standard);
+        String queryId = UUID.randomUUID().toString();
+        dao.execute(FreeFormSqlAccount.STANDARD, workspaceA, projectA.toString(), query, queryId).join();
+        return dao.fetchQueryLog(queryId, STANDARD.getUsername()).join();
+    }
+
+    @Test
+    @DisplayName("every log entry of a query, shard-side ones included, records the scope it was sent with")
+    void logEntriesRecordTheScope() {
+        var entries = logEntriesOf(count("traces"));
+
+        assertThat(entries).isNotEmpty().allSatisfy(entry -> {
+            assertThat(entry.workspaceId()).isEqualTo(workspaceA);
+            assertThat(entry.projectId()).isEqualTo(projectA.toString());
+        });
+        assertThat(FreeFormSqlPolicyCheck.scopeMismatch(workspaceA, projectA.toString(), entries)).isEmpty();
+    }
+
+    static Stream<Arguments> overriddenScopeIsAMismatch() {
+        String otherWorkspace = UUID.randomUUID().toString();
+        return Stream.of(
+                arguments("workspace", "SQL_workspace_id = '%s'".formatted(otherWorkspace), otherWorkspace, null),
+                arguments("project", "SQL_project_id = '*'", null, FreeFormSqlQueryDAO.PROJECT_ID_ALL));
+    }
+
+    /**
+     * The service rejects a SETTINGS clause before running, so the override is run through the DAO: what the check
+     * must catch if that guard is ever bypassed.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource
+    @DisplayName("a query overriding its scope is logged with the scope it ran with, which the check reports")
+    void overriddenScopeIsAMismatch(String name, String setting, String ranWorkspace, String ranProject) {
+        var entries = logEntriesOf("%s SETTINGS %s".formatted(count("traces"), setting));
+
+        assertThat(entries).isNotEmpty().allSatisfy(entry -> {
+            assertThat(entry.workspaceId()).isEqualTo(ranWorkspace == null ? workspaceA : ranWorkspace);
+            assertThat(entry.projectId()).isEqualTo(ranProject == null ? projectA.toString() : ranProject);
+        });
+        assertThat(FreeFormSqlPolicyCheck.scopeMismatch(workspaceA, projectA.toString(), entries)).isPresent();
+    }
+
+    static Stream<Arguments> scopedSettingsAreInTheResolvedTree() {
+        String traces = "SELECT id FROM traces SETTINGS SQL_workspace_id = '%s'".formatted(UUID.randomUUID());
+        return Stream.of(
+                arguments("the query", "SELECT count() FROM traces SETTINGS SQL_project_id = '*'"),
+                arguments("derived table", "SELECT count() FROM (%s)".formatted(traces)),
+                arguments("CTE", "WITH c AS (%s) SELECT count() FROM c".formatted(traces)),
+                arguments("one UNION branch",
+                        "SELECT count() FROM (SELECT id FROM traces UNION ALL %s)".formatted(traces)),
+                arguments("JOIN",
+                        "SELECT count() FROM spans AS s INNER JOIN (%s) AS t ON s.trace_id = t.id".formatted(traces)),
+                arguments("IN", "SELECT count() FROM spans WHERE trace_id IN (%s)".formatted(traces)),
+                arguments("EXISTS", "SELECT count() FROM spans WHERE EXISTS (%s)".formatted(traces)),
+                arguments("scalar subquery", "SELECT (SELECT count() FROM (%s))".formatted(traces)));
+    }
+
+    /** Read through the DAO: the service rejects a SETTINGS clause on the AST before it resolves the tree. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource
+    @DisplayName("ClickHouse's real resolved tree shows a setting changed by the query or by any subquery")
+    void scopedSettingsAreInTheResolvedTree(String name, String query) {
+        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, costIntelligence, admin)
+                .explainQueryTree(FreeFormSqlAccount.STANDARD, workspaceA, projectA.toString(), query).join();
+
+        assertThat(FreeFormSqlQueryService.containsScopedSettings(tree)).isTrue();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("verifiedShapes")
+    @DisplayName("the resolved tree of a query that changes no setting shows none, though the scope is sent as settings")
+    void resolvedTreeShowsNoSettingsOfTheRequest(String name, String query, int expected) {
+        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, costIntelligence, admin)
+                .explainQueryTree(FreeFormSqlAccount.STANDARD, workspaceA, projectA.toString(), query).join();
+
+        assertThat(FreeFormSqlQueryService.containsScopedSettings(tree)).isFalse();
+    }
+
+    @Test
+    @DisplayName("a setting scoped to a subquery is absent from the log, which is why the tree is checked")
+    void subqueryScopedSettingIsNotInTheLog() {
+        var entries = logEntriesOf(count("(SELECT id FROM traces SETTINGS SQL_workspace_id = '%s')"
+                .formatted(UUID.randomUUID())));
+
+        assertThat(FreeFormSqlPolicyCheck.scopeMismatch(workspaceA, projectA.toString(), entries)).isEmpty();
+    }
+
     void assertRejected(String query, Class<? extends WebApplicationException> type, String... message) {
         assertThatThrownBy(() -> run(query))
                 .isInstanceOf(CompletionException.class)
@@ -338,7 +463,7 @@ class FreeFormSqlPostRunCheckTest {
     @DisplayName("a scalar subquery stored by reference hides its reads, so it is rejected too")
     void storedScalarIsOpaque() {
         String query = "SELECT count() FROM traces WHERE has((SELECT groupArray(id) FROM spans), id)";
-        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, admin)
+        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, costIntelligence, admin)
                 .explainQueryTree(FreeFormSqlAccount.STANDARD, workspaceA, projectA.toString(), query).join();
         assertThat(FreeFormSqlSubqueries.subqueryReads(tree, DATABASE_NAME).opaque()).isTrue();
         assertRejected("""
@@ -351,7 +476,7 @@ class FreeFormSqlPostRunCheckTest {
     @MethodSource
     @DisplayName("the scalar gate classifies subqueries from ClickHouse's real resolved query tree")
     void scalarReads(String name, String query, Set<String> expected) {
-        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, admin)
+        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, costIntelligence, admin)
                 .explainQueryTree(FreeFormSqlAccount.STANDARD, workspaceA, projectA.toString(), query).join();
         assertThat(FreeFormSqlSubqueries.subqueryReads(tree, DATABASE_NAME).scalar()).isEqualTo(expected);
     }
@@ -364,7 +489,7 @@ class FreeFormSqlPostRunCheckTest {
                 WHERE id IN (SELECT id FROM spans) AND EXISTS (SELECT 1 FROM authored_feedback_scores)
                     AND id IN (SELECT id FROM traces WHERE id != (SELECT max(id) FROM spans))
                 """;
-        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, admin)
+        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, costIntelligence, admin)
                 .explainQueryTree(FreeFormSqlAccount.STANDARD, workspaceA, projectA.toString(), query).join();
         var reads = FreeFormSqlSubqueries.subqueryReads(tree, DATABASE_NAME);
         assertThat(reads.filter()).containsExactlyInAnyOrder("%s.spans".formatted(DATABASE_NAME),

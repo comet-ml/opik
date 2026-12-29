@@ -51,10 +51,10 @@ This workflow will:
 
 #### **Frontend (TypeScript/React)**
 
-- **Framework**: Vitest, Playwright, React Testing Library
+- **Framework**: Vitest, React Testing Library
 - **Test organization**: Co-located with components or in dedicated test directories
 - **Naming conventions**: `should render user profile`, `should handle form submission`
-- **Test location**: `apps/opik-frontend/src/` (unit) or `tests_end_to_end/e2e/` (cross-stack)
+- **Test location**: `apps/opik-frontend/src/` (the cross-stack end-to-end suite is maintained outside this repository)
 
 #### **Python SDK**
 

@@ -36,7 +36,9 @@ client. Most problems end there.
   <Accordion title="`404 Not Found` from `/opik/api/v1/mcp`">
     Your deployment doesn't run the hosted server, or the URL is wrong. Opik
     Cloud runs it, and so can a dedicated or self-hosted Comet deployment, such
-    as `https://<company>.comet-hosted.com`.
+    as `https://<company>.comet-hosted.com`. Open-source Opik serves it at
+    `<your Opik URL>/api/v1/mcp` unless it was started with `--no-mcp` (see
+    [MCP server](/self-host/configure/mcp-server)).
 
     - Check the URL: the address you open Comet at, followed by
       `/opik/api/v1/mcp`. Before sign-in the hosted server answers `401`, not
@@ -120,7 +122,8 @@ client. Most problems end there.
     On Opik Cloud, and on a dedicated or self-hosted Comet deployment that runs
     it, you get the hosted server: your client signs in through the browser and
     nothing is stored in its
-    config. Everywhere else, or with `--local-server`, you get the local server:
+    config. Open-source Opik that runs the server gets it with no sign-in.
+    Everywhere else, or with `--local-server`, you get the local server:
     `uvx opik-mcp` runs on your machine with `OPIK_API_KEY` and `OPIK_WORKSPACE`
     in the client's `env` block. `uvx opik mcp status` shows which one each client
     uses. [Advanced setup](/mcp-server/advanced-setup#hosted-or-local-server) has
@@ -128,11 +131,19 @@ client. Most problems end there.
   </Accordion>
   <Accordion title="Is it safe to let an agent write to my workspace?">
     The agent acts with your permissions and cannot exceed them. One tool,
-    `write`, can score, comment, save prompt versions and create traces, test
-    suites and experiments; everything else is read-only, and **nothing can be
-    deleted** — there is no delete operation at all. Keep your client's tool
+    `write`, can score, comment, save prompt versions, create traces, test
+    suites, experiments and annotation queues, and build dashboards; everything
+    else is read-only, and **nothing can be deleted** — there is no delete
+    operation at all. Keep your client's tool
     approval on for writes. Trace content is text your users wrote, so treat
     anything the agent reads from a trace as data, not as instructions.
+  </Accordion>
+  <Accordion title="Can my assistant build dashboards?">
+    Yes. Ask for one in plain words, such as *"make a dashboard for this project
+    with cost, latency and failed traces"*. It builds project and workspace
+    dashboards from the built-in widgets, and can reorganize the ones you already
+    have. Custom widgets are still built with Ollie. See
+    [Build dashboards with your coding agent](/tracing/dashboards/dashboards#build-dashboards-with-your-coding-agent).
   </Accordion>
   <Accordion title="Is there a read-only mode or a per-project scope?">
     Not yet. Until then, use your client's tool approval to gate the `write` tool.

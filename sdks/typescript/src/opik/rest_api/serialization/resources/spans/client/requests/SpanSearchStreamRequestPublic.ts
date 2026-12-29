@@ -19,6 +19,7 @@ export const SpanSearchStreamRequestPublic: core.serialization.Schema<
     limit: core.serialization.number().optional(),
     lastRetrievedId: core.serialization.property("last_retrieved_id", core.serialization.string().optional()),
     truncate: core.serialization.boolean().optional(),
+    stripAttachments: core.serialization.property("strip_attachments", core.serialization.boolean().optional()),
     exclude: core.serialization.list(SpanSearchStreamRequestPublicExcludeItem).optional(),
     fromTime: core.serialization.property("from_time", core.serialization.date().optional()),
     toTime: core.serialization.property("to_time", core.serialization.date().optional()),
@@ -34,6 +35,7 @@ export declare namespace SpanSearchStreamRequestPublic {
         limit?: number | null;
         last_retrieved_id?: string | null;
         truncate?: boolean | null;
+        strip_attachments?: boolean | null;
         exclude?: SpanSearchStreamRequestPublicExcludeItem.Raw[] | null;
         from_time?: string | null;
         to_time?: string | null;

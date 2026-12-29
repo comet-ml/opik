@@ -74,6 +74,10 @@ jobs:
           contents: read
           packages: write
         uses: ./.github/workflows/build_e2e_docker.yaml
+        with:
+          # This workflow runs on every backend change on main, so it is the one that saves the
+          # backend build cache. The other callers only read it.
+          save_build_cache: true
 
     run-e2e:
         # No explicit if: needed here -- the default success() check skips this
@@ -128,6 +132,7 @@ jobs:
             # Avoid Buildx Bake concurrent image export collisions in CI.
             COMPOSE_BAKE: false
             TOGGLE_RUNNERS_ENABLED: "true"
+            TOGGLE_OPIK_CONNECT_ENABLED: "true"
             # Match how the server runs in production: ids whose embedded UUIDv7
             # timestamp is outside the ingestion window are rejected, not accepted.
             UUID_VALIDATION_ENABLED: "true"
@@ -150,7 +155,7 @@ jobs:
         - name: Install opik SDK
           run: |
             cd ${{ github.workspace }}/sdks/python
-            uv pip install --system .
+            uv pip install --system ".[evaluation]"
 
         - name: Run smoke tests
           run: |

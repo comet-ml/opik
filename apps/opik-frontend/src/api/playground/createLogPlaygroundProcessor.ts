@@ -1,5 +1,4 @@
 import { v7 } from "uuid";
-import pick from "lodash/pick";
 import omit from "lodash/omit";
 import isPlainObject from "lodash/isPlainObject";
 
@@ -16,6 +15,7 @@ import api, { SPANS_REST_ENDPOINT, TRACES_REST_ENDPOINT } from "@/api/api";
 import { snakeCaseObj } from "@/lib/utils";
 import { createBatchProcessor } from "@/lib/batches";
 import { RunStreamingReturn } from "@/api/playground/useCompletionProxyStreaming";
+import { UsageType } from "@/types/shared";
 import { getRequestParameters } from "@/lib/modelUtils";
 import {
   COMPOSED_PROVIDER_TYPE,
@@ -101,11 +101,30 @@ const createBatchSpans = async (spans: LogSpan[]) => {
 };
 
 const PLAYGROUND_TRACE_SPAN_NAME = "chat_completion_create";
-const USAGE_FIELDS_TO_SEND = [
-  "completion_tokens",
-  "prompt_tokens",
-  "total_tokens",
-];
+const USAGE_TOTALS = ["completion_tokens", "prompt_tokens", "total_tokens"];
+
+const countsOf = (usage: UsageType, prefix: string): Record<string, number> =>
+  Object.entries(usage).reduce<Record<string, number>>(
+    (counts, [key, value]) =>
+      isPlainObject(value)
+        ? { ...counts, ...countsOf(value as UsageType, `${prefix}.${key}`) }
+        : Number.isInteger(value)
+          ? { ...counts, [`${prefix}.${key}`]: value as number }
+          : counts,
+    {},
+  );
+
+// Logged as the SDK logs a provider's usage, the totals next to every count under original_usage, so the backend
+// bills the cached and reasoning tokens as it does on an SDK span. Span usage holds only whole numbers.
+const spanUsageOf = (usage: UsageType): Record<string, number> => ({
+  ...Object.fromEntries(
+    USAGE_TOTALS.filter((key) => Number.isInteger(usage[key])).map((key) => [
+      key,
+      usage[key] as number,
+    ]),
+  ),
+  ...countsOf(usage, "original_usage"),
+});
 
 const getRunErrorInfo = (run: LogQueueParams): LogErrorInfo | undefined => {
   const error = parseCompletionError(run);
@@ -196,7 +215,7 @@ const getSpanFromRun = (
     },
     output: spanOutput,
     ...(errorInfo && { errorInfo }),
-    usage: !run.usage ? undefined : pick(run.usage, USAGE_FIELDS_TO_SEND),
+    usage: !run.usage ? undefined : spanUsageOf(run.usage),
     model: spanModel,
     provider: spanProvider,
     source,

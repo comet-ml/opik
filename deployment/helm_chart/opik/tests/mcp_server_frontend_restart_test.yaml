@@ -1,0 +1,38 @@
+suite: MCP server route restarts the frontend
+
+templates:
+  - templates/deployment.yaml
+
+tests:
+  - it: restarts the frontend, and only it, when the route is added
+    set:
+      opik-mcp.enabled: true
+      podAnnotations:
+        team: ml
+    documentSelector:
+      path: metadata.name
+      value: opik-frontend
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations
+          value:
+            team: ml
+            opik.comet.com/mcp-route: "true"
+
+  - it: leaves the backend pods alone when the route is added
+    set:
+      opik-mcp.enabled: true
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations
+
+  - it: adds no annotation by default
+    documentSelector:
+      path: metadata.name
+      value: opik-frontend
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations

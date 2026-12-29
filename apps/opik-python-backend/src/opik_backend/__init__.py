@@ -29,6 +29,10 @@ from opik_backend.http_utils import build_error_response
 # Note: All auto-instrumentation is handled by 'opentelemetry-instrument' command in entrypoint.sh
 
 def create_app(test_config=None, should_init_executor=True):
+    # First, before the executors and the RQ worker threads start any process.
+    from opik_backend.job_credentials import take_keys_from_environment
+    take_keys_from_environment()
+
     app = Flask(__name__, instance_relative_config=True)
 
     # Configure logging

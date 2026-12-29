@@ -11,4 +11,6 @@ export interface CustomModelPriceMatch {
     nameForm?: string;
     row?: OpikApi.CustomModelPriceRow;
     targetRow?: OpikApi.CustomModelPriceRow;
+    /** How the Cost center lists the row the name matched: override, custom or alias; absent for a built-in price */
+    type?: OpikApi.CustomModelPriceMatchType;
 }

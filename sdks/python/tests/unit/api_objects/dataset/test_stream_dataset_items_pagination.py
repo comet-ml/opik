@@ -179,6 +179,24 @@ def test_stream_dataset_items__nb_samples__still_caps_the_read(nb_samples):
     assert len(items) == nb_samples
 
 
+def test_stream_dataset_items__empty_selection__yields_nothing_without_request():
+    client = Mock()
+    source = _RowSource([_row("r01")])
+    client.datasets.stream_dataset_items.side_effect = source.stream
+
+    items = list(
+        rest_operations.stream_dataset_items(
+            rest_client=client,
+            dataset_name="d",
+            project_name=None,
+            dataset_item_ids=[],
+        )
+    )
+
+    assert items == []
+    assert source.requests == []
+
+
 def test_stream_dataset_items__dataset_item_ids__still_filters_and_stops_when_all_found():
     rows = [_row(f"r{i:02d}") for i in (9, 8, 7, 6, 5)]
 

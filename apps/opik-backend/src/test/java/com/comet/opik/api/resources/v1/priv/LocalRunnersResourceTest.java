@@ -3,6 +3,7 @@ package com.comet.opik.api.resources.v1.priv;
 import com.comet.opik.api.connect.ActivateRequest;
 import com.comet.opik.api.connect.CreateSessionRequest;
 import com.comet.opik.api.connect.CreateSessionResponse;
+import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
@@ -38,6 +39,7 @@ import com.comet.opik.api.runner.ParamPresence;
 import com.comet.opik.api.runner.RunnerType;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -46,6 +48,7 @@ import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.core.Response;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -149,9 +152,11 @@ class LocalRunnersResourceTest {
     private LocalRunnersResourceClient runnersClient;
     private PairingResourceClient pairingClient;
     private ProjectResourceClient projectClient;
+    private OpikConfiguration opikConfig;
 
     @BeforeAll
-    void setUpAll(ClientSupport client) {
+    void setUpAll(ClientSupport client, OpikConfiguration opikConfig) {
+        this.opikConfig = opikConfig;
         var baseURI = TestUtils.getBaseUrl(client);
         ClientSupportUtils.config(client);
         mockTargetWorkspace(API_KEY, TEST_WORKSPACE, WORKSPACE_ID, USER);
@@ -1494,6 +1499,150 @@ class LocalRunnersResourceTest {
     }
 
     @Nested
+    @DisplayName("Opik Connect switched off")
+    class OpikConnectOff {
+
+        // Literal: the CLI, the pairing page and Ollie show this text to users.
+        private static final List<String> UNAVAILABLE = List.of("Opik Connect is temporarily unavailable.");
+
+        private WorkspaceContext ctx;
+        private UUID projectId;
+
+        @BeforeEach
+        void setUp() {
+            ctx = createIsolatedWorkspace();
+            projectId = createProject(ctx.apiKey, ctx.workspace);
+        }
+
+        @AfterEach
+        void restore() {
+            opikConfig.getServiceToggles().setOpikConnectEnabled(true);
+        }
+
+        private void switchOff() {
+            opikConfig.getServiceToggles().setOpikConnectEnabled(false);
+        }
+
+        private CreateSessionRequest sessionRequest(RunnerType type, byte[] activationKey) {
+            return CreateSessionRequest.builder()
+                    .projectId(projectId)
+                    .activationKey(Base64.getEncoder().encodeToString(activationKey))
+                    .ttlSeconds(300)
+                    .type(type)
+                    .build();
+        }
+
+        private UUID submitReadFile(UUID runnerId) {
+            return runnersClient.createBridgeCommand(runnerId, BridgeCommandSubmitRequest.builder()
+                    .type(BridgeCommandType.READ_FILE)
+                    .args(MAPPER.createObjectNode().put("path", "src/main.py"))
+                    .build(), ctx.apiKey, ctx.workspace).commandId();
+        }
+
+        private void assertUnavailable(Response response, int status) {
+            assertThat(response.getStatus()).isEqualTo(status);
+            assertThat(response.readEntity(ErrorMessage.class).errors()).isEqualTo(UNAVAILABLE);
+        }
+
+        @Test
+        void connectPairingIsRefusedAndEndpointPairingWorks() {
+            switchOff();
+
+            try (var response = pairingClient.callCreateSession(
+                    sessionRequest(RunnerType.CONNECT, randomActivationKey()), ctx.apiKey, ctx.workspace)) {
+                assertUnavailable(response, 403);
+            }
+
+            UUID endpointRunnerId = connectRunnerWithPairing("endpoint-runner", projectId, ctx.apiKey,
+                    ctx.workspace);
+            assertThat(runnersClient.listRunners(projectId, ctx.apiKey, ctx.workspace).content())
+                    .extracting(LocalRunner::id)
+                    .containsExactly(endpointRunnerId);
+            UUID jobId = createRunningJob(endpointRunnerId, AGENT_NAME, projectId, ctx.apiKey, ctx.workspace);
+            assertThat(runnersClient.getJob(jobId, ctx.apiKey, ctx.workspace).status())
+                    .isEqualTo(LocalRunnerJobStatus.RUNNING);
+        }
+
+        @Test
+        void connectSessionCreatedBeforeSwitchOffCannotBeActivated() {
+            byte[] activationKey = randomActivationKey();
+            CreateSessionResponse session = pairingClient.createSession(
+                    sessionRequest(RunnerType.CONNECT, activationKey), ctx.apiKey, ctx.workspace);
+            switchOff();
+
+            ActivateRequest activateRequest = ActivateRequest.builder()
+                    .runnerName("connect-runner")
+                    .hmac(computeHmac(session.sessionId(), activationKey, "connect-runner"))
+                    .build();
+            try (var response = pairingClient.callActivate(session.sessionId(), activateRequest, ctx.apiKey,
+                    ctx.workspace)) {
+                assertUnavailable(response, 404);
+            }
+        }
+
+        @Test
+        void connectedConnectRunnerIsStoppedHiddenAndRemoved() {
+            UUID connectRunnerId = connectRunnerWithBridge("connect-runner", projectId, ctx.apiKey,
+                    ctx.workspace);
+            UUID endpointRunnerId = connectRunnerWithPairing("endpoint-runner", projectId, ctx.apiKey,
+                    ctx.workspace);
+            switchOff();
+
+            LocalRunner.LocalRunnerPage page = runnersClient.listRunners(projectId, 0, 1, ctx.apiKey, ctx.workspace);
+            assertThat(page.content()).extracting(LocalRunner::id).containsExactly(endpointRunnerId);
+            assertThat(page.total()).isEqualTo(1);
+
+            try (var response = runnersClient.callGetRunner(connectRunnerId, ctx.apiKey, ctx.workspace)) {
+                assertThat(response.getStatus()).isEqualTo(404);
+            }
+            try (var response = runnersClient.callHeartbeat(connectRunnerId, ctx.apiKey, ctx.workspace)) {
+                assertThat(response.getStatus()).isEqualTo(410);
+            }
+
+            // Removed for good: switching back on does not bring it back.
+            opikConfig.getServiceToggles().setOpikConnectEnabled(true);
+            assertThat(runnersClient.listRunners(projectId, ctx.apiKey, ctx.workspace).content())
+                    .extracting(LocalRunner::id)
+                    .containsExactly(endpointRunnerId);
+            runnersClient.heartbeat(endpointRunnerId, ctx.apiKey, ctx.workspace);
+        }
+
+        @Test
+        void everyBridgeEndpointIsRefused() {
+            UUID runnerId = connectRunnerWithBridge("connect-runner", projectId, ctx.apiKey, ctx.workspace);
+            UUID commandId = submitReadFile(runnerId);
+            switchOff();
+
+            try (var response = runnersClient.callSubmitBridgeCommand(runnerId, BridgeCommandSubmitRequest.builder()
+                    .type(BridgeCommandType.READ_FILE)
+                    .args(MAPPER.createObjectNode().put("path", "src/main.py"))
+                    .build(), ctx.apiKey, ctx.workspace)) {
+                assertUnavailable(response, 403);
+            }
+            try (var response = runnersClient.callNextBridgeCommands(runnerId,
+                    BridgeCommandNextRequest.builder().maxCommands(10).build(), ctx.apiKey, ctx.workspace)) {
+                assertUnavailable(response, 410);
+            }
+            try (var response = runnersClient.callReportBridgeResult(runnerId, commandId,
+                    BridgeCommandResultRequest.builder()
+                            .status(BridgeCommandStatus.COMPLETED)
+                            .result(MAPPER.createObjectNode().put("content", "file data"))
+                            .build(),
+                    ctx.apiKey, ctx.workspace)) {
+                assertUnavailable(response, 403);
+            }
+            try (var response = runnersClient.callGetBridgeCommand(runnerId, commandId, false, 0, ctx.apiKey,
+                    ctx.workspace)) {
+                assertUnavailable(response, 403);
+            }
+            try (var response = runnersClient.callGetBridgeCommand(runnerId, commandId, true, 1, ctx.apiKey,
+                    ctx.workspace)) {
+                assertUnavailable(response, 403);
+            }
+        }
+    }
+
+    @Nested
     @DisplayName("Bridge Happy Path")
     class BridgeHappyPath {
 
@@ -1600,6 +1749,27 @@ class LocalRunnersResourceTest {
                             .args(MAPPER.createObjectNode().put("path", "f.py"))
                             .build(),
                     ctx.apiKey, ctx.workspace)) {
+                assertThat(response.getStatus()).isEqualTo(409);
+            }
+        }
+
+        @Test
+        void endpointRunnerReportingBridgeCapability_returns409() {
+            var ctx = createIsolatedWorkspace();
+            UUID projectId = createProject(ctx.apiKey, ctx.workspace);
+            UUID runnerId = connectRunnerWithPairing("endpoint-with-bridge", projectId, ctx.apiKey, ctx.workspace);
+            runnersClient.heartbeatWithCapabilities(runnerId, List.of("jobs", "bridge"), ctx.apiKey, ctx.workspace);
+
+            try (var response = runnersClient.callSubmitBridgeCommand(runnerId,
+                    BridgeCommandSubmitRequest.builder()
+                            .type(BridgeCommandType.READ_FILE)
+                            .args(MAPPER.createObjectNode().put("path", "f.py"))
+                            .build(),
+                    ctx.apiKey, ctx.workspace)) {
+                assertThat(response.getStatus()).isEqualTo(409);
+            }
+            try (var response = runnersClient.callNextBridgeCommands(runnerId,
+                    BridgeCommandNextRequest.builder().maxCommands(10).build(), ctx.apiKey, ctx.workspace)) {
                 assertThat(response.getStatus()).isEqualTo(409);
             }
         }

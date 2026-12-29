@@ -170,7 +170,7 @@ def _print_oql_examples() -> None:
     )
 
 
-def _validate_filter_syntax(filter_string: str) -> None:
+def validate_filter_syntax(filter_string: str) -> None:
     """Validate OQL filter syntax, printing user-friendly errors and raising ValueError."""
     from opik.api_objects import opik_query_language
 
@@ -458,7 +458,7 @@ def export_traces(
 
     # Validate filter syntax before using it
     if filter_string and filter_string.strip():
-        _validate_filter_syntax(filter_string)
+        validate_filter_syntax(filter_string)
 
     skipped_count = 0
     had_errors = False
@@ -968,7 +968,7 @@ def export_project_traces(
 
         # Validate filter syntax before doing anything else
         if filter_string and filter_string.strip():
-            _validate_filter_syntax(filter_string)
+            validate_filter_syntax(filter_string)
 
         # Initialize client
         if api_key:

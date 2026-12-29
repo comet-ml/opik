@@ -20,10 +20,22 @@ except ImportError:
 LOGGER = logging.getLogger(__name__)
 
 _ENCODER_EXTENSIONS: Set[Tuple[Type, Callable[[Any], Any]]] = set()
+_TRACKED_CONTAINER_BASES = (dict, list, set, frozenset, GeneratorType, tuple)
+_TRACKED_CONTAINER_TYPES = frozenset(_TRACKED_CONTAINER_BASES)
+_UNTRACKED_LEAF_TYPES = frozenset({str, int, float, bool, type(None), bytes})
 
 
 def register_encoder_extension(obj_type: Type, encoder: Callable[[Any], Any]) -> None:
     _ENCODER_EXTENSIONS.add((obj_type, encoder))
+
+
+def has_encoder_extension(obj: Any) -> bool:
+    return any(isinstance(obj, type_) for type_, _ in _ENCODER_EXTENSIONS)
+
+
+def pydantic_model_fields(model: pydantic.BaseModel) -> Dict[str, Any]:
+    extra = model.__pydantic_extra__
+    return {**model.__dict__, **(extra if isinstance(extra, dict) else {})}
 
 
 def stringify_key(key: Any) -> str:
@@ -42,10 +54,23 @@ def encode(obj: Any, seen: Optional[Set[int]] = None) -> Any:
     if seen is None:
         seen = set()
 
-    is_dataclass = dataclasses.is_dataclass(obj)
-    # slots=True dataclass instances have no __dict__, or only a partial one
-    # inherited from a non-slots base, but are still encoded recursively.
-    track_cycles = is_dataclass or hasattr(obj, "__dict__")
+    obj_type = type(obj)
+    if obj_type in _UNTRACKED_LEAF_TYPES:
+        is_dataclass = False
+        track_cycles = False
+    elif obj_type in _TRACKED_CONTAINER_TYPES:
+        is_dataclass = False
+        track_cycles = True
+    else:
+        is_dataclass = dataclasses.is_dataclass(obj)
+        # slots=True dataclass instances have no __dict__, or only a partial one
+        # inherited from a non-slots base, but are still encoded recursively.
+        track_cycles = (
+            is_dataclass
+            or hasattr(obj, "__dict__")
+            or isinstance(obj, _TRACKED_CONTAINER_BASES)
+            or (np is not None and isinstance(obj, np.ndarray))
+        )
     if track_cycles:
         obj_id = id(obj)
         if obj_id in seen:
@@ -67,13 +92,7 @@ def encode(obj: Any, seen: Optional[Set[int]] = None) -> Any:
             return encode(obj_dict, seen)
 
         if isinstance(obj, pydantic.BaseModel):
-            obj_dict = {**obj.__dict__}
-            obj_dict.update(
-                obj.__pydantic_extra__
-                if isinstance(obj.__pydantic_extra__, dict)
-                else {}
-            )
-            return encode(obj_dict, seen)
+            return encode(pydantic_model_fields(obj), seen)
 
         if isinstance(obj, Enum):
             return encode(obj.value, seen)

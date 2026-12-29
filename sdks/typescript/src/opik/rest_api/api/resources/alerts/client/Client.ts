@@ -507,6 +507,7 @@ export class AlertsClient {
      * @param {AlertsClient.RequestOptions} requestOptions - Request-specific configuration.
      *
      * @throws {@link OpikApi.UnprocessableEntityError}
+     * @throws {@link OpikApi.TooManyRequestsError}
      *
      * @example
      *     await client.alerts.testWebhook({
@@ -570,6 +571,8 @@ export class AlertsClient {
             switch (_response.error.statusCode) {
                 case 422:
                     throw new OpikApi.UnprocessableEntityError(_response.error.body, _response.rawResponse);
+                case 429:
+                    throw new OpikApi.TooManyRequestsError(_response.error.body, _response.rawResponse);
                 default:
                     throw new errors.OpikApiError({
                         statusCode: _response.error.statusCode,

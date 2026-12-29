@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import nunjucks from "nunjucks";
 import { Prompt } from "../../../src/opik/prompt/Prompt";
 import { PromptValidationError } from "../../../src/opik/prompt/errors";
 import { PromptType } from "../../../src/opik/prompt/types";
@@ -518,6 +519,61 @@ describe("Prompt - format()", () => {
         expect(count).toBeGreaterThan(0);
         expect(count).toBeLessThan(100000);
       });
+
+      it("should apply built-in filters", () => {
+        const prompt = makeJinja2Prompt(
+          [
+            "{{ name | upper }}",
+            "{{ name | title }}",
+            "{{ items | join(',') }}",
+            "{{ items | length }}",
+            "{{ items | first }}",
+            "{{ items | last }}",
+            "{{ items | sort | join }}",
+            "{{ items | reverse | join }}",
+            "{{ missing | default('dflt') }}",
+            "{{ missing | d('d') }}",
+            "{{ nums | sum }}",
+            "{{ nums | select('odd') | join }}",
+            "{{ nums | reject('odd') | join }}",
+            "{{ row | dictsort | first | first }}",
+            "{{ row | dump }}",
+            "{{ '  x ' | trim }}",
+            "{{ 3.7 | round }}",
+            "{{ '5' | int + 1 }}",
+          ].join("|")
+        );
+
+        expect(
+          prompt.format({
+            name: "ann lee",
+            items: ["c", "a", "b"],
+            nums: [1, 2, 3],
+            row: { b: 2, a: 1 },
+          })
+        ).toBe(
+          'ANN LEE|Ann Lee|c,a,b|3|c|b|abc|bac|dflt|d|6|13|2|a|{"b":2,"a":1}|x|4|6'
+        );
+      });
+
+      it("should apply built-in tests", () => {
+        const prompt = makeJinja2Prompt(
+          [
+            "{{ name is defined }}",
+            "{{ missing is undefined }}",
+            "{{ 3 is odd }}",
+            "{{ 4 is even }}",
+            "{{ name is string }}",
+            "{{ 6 is divisibleby(3) }}",
+            "{{ name is equalto('ann') }}",
+            "{{ row is mapping }}",
+          ].join("|")
+        );
+
+        expect(prompt.format({ name: "ann", row: { a: 1 } })).toBe(
+          "true|true|true|true|true|true|true|true"
+        );
+      });
     });
 
     describe("neutralizes template escapes", () => {
@@ -640,6 +696,50 @@ describe("Prompt - format()", () => {
         );
 
         expect(prompt.format({ greeting: "hi" })).toBe("[][][][hi]");
+      });
+
+      const unregisteredNames = Object.getOwnPropertyNames(Object.prototype);
+
+      it.each(unregisteredNames)(
+        "should throw for an unregistered filter name: %s",
+        (name) => {
+          const prompt = makeJinja2Prompt(`{{ 0 | ${name} }}`);
+
+          expect(() => prompt.format({})).toThrow(/filter not found/);
+        }
+      );
+
+      it.each(unregisteredNames)(
+        "should throw for an unregistered test name: %s",
+        (name) => {
+          const prompt = makeJinja2Prompt(`{{ 0 is ${name} }}`);
+
+          expect(() => prompt.format({})).toThrow(/test not found/);
+        }
+      );
+
+      it.each(unregisteredNames)(
+        "should throw for an unregistered test name in select and reject: %s",
+        (name) => {
+          for (const filter of ["select", "reject"]) {
+            const prompt = makeJinja2Prompt(
+              `{{ items | ${filter}('${name}') | join }}`
+            );
+
+            expect(() => prompt.format({ items: [1, 2] })).toThrow(
+              /test not found/
+            );
+          }
+        }
+      );
+
+      it("should render members of template engine objects as empty", () => {
+        const engine = new nunjucks.Environment([]);
+        const prompt = makeJinja2Prompt(
+          "[{{ e.getFilter }}][{{ e.filters }}][{{ e.globals }}][{{ e.opts }}]"
+        );
+
+        expect(prompt.format({ e: engine })).toBe("[][][][]");
       });
 
       it("should refuse to include a real file a default loader would find", () => {

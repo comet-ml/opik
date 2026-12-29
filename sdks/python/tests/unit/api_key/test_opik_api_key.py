@@ -1,6 +1,7 @@
 from opik.api_key.opik_api_key import DELIMITER_CHAR, parse_api_key
 from opik.logging_messages import (
     PARSE_API_KEY_EMPTY_EXPECTED_ATTRIBUTES,
+    PARSE_API_KEY_MALFORMED_ATTRIBUTES,
     PARSE_API_KEY_TOO_MANY_PARTS,
 )
 
@@ -101,3 +102,29 @@ def test_parse_api_key__happy_path__wrong_padding(raw_key):
 
     assert comet_api_key.base_url == "https://www.comet.com"
     assert comet_api_key["baseUrl"] == "https://www.comet.com"
+
+
+@pytest.mark.parametrize(
+    "attr_string",
+    [
+        "!!!not-base64!!!",
+        # base64 of "hello" -- decodes, but is not JSON
+        "aGVsbG8=",
+        # base64 of '["x"]' -- JSON, but not an attribute dict
+        "WyJ4Il0=",
+        # base64 of '"x"' -- JSON, but not an attribute dict
+        "Ingi",
+        # valid segment with its tail cut off (truncated copy)
+        "eyJiYXNlVXJsIjogImh0dHBzOi8vb3Bpay5leGFtcGxlLmNv",
+        # valid base64, but not valid UTF-8 (UnicodeDecodeError path)
+        "//79",
+    ],
+)
+def test_parse_api_key__malformed_attributes(attr_string, capture_log):
+    raw_key = fake_api_key.SHORT_API_KEY + DELIMITER_CHAR + attr_string
+    parsed = parse_api_key(raw_key)
+
+    assert parsed is None
+    assert PARSE_API_KEY_MALFORMED_ATTRIBUTES in capture_log.messages
+    assert fake_api_key.SHORT_API_KEY not in " ".join(capture_log.messages)
+    assert attr_string not in " ".join(capture_log.messages)

@@ -1,5 +1,6 @@
 package com.comet.opik.infrastructure.llm.customllm;
 
+import com.comet.opik.infrastructure.net.AllowedCidrs;
 import com.comet.opik.infrastructure.net.DestinationGuard;
 import jakarta.ws.rs.BadRequestException;
 import org.junit.jupiter.api.DisplayName;
@@ -13,6 +14,7 @@ class ProviderBaseUrlGuardTest {
     private static final ProviderBaseUrlGuard HTTPS_ONLY = ProviderBaseUrlGuard.builder()
             .mode(DestinationGuard.Mode.STRICT)
             .scheme(DestinationGuard.Scheme.HTTPS_ONLY)
+            .allowedCidrs(AllowedCidrs.NONE)
             .build();
 
     /** A public address literal, so no DNS lookup decides the outcome. */

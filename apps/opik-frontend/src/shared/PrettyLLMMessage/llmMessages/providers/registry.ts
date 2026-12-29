@@ -2,15 +2,21 @@ import { LLMMessageFormat, LLMMessageFormatImplementation } from "../types";
 import { openaiFormat } from "./openai";
 import { langchainFormat } from "./langchain";
 import { playgroundFormat } from "./playground";
+import { anthropicFormat } from "./anthropic";
+import { bedrockFormat } from "./bedrock";
+import { googleFormat } from "./google";
 
+// Auto-detection tries the formats in this order. Anthropic and Bedrock requests also carry `messages` with roles,
+// which the OpenAI detector accepts, so they are tried first; their detectors only claim shapes OpenAI doesn't use.
 const FORMAT_REGISTRY: Record<
   LLMMessageFormat,
   LLMMessageFormatImplementation | null
 > = {
+  anthropic: anthropicFormat,
+  bedrock: bedrockFormat,
   openai: openaiFormat,
   langchain: langchainFormat,
-  anthropic: null,
-  google: null,
+  google: googleFormat,
   playground: playgroundFormat,
 };
 

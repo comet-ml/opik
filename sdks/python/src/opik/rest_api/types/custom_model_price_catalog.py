@@ -5,6 +5,7 @@ import typing
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .custom_model_price_catalog_entry import CustomModelPriceCatalogEntry
+from .custom_model_price_field import CustomModelPriceField
 
 
 class CustomModelPriceCatalog(UniversalBaseModel):
@@ -16,6 +17,21 @@ class CustomModelPriceCatalog(UniversalBaseModel):
     entries: typing.Optional[typing.List[CustomModelPriceCatalogEntry]] = pydantic.Field(default=None)
     """
     The organization's rows by model and provider, then the built-in prices, by provider and model, less those a row of the same model and provider replaces
+    """
+
+    fields: typing.Optional[typing.List[CustomModelPriceField]] = pydantic.Field(default=None)
+    """
+    The organization's priced fields, as the list returns them; absent when custom rates are off
+    """
+
+    built_in_fields: typing.Optional[typing.List[CustomModelPriceField]] = pydantic.Field(default=None)
+    """
+    Fields every organization can rate without defining them; absent when custom rates are off
+    """
+
+    custom_rates_enabled: typing.Optional[bool] = pydantic.Field(default=None)
+    """
+    Whether this organization can define fields and set custom rates
     """
 
     if IS_PYDANTIC_V2:

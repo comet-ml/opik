@@ -15,6 +15,11 @@ FAILED_SCORES_MESSAGE = (
     "Some scores were excluded from aggregated statistics because their metric "
     "failed; see `ScoreStatistics.failed_count`."
 )
+INCOMPLETE_FAILED_COUNTS_MESSAGE = (
+    "Returned `failed_count` values may be incomplete because this resumed "
+    "evaluation includes prior completed items whose scoring failures were "
+    "not persisted; see `ScoreStatistics.failed_count_incomplete`."
+)
 
 
 @dataclasses.dataclass
@@ -33,10 +38,16 @@ class ScoreStatistics:
     # every element of such a result, so a metric may contribute several records
     # under one name to a single trial.
     failed_count: int = 0
+    # True when computed over a resumed evaluation containing reconstructed
+    # prior trials. The backend does not persist failed score records, so
+    # ``failed_count`` reflects only failures observed after resume.
+    failed_count_incomplete: bool = False
 
 
 def calculate_aggregated_statistics(
     evaluation_results: List[test_result.TestResult],
+    *,
+    failed_count_incomplete: bool = False,
 ) -> Dict[str, ScoreStatistics]:
     """
     Calculate mean, max, and min scores for each score name in the evaluation test results.
@@ -57,6 +68,9 @@ def calculate_aggregated_statistics(
 
     Args:
         evaluation_results: List of TestResult objects to be aggregated
+        failed_count_incomplete: Whether prior trials in ``evaluation_results``
+            were reconstructed without unpersisted scoring failures (e.g. from
+            ``evaluate_resume``), making ``failed_count`` a lower bound.
 
     Returns:
         Dict mapping score names to their aggregated statistics
@@ -81,6 +95,10 @@ def calculate_aggregated_statistics(
 
     if failed_by_name:
         _logging.log_once_at_level(logging.WARNING, FAILED_SCORES_MESSAGE, LOGGER)
+    if failed_count_incomplete:
+        _logging.log_once_at_level(
+            logging.WARNING, INCOMPLETE_FAILED_COUNTS_MESSAGE, LOGGER
+        )
 
     # Calculate aggregated statistics for each score name
     aggregated_scores = {}
@@ -95,6 +113,7 @@ def calculate_aggregated_statistics(
                 values=values.copy(),  # Store the actual values used
                 std=std,
                 failed_count=failed_by_name.get(score_name, 0),
+                failed_count_incomplete=failed_count_incomplete,
             )
 
     return aggregated_scores

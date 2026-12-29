@@ -100,7 +100,6 @@ This workflow will:
   - **Frontend**: `apps/opik-frontend/**` → React, TypeScript, components, hooks
   - **Python SDK**: `sdks/python/**` → Python SDK patterns
   - **TypeScript SDK**: `sdks/opik-typescript/**` → TypeScript SDK patterns
-  - **E2E Tests**: `tests_end_to_end/**` → Playwright tests
   - **Docs**: `*.md`, `docs/**` → Documentation
   - **Config/Infra**: Docker, CI/CD, configuration files
 - **Skip binary files and lock files** from review

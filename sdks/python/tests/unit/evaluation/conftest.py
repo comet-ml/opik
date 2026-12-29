@@ -1,7 +1,11 @@
+from unittest import mock
+
 import pytest
 
 from opik.api_objects import opik_client
+from opik.api_objects.dataset import dataset
 from opik.evaluation.resume import checkpoint as resume_checkpoint
+from opik.rest_api.types.dataset_version_public import DatasetVersionPublic
 
 
 @pytest.fixture(autouse=True)
@@ -53,3 +57,25 @@ def _isolate_dereferenced_workspace(monkeypatch):
     monkeypatch.setattr(
         opik_client.Opik, "_dereferenced_workspace", lambda self: self._workspace
     )
+
+
+@pytest.fixture
+def nonempty_dataset_version_with_mock_stream():
+    rest_client = mock.Mock()
+    stream = rest_client.datasets.stream_dataset_items
+    stream.return_value = iter(
+        [b'{"id":"fixture-item","source":"sdk","data":{"q":"fixture"}}\n']
+    )
+    version = dataset.DatasetVersion(
+        dataset_name="fixture-dataset",
+        dataset_id="fixture-dataset-id",
+        rest_client=rest_client,
+        version_info=DatasetVersionPublic(
+            id="fixture-version-id",
+            version_hash="fixture-version-hash",
+            version_name="v1",
+            items_total=1,
+        ),
+        project_name="fixture-project",
+    )
+    return version, stream

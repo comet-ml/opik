@@ -33,7 +33,6 @@ import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
 import java.time.Duration;
-import java.util.List;
 import java.util.UUID;
 
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
@@ -81,8 +80,6 @@ class AuthModuleCache2E2Test {
                         .runtimeInfo(wireMock.runtimeInfo())
                         .redisUrl(REDIS.getRedisURI())
                         .authCacheTtlInSeconds(CACHE_TTL_IN_SECONDS)
-                        .customConfigs(List.of(new TestDropwizardAppExtensionUtils.CustomConfig(
-                                "serviceToggles.modelPricesEnabled", "true")))
                         .build());
     }
 

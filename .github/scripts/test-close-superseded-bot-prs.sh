@@ -44,14 +44,14 @@ commit() {
   printf '{"sha":"%s","parents":%s,"commit":{"author":{"email":"%s"},"committer":{"email":"%s"},"message":"%s\\n\\nbody"}}\n' \
     "$1" "$parents" "$2" "$3" "$5"
 }
-bot_commit=$(commit 1111111111aa github-actions@comet.com github-actions@comet.com single "[NA] [BE][FE] chore: sync provider model definitions")
+bot_commit=$(commit 1111111111aa 343190037+comet-ci-bot[bot]@users.noreply.github.com 343190037+comet-ci-bot[bot]@users.noreply.github.com single "[NA] [BE][FE] chore: sync provider model definitions")
 main_merge=$(commit 2222222222bb dev@comet.com noreply@github.com merge "Merge branch 'main' into ${prefix}2026-12-01-00-30-00")
 human_fix=$(commit 3333333333cc dev@comet.com dev@comet.com single "[NA] [BE] fix: add the missing model params")
 local_merge=$(commit 4444444444dd dev@comet.com dev@comet.com merge "Merge branch 'main' into ${prefix}2026-12-01-00-30-00")
 pulled_merge=$(commit 5555555555ee dev@comet.com dev@comet.com merge "Merge branch 'main' of https://github.com/comet-ml/opik into ${prefix}2026-12-01-00-30-00")
-amended_bot_commit=$(commit 6666666666ff github-actions@comet.com dev@comet.com single "[NA] [BE][FE] chore: sync provider model definitions")
-github_rebased_bot_commit=$(commit 7777777777aa github-actions@comet.com noreply@github.com single "[NA] [BE][FE] chore: sync provider model definitions")
-co_authored_bot_commit=$(commit 8888888888bb github-actions@comet.com github-actions@comet.com single "[NA] [BE][FE] chore: sync provider model definitions\\n\\nCo-authored-by: Dev <dev@comet.com>")
+amended_bot_commit=$(commit 6666666666ff 343190037+comet-ci-bot[bot]@users.noreply.github.com dev@comet.com single "[NA] [BE][FE] chore: sync provider model definitions")
+github_rebased_bot_commit=$(commit 7777777777aa 343190037+comet-ci-bot[bot]@users.noreply.github.com noreply@github.com single "[NA] [BE][FE] chore: sync provider model definitions")
+co_authored_bot_commit=$(commit 8888888888bb 343190037+comet-ci-bot[bot]@users.noreply.github.com 343190037+comet-ci-bot[bot]@users.noreply.github.com single "[NA] [BE][FE] chore: sync provider model definitions\\n\\nCo-authored-by: Dev <dev@comet.com>")
 
 open_prs() { local IFS=,; echo "[$*]" >"$FIXTURES/list.json"; }
 commits_of() {

@@ -1,9 +1,11 @@
 import { describe, it, expect } from "vitest";
 import {
+  checkLogprobScore,
   parseModelOutputString,
   parseProviderResponse,
 } from "@/evaluation/metrics/llmJudges/gEval/parser";
 import { MetricComputationError } from "@/evaluation/metrics/errors";
+import { openAILogprobResponse } from "./gEval.fixtures";
 
 describe("GEval Parser", () => {
   const metricName = "g_eval_metric";
@@ -585,6 +587,163 @@ describe("GEval Parser", () => {
         const result = parseProviderResponse(response, metricName);
 
         expect(result.value).toBeCloseTo(0.3);
+      });
+    });
+
+    describe("Off-scale replies", () => {
+      // Each reply is off the 0-10 scale, but some of its candidates are on
+      // it. Before the text score was checked, the off-scale candidates were
+      // skipped and the rest averaged into a plausible score (shown per case).
+      it.each([
+        {
+          // (0.06 * 10 + 0.04 * 9) / (0.06 + 0.04) / 10 = 0.96
+          score: 15,
+          candidates: [
+            ["15", Math.log(0.9)],
+            ["10", Math.log(0.06)],
+            ["9", Math.log(0.04)],
+          ] as Array<[string, number]>,
+        },
+        {
+          // 0.1 * 10 / 0.1 / 10 = 1.0
+          score: 100,
+          candidates: [
+            ["100", Math.log(0.9)],
+            ["10", Math.log(0.1)],
+          ] as Array<[string, number]>,
+        },
+        {
+          // 0.1 * 1 / 0.1 / 10 = 0.1
+          score: 11,
+          candidates: [
+            ["11", Math.log(0.9)],
+            ["1", Math.log(0.1)],
+          ] as Array<[string, number]>,
+        },
+      ])("should reject a reply of $score", ({ score, candidates }) => {
+        const text = JSON.stringify({ score, reason: "Off scale" });
+        const response = openAILogprobResponse(text, String(score), candidates);
+
+        expect(() => parseModelOutputString(text, metricName)).toThrow(
+          MetricComputationError
+        );
+        expect(() => parseProviderResponse(response, metricName)).toThrow(
+          MetricComputationError
+        );
+      });
+    });
+
+    describe("Weighted score", () => {
+      it("should weight the candidates rather than return the text score", () => {
+        // (0.6 * 7 + 0.3 * 8 + 0.1 * 6) / (0.6 + 0.3 + 0.1) / 10 = 0.72
+        const response = openAILogprobResponse(
+          JSON.stringify({ score: 7, reason: "Good" }),
+          "7",
+          [
+            ["7", Math.log(0.6)],
+            ["8", Math.log(0.3)],
+            ["6", Math.log(0.1)],
+          ]
+        );
+
+        const result = parseProviderResponse(response, metricName);
+
+        expect(result.value).toBeCloseTo(0.72, 12);
+        expect(result.reason).toBe("Good");
+      });
+
+      it("should score 1.0 when all the mass is on 10, whatever the logprob", () => {
+        // Expected: 10 * p / p / 10 = 1.0 for every p. In floats the division
+        // can land a hair above or below 1.0; above must not raise.
+        const failures: string[] = [];
+        for (let step = 1; step <= 2000; step++) {
+          const logprob = -step / 1000;
+          const response = openAILogprobResponse(
+            JSON.stringify({ score: 10, reason: "Perfect" }),
+            "10",
+            [["10", logprob]]
+          );
+          try {
+            const { value } = parseProviderResponse(response, metricName);
+            if (!(value <= 1.0 && Math.abs(value - 1.0) <= 1e-15)) {
+              failures.push(`${logprob}: ${value}`);
+            }
+          } catch (error) {
+            failures.push(`${logprob}: ${(error as Error).message}`);
+          }
+        }
+
+        expect(failures).toEqual([]);
+      });
+
+      // NaN and Infinity cannot come from JSON, but a provider object built
+      // in code can carry them. 1000 overflows Math.exp; exp(709) is finite,
+      // but times 10 it overflows the weighted sum.
+      it.each([
+        ["NaN", NaN],
+        ["Infinity", Infinity],
+        ["1000", 1000],
+        ["709", 709],
+      ])("should blame the logprobs for a logprob of %s", (_label, logprob) => {
+        const response = openAILogprobResponse(
+          JSON.stringify({ score: 10, reason: "Perfect" }),
+          "10",
+          [["10", logprob]]
+        );
+
+        let thrown: unknown;
+        try {
+          parseProviderResponse(response, metricName);
+        } catch (error) {
+          thrown = error;
+        }
+
+        expect(thrown).toBeInstanceOf(MetricComputationError);
+        expect((thrown as MetricComputationError).cause?.message).toMatch(
+          /logprobs are not finite or overflow: 10: /
+        );
+      });
+
+      it("should use the token candidate when every logprob is -Infinity", () => {
+        // exp(-Infinity) is 0, so no candidate carries any probability mass:
+        // the same fallback as when no candidate is a digit.
+        const response = openAILogprobResponse(
+          JSON.stringify({ score: 8, reason: "Good" }),
+          "8",
+          [
+            ["8", -Infinity],
+            ["9", -Infinity],
+          ]
+        );
+
+        const result = parseProviderResponse(response, metricName);
+
+        expect(result.value).toBe(0.8);
+      });
+    });
+
+    describe("checkLogprobScore", () => {
+      it("should set a rounding overshoot above 1.0 to 1.0", () => {
+        expect(checkLogprobScore(1.0000000000000002)).toBe(1.0);
+        expect(checkLogprobScore(1.0 + 1e-9)).toBe(1.0);
+      });
+
+      it("should keep in-range scores as they are", () => {
+        expect(checkLogprobScore(0.0)).toBe(0.0);
+        expect(checkLogprobScore(0.72)).toBe(0.72);
+        expect(checkLogprobScore(0.9999999999999998)).toBe(0.9999999999999998);
+        expect(checkLogprobScore(1.0)).toBe(1.0);
+      });
+
+      // No reply reaches these: candidates are limited to 0-10 before the
+      // weighting. They show the tolerance is narrow.
+      it.each([
+        ["a weighted mean of 10.5", 1.05],
+        ["just past the tolerance", 1.0 + 2e-9],
+        ["a negative score", -0.1],
+        ["NaN", NaN],
+      ])("should throw on %s", (_label, score) => {
+        expect(() => checkLogprobScore(score)).toThrow(/out of \[0, 1\] range/);
       });
     });
 

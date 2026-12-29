@@ -64,7 +64,9 @@ vi.mock("@/v2/components/LoadableSelectBox/LoadableSelectBox", () => ({
 }));
 
 vi.mock("@/shared/InstallOpikSection/InstallOpikSection", () => ({
-  default: () => null,
+  default: ({ command }: { command?: string }) => (
+    <pre data-testid="install-command">{command}</pre>
+  ),
 }));
 
 vi.mock("@/v2/pages-shared/onboarding/ApiKeyCard/ApiKeyCard", () => ({
@@ -89,6 +91,9 @@ const toggleEvaluator = (label: string) => {
 
 const getCode = () => screen.getByTestId("experiment-code").textContent ?? "";
 
+const getInstallCommand = () =>
+  screen.getByTestId("install-command").textContent ?? "";
+
 const renderDialog = () =>
   render(<AddExperimentDialog open setOpen={vi.fn()} projectId="project-1" />);
 
@@ -112,6 +117,23 @@ describe("AddExperimentDialog", () => {
       "metrics = [Equals(), LevenshteinRatio(), Hallucination()]",
     );
     expect(code.indexOf('"reference"')).toBeLessThan(code.indexOf('"input"'));
+  });
+
+  it("asks for the evaluation extra while an LLM judge is selected", () => {
+    renderDialog();
+
+    // Hallucination is pre-selected, and it reaches its model through LiteLLM.
+    expect(getInstallCommand()).toBe('pip install "opik[evaluation]"');
+  });
+
+  it("drops the evaluation extra when only heuristics are selected", () => {
+    renderDialog();
+
+    toggleEvaluator("Equals");
+    toggleEvaluator("Hallucination");
+
+    expect(getCode()).toContain("metrics = [Equals()]");
+    expect(getInstallCommand()).toBe("pip install opik");
   });
 
   it("keeps display order when an evaluator is removed and re-added", () => {

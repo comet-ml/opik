@@ -29,8 +29,8 @@ public class CostVersion {
      * prices after the organization's prices were looked up, {@code 1.1;fb} when the organization's prices couldn't
      * be loaded for a span with usage, even at 0, as those are the spans to find later. Only a span with a positive
      * token count can be priced by the organization's rows, so a span without one keeps its version when the load
-     * fails, and a cost from {@code metadata.cost} keeps plain {@code 1.1}. With custom model prices switched off, or
-     * nothing looked up, a built-in cost keeps plain {@code 1.1} too.
+     * fails, and a cost from {@code metadata.cost} keeps plain {@code 1.1}. With nothing looked up, a built-in cost
+     * keeps plain {@code 1.1} too.
      */
     public static String of(@NonNull PricedCost priced, @NonNull PriceLayers layers,
             @Nullable Map<String, Integer> usage) {

@@ -136,3 +136,20 @@ class TestThreadIdResolution:
         assert trace.thread_id == "thread-123"
         assert trace.metadata.get("thread_id") == "thread-123"
         assert trace.metadata.get("other_key") == "other_value"
+
+    def test_opik_tracer__int_thread_id_in_metadata__thread_id_sent_as_string(
+        self, fake_backend
+    ):
+        llm = fake.FakeListLLM(responses=["response"])
+        prompt = PromptTemplate(input_variables=["input"], template="{input}")
+        chain = prompt | llm
+
+        tracer = OpikTracer(project_name="test-project")
+        chain.invoke(
+            {"input": "test"},
+            config={"callbacks": [tracer], "metadata": {"thread_id": 1}},
+        )
+        tracer.flush()
+
+        assert len(fake_backend.trace_trees) == 1
+        assert fake_backend.trace_trees[0].thread_id == "1"

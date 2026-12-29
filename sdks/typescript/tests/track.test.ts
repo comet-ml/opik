@@ -579,3 +579,101 @@ describe("@track output set through getTrackContext()", () => {
     expect(sentSpans()[0]?.output).toEqual({ answer: "explicit-answer" });
   });
 });
+
+describe("@track return value that is not a plain object", () => {
+  class Answer {
+    constructor(public text: string) {}
+  }
+
+  type SentEntity = {
+    name: string;
+    type?: string;
+    input?: unknown;
+    output?: unknown;
+  };
+
+  let fetchSpy: MockInstance<typeof fetch>;
+  let loggerErrorSpy: MockInstance<typeof logger.error>;
+  let sentBodies: { url: string; body: Record<string, SentEntity[]> }[];
+
+  const sent = (path: string, key: "traces" | "spans") =>
+    sentBodies
+      .filter(({ url }) => url.endsWith(path))
+      .flatMap(({ body }) => body[key]);
+
+  beforeEach(() => {
+    sentBodies = [];
+    fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url, init) => {
+        sentBodies.push({
+          url: String(url),
+          body: JSON.parse(String(init?.body ?? "{}")),
+        });
+        return new Response("{}", {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      });
+    loggerErrorSpy = vi.spyOn(logger, "error");
+  });
+
+  afterEach(() => {
+    fetchSpy.mockRestore();
+    loggerErrorSpy.mockRestore();
+  });
+
+  it.each([
+    ["a list of strings", () => ["a", "b"], { result: ["a", "b"] }],
+    [
+      "a list of strings from Promise.all",
+      () => Promise.all([Promise.resolve("a"), Promise.resolve("b")]),
+      { result: ["a", "b"] },
+    ],
+    ["a Date", () => new Date(0), { result: "1970-01-01T00:00:00.000Z" }],
+    ["a class instance", () => new Answer("hi"), { result: { text: "hi" } }],
+    ["a string", () => "hi", { result: "hi" }],
+    ["a number", () => 42, { result: 42 }],
+    ["null", () => null, null],
+    ["a plain object", () => ({ text: "hi" }), { text: "hi" }],
+    ["a list of plain objects", () => [{ text: "hi" }], [{ text: "hi" }]],
+  ])(
+    "should send the trace and its healthy neighbor when the function returns %s",
+    async (_label, returnValue, expectedOutput) => {
+      const healthy = track({ name: "healthy" }, () => ({ ok: true }));
+      const tested = track({ name: "tested" }, returnValue);
+
+      await healthy("healthy-input");
+      await tested("tested-input");
+      await getTrackOpikClient().flush();
+
+      expect(sent("/traces/batch", "traces")).toEqual([
+        expect.objectContaining({
+          name: "healthy",
+          input: { arguments: ["healthy-input"] },
+          output: { ok: true },
+        }),
+        expect.objectContaining({
+          name: "tested",
+          input: { arguments: ["tested-input"] },
+          output: expectedOutput,
+        }),
+      ]);
+      expect(sent("/spans/batch", "spans")).toEqual([
+        expect.objectContaining({
+          name: "healthy",
+          type: "llm",
+          input: { arguments: ["healthy-input"] },
+          output: { ok: true },
+        }),
+        expect.objectContaining({
+          name: "tested",
+          type: "llm",
+          input: { arguments: ["tested-input"] },
+          output: expectedOutput,
+        }),
+      ]);
+      expect(loggerErrorSpy).not.toHaveBeenCalled();
+    }
+  );
+});

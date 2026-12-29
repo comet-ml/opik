@@ -1,5 +1,6 @@
 import type {
   BuiltInPrice,
+  ModelPriceFieldDef,
   ModelPriceKind,
   ModelPriceList,
   ModelPriceProblem,
@@ -12,6 +13,7 @@ import { perMillionToPerToken } from "./litellm";
 import {
   canonicalPrice,
   identityOf,
+  isPriceEdited,
   inheritedPrice,
   isSameRow,
   priceKeyOf,
@@ -20,6 +22,9 @@ import {
 import { effectivePrices } from "./catalog";
 import { PRICE_LABELS, rowLabel } from "./describe";
 import { MAX_PRICE_PER_MILLION, MAX_ROWS } from "./validation";
+import { findField } from "./fields";
+import { describeRatePer } from "./units";
+import { describeQuotedRate } from "./uploadRates";
 
 export interface SingleSave {
   request: ModelPriceReplace;
@@ -77,20 +82,28 @@ const sameText = (left: string, right: string) => left.trim() === right.trim();
 
 // Three-way merge: a field the user edited since `base` keeps the user's value, every other field takes
 // `theirs`. Sending the drawer's values as they were would silently revert someone else's save.
+export const rebasePrices = (
+  base: DrawerValues["prices"],
+  mine: DrawerValues["prices"],
+  theirs: DrawerValues["prices"],
+): DrawerValues["prices"] => {
+  const prices: DrawerValues["prices"] = {};
+  PRICE_FIELDS.forEach((field) => {
+    const edited = isPriceEdited(base[field], mine[field]);
+    const value = edited ? mine[field] : theirs[field];
+    if (value !== undefined) {
+      prices[field] = value;
+    }
+  });
+  return prices;
+};
+
 export const rebaseValues = (
   base: DrawerValues,
   mine: DrawerValues,
   theirs: DrawerValues,
 ): DrawerValues => {
-  const prices: Partial<Record<PriceField, string>> = {};
-  PRICE_FIELDS.forEach((field) => {
-    const edited =
-      canonicalPrice(mine.prices[field]) !== canonicalPrice(base.prices[field]);
-    const value = edited ? mine.prices[field] : theirs.prices[field];
-    if (value !== undefined) {
-      prices[field] = value;
-    }
-  });
+  const prices = rebasePrices(base.prices, mine.prices, theirs.prices);
   return {
     kind: mine.kind !== base.kind ? mine.kind : theirs.kind,
     aliasModel: sameText(mine.aliasModel, base.aliasModel)
@@ -324,6 +337,28 @@ export const blockingWarnings = (
 
 const OUT_OF_RANGE = /^(\S+) per 1M tokens is far from the built-in ([^:\s]+)/;
 const PER_TOKEN_HINT = "Prices in the file are per token.";
+const FAR_FROM_SAVED_RATE =
+  /^The (\S+) rate changed from (\S+) to (\S+), (over 3 times|under a third of) the saved rate\.?$/;
+
+// The backend names a rate by its usage key and gives bare numbers; the page names fields by label and unit.
+export const describeFarFromSavedRate = (
+  problem: ModelPriceProblem,
+  fields: ModelPriceFieldDef[],
+): string => {
+  const match =
+    problem.code === "far_from_saved"
+      ? FAR_FROM_SAVED_RATE.exec(problem.message)
+      : null;
+  const field = match ? findField(fields, match[1]) : undefined;
+  if (!match || !field) return problem.message;
+  const [, , from, to, distance] = match;
+  return `${field.label} changed from ${describeQuotedRate(
+    from,
+  )} to ${describeQuotedRate(to)} per ${describeRatePer(
+    field.rate_per,
+    field.unit,
+  )}, ${distance} the saved rate.`;
+};
 
 const priceFieldOf = (field?: string | null): PriceField | undefined =>
   PRICE_FIELDS.find((name) => name === field);
@@ -338,6 +373,7 @@ const describeFieldProblem = (
       "en-US",
     )} per 1M tokens. ${PER_TOKEN_HINT}`;
   }
+  if (problem.code === "far_from_saved") return problem.message;
   if (problem.code === "price_out_of_range") {
     const match = OUT_OF_RANGE.exec(problem.message);
     const detail = match
@@ -353,11 +389,12 @@ const describeFieldProblem = (
 export const describeBatchProblem = (
   problem: ModelPriceProblem,
   rows: ModelPriceRow[],
+  fields: ModelPriceFieldDef[] = [],
 ): string => {
   const row = typeof problem.row === "number" ? rows[problem.row] : undefined;
   const field = priceFieldOf(problem.field);
   const message = field
     ? describeFieldProblem(problem, field)
-    : problem.message;
+    : describeFarFromSavedRate(problem, fields);
   return row ? `${rowLabel(row)}: ${message}` : message;
 };

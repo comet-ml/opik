@@ -1,5 +1,6 @@
 from typing import List
 
+from opik.evaluation.metrics.llm_judges import parsing_helpers
 from opik.evaluation.models import base_model
 
 
@@ -24,6 +25,7 @@ The solution to evaluate is provided in the user message inside <opik_solution> 
 
 *** OUTPUT:
 Return the output in a JSON format with the keys "score" and "reason".
+The "score" value must be an integer from 0 to 10. If the evaluation criteria or steps use another scale, convert the score to 0 to 10.
 """
 
 
@@ -55,14 +57,16 @@ def build_query_messages(
     """Build messages for the GEval scoring call.
 
     System holds the static-per-metric content (task introduction, criteria, CoT,
-    output format spec); user holds the per-call solution to evaluate.
+    output format spec); user holds the per-call solution to evaluate, with any
+    ``opik_`` closing tag it carries escaped (``parsing_helpers.escape_prompt_data``).
     """
     system_content = _QUERY_SYSTEM_PROMPT.format(
         task_introduction=task_introduction,
         evaluation_criteria=evaluation_criteria,
         chain_of_thought=chain_of_thought,
     )
-    user_content = f"*** INPUT:\n<opik_solution>\n{input}\n</opik_solution>"
+    solution = parsing_helpers.escape_prompt_data(input)
+    user_content = f"*** INPUT:\n<opik_solution>\n{solution}\n</opik_solution>"
     return [
         {"role": "system", "content": system_content},
         {"role": "user", "content": user_content},

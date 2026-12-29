@@ -113,16 +113,21 @@ def _merge_reasoning_delta(
 
 
 def _handle_message_stop(event: Dict[str, Any], result: Dict[str, Any]) -> None:
-    """Extract stopReason from messageStop event."""
+    """Extract response fields from messageStop event."""
     message_stop = event.get("messageStop")
     if isinstance(message_stop, dict):
         stop_reason = message_stop.get("stopReason")
         if stop_reason:
             result["stopReason"] = stop_reason
+        additional_model_response_fields = message_stop.get(
+            "additionalModelResponseFields"
+        )
+        if additional_model_response_fields is not None:
+            result["additionalModelResponseFields"] = additional_model_response_fields
 
 
 def _handle_metadata(event: Dict[str, Any], result: Dict[str, Any]) -> None:
-    """Extract usage and metrics from metadata event."""
+    """Extract response fields from metadata event."""
     metadata = event.get("metadata")
     if not isinstance(metadata, dict):
         return
@@ -136,6 +141,10 @@ def _handle_metadata(event: Dict[str, Any], result: Dict[str, Any]) -> None:
         metrics = metadata["metrics"]
         if isinstance(metrics, dict) and "latencyMs" in metrics:
             result["metrics"] = {"latencyMs": metrics["latencyMs"]}
+
+    for key in ("trace", "serviceTier", "performanceConfig"):
+        if key in metadata and metadata[key] is not None:
+            result[key] = metadata[key]
 
 
 def aggregate_converse_stream_chunks(items: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -157,8 +166,8 @@ def aggregate_converse_stream_chunks(items: List[Dict[str, Any]]) -> Dict[str, A
     - contentBlockStart: Marks beginning of content block
     - contentBlockDelta: Contains incremental text in delta.text
     - contentBlockStop: Marks end of content block
-    - messageStop: Contains stopReason (e.g., "end_turn", "stop_sequence")
-    - metadata: Contains usage stats and performance metrics
+    - messageStop: Contains stopReason and optional additionalModelResponseFields
+    - metadata: Contains usage, metrics, trace, serviceTier, and performanceConfig
 
     Known Variations:
     - DeepSeek R1: May have different delta structure or additional reasoning fields (OPIK-2910)
@@ -187,8 +196,12 @@ def aggregate_converse_stream_chunks(items: List[Dict[str, Any]]) -> Dict[str, A
                 }
             },
             "stopReason": "end_turn",  # Optional
+            "additionalModelResponseFields": {...},  # Optional
             "usage": {...},  # Optional
-            "metrics": {"latencyMs": ...}  # Optional
+            "metrics": {"latencyMs": ...},  # Optional
+            "trace": {...},  # Optional
+            "serviceTier": {...},  # Optional
+            "performanceConfig": {...}  # Optional
         }
     """
 

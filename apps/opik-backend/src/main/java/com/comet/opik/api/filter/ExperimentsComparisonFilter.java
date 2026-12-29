@@ -102,9 +102,4 @@ public class ExperimentsComparisonFilter extends FilterImpl {
         this.value = value;
         this.operator = operator;
     }
-
-    @Override
-    public Filter build(String decodedValue) {
-        return toBuilder().value(decodedValue).build();
-    }
 }

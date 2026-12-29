@@ -1,6 +1,7 @@
 import copy
 import json
 import logging
+import re
 import warnings
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -223,33 +224,35 @@ class ChatPrompt:
                 )
 
     @staticmethod
-    def _update_string_content(content: str, label: str, value: str) -> str:
+    def _update_string_content(content: str, replacements: dict[str, str]) -> str:
         """
-        Update string content by replacing label with value.
+        Update string content by replacing each label with its value.
+
+        All labels are replaced in one pass, so a label that appears inside a
+        replacement value is kept as is.
 
         Args:
             content: String content to update
-            label: Label to replace (e.g., "{question}")
-            value: Value to replace label with
+            replacements: Values by label to replace (e.g., "{question}")
 
         Returns:
             Updated string content
         """
-        if label in content:
-            return content.replace(label, value)
-        return content
+        if not replacements:
+            return content
+        pattern = "|".join(re.escape(label) for label in replacements)
+        return re.sub(pattern, lambda match: replacements[match.group(0)], content)
 
-    @staticmethod
+    @classmethod
     def _update_content_parts(
-        content_parts: list[dict[str, Any]], label: str, value: str
+        cls, content_parts: list[dict[str, Any]], replacements: dict[str, str]
     ) -> None:
         """
-        Update content parts (multimodal) by replacing label with value in text and image_url parts.
+        Update content parts (multimodal) by replacing each label with its value in text and image_url parts.
 
         Args:
             content_parts: List of content part dictionaries
-            label: Label to replace (e.g., "{question}")
-            value: Value to replace label with
+            replacements: Values by label to replace (e.g., "{question}")
         """
         for part in content_parts:
             part_type = part.get("type")
@@ -257,16 +260,20 @@ class ChatPrompt:
             # Replace in text parts
             if part_type == "text":
                 text_content = part.get("text", "")
-                if isinstance(text_content, str) and label in text_content:
-                    part["text"] = text_content.replace(label, value)
+                if isinstance(text_content, str) and text_content:
+                    part["text"] = cls._update_string_content(
+                        text_content, replacements
+                    )
 
             # Replace in image_url parts
             elif part_type == "image_url":
                 image_url_data = part.get("image_url", {})
                 if isinstance(image_url_data, dict):
                     url = image_url_data.get("url", "")
-                    if isinstance(url, str) and label in url:
-                        image_url_data["url"] = url.replace(label, value)
+                    if isinstance(url, str) and url:
+                        image_url_data["url"] = cls._update_string_content(
+                            url, replacements
+                        )
                     sanitized_url = image_url_data.get("url", "")
                     if (
                         isinstance(sanitized_url, str)
@@ -279,14 +286,17 @@ class ChatPrompt:
     def replace_in_messages(
         self, messages: list[dict[str, Any]], label: str, value: str
     ) -> list[dict[str, Any]]:
+        return self._replace_labels_in_messages(messages, {label: str(value)})
+
+    def _replace_labels_in_messages(
+        self, messages: list[dict[str, Any]], replacements: dict[str, str]
+    ) -> list[dict[str, Any]]:
         for message in messages:
             content = message["content"]
             if isinstance(content, str):
-                message["content"] = self._update_string_content(
-                    content, label, str(value)
-                )
+                message["content"] = self._update_string_content(content, replacements)
             elif isinstance(content, list):
-                self._update_content_parts(content, label, str(value))
+                self._update_content_parts(content, replacements)
 
         return messages
 
@@ -302,10 +312,10 @@ class ChatPrompt:
         messages = self._standardize_prompts()
 
         if dataset_item:
-            for key, value in dataset_item.items():
-                # Only replace user message content:
-                label = "{" + key + "}"
-                messages = self.replace_in_messages(messages, label, str(value))
+            replacements = {
+                "{" + key + "}": str(value) for key, value in dataset_item.items()
+            }
+            messages = self._replace_labels_in_messages(messages, replacements)
         return messages
 
     def _standardize_prompts(self, **kwargs: Any) -> list[dict[str, Any]]:

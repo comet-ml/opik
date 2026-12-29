@@ -1,6 +1,0 @@
-interface:
-  display_name: "investigate-e2e-failure"
-  short_description: "Investigate a failed E2E test"
-  default_prompt: "Use $investigate-e2e-failure on <failed test, CI run or report link>."
-policy:
-  allow_implicit_invocation: false

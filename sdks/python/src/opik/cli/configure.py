@@ -2,7 +2,7 @@
 
 import os
 import urllib.parse
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 import click
 
@@ -431,6 +431,7 @@ def run_interactive_configure(
 
 def ask_for_connection(
     deployment: interactive_helpers.DeploymentType,
+    needs_api_key: Callable[[str], bool],
 ) -> Dict[str, Any]:
     """Ask the questions that say which Opik ``deployment`` is, and save nothing.
 
@@ -438,6 +439,9 @@ def ask_for_connection(
     configuring this SDK: no project name, and ~/.opik.config is neither used for
     the answers nor written. Returns the connection block the configurator hands
     over at the end, the same one `opik configure` gives the MCP step.
+
+    ``needs_api_key`` gets a self-hosted Comet's base URL and says whether to ask for
+    a key and a workspace.
     """
     connection: Dict[str, Any] = {}
 
@@ -449,6 +453,7 @@ def ask_for_connection(
         # Asks every question rather than reusing the saved answers.
         force=True,
         connection_only=True,
+        needs_api_key=needs_api_key,
         assistant_setup=keep,
         announce=install_view.render_configure_hint,
     ).configure()

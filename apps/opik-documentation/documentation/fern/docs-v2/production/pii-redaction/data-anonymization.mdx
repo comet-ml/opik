@@ -101,7 +101,6 @@ Organization admins see original data, so test with a user who is not an organiz
 - **Rules apply to all text.** A rule can also match values that are not sensitive. For example, a rule for phone numbers can also match order numbers of the same length. When you ask for a custom rule, describe the format of the data as precisely as possible.
 - **Very long values are masked whole.** When a value is too long or too complex for Opik to check against the rules, Opik replaces the whole value with `[REDACTED]`.
 - **Free-form SQL needs the permission.** Opik cannot mask the results of free-form SQL queries, such as the SQL queries of custom dashboard charts. For users without the permission, these queries return an error.
-- **Public projects are always masked.** Only workspace members can have the permission, so people who view a public project without being members see masked data.
 
 ## Next steps
 

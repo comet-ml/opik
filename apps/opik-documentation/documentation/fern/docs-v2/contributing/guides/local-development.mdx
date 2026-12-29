@@ -677,20 +677,6 @@ pip install -e .
 pytest tests/e2e
 ```
 
-### Integration Testing
-
-```bash wordWrap
-# 1. Start full Docker stack
-./opik.sh --build
-
-# 2. Run tests against full environment
-cd tests_end_to_end
-pytest tests/
-
-# 3. Clean up
-./opik.sh --stop
-```
-
 ## Performance Tips
 
 1. **Use local process mode** for fastest development cycle
@@ -758,4 +744,3 @@ make hooks-remove
 - [Backend Development Guide](backend.mdx) - Deep dive into backend development
 - [Frontend Development Guide](frontend.mdx) - Deep dive into frontend development
 - [Python SDK Development Guide](python-sdk.mdx) - SDK contribution guidelines
-- [Testing Guide](#integration-testing) - Running the full-stack end-to-end tests

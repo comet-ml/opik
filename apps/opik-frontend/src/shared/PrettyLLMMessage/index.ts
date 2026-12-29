@@ -10,6 +10,7 @@ import PrettyLLMMessageImageBlock from "./PrettyLLMMessageImageBlock";
 import PrettyLLMMessageAudioPlayerBlock from "./PrettyLLMMessageAudioPlayerBlock";
 import PrettyLLMMessageVideoBlock from "./PrettyLLMMessageVideoBlock";
 import PrettyLLMMessageCodeBlock from "./PrettyLLMMessageCodeBlock";
+import PrettyLLMMessageThinkingBlock from "./PrettyLLMMessageThinkingBlock";
 
 const PrettyLLMMessage = {
   Container: PrettyLLMMessageContainer,
@@ -24,6 +25,7 @@ const PrettyLLMMessage = {
   AudioPlayerBlock: PrettyLLMMessageAudioPlayerBlock,
   VideoBlock: PrettyLLMMessageVideoBlock,
   CodeBlock: PrettyLLMMessageCodeBlock,
+  ThinkingBlock: PrettyLLMMessageThinkingBlock,
 };
 
 export default PrettyLLMMessage;
@@ -42,4 +44,5 @@ export type {
   PrettyLLMMessageAudioPlayerBlockProps,
   PrettyLLMMessageVideoBlockProps,
   PrettyLLMMessageCodeBlockProps,
+  PrettyLLMMessageThinkingBlockProps,
 } from "./types";

@@ -248,3 +248,40 @@ def test_span__user_added_openai_keys_to_unknown_usage_themselves__they_are_incl
     trace_tree = fake_backend.trace_trees[0]
 
     assert_equal(EXPECTED_TRACE_TREE, trace_tree)
+
+
+def test_span__usage_has_non_string_keys__span_logged_without_usage(
+    fake_backend,
+):
+    opik_client = opik.Opik(batching=True)
+
+    opik_client.span(
+        type="llm",
+        name="some-name",
+        usage={"prompt_tokens": 10, 3: 4},
+    )
+    opik_client.end()
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        start_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        name="some-name",
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                start_time=ANY_BUT_NONE,
+                type="llm",
+                name="some-name",
+                usage=None,
+                spans=[],
+                source="sdk",
+            )
+        ],
+        source="sdk",
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    trace_tree = fake_backend.trace_trees[0]
+
+    assert_equal(EXPECTED_TRACE_TREE, trace_tree)

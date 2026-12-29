@@ -12,6 +12,7 @@ import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.OptimizationSearchCriteria;
 import com.comet.opik.domain.OptimizationService;
 import com.comet.opik.domain.StudioModelParameters;
+import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
@@ -47,6 +48,7 @@ import jakarta.ws.rs.core.UriInfo;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.util.List;
 import java.util.UUID;
@@ -62,10 +64,13 @@ import static com.comet.opik.utils.AsyncUtils.setRequestContext;
 @Tag(name = "Optimizations", description = "Optimization resources")
 public class OptimizationsResource {
 
+    static final String STUDIO_RUNS_PAUSED = "Optimization Studio is temporarily limited: new runs can't be started right now";
+
     private final @NonNull OptimizationService optimizationService;
     private final @NonNull Provider<RequestContext> requestContext;
     private final @NonNull IdGenerator idGenerator;
     private final @NonNull FiltersFactory filtersFactory;
+    private final @NonNull @Config("serviceToggles") ServiceTogglesConfig serviceToggles;
 
     @PUT
     @Operation(operationId = "upsertOptimization", summary = "Upsert optimization", description = "Upsert optimization", responses = {
@@ -80,6 +85,9 @@ public class OptimizationsResource {
         log.info("Upserting optimization with id '{}', name '{}', datasetName '{}', workspaceId '{}'",
                 optimization.id(), optimization.name(), optimization.datasetName(), workspaceId);
         if (optimization.studioConfig() != null) {
+            if (!serviceToggles.isOptimizationStudioRunsEnabled()) {
+                return studioRunsPaused();
+            }
             StudioModelParameters.validate(optimization.studioConfig());
         }
         var id = optimizationService.upsert(optimization)
@@ -167,6 +175,9 @@ public class OptimizationsResource {
         // For Studio optimizations, inject the API key from the request header
         var optimizationToCreate = optimization;
         if (optimization.studioConfig() != null) {
+            if (!serviceToggles.isOptimizationStudioRunsEnabled()) {
+                return studioRunsPaused();
+            }
             StudioModelParameters.validate(optimization.studioConfig());
             var opikApiKey = requestContext.get().getHeaders().getFirst(RequestContext.OPIK_API_KEY);
             var enrichedConfig = optimization.studioConfig().toBuilder()
@@ -242,5 +253,13 @@ public class OptimizationsResource {
 
         log.info("Generated logs URL for Studio optimization id: '{}'", id);
         return Response.ok(logs).build();
+    }
+
+    private Response studioRunsPaused() {
+        log.info("Refused a new Optimization Studio run, workspaceId '{}': Studio runs are paused",
+                requestContext.get().getWorkspaceId());
+        return Response.status(Response.Status.SERVICE_UNAVAILABLE)
+                .entity(new ErrorMessage(Response.Status.SERVICE_UNAVAILABLE.getStatusCode(), STUDIO_RUNS_PAUSED))
+                .build();
     }
 }

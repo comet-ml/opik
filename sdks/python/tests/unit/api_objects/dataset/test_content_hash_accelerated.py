@@ -1,8 +1,8 @@
 """What the accelerated digest owes, which is not what the standard-library one owes.
 
-`json_helpers` encodes with orjson where a wheel exists and with the standard library
+`json_helpers` encodes with meteorjson where a wheel exists and with the standard library
 everywhere else, and the two do not produce identical bytes -- the standard library
-renders a float below 1e-4 as `9.79e-05` where orjson writes `0.0000979`, and neither is
+renders a float below 1e-4 as `9.79e-05` where meteorjson writes `0.0000979`, and neither is
 configurable. So a digest made by one encoder does not match one made by the other.
 
 That is not a contract this SDK breaks, because it never compares the two. `Dataset`
@@ -17,14 +17,22 @@ asserted here instead is that the accelerated path is self-consistent, separates
 that differs, and agrees with itself across the two callers that have to agree.
 """
 
+import collections
+import dataclasses
+import datetime
+import hashlib
+import json
+
+import pydantic
 import pytest
 
 from opik import json_helpers
+from opik.api_objects import streaming_upload
 from opik.api_objects.dataset import dataset_item
 
 pytestmark = pytest.mark.skipif(
     not json_helpers.ACCELERATED,
-    reason="orjson ships no wheel for this platform, so the standard library is the "
+    reason="meteorjson ships no wheel for this platform, so the standard library is the "
     "only encoder here and test_content_hash_stability.py covers it",
 )
 
@@ -97,7 +105,7 @@ def test_content_hash__differs_from_the_standard_library(monkeypatch):
     content = {"score": 9.793360101850946e-05}
     accelerated = dataset_item.DatasetItem(**content).content_hash()
 
-    monkeypatch.setattr(json_helpers, "_orjson", None)
+    monkeypatch.setattr(json_helpers, "_meteorjson", None)
     standard = dataset_item.DatasetItem(**content).content_hash()
 
     assert accelerated != standard, (
@@ -116,9 +124,96 @@ def test_content_hash__unserializable_value__still_raises():
         dataset_item.DatasetItem(input=NotSerializable()).content_hash()
 
 
-def test_content_hash__integer_beyond_orjson_range__still_hashes():
-    """orjson refuses these before consulting `default`, so the fallback has to catch it."""
+class _Ratio(float):
+    pass
+
+
+_Coordinates = collections.namedtuple("_Coordinates", ["x", "y"])
+
+
+@pytest.mark.parametrize(
+    "value,expected_json",
+    [
+        (_Coordinates(1, 2), b'{"input":[1,2]}'),
+        (_Ratio(9.79e-05), b'{"input":0.0000979}'),
+    ],
+)
+def test_content_hash__stdlib_native_subclasses__matches_stored_content(
+    value, expected_json
+):
+    item = dataset_item.DatasetItem(input=value)
+    stored = dataset_item.DatasetItem(**json.loads(expected_json))
+
+    assert item.content_hash() == hashlib.sha256(expected_json).hexdigest()
+    assert item.content_hash() == stored.content_hash()
+
+
+def test_content_hash__integer_beyond_meteorjson_range__still_hashes():
+    """meteorjson refuses these before consulting `default`, so the fallback has to catch it."""
     digest = dataset_item.DatasetItem(big=2**64).content_hash()
 
     assert len(digest) == 64
     assert digest == dataset_item.DatasetItem(big=2**64).content_hash()
+
+
+def test_content_hash__integer_fallback__preserves_successful_model_serialization():
+    calls = []
+
+    class Model(pydantic.BaseModel):
+        @pydantic.model_serializer
+        def serialize(self):
+            calls.append(self)
+            return {"serial": len(calls), "number": 2**64}
+
+    digest = dataset_item.DatasetItem(input=Model()).content_hash()
+
+    assert (
+        digest
+        == hashlib.sha256(
+            b'{"input": {"number": 18446744073709551616, "serial": 1}}'
+        ).hexdigest()
+    )
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "kind,expected_typed",
+    [
+        ("model", {"answer": 42}),
+        ("dataclass", {"answer": 42}),
+        ("date", "2024-01-02"),
+        ("set", ["a", "b"]),
+    ],
+)
+@pytest.mark.parametrize("number", [42, 2**64])
+def test_content_hash__flexible_value__matches_json_readback(
+    kind, expected_typed, number
+):
+    class Model(pydantic.BaseModel):
+        answer: int = 42
+
+    @dataclasses.dataclass
+    class Payload:
+        answer: int = 42
+
+    values = {
+        "model": Model(),
+        "dataclass": Payload(),
+        "date": datetime.date(2024, 1, 2),
+        "set": {"a", "b"},
+    }
+    item = dataset_item.DatasetItem(input={"typed": values[kind], "number": number})
+    stored = json.loads(streaming_upload.dumps(item.get_content()))
+
+    expected_content = {"input": {"typed": expected_typed, "number": number}}
+    # JSON-native literals define the oracle without the SDK's custom conversion hook.
+    # Small integers use compact meteorjson output; out-of-range integers use stdlib output.
+    expected_json = json.dumps(
+        expected_content,
+        sort_keys=True,
+        separators=(",", ":") if number == 42 else None,
+    ).encode("utf-8")
+
+    assert stored == expected_content
+    assert item.content_hash() == hashlib.sha256(expected_json).hexdigest()
+    assert item.content_hash() == dataset_item.DatasetItem(**stored).content_hash()

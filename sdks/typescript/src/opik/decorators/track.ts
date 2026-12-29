@@ -3,6 +3,7 @@ import { OpikClient } from "@/client/Client";
 import { isTracingActive } from "@/config/TracingRuntimeConfig";
 import { logger } from "@/utils/logger";
 import { SpanType } from "@/rest_api/api/types/SpanType";
+import { isPlainObject } from "@/rest_api/core/schemas/utils/isPlainObject";
 import { Span } from "@/tracer/Span";
 import { Trace } from "@/tracer/Trace";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -133,7 +134,14 @@ function logSuccess({
     spanId: span.data.id,
     traceId: trace?.data.id,
   });
-  const output = typeof result === "object" ? result : { result };
+  // Keep only what the output schema accepts as is; wrap anything else (a string, a list of
+  // strings, a Date, a class instance) so one call cannot fail the whole batch at flush.
+  const output =
+    result === null ||
+    isPlainObject(result) ||
+    (Array.isArray(result) && result.every(isPlainObject))
+      ? result
+      : { result };
   const endTime = new Date();
 
   // Build the update object with standard fields

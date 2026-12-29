@@ -182,7 +182,7 @@ opik_callback_handler = global_handler
 @opik.track()
 def my_llm_application(user_query: str):
     """Process user query with LlamaIndex"""
-    llm = OpenAI(model="gpt-3.5-turbo")
+    llm = OpenAI(model="gpt-5.6-terra")
     messages = [
         ChatMessage(role="system", content="You are a helpful assistant."),
         ChatMessage(role="user", content=user_query),
@@ -214,7 +214,7 @@ opik_callback_handler = global_handler
 
 # Create a manual trace
 with opik.start_as_current_trace(name="user_query_processing"):
-    llm = OpenAI(model="gpt-3.5-turbo")
+    llm = OpenAI(model="gpt-5.6-terra")
     messages = [
         ChatMessage(role="user", content="Explain quantum computing in simple terms"),
     ]
@@ -318,7 +318,7 @@ set_global_handler("opik")
 
 # Configure OpenAI LLM with stream_options to include usage information
 llm = OpenAI(
-    model="gpt-3.5-turbo",
+    model="gpt-5.6-terra",
     additional_kwargs={
         "stream_options": {"include_usage": True}
     }

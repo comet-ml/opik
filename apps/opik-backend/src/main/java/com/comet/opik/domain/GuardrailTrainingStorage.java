@@ -16,10 +16,11 @@ import java.util.UUID;
 
 /**
  * The dataset of a guardrail training run in this deployment's storage, at a key derived from the run's workspace and
- * id under {@code guardrailsTraining.storagePrefix}, written before the submit and named to opik-inference as an
- * {@code s3://} URI in {@code guardrailsTraining.bucket}: the bucket opik-inference admits for this deployment, or
- * {@code s3Config}'s when none is set. The adapter a run trains is opik-inference's, in its own storage: nothing of
- * it is here.
+ * id under {@code guardrailsTraining.storagePrefix}, in {@code guardrailsTraining.bucket} or {@code s3Config}'s when
+ * none is set. It is written before the submit and read back by a retrain, by a member's download, and by an inline
+ * submit; {@link #datasetUri} names it to opik-inference instead when the transport is the {@code s3://} one, which
+ * is the only case the bucket has to be one opik-inference admits for this deployment. The adapter a run trains is
+ * opik-inference's, in its own storage: nothing of it is here.
  */
 @Singleton
 @RequiredArgsConstructor(onConstructor_ = @Inject)

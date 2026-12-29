@@ -31,6 +31,7 @@ import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -457,6 +458,6 @@ class InferenceClientDecideTest {
     }
 
     private static InferenceClient newClient(Client httpClient, OpikConfiguration config) {
-        return new InferenceClient(httpClient, config.getInference(), config.getAiLabels());
+        return new InferenceClient(httpClient, config.getInference(), config.getAiLabels(), Clock.systemUTC());
     }
 }

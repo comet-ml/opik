@@ -34,6 +34,7 @@ public class CustomLlmModule extends AbstractModule {
         return ProviderBaseUrlGuard.builder()
                 .mode(config.getDestinationGuard())
                 .scheme(config.getDestinationScheme())
+                .allowedCidrs(config.getDestinationGuardAllowedCidrs())
                 .build();
     }
 

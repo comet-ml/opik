@@ -1,10 +1,8 @@
-from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
 
 from opik import logging_messages, exceptions
 from opik.evaluation.metrics.llm_judges.g_eval import parser
 from opik.evaluation.metrics.llm_judges.g_eval.metric import GEval
-from opik.evaluation.models import base_model
 import pytest
 
 
@@ -545,10 +543,11 @@ def _provider_response(content, entries):
     )
 
 
-def _geval_on_stubbed_provider(monkeypatch, content, entries):
+def _geval_on_stubbed_provider(monkeypatch, content, entries, logprobs=True):
     """GEval wired to a stubbed LiteLLM provider: chain-of-thought generation
-    is stubbed, and the scoring call yields the given provider-shaped
-    response. Returns (metric, captured_provider_kwargs)."""
+    is stubbed, and the scoring call gets the given content, as a
+    provider-shaped response with logprobs or as a plain chat completion
+    without. Returns (metric, captured_provider_kwargs)."""
     metric = GEval(
         task_introduction="provider-path split-score intro",
         evaluation_criteria="provider-path split-score criteria",
@@ -557,37 +556,39 @@ def _geval_on_stubbed_provider(monkeypatch, content, entries):
     )
     # The subject here is the logprob parser branch, not model capability
     # detection (covered by test_geval_passes_logprobs_only_when_supported).
-    metric._log_probs_supported = True
+    metric._log_probs_supported = logprobs
+
+    def fake_generate_chat_completion(messages, response_format=None):
+        # Only the scoring call asks for a response format.
+        if response_format is None:
+            return {"content": "stub chain of thought"}
+        return {"content": content}
+
+    async def fake_agenerate_chat_completion(messages, response_format=None):
+        return fake_generate_chat_completion(messages, response_format)
+
     monkeypatch.setattr(
-        metric._model,
-        "generate_chat_completion",
-        lambda *args, **kwargs: {"content": "stub chain of thought"},
+        metric._model, "generate_chat_completion", fake_generate_chat_completion
     )
-
-    async def fake_agenerate_chat_completion(*args, **kwargs):
-        return {"content": "stub chain of thought"}
-
     monkeypatch.setattr(
-        metric._model,
-        "agenerate_chat_completion",
-        fake_agenerate_chat_completion,
+        metric._model, "agenerate_chat_completion", fake_agenerate_chat_completion
     )
     captured = {}
 
-    @contextmanager
-    def fake_get_provider_response(model_provider, messages, **kwargs):
+    # Stubbed on the model, so the real get_provider_response still wraps the
+    # errors raised while its response is parsed.
+    def fake_generate_provider_response(messages, **kwargs):
         captured.update(kwargs)
-        yield _provider_response(content, entries)
+        return _provider_response(content, entries)
 
-    monkeypatch.setattr(base_model, "get_provider_response", fake_get_provider_response)
-
-    @asynccontextmanager
-    async def fake_aget_provider_response(model_provider, messages, **kwargs):
-        captured.update(kwargs)
-        yield _provider_response(content, entries)
+    async def fake_agenerate_provider_response(messages, **kwargs):
+        return fake_generate_provider_response(messages, **kwargs)
 
     monkeypatch.setattr(
-        base_model, "aget_provider_response", fake_aget_provider_response
+        metric._model, "generate_provider_response", fake_generate_provider_response
+    )
+    monkeypatch.setattr(
+        metric._model, "agenerate_provider_response", fake_agenerate_provider_response
     )
     return metric, captured
 
@@ -775,3 +776,205 @@ def test_parser__logprob_path_with_code_fence_or_leading_prose__reason_read_like
         log_probs_supported=False,
     )
     assert wrapped.reason == text_path.reason
+
+
+def test_parser__logprob_path_boolean_score_with_digit_alternatives__raises():
+    # {"score": true, ...} has no digits after "score", so the parser falls
+    # back to the fixed offset (index 3, the " true" token). Its top logprobs
+    # hold digits, which would otherwise be weighted into a score of about
+    # 0.84 although the text path rejects the boolean.
+    entries = [
+        _entry('{"', -0.01),
+        _entry("score", -0.01),
+        _entry('":', -0.01),
+        _entry(
+            " true",
+            -0.1,
+            top=[
+                {"token": " true", "logprob": -0.1},
+                {"token": " 8", "logprob": -2.0},
+                {"token": " 9", "logprob": -2.3},
+            ],
+        ),
+        _entry(", ", -0.01),
+        _entry('"reason"', -0.01),
+        _entry(': "', -0.01),
+        _entry("ok", -0.01),
+        _entry('"}', -0.01),
+    ]
+    content = '{"score": true, "reason": "ok"}'
+
+    with pytest.raises(exceptions.MetricComputationError):
+        parser.parse_litellm_model_output(
+            _response(content, entries), name="g_eval", log_probs_supported=True
+        )
+
+
+def _score_reply(*score_tokens):
+    """Content and token stream of a reply whose score spans the given tokens,
+    each a list of (token, logprob) candidates, the written one first."""
+    entries = [
+        _entry('{"', -0.01),
+        _entry("score", -0.01),
+        _entry('":', -0.01),
+        *(
+            _entry(
+                *candidates[0],
+                top=[{"token": token, "logprob": lp} for token, lp in candidates],
+            )
+            for candidates in score_tokens
+        ),
+        _entry(", ", -0.01),
+        _entry('"reason"', -0.01),
+        _entry(": ", -0.01),
+        _entry('"ok"', -0.01),
+        _entry("}", -0.01),
+    ]
+    return "".join(entry["token"] for entry in entries), entries
+
+
+# The weighting drops candidates above 10, so without the check on the text
+# score each reply gets the score in its comment, from the candidates left over.
+_OFF_SCALE_REPLIES = [
+    pytest.param(*_score_reply([("11", -0.1), ("1", -2.3)]), id="11"),  # 0.1
+    pytest.param(
+        *_score_reply([("85", -0.1), ("8", -2.8), ("9", -3.2)]), id="85"
+    ),  # 0.84
+    pytest.param(
+        *_score_reply([("8", -0.1), ("1", -2.3)], [("5", -0.1), ("0", -2.3)]),
+        id="85-in-two-tokens",
+    ),  # 1.0, from "1" + "0"
+    pytest.param(*_score_reply([("100", -0.1), ("10", -2.2)]), id="100"),  # 1.0
+    pytest.param(
+        *_score_reply([("1", -0.01)], [("0", -0.01)], [("0", -0.01)]),
+        id="100-in-three-tokens",
+    ),  # 0.1, from the first digit alone
+]
+
+# With logprobs the reply is parsed inside get_provider_response, which raises
+# the parser's error as BaseLLMError with the same message.
+_SCORING_ERROR_PER_PATH = [
+    pytest.param(True, exceptions.BaseLLMError, id="logprobs"),
+    pytest.param(False, exceptions.MetricComputationError, id="no-logprobs"),
+]
+
+
+@pytest.mark.parametrize("logprobs, expected_error", _SCORING_ERROR_PER_PATH)
+@pytest.mark.parametrize("content, entries", _OFF_SCALE_REPLIES)
+def test_geval__score_off_the_scale__raises(
+    monkeypatch, content, entries, logprobs, expected_error
+):
+    metric, _ = _geval_on_stubbed_provider(monkeypatch, content, entries, logprobs)
+
+    with pytest.raises(expected_error, match=logging_messages.GEVAL_SCORE_CALC_FAILED):
+        metric.score("any input")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("logprobs, expected_error", _SCORING_ERROR_PER_PATH)
+@pytest.mark.parametrize("content, entries", _OFF_SCALE_REPLIES)
+async def test_geval__score_off_the_scale__raises_async(
+    monkeypatch, content, entries, logprobs, expected_error
+):
+    metric, _ = _geval_on_stubbed_provider(monkeypatch, content, entries, logprobs)
+
+    with pytest.raises(expected_error, match=logging_messages.GEVAL_SCORE_CALC_FAILED):
+        await metric.ascore("any input")
+
+
+# Every candidate below is 10, so the weighted mean is 10 and the score 1.0.
+# Dividing the weighted sum by the probability mass rounds either way: a hair
+# below 1.0 is harmless, but a hair above (about 1 logprob in 100 in these
+# sweeps) failed the [0, 1] check and the whole metric with it.
+_LOGPROB_SWEEP = [-index / 1000 for index in range(1, 501)]
+
+_ALL_MASS_ON_TEN = [
+    pytest.param(lambda lp: _score_reply([("10", lp)]), id="10"),
+    pytest.param(
+        lambda lp: _score_reply([("1", lp)], [("0", lp)]),
+        id="10-in-two-tokens",
+    ),
+    pytest.param(
+        lambda lp: _score_reply([("10", lp), (" 10", lp - 1.0)]),
+        id="10-twice-in-the-candidates",
+    ),
+]
+
+
+def _is_rounded_perfect_score(value):
+    return value <= 1.0 and value == pytest.approx(1.0, abs=1e-15)
+
+
+def _bad_scores(score_for, logprobs):
+    """Run every logprob and return each one that fails, with the error or value."""
+    bad = {}
+    for lp in logprobs:
+        try:
+            value = score_for(lp)
+        except Exception as error:  # noqa: BLE001 - reported per logprob below
+            bad[lp] = repr(error)
+            continue
+        if not _is_rounded_perfect_score(value):
+            bad[lp] = value
+    return bad
+
+
+@pytest.mark.parametrize("reply_for", _ALL_MASS_ON_TEN)
+def test_parser__all_logprob_mass_on_ten__scores_one(reply_for):
+    def score_for(lp):
+        return parser.parse_litellm_model_output(
+            _response(*reply_for(lp)), name="g_eval", log_probs_supported=True
+        ).value
+
+    assert _bad_scores(score_for, _LOGPROB_SWEEP) == {}
+
+
+def test_geval__all_logprob_mass_on_ten__scores_one(monkeypatch):
+    def score_for(lp):
+        content, entries = _score_reply([("10", lp)])
+        metric, _ = _geval_on_stubbed_provider(monkeypatch, content, entries)
+        return metric.score("any input").value
+
+    assert _bad_scores(score_for, _LOGPROB_SWEEP[:100]) == {}
+
+
+@pytest.mark.asyncio
+async def test_geval__all_logprob_mass_on_ten__scores_one_async(monkeypatch):
+    bad = {}
+    for lp in _LOGPROB_SWEEP[:100]:
+        content, entries = _score_reply([("10", lp)])
+        metric, _ = _geval_on_stubbed_provider(monkeypatch, content, entries)
+        try:
+            value = (await metric.ascore("any input")).value
+        except Exception as error:  # noqa: BLE001 - reported per logprob below
+            bad[lp] = repr(error)
+            continue
+        if not _is_rounded_perfect_score(value):
+            bad[lp] = value
+
+    assert bad == {}
+
+
+def test_parser__weighted_score_above_ten__raises(monkeypatch):
+    # Only rounding is let through: a weighted mean that is really above 10 is
+    # still rejected. No reply can produce one, since off-scale tokens are
+    # rejected before weighting, so the weighted sums are stubbed to reach
+    # this branch.
+    monkeypatch.setattr(
+        parser, "_weighted_score_sums", lambda entries, indices: (1.0, 10.5, "10")
+    )
+    content, entries = _score_reply([("10", -0.01)])
+
+    with pytest.raises(exceptions.MetricComputationError):
+        parser.parse_litellm_model_output(
+            _response(content, entries), name="g_eval", log_probs_supported=True
+        )
+
+
+def test_parser__nan_logprob__raises():
+    content, entries = _score_reply([("10", float("nan"))])
+
+    with pytest.raises(exceptions.MetricComputationError):
+        parser.parse_litellm_model_output(
+            _response(content, entries), name="g_eval", log_probs_supported=True
+        )

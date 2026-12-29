@@ -17,6 +17,8 @@ type TopicPanelProps = {
   topic: TopicStats;
   trend?: TopicTrend;
   position: number;
+  // Selected by the page, not by a click or a link.
+  isDefault?: boolean;
   sort: TOPICS_SORT;
   projectId: string;
   windowFrom: string;
@@ -30,6 +32,7 @@ const TopicPanel: React.FC<TopicPanelProps> = ({
   topic,
   trend,
   position,
+  isDefault = false,
   sort,
   projectId,
   windowFrom,
@@ -63,6 +66,7 @@ const TopicPanel: React.FC<TopicPanelProps> = ({
       <TopicOccurrence topic={topic} labelledFrom={labelledFrom} />
       <TopicSampleTraces
         topic={topic}
+        isDefault={isDefault}
         projectId={projectId}
         windowFrom={windowFrom}
       />

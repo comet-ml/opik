@@ -61,11 +61,14 @@ def stream_dataset_items(
     if batch_size is None:
         batch_size = constants.DATASET_STREAM_BATCH_SIZE
 
+    if dataset_item_ids is not None and not dataset_item_ids:
+        return
+
     last_retrieved_id: Optional[str] = None
     should_retrieve_more_items = True
     items_yielded = 0
     dataset_items_ids_left: Optional[Set[str]] = (
-        set(dataset_item_ids) if dataset_item_ids else None
+        set(dataset_item_ids) if dataset_item_ids is not None else None
     )
     _conflicting_keys_warned = False
 

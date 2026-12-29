@@ -51,11 +51,11 @@ describe("formatShare", () => {
 });
 
 describe("typeTagVariantOf", () => {
-  it("colours each catalog type, and a type a newer backend adds like a default", () => {
+  it("colours a built-in price apart from anything the organization saved, and a type a newer backend adds like a default", () => {
     expect(
       ["default", "override", "custom", "alias", "shared"].map(
         typeTagVariantOf,
       ),
-    ).toEqual(["gray", "yellow", "green", "blue", "gray"]);
+    ).toEqual(["gray", "yellow", "yellow", "yellow", "gray"]);
   });
 });

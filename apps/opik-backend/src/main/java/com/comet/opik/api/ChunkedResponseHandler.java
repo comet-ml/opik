@@ -1,5 +1,6 @@
 package com.comet.opik.api;
 
+import com.comet.opik.infrastructure.llm.ChatCompletionUsage;
 import com.comet.opik.infrastructure.llm.OpenAiCompatFinishReasons;
 import com.comet.opik.infrastructure.llm.OpenAiStreamingHelper;
 import com.comet.opik.utils.ClientDisconnectedException;
@@ -63,14 +64,7 @@ public record ChunkedResponseHandler(
     }
 
     private static Usage toUsage(TokenUsage tokenUsage) {
-        if (tokenUsage == null) {
-            return null;
-        }
-        return Usage.builder()
-                .promptTokens(tokenUsage.inputTokenCount())
-                .completionTokens(tokenUsage.outputTokenCount())
-                .totalTokens(tokenUsage.totalTokenCount())
-                .build();
+        return ChatCompletionUsage.of(tokenUsage);
     }
 
     @Override

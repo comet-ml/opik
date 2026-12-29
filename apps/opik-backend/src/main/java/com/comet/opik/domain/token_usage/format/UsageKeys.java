@@ -30,7 +30,7 @@ final class UsageKeys {
     // stripping an unknown prefix would read the cache count as input.
     private static final List<String> NAMESPACES = List.of("gen_ai.usage.", "llm.token_count.");
 
-    private static final List<String> TOTAL_NAMES = List.of("total_tokens", "total");
+    static final List<String> TOTAL_NAMES = List.of("total_tokens", "total");
 
     private final Map<String, Long> countsByName;
     private final @Nullable Long reportedTotal;

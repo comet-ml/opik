@@ -64,6 +64,64 @@ describe("Contains Metric", () => {
     });
   });
 
+  describe("Unicode", () => {
+    const CAFE_COMPOSED = "café";
+    const CAFE_DECOMPOSED = "café";
+
+    it.each([
+      ["Main STRASSE 5", "straße"],
+      ["main straße 5", "STRASSE"],
+      ["main ẞ 5", "ss"],
+      ["ﬁle not found", "FILE"],
+      ["οδοσήμανση", "ΟΔΟΣ"],
+    ])(
+      "should match %s and %s by Unicode case folding",
+      async (output, substring) => {
+        const result = await new Contains().score({ output, substring });
+        expect(result.value).toBe(1.0);
+      },
+    );
+
+    it("should keep the dotless i apart from i, as Python's casefold does", async () => {
+      const result = await new Contains().score({
+        output: "kısa",
+        substring: "KISA",
+      });
+      expect(result.value).toBe(0.0);
+    });
+
+    it("should not fold case when case-sensitive", async () => {
+      const result = await new Contains("contains", true, true).score({
+        output: "Main STRASSE 5",
+        substring: "straße",
+      });
+      expect(result.value).toBe(0.0);
+    });
+
+    describe.each([true, false])("caseSensitive=%s", (caseSensitive) => {
+      const contains = new Contains("contains", true, caseSensitive);
+
+      it.each([
+        [`the ${CAFE_DECOMPOSED} menu`, CAFE_COMPOSED],
+        [`the ${CAFE_COMPOSED} menu`, CAFE_DECOMPOSED],
+      ])(
+        "should match canonically equivalent text (%#)",
+        async (output, substring) => {
+          const result = await contains.score({ output, substring });
+          expect(result.value).toBe(1.0);
+        },
+      );
+
+      it("should match a substring that starts with a combining mark", async () => {
+        const result = await contains.score({
+          output: "áb",
+          substring: "́b",
+        });
+        expect(result.value).toBe(1.0);
+      });
+    });
+  });
+
   it("should use custom metric name when provided", async () => {
     const customName = "custom_contains";
     const customContains = new Contains(customName);

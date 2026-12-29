@@ -16,39 +16,8 @@ import {
   Optimization,
 } from "@/types/optimizations";
 import { LLM_MESSAGE_ROLE } from "@/types/llm";
-import { PROVIDER_MODEL_TYPE, PROVIDER_TYPE } from "@/types/providers";
+import { PROVIDER_MODEL_TYPE } from "@/types/providers";
 import { LLM_MESSAGE_ROLE_NAME_MAP } from "@/constants/llm";
-
-export const OPTIMIZATION_STUDIO_SUPPORTED_MODELS: Record<
-  PROVIDER_TYPE,
-  PROVIDER_MODEL_TYPE[]
-> = {
-  [PROVIDER_TYPE.OPEN_AI]: [
-    PROVIDER_MODEL_TYPE.GPT_5_2,
-    PROVIDER_MODEL_TYPE.GPT_5_1,
-    PROVIDER_MODEL_TYPE.GPT_5_MINI,
-    PROVIDER_MODEL_TYPE.GPT_5_NANO,
-    PROVIDER_MODEL_TYPE.GPT_4O,
-    PROVIDER_MODEL_TYPE.GPT_4O_MINI,
-    PROVIDER_MODEL_TYPE.GPT_4_1,
-    PROVIDER_MODEL_TYPE.GPT_4_1_MINI,
-    PROVIDER_MODEL_TYPE.GPT_4_1_NANO,
-  ],
-  [PROVIDER_TYPE.ANTHROPIC]: [
-    PROVIDER_MODEL_TYPE.CLAUDE_SONNET_4_6,
-    PROVIDER_MODEL_TYPE.CLAUDE_OPUS_4_5,
-    PROVIDER_MODEL_TYPE.CLAUDE_SONNET_4_5,
-    PROVIDER_MODEL_TYPE.CLAUDE_SONNET_4,
-    PROVIDER_MODEL_TYPE.CLAUDE_SONNET_3_7,
-  ],
-  [PROVIDER_TYPE.OPEN_ROUTER]: [],
-  [PROVIDER_TYPE.GEMINI]: [],
-  [PROVIDER_TYPE.VERTEX_AI]: [],
-  [PROVIDER_TYPE.OLLAMA]: [],
-  [PROVIDER_TYPE.CUSTOM]: [],
-  [PROVIDER_TYPE.BEDROCK]: [],
-  [PROVIDER_TYPE.OPIK_FREE]: [],
-};
 
 export const DEFAULT_GEPA_OPTIMIZER_CONFIGS = {
   VERBOSE: false,
@@ -371,8 +340,9 @@ export const OPTIMIZATION_DEMO_TEMPLATES: OptimizationTemplate[] = [
         ],
       },
       llm_model: {
-        model: PROVIDER_MODEL_TYPE.GPT_4O_MINI,
-        parameters: { temperature: 0.7, max_tokens: 500 },
+        model: PROVIDER_MODEL_TYPE.GPT_6_LUNA,
+        // Reasoning tokens count against max_tokens, so any other effort could use up the 500 and cut the answer.
+        parameters: { reasoning_effort: "none", max_tokens: 500 },
       },
       evaluation: {
         metrics: [

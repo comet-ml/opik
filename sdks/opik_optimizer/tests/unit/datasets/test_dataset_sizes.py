@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Callable
 
+import opik
 import pytest
 
 import opik_optimizer
@@ -64,6 +65,13 @@ class _DummyDataset:
         )
 
 
+class _StubOpikClient:
+    """Stands in for `opik.Opik`, so context7_eval builds its dataset offline."""
+
+    def get_or_create_dataset(self, name: str) -> _DummyDataset:
+        return _DummyDataset(name)
+
+
 @pytest.mark.parametrize(
     "dataset_name,dataset_func,expected_size", FULL_DATASET_FUNCTIONS
 )
@@ -87,14 +95,11 @@ def test_full_dataset_sizes(
         return dummy
 
     monkeypatch.setattr(dataset_utils.DatasetHandle, "load", _stub_load)
+    monkeypatch.setattr(opik, "Opik", _StubOpikClient)
 
     dataset: _DummyDataset | None = None
     try:
         dataset = dataset_func(**DATASET_CALL_KWARGS.get(dataset_name, {}))
-    except RuntimeError as exc:
-        if "Opik client is not available; context7_eval" in str(exc):
-            pytest.skip("context7_eval not available without Opik client")
-        raise
     finally:
         monkeypatch.setattr(dataset_utils.DatasetHandle, "load", original_load)
     assert dataset is not None
@@ -124,16 +129,13 @@ def test_test_dataset_sizes(
         return dummy
 
     monkeypatch.setattr(dataset_utils.DatasetHandle, "load", _stub_load)
+    monkeypatch.setattr(opik, "Opik", _StubOpikClient)
 
     dataset: _DummyDataset | None = None
     try:
         dataset = dataset_func(
             test_mode=True, **DATASET_CALL_KWARGS.get(dataset_name, {})
         )
-    except RuntimeError as exc:
-        if "Opik client is not available; context7_eval" in str(exc):
-            pytest.skip("context7_eval not available without Opik client")
-        raise
     finally:
         monkeypatch.setattr(dataset_utils.DatasetHandle, "load", original_load)
     assert dataset is not None

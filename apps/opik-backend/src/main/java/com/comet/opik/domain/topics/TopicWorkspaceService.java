@@ -1,6 +1,6 @@
 package com.comet.opik.domain.topics;
 
-import com.comet.opik.domain.ailabels.AiLabelWorkspaceDAO;
+import com.comet.opik.domain.ailabels.AiLabelWorkspaceService;
 import com.comet.opik.infrastructure.TopicsConfig;
 import com.comet.opik.infrastructure.TopicsStage;
 import jakarta.inject.Inject;
@@ -23,11 +23,10 @@ import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
  * <ul>
  * <li>{@code topics.enabled} is on;</li>
  * <li>it is listed in {@code topics.enabledWorkspaces} ({@code TOPICS_ENABLED_WORKSPACES});</li>
- * <li>it is enabled in {@code ai_label_workspaces}, since Topics reads the ai-labels trace_summary.</li>
+ * <li>ai-labels runs for it ({@link AiLabelWorkspaceService}), since Topics reads the ai-labels trace_summary.</li>
  * </ul>
- * The toggle and the list are read from the config on every call, and {@code ai_label_workspaces} only when both
- * pass. Callers check the toggle on its own only where no workspace is involved, such as registering the jobs.
- * {@link #reaches} also checks the workspace's {@link TopicsStage} from the list.
+ * All three are read from the config on every call. Callers check the toggle on its own only where no workspace is
+ * involved, such as registering the jobs. {@link #reaches} also checks the workspace's {@link TopicsStage} from the list.
  *
  * <p>Also keeps the vectors tick's per-workspace watermark and long-window pass progress in
  * {@code topic_vector_watermarks}.
@@ -37,25 +36,19 @@ import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 public class TopicWorkspaceService {
 
     private final @NonNull @Config("topics") TopicsConfig config;
+    private final @NonNull AiLabelWorkspaceService aiLabelWorkspaces;
     private final @NonNull TransactionTemplate template;
 
     public List<String> enabledWorkspaceIds() {
-        var listed = config.enabledWorkspaceIds();
-        if (!config.isEnabled() || listed.isEmpty()) {
-            return List.of();
-        }
-        return template.inTransaction(READ_ONLY,
-                handle -> handle.attach(AiLabelWorkspaceDAO.class).enabledWorkspaceIds())
-                .stream()
-                .filter(listed::contains)
+        return config.enabledWorkspaceIds().stream()
+                .filter(this::isEnabled)
+                .sorted()
                 .toList();
     }
 
     public boolean isEnabled(@NonNull String workspaceId) {
         return config.isEnabled() && config.enabledWorkspaceIds().contains(workspaceId)
-                && template.inTransaction(READ_ONLY,
-                        handle -> handle.attach(AiLabelWorkspaceDAO.class).enabled(workspaceId))
-                        .orElse(false);
+                && aiLabelWorkspaces.isEnabled(workspaceId);
     }
 
     /** The {@link #enabledWorkspaceIds} whose listed stage is {@code stage} or a later one. */

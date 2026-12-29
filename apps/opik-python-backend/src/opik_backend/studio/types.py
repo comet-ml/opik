@@ -182,11 +182,14 @@ class OptimizationJobContext:
     project_name: Optional[str] = None
 
     @classmethod
-    def from_job_message(cls, job_message: Dict[str, Any]) -> "OptimizationJobContext":
+    def from_job_message(
+        cls, job_message: Dict[str, Any], opik_api_key: Optional[str] = None
+    ) -> "OptimizationJobContext":
         """Create context from job message.
 
         Args:
             job_message: Raw job message from RQ
+            opik_api_key: The job's decrypted Opik API key, if any (see ``job_credentials``)
 
         Returns:
             OptimizationJobContext instance
@@ -199,7 +202,7 @@ class OptimizationJobContext:
             workspace_id=job_message["workspace_id"],
             workspace_name=job_message["workspace_name"],
             config=job_message["config"],
-            opik_api_key=job_message.get("opik_api_key"),
+            opik_api_key=opik_api_key,
             project_name=job_message.get("project_name"),
         )
 

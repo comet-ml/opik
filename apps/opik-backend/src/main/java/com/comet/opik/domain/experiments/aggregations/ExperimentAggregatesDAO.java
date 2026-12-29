@@ -502,6 +502,8 @@ class ExperimentAggregatesDAOImpl implements ExperimentAggregatesDAO {
             ;
             """;
 
+    // join_algorithm='hash': the default parallel_hash preallocates a hash table per thread; on these joins a single hash
+    // table uses a fraction of the memory and less CPU, at the same or lower latency (OPIK-9795).
     private static final String GET_PASS_RATE_AGGREGATION = """
             WITH experiment_items_scope AS (
                 SELECT DISTINCT dataset_item_id, trace_id, execution_policy, id, experiment_id
@@ -571,7 +573,7 @@ class ExperimentAggregatesDAOImpl implements ExperimentAggregatesDAO {
                 sumIf(item_passed, has_assertions) AS passed_count,
                 countIf(has_assertions) AS total_count
             FROM items
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS join_algorithm = 'hash', log_comment = '<log_comment>'
             ;
             """;
 

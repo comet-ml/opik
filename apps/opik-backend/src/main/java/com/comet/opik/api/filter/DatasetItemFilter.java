@@ -62,11 +62,6 @@ public class DatasetItemFilter extends FilterImpl {
     }
 
     @Override
-    public Filter build(String decodedValue) {
-        return toBuilder().value(decodedValue).build();
-    }
-
-    @Override
     public Filter buildFromCustom(String customField, FieldType type, Operator operator, String key, String value) {
         if (!DatasetItemDynamicField.validType(type)) {
             return null;

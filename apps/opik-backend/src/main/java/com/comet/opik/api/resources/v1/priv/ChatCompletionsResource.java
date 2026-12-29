@@ -24,6 +24,8 @@ import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.container.AsyncResponse;
+import jakarta.ws.rs.container.Suspended;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import lombok.NonNull;
@@ -57,8 +59,13 @@ public class ChatCompletionsResource {
                             ErrorMessage.class}))),
                     @Content(mediaType = "application/json", schema = @Schema(implementation = ChatCompletionResponse.class))}),
     })
-    public Response create(
-            @RequestBody(content = @Content(schema = @Schema(implementation = ChatCompletionRequest.class))) @NotNull @Valid ChatCompletionRequest request) {
+    public void create(
+            @RequestBody(content = @Content(schema = @Schema(implementation = ChatCompletionRequest.class))) @NotNull @Valid ChatCompletionRequest request,
+            // Suspended so Jersey starts the async request before the provider runs. A provider can fail and close the
+            // stream on its own thread right away; when the request was only suspended after the ChunkedOutput was
+            // returned, that close could land between Jersey's isClosed check and its suspend, and the request then
+            // never finished (https://github.com/eclipse-ee4j/jersey/issues/6150).
+            @Suspended AsyncResponse asyncResponse) {
         var workspaceId = requestContextProvider.get().getWorkspaceId();
         String type;
         Object entity;
@@ -96,6 +103,6 @@ public class ChatCompletionsResource {
                 .header(OPIK_PROVIDER_HEADER, resolvedModelInfo.provider())
                 .build();
         log.info("Created chat completions, workspaceId '{}', model '{}'", workspaceId, request.model());
-        return response;
+        asyncResponse.resume(response);
     }
 }

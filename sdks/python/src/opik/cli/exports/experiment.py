@@ -21,7 +21,7 @@ import opik
 from opik import exceptions
 from opik.cli.export_manifest import ExportManifest
 from opik.rest_api.core.api_error import ApiError
-from .project import _export_rest_retry
+from .project import _export_rest_retry, validate_filter_syntax
 from .utils import (
     console,
     create_experiment_data_structure,
@@ -555,7 +555,7 @@ def export_experiment_by_id(
             console=console,
         ) as progress:
             task = progress.add_task("Getting experiment items...", total=None)
-            experiment_items = experiment.get_items()
+            experiment_items = experiment.get_items(max_results=None)
             progress.update(task, description="Got experiment items")
 
         # Create experiment data structure
@@ -647,6 +647,10 @@ def export_experiment_by_name(
     try:
         if debug:
             debug_print(f"Exporting experiment: {name}", debug)
+
+        # Validate filter syntax before doing anything else
+        if filter_string and filter_string.strip():
+            validate_filter_syntax(filter_string)
 
         # Initialize client
         if api_key:
@@ -897,6 +901,10 @@ def export_experiment_by_name_or_id(
     try:
         if debug:
             debug_print(f"Attempting to export experiment: {name_or_id}", debug)
+
+        # Validate filter syntax before doing anything else
+        if filter_string and filter_string.strip():
+            validate_filter_syntax(filter_string)
 
         # Initialize client
         if api_key:

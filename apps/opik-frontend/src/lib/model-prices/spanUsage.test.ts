@@ -326,6 +326,28 @@ describe("readSpanUsage mirrors SpanCostCalculatorTest", () => {
       ),
     ],
     [
+      "Anthropic through Opik's playground or an experiment",
+      "anthropic",
+      usage(
+        "prompt_tokens",
+        1250,
+        "completion_tokens",
+        100,
+        "total_tokens",
+        1350,
+        "original_usage.prompt_tokens",
+        1250,
+        "original_usage.completion_tokens",
+        100,
+        "original_usage.total_tokens",
+        1350,
+        "original_usage.prompt_tokens_details.cached_tokens",
+        200,
+        "original_usage.prompt_tokens_details.cache_write_tokens",
+        50,
+      ),
+    ],
+    [
       "Claude on Vertex",
       "vertex_ai-anthropic_models",
       usage(
@@ -378,6 +400,76 @@ describe("readSpanUsage mirrors SpanCostCalculatorTest", () => {
         "cacheReadInputTokens",
         200,
         "cacheWriteInputTokens",
+        50,
+      ),
+    ],
+    [
+      "Anthropic through the OTel GenAI standard",
+      "anthropic",
+      usage(
+        "input_tokens",
+        1250,
+        "output_tokens",
+        100,
+        "cache_read.input_tokens",
+        200,
+        "cache_creation.input_tokens",
+        50,
+      ),
+    ],
+    [
+      "Anthropic through the OTel GenAI standard with the cache_write name",
+      "anthropic",
+      usage(
+        "input_tokens",
+        1250,
+        "output_tokens",
+        100,
+        "cache_read.input_tokens",
+        200,
+        "cache_write.input_tokens",
+        50,
+      ),
+    ],
+    [
+      "Bedrock through the OTel GenAI standard with the cache_write name",
+      "bedrock",
+      usage(
+        "input_tokens",
+        1250,
+        "output_tokens",
+        100,
+        "cache_read.input_tokens",
+        200,
+        "cache_write.input_tokens",
+        50,
+      ),
+    ],
+    [
+      "OpenAI Chat Completions through OTel ingestion with the cache_write name",
+      "openai",
+      usage(
+        "prompt_tokens",
+        1250,
+        "completion_tokens",
+        100,
+        "cache_read.input_tokens",
+        200,
+        "cache_write.input_tokens",
+        50,
+      ),
+    ],
+    [
+      "OpenAI Responses through the OTel GenAI standard with the cache_write name",
+      "openai",
+      usage(
+        "input_tokens",
+        1250,
+        "output_tokens",
+        100,
+        "cache_read.input_tokens",
+        200,
+        "cache_write.input_tokens",
         50,
       ),
     ],
@@ -565,6 +657,127 @@ describe("readSpanUsage", () => {
     ]);
   });
 
+  it.each([
+    [
+      "with cache reads and writes",
+      usage(
+        "prompt_tokens",
+        1000,
+        "completion_tokens",
+        100,
+        "total_tokens",
+        1100,
+        "original_usage.prompt_tokens",
+        1000,
+        "original_usage.completion_tokens",
+        100,
+        "original_usage.total_tokens",
+        1100,
+        "original_usage.prompt_tokens_details.cached_tokens",
+        150,
+        "original_usage.prompt_tokens_details.cache_write_tokens",
+        50,
+      ),
+      [800, 150, 50, 100],
+    ],
+    [
+      "with cache writes only",
+      usage(
+        "prompt_tokens",
+        850,
+        "completion_tokens",
+        100,
+        "total_tokens",
+        950,
+        "original_usage.prompt_tokens",
+        850,
+        "original_usage.completion_tokens",
+        100,
+        "original_usage.total_tokens",
+        950,
+        "original_usage.prompt_tokens_details.cache_write_tokens",
+        50,
+      ),
+      [800, 0, 50, 100],
+    ],
+  ])(
+    "reads Anthropic through Opik's playground or an experiment, %s",
+    (_name, spanUsage, [input, cacheRead, cacheWrite, output]) => {
+      expect(readSpanUsage(spanUsage, "anthropic").buckets).toMatchObject([
+        { name: "input", tokens: input },
+        { name: "cache_read", tokens: cacheRead },
+        {
+          name: "cache_write",
+          tokens: cacheWrite,
+          source: "prompt_tokens_details.cache_write_tokens",
+        },
+        { name: "output", tokens: output },
+      ]);
+    },
+  );
+
+  it.each(["anthropic", "bedrock"])(
+    "names the OTel GenAI cache_write key as the source of the cache writes: %s",
+    (provider) => {
+      const reading = readSpanUsage(
+        usage(
+          "input_tokens",
+          1000,
+          "output_tokens",
+          100,
+          "cache_write.input_tokens",
+          300,
+        ),
+        provider,
+      );
+
+      expect(reading.buckets).toEqual([
+        {
+          name: "input",
+          tokens: 700,
+          source: "input_tokens − cache_write.input_tokens",
+        },
+        { name: "cache_read", tokens: 0, source: "cache_read.input_tokens" },
+        {
+          name: "cache_write",
+          tokens: 300,
+          source: "cache_write.input_tokens",
+        },
+        { name: "output", tokens: 100, source: "output_tokens" },
+      ]);
+    },
+  );
+
+  it.each([
+    ["Anthropic", "anthropic", "input_tokens", "output_tokens"],
+    ["Bedrock", "bedrock", "input_tokens", "output_tokens"],
+    ["OpenAI Chat Completions", "openai", "prompt_tokens", "completion_tokens"],
+    ["OpenAI Responses", "openai", "input_tokens", "output_tokens"],
+  ])(
+    "reads cache_creation over cache_write when a span sends both: %s",
+    (_name, provider, inputKey, outputKey) => {
+      const { buckets } = readSpanUsage(
+        usage(
+          inputKey,
+          12000,
+          outputKey,
+          500,
+          "cache_creation.input_tokens",
+          4000,
+          "cache_write.input_tokens",
+          3000,
+        ),
+        provider,
+      );
+
+      expect(buckets.find(({ name }) => name === "input")?.tokens).toBe(8000);
+      expect(buckets.find(({ name }) => name === "cache_write")).toMatchObject({
+        tokens: 4000,
+        source: "cache_creation.input_tokens",
+      });
+    },
+  );
+
   it("flags tokens that may bill at rates the explanation doesn't return", () => {
     expect(
       readSpanUsage(
@@ -581,6 +794,100 @@ describe("readSpanUsage", () => {
         "openai",
       ).hints,
     ).toEqual(["audio", "reasoning", "long_prompt"]);
+  });
+
+  const MODALITY_USAGE = usage(
+    "prompt_tokens",
+    1000,
+    "completion_tokens",
+    300,
+    "cache_read.input_tokens",
+    200,
+    "text.input_tokens",
+    600,
+    "audio.input_tokens",
+    300,
+    "audio.cache_read.input_tokens",
+    50,
+    "image.input_tokens",
+    100,
+    "image.cache_read.input_tokens",
+    20,
+    "text.output_tokens",
+    200,
+    "audio.output_tokens",
+    40,
+    "image.output_tokens",
+    60,
+  );
+
+  const cacheInsideReading = (hints: string[], cacheWriteSource = "") => ({
+    buckets: [
+      {
+        name: "input",
+        tokens: 800,
+        source: "prompt_tokens − cache_read.input_tokens",
+      },
+      { name: "cache_read", tokens: 200, source: "cache_read.input_tokens" },
+      { name: "cache_write", tokens: 0, source: cacheWriteSource },
+      { name: "output", tokens: 300, source: "completion_tokens" },
+    ],
+    hints,
+  });
+
+  it.each([
+    ["openai", cacheInsideReading(["audio", "image"])],
+    ["gemini", cacheInsideReading(["audio", "image"])],
+    [
+      "bedrock",
+      cacheInsideReading(["audio", "image"], "cache_creation.input_tokens"),
+    ],
+    ["anthropic", cacheInsideReading([], "cache_creation.input_tokens")],
+  ])(
+    "flags the semconv per-modality tokens %s may bill at rates of their own",
+    (provider, expected) => {
+      expect(readSpanUsage(MODALITY_USAGE, provider)).toEqual(expected);
+    },
+  );
+
+  it("flags the image tokens gpt-image-1 reports under its own details keys", () => {
+    expect(
+      readSpanUsage(
+        usage(
+          "input_tokens",
+          500,
+          "output_tokens",
+          4160,
+          "input_tokens_details.text_tokens",
+          50,
+          "input_tokens_details.image_tokens",
+          450,
+          "output_tokens_details.image_tokens",
+          4160,
+        ),
+        "openai",
+      ).hints,
+    ).toEqual(["image"]);
+  });
+
+  it("flags only the modalities Bedrock has rates for", () => {
+    expect(
+      readSpanUsage(
+        usage(
+          "prompt_tokens",
+          1000,
+          "completion_tokens",
+          300,
+          "audio.cache_read.input_tokens",
+          50,
+          "image.cache_read.input_tokens",
+          20,
+          "image.output_tokens",
+          60,
+        ),
+        "bedrock",
+      ).hints,
+    ).toEqual([]);
   });
 
   it("ignores values that aren't numbers", () => {

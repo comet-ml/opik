@@ -31,6 +31,12 @@ In the Opik dashboard, navigate to the Test Suites section to create and manage 
 
 ## With the SDK
 
+In Python, test suites with assertions need the `evaluation` extra, also to create or read a suite:
+
+```bash
+pip install "opik[evaluation]"
+```
+
 ### Create a suite
 
 Define the quality bars you care about as suite-level assertions:
@@ -276,6 +282,7 @@ model acts as the judge depends on where you run the suite.
 **From the SDK** (`opik.run_tests` / `runTests`), the judge runs in your own process with your own
 provider credentials:
 
+- In Python, the judge calls the model through LiteLLM. Install it with `pip install "opik[evaluation]"`.
 - The default judge model is `gpt-6-luna`, so `OPENAI_API_KEY` must be set.
 - Pass `model` to use another model.
   - **Python:** any [LiteLLM model name](https://docs.litellm.ai/docs/providers) works, for example
@@ -317,9 +324,12 @@ configured in your workspace, using the first one found in this order:
 | Configured provider | Judge model |
 |---|---|
 | Anthropic | `claude-haiku-4-5` |
-| OpenAI | `gpt-4o-mini` |
-| Gemini | `gemini-2.0-flash` |
-| Vertex AI | `gemini-2.5-flash` |
+| OpenAI | `gpt-6-luna` |
+| Gemini | `gemini-3.5-flash-lite` |
+| Vertex AI | `gemini-3.5-flash-lite` |
+
+On Vertex AI, set the location of your key to `global`, `us` or `eu`: Google does not offer pay-as-you-go
+`gemini-3.5-flash-lite` in single regions such as `us-central1`.
 
 If none of these providers is configured, the judge uses the same model as the prompt you are
 testing. In the Playground the judge always inspects the trace with tools, so the model must support

@@ -3,17 +3,23 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import {
   ModelCostGroup,
   SpanCostGroups,
+  billedListVersionOf,
   costsMatch,
   groupSpanCosts,
-  priceGroup,
+  hasUnitRates,
+  parseCostVersion,
+  priceBilledGroup,
+  sharedCostVersionOf,
   usageForPrices,
+  usageRequestOf,
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
 import { cn, formatCount } from "@/lib/utils";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { formatShare, formatTokens } from "./format";
 import { Span } from "@/types/traces";
-import useModelPriceResolve from "@/api/model-prices/useModelPriceResolve";
+import useBilledPriceResolve from "@/api/model-prices/useBilledPriceResolve";
+import useModelPriceResolveBatch from "@/api/model-prices/useModelPriceResolveBatch";
 import CostCard, { CostLinesSkeleton, CostNote, CostSection } from "./CostCard";
 import PriceDetails from "./PriceDetails";
 
@@ -32,23 +38,86 @@ type ModelGroupDetailsProps = {
 
 const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
   const usage = useMemo(() => usageForPrices(group.spans), [group]);
+  const costVersion = sharedCostVersionOf(group.spans);
   const {
-    data: resolution,
+    data: today,
+    billed,
     isPending,
     isRevalidating,
     isError,
-  } = useModelPriceResolve(
+  } = useBilledPriceResolve(
     {
       model: group.model,
       provider: group.provider || undefined,
       usage,
     },
+    costVersion,
     { enabled: Boolean(group.model) },
   );
-  const breakdown = useMemo(
-    () => (resolution ? priceGroup(group, resolution) : undefined),
-    [group, resolution],
+  // A custom rate charges each span for its own usage, and a token slice's rate takes each span's own slice out of its
+  // tokens, so the spans are priced one by one only when the row has one.
+  const needsSpanPrices = [today, billed].some(
+    (resolution) => resolution && hasUnitRates(resolution),
   );
+  const spanRequests = useMemo(
+    () =>
+      group.spans.map((span) => ({
+        model: group.model,
+        provider: group.provider || undefined,
+        usage: usageRequestOf(span.usage),
+      })),
+    [group],
+  );
+  const billedSpanRequests = useMemo(() => {
+    const listVersion = billedListVersionOf(parseCostVersion(costVersion));
+    return spanRequests.map((request) => ({
+      ...request,
+      list_version: listVersion,
+    }));
+  }, [spanRequests, costVersion]);
+  const todaySpanPrices = useModelPriceResolveBatch(spanRequests, {
+    enabled: needsSpanPrices,
+  });
+  const billedSpanPrices = useModelPriceResolveBatch(billedSpanRequests, {
+    enabled: needsSpanPrices && Boolean(billed),
+  });
+  // Without today's span prices the custom rates would drop out of today's cost and read as a price change, so the
+  // group can't be explained. Without the billed ones it is explained with today's, as when the billed prices fail
+  // to load.
+  const todaySpanPricesFailed = needsSpanPrices && todaySpanPrices.isError;
+  const usesBilledSpanPrices =
+    needsSpanPrices && Boolean(billed) && !billedSpanPrices.isError;
+  const isLoading =
+    isPending ||
+    (needsSpanPrices && todaySpanPrices.isPending) ||
+    (usesBilledSpanPrices && billedSpanPrices.isPending);
+  const billedPrices =
+    needsSpanPrices && !usesBilledSpanPrices ? undefined : billed;
+  const todaySpanResolutions = needsSpanPrices
+    ? todaySpanPrices.data
+    : undefined;
+  const billedSpanResolutions = usesBilledSpanPrices
+    ? billedSpanPrices.data
+    : undefined;
+  const prices = useMemo(
+    () =>
+      today && !isLoading
+        ? priceBilledGroup(group, today, billedPrices, {
+            today: todaySpanResolutions,
+            billed: billedSpanResolutions,
+          })
+        : undefined,
+    [
+      group,
+      today,
+      billedPrices,
+      isLoading,
+      todaySpanResolutions,
+      billedSpanResolutions,
+    ],
+  );
+  const resolution = prices?.resolution;
+  const breakdown = prices?.breakdown;
 
   if (!group.model) {
     return (
@@ -59,10 +128,10 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
       </CostNote>
     );
   }
-  if (isError) {
+  if (isError || todaySpanPricesFailed) {
     return <CostNote>Couldn&apos;t load the prices for this model.</CostNote>;
   }
-  if (isPending || isRevalidating || !resolution || !breakdown) {
+  if (isLoading || isRevalidating || !resolution || !breakdown) {
     return <CostLinesSkeleton />;
   }
 
@@ -70,6 +139,7 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
     <PriceDetails
       resolution={resolution}
       lines={breakdown.lines}
+      units={breakdown.units}
       today={breakdown.today}
       spans={{
         total: group.spans.length,
@@ -77,8 +147,13 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
         unrecorded: breakdown.unrecordedSpans,
       }}
       fromVersions={breakdown.fromVersions}
-      showsPricesUsed={!breakdown.changedSpans && !breakdown.unrecordedSpans}
+      showsPricesUsed={
+        prices?.check === "billed" ||
+        (!breakdown.changedSpans && !breakdown.unrecordedSpans)
+      }
       mismatch={breakdown.unexplainedSpans > 0 ? breakdown.hints : undefined}
+      todayResolution={today}
+      builtInChanged={prices?.check === "built_in_changed"}
     />
   );
 };
@@ -99,13 +174,13 @@ const ModelGroupRow: React.FC<ModelGroupRowProps> = ({ group, share }) => {
         type="button"
         className={cn(
           ROW_GRID,
-          "comet-body-s rounded-sm text-left hover:bg-muted",
+          "comet-body-xs rounded-sm text-left hover:bg-muted",
         )}
         onClick={() => setIsExpanded((expanded) => !expanded)}
         aria-expanded={isExpanded}
       >
         <span className="flex min-w-0 items-start gap-1">
-          <ExpandIcon className="mt-[3px] size-3.5 shrink-0 text-muted-slate" />
+          <ExpandIcon className="mt-0.5 size-3 shrink-0 text-muted-slate" />
           <TooltipWrapper
             content={[name, group.provider].filter(Boolean).join(" · ")}
           >
@@ -224,7 +299,7 @@ const ModelCostBreakdown: React.FC<ModelCostBreakdownProps> = ({
     if (!groups.length) {
       return (
         <CostSection>
-          <span className="comet-body-s text-muted-slate">{summary}</span>
+          <span className="comet-body-xs text-muted-slate">{summary}</span>
           <CostNote>
             {sentByApp.spans === 1
               ? "Cost sent by your app; Opik didn't estimate it."
@@ -238,9 +313,9 @@ const ModelCostBreakdown: React.FC<ModelCostBreakdownProps> = ({
     return (
       <>
         <CostSection>
-          <span className="comet-body-s text-muted-slate">{summary}</span>
+          <span className="comet-body-xs text-muted-slate">{summary}</span>
           <div
-            className={cn(ROW_GRID, "comet-body-s text-muted-slate")}
+            className={cn(ROW_GRID, "comet-body-xs text-muted-slate")}
             aria-hidden
           >
             <span>Model</span>
@@ -256,7 +331,7 @@ const ModelCostBreakdown: React.FC<ModelCostBreakdownProps> = ({
             />
           ))}
           {sentByApp.spans > 0 && (
-            <div className={cn(ROW_GRID, "comet-body-s")}>
+            <div className={cn(ROW_GRID, "comet-body-xs")}>
               <span className="truncate pl-[18px]">Sent by your app</span>
               <span className="text-right tabular-nums">{sentByApp.spans}</span>
               <span className="text-right text-muted-slate">—</span>

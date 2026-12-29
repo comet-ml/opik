@@ -10,7 +10,12 @@ public class Jinja2Parser implements TemplateParser {
     }
 
     @Override
-    public String render(String template, Map<String, ?> context) {
+    public String render(String template, Map<String, ?> context, RenderBudget budget) {
+        throw new UnsupportedOperationException("Jinja2 template rendering is not supported");
+    }
+
+    @Override
+    public String renderMediaUrl(String template, Map<String, ?> context, RenderBudget budget) {
         throw new UnsupportedOperationException("Jinja2 template rendering is not supported");
     }
 }

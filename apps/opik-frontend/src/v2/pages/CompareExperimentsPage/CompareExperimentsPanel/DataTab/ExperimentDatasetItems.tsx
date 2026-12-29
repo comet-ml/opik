@@ -42,7 +42,7 @@ const ExperimentDatasetItems = ({
   const { media: unifiedMedia, transformedOutput: transformedData } =
     useExperimentItemMedia({ output: selectedData });
 
-  const { messageData, remainingData } = useMemo(
+  const { messageData, remainingData, remainingHasMessages } = useMemo(
     () => partitionMessageFields(transformedData),
     [transformedData],
   );
@@ -59,7 +59,9 @@ const ExperimentDatasetItems = ({
         {hasRemaining && (
           <SyntaxHighlighter
             data={remainingData}
-            prettifyConfig={{ fieldType: "input" }}
+            prettifyConfig={
+              remainingHasMessages ? undefined : { fieldType: "input" }
+            }
             preserveKey="syntax-highlighter-compare-experiment-input-remaining"
           />
         )}

@@ -33,6 +33,65 @@ describe("ExactMatch Metric", () => {
     expect(result.value).toBe(1.0);
   });
 
+  describe("Unicode", () => {
+    const CAFE_COMPOSED = "café";
+    const CAFE_DECOMPOSED = "café";
+    const ignoreCase = new ExactMatch("exact_match", false, false);
+
+    it.each([
+      ["STRASSE", "straße"],
+      ["ẞ", "ss"],
+      [["STRASSE"], ["straße"]],
+      ["K", "k"],
+    ])(
+      "should match %s and %s by Unicode case folding",
+      async (output, expected) => {
+        expect((await ignoreCase.score({ output, expected })).value).toBe(1.0);
+      },
+    );
+
+    it("should keep the dotless i apart from i, as Python's casefold does", async () => {
+      expect(
+        (await ignoreCase.score({ output: "kısa", expected: "KISA" })).value,
+      ).toBe(0.0);
+    });
+
+    it("should not fold case when case-sensitive", async () => {
+      expect(
+        (await exactMatch.score({ output: "STRASSE", expected: "straße" }))
+          .value,
+      ).toBe(0.0);
+    });
+
+    describe.each([true, false])("caseSensitive=%s", (caseSensitive) => {
+      const metric = new ExactMatch("exact_match", false, caseSensitive);
+
+      it("should match canonically equivalent strings", async () => {
+        const result = await metric.score({
+          output: CAFE_DECOMPOSED,
+          expected: CAFE_COMPOSED,
+        });
+        expect(result.value).toBe(1.0);
+      });
+
+      it("should match canonically equivalent strings inside containers", async () => {
+        const result = await metric.score({
+          output: { drink: [CAFE_DECOMPOSED] },
+          expected: { drink: [CAFE_COMPOSED] },
+        });
+        expect(result.value).toBe(1.0);
+      });
+
+      it("should keep each key's own value", async () => {
+        const result = await metric.score({
+          output: { [CAFE_DECOMPOSED]: 1, [CAFE_COMPOSED]: 2 },
+          expected: { [CAFE_DECOMPOSED]: 2, [CAFE_COMPOSED]: 1 },
+        });
+        expect(result.value).toBe(0.0);
+      });
+    });
+  });
+
   it("should match object values regardless of key order", async () => {
     const result = await exactMatch.score({
       output: { answer: "Paris", citations: ["1", "2"] },

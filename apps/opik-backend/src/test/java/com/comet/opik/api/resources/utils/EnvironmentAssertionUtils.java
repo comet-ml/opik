@@ -26,7 +26,6 @@ public class EnvironmentAssertionUtils {
         assertThat(actual)
                 .usingRecursiveComparison()
                 .ignoringFields(IGNORED_FIELDS_ENVIRONMENT)
-                .ignoringCollectionOrder()
                 .isEqualTo(expected);
         actual.forEach(environment -> assertIgnoredFields(environment, userName));
     }

@@ -147,7 +147,11 @@ export const validateRow = (
     PRICE_FIELDS.forEach((field) =>
       add(validatePrice(field, row[field], row.input_price, builtIn)),
     );
-    if (PRICE_FIELDS.every((field) => !(row[field] ?? "").trim())) {
+    // A row with custom rates and no token price bills tokens at the built-in price, so it is allowed.
+    if (
+      PRICE_FIELDS.every((field) => !(row[field] ?? "").trim()) &&
+      !row.custom_rates?.length
+    ) {
       add(problem(null, "no_price", "Set at least one price"));
     }
   }

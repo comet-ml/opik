@@ -75,10 +75,28 @@ class LangChainUsage(pydantic.BaseModel):
             output_token_details=output_token_details,
         )
 
-    def map_to_google_gemini_usage(self) -> Dict[str, Any]:
+    def map_to_google_gemini_usage(
+        self, output_tokens_include_thoughts: bool = False
+    ) -> Dict[str, Any]:
+        """Map to Gemini usage.
+
+        Args:
+            output_tokens_include_thoughts: True for langchain-google-genai 2.1.7 and
+                later, which add the thoughts tokens into `output_tokens`. Earlier
+                releases and langchain-google-vertexai report only the candidates
+                tokens there.
+        """
+        thoughts = (
+            self.output_token_details.reasoning
+            if self.output_token_details is not None
+            else None
+        )
+        candidates = self.output_tokens
+        if output_tokens_include_thoughts:
+            candidates = max(0, candidates - (thoughts or 0))
         google_usage: Dict[str, Any] = {
             "prompt_token_count": self.input_tokens,
-            "candidates_token_count": self.output_tokens,
+            "candidates_token_count": candidates,
             "total_token_count": self.total_tokens,
         }
         if self.input_token_details is not None:
@@ -87,7 +105,7 @@ class LangChainUsage(pydantic.BaseModel):
             )
 
         if self.output_token_details is not None:
-            google_usage["thoughts_token_count"] = self.output_token_details.reasoning
+            google_usage["thoughts_token_count"] = thoughts
 
         return google_usage
 
@@ -215,6 +233,12 @@ class LangChainUsage(pydantic.BaseModel):
         }
 
         return groq_usage
+
+    def map_to_ollama_usage(self) -> Dict[str, Any]:
+        return {
+            "prompt_eval_count": self.input_tokens,
+            "eval_count": self.output_tokens,
+        }
 
 
 def is_langchain_usage(usage_dict: Dict[str, Any]) -> bool:

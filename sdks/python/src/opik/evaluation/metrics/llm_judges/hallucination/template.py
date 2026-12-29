@@ -1,5 +1,6 @@
 from typing import List, TypedDict, Optional
 
+from opik.evaluation.metrics.llm_judges import parsing_helpers
 from opik.evaluation.models import base_model
 
 
@@ -121,7 +122,8 @@ def build_messages(
     Static instructions, the JSON output spec, and the few-shot examples (which
     only depend on metric configuration) live in the system message so providers
     can cache the prefix across calls. The per-call ``input``/``context``/``output``
-    go in the user message.
+    go in the user message, with any ``opik_`` closing tag they carry escaped
+    (``parsing_helpers.escape_prompt_data``).
     """
     include_context = context is not None
     examples_block = _format_examples(
@@ -131,11 +133,16 @@ def build_messages(
     if include_context:
         system_content = _CONTEXT_SYSTEM_PROMPT.format(examples_block=examples_block)
         user_content = _CONTEXT_USER_TEMPLATE.format(
-            input=input, context=context, output=output
+            input=parsing_helpers.escape_prompt_data(input),
+            context=parsing_helpers.escape_prompt_data(context),
+            output=parsing_helpers.escape_prompt_data(output),
         )
     else:
         system_content = _OUTPUT_SYSTEM_PROMPT.format(examples_block=examples_block)
-        user_content = _OUTPUT_USER_TEMPLATE.format(input=input, output=output)
+        user_content = _OUTPUT_USER_TEMPLATE.format(
+            input=parsing_helpers.escape_prompt_data(input),
+            output=parsing_helpers.escape_prompt_data(output),
+        )
 
     return [
         {"role": "system", "content": system_content},

@@ -3,13 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import NoPriceChip from "./NoPriceChip";
 
-const { isEnabled, plugin } = vi.hoisted(() => ({
-  isEnabled: vi.fn(),
+const { plugin } = vi.hoisted(() => ({
   plugin: { CollaboratorsTab: null as unknown },
-}));
-
-vi.mock("@/contexts/feature-toggles-provider", () => ({
-  useIsFeatureEnabled: () => isEnabled(),
 }));
 
 vi.mock("@/store/PluginsStore", () => ({
@@ -55,14 +50,7 @@ const hoverChip = async () => {
 
 describe("NoPriceChip", () => {
   beforeEach(() => {
-    isEnabled.mockReturnValue(true);
     plugin.CollaboratorsTab = null;
-  });
-
-  it("shows nothing while model prices are off", () => {
-    isEnabled.mockReturnValue(false);
-    render(<NoPriceChip spans={[unknownModel]} scope="span" />);
-    expect(screen.queryByTestId("data-viewer-no-price")).toBeNull();
   });
 
   it("is a button Tab reaches, and focusing it shows the note with the Cost center link", async () => {

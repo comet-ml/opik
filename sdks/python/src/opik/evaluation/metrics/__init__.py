@@ -32,6 +32,7 @@ from .heuristics.equals import Equals
 from .heuristics.gleu import GLEU
 from .heuristics.chrf import ChrF
 from .heuristics.is_json import IsJson
+from .heuristics.json_schema_match import JsonSchemaMatch
 from .heuristics.distribution_metrics import (
     JSDivergence,
     JSDistance,
@@ -40,6 +41,7 @@ from .heuristics.distribution_metrics import (
 from .heuristics.levenshtein_ratio import LevenshteinRatio
 from .heuristics.meteor import METEOR
 from .heuristics.bertscore import BERTScore
+from .heuristics.judge_human_agreement import JudgeHumanAgreement
 from .heuristics.spearman import SpearmanRanking
 from .heuristics.readability import Readability
 from .heuristics.tone import Tone
@@ -112,6 +114,7 @@ __all__ = [
     "GenderBiasJudge",
     "Hallucination",
     "IsJson",
+    "JsonSchemaMatch",
     "JSDivergence",
     "JSDistance",
     "KLDivergence",
@@ -124,6 +127,7 @@ __all__ = [
     "LanguageAdherenceMetric",
     "PoliticalBiasJudge",
     "PromptUncertaintyJudge",
+    "JudgeHumanAgreement",
     "SpearmanRanking",
     "ReligiousBiasJudge",
     "RegionalBiasJudge",

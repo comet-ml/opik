@@ -1045,7 +1045,8 @@ def test_dumps__unserialisable_value__still_raises():
 
 
 @pytest.mark.skipif(
-    not json_helpers.ACCELERATED, reason="requires orjson support for non-string keys"
+    not json_helpers.ACCELERATED,
+    reason="requires meteorjson support for non-string keys",
 )
 @pytest.mark.parametrize("unsupported_key", [("doc", 1), frozenset({1})])
 def test_dumps__mixed_mapping_keys__preserves_native_keys_on_retry(unsupported_key):
@@ -1064,7 +1065,7 @@ def test_dumps__mixed_mapping_keys__preserves_native_keys_on_retry(unsupported_k
 
 
 def test_dumps__stdlib_retry__stringifies_only_unsupported_mapping_keys(monkeypatch):
-    monkeypatch.setattr(json_helpers, "_orjson", None)
+    monkeypatch.setattr(json_helpers, "_meteorjson", None)
     value = {"input": {Color.RED: "enum", ("doc", 1): "tuple", 2: "int", None: "none"}}
 
     assert json.loads(streaming_upload.dumps(value)) == {

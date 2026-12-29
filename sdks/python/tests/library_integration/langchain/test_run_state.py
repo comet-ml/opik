@@ -118,6 +118,33 @@ def test_run_state__link_child_run_leaves_child_unlinked_when_nothing_matches():
     assert store.get_trace_data(child_run_id) is None
 
 
+def test_run_state__batched_root_run_and_its_trace_are_queryable():
+    store = RunStateStore()
+    batched_run_id, other_run_id = uuid4(), uuid4()
+    batched_trace_data = trace_module.TraceData(name="batched")
+    other_trace_data = trace_module.TraceData(name="other")
+    batched_span_data = span_module.SpanData(
+        trace_id=batched_trace_data.id, name="batched"
+    )
+    store.save_trace_data(batched_run_id, batched_trace_data)
+    store.save_span_data(batched_run_id, batched_span_data)
+    store.save_trace_data(other_run_id, other_trace_data)
+
+    store.mark_batched_root_run(batched_run_id)
+
+    assert store.is_batched_root_run(batched_run_id) is True
+    assert store.is_batched_root_run(other_run_id) is False
+    assert store.is_trace_of_batched_root_run(batched_trace_data.id) is True
+    assert store.is_trace_of_batched_root_run(other_trace_data.id) is False
+    assert store.find_run_id_by_span_id(batched_span_data.id) == batched_run_id
+    assert store.find_run_id_by_span_id("unknown-span-id") is None
+
+    store.release_run_tree(_FakeRun(batched_run_id))
+
+    assert store.is_batched_root_run(batched_run_id) is False
+    assert store.is_trace_of_batched_root_run(batched_trace_data.id) is False
+
+
 def test_run_state__release_run_tree_empties_all_state_for_the_subtree():
     store = RunStateStore()
     root_run_id, child_run_id, grandchild_run_id = uuid4(), uuid4(), uuid4()

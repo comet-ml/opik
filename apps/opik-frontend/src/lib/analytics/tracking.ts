@@ -12,6 +12,7 @@ export const OpikEvent = {
   ONBOARDING_BACK_CLICKED: "opik_onboarding_back_clicked",
   ONBOARDING_EXPLORE_CLICKED: "opik_onboarding_explore_clicked",
   ONBOARDING_DEMO_PROJECT_CLICKED: "opik_onboarding_demo_project_clicked",
+  ONBOARDING_EXAMPLE_RUN: "opik_onboarding_example_run",
   MOBILE_ONBOARDING_ABANDONED: "opik_mobile_onboarding_abandoned",
   MOBILE_ONBOARDING_EMAIL_SENT: "opik_mobile_onboarding_email_sent",
   EVAL_SUITE_UI_CONFIGURED: "opik_eval_suite_ui_configured",
@@ -43,6 +44,10 @@ export const OpikEvent = {
   DIAGNOSTICS_CONTINUE_WITH_OLLIE: "opik_diagnostics_continue_with_ollie",
   TOPICS_SORT_CHANGED: "opik_topics_sort_changed",
   TOPICS_VIEW_ALL_LOGS_CLICKED: "opik_topics_view_all_logs_clicked",
+  TOPICS_PAGE_VIEWED: "opik_topics_page_viewed",
+  TOPICS_NAV_BADGE_SHOWN: "opik_topics_nav_badge_shown",
+  TOPICS_TOPIC_OPENED: "opik_topics_topic_opened",
+  TOPICS_SAMPLE_TRACE_OPENED: "opik_topics_sample_trace_opened",
   TRACE_ERROR_EXPANDED: "opik_trace_error_expanded",
   // Named after the surface they come from, not the control they sit on: the
   // MCP entry points will multiply, and `opik_mcp_popover_opened` would not say
@@ -73,6 +78,9 @@ export const OpikEvent = {
   ANNOTATION_QUEUE_VIEW_OLLIE_CLICKED:
     "opik_annotation_queue_view_ollie_clicked",
   ANNOTATION_QUEUE_VIEW_FAILED: "opik_annotation_queue_view_failed",
+  COST_CENTER_LINK_CLICKED: "opik_cost_center_link_clicked",
+  COST_BREAKDOWN_OPENED: "opik_cost_breakdown_opened",
+  COST_BREAKDOWN_DOCS_CLICKED: "opik_cost_breakdown_docs_clicked",
 } as const;
 
 type OpikEventValues = (typeof OpikEvent)[keyof typeof OpikEvent];

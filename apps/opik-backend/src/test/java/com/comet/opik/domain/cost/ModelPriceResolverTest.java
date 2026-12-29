@@ -121,6 +121,57 @@ class ModelPriceResolverTest {
         assertThat(ModelPriceResolver.resolve("aide-gpt-5-mini", null)).isEmpty();
     }
 
+    static Stream<Arguments> semconvProviderNames() {
+        return Stream.of(
+                Arguments.of("moonshot_ai", "moonshot"),
+                Arguments.of("ibm.watsonx.ai", "watsonx"));
+    }
+
+    @ParameterizedTest(name = "a row saved under {0} prices a span stored as {1}")
+    @MethodSource("semconvProviderNames")
+    void resolveMatchesARowSavedUnderTheSemconvNameOfTheSpansProvider(String savedProvider, String spanProvider) {
+        var modelName = RandomStringUtils.secure().nextAlphanumeric(12).toLowerCase(Locale.ROOT);
+        var row = fixed(modelName, savedProvider, "1.00");
+
+        var match = ModelPriceResolver.resolve(modelName, spanProvider, layers(row));
+
+        assertThat(match).map(ModelPriceResolver.PriceMatch::customRow).contains(row);
+    }
+
+    @ParameterizedTest(name = "rows saved under {0} and {1}, in either order, price a {1} span with the {1} row")
+    @MethodSource("semconvProviderNames")
+    void resolveKeepsTheRowSavedUnderTheCanonicalNameWhenAnAliasedRowCollides(String aliasProvider,
+            String canonicalProvider) {
+        var modelName = RandomStringUtils.secure().nextAlphanumeric(12).toLowerCase(Locale.ROOT);
+        var aliasRow = fixed(modelName, aliasProvider, "1.00");
+        var canonicalRow = fixed(modelName, canonicalProvider, "2.00");
+
+        var aliasFirst = ModelPriceResolver.resolve(modelName, canonicalProvider, layers(aliasRow, canonicalRow));
+        var canonicalFirst = ModelPriceResolver.resolve(modelName, canonicalProvider,
+                layers(canonicalRow, aliasRow));
+
+        assertThat(aliasFirst).map(ModelPriceResolver.PriceMatch::customRow).contains(canonicalRow);
+        assertThat(canonicalFirst).map(ModelPriceResolver.PriceMatch::customRow).contains(canonicalRow);
+    }
+
+    @ParameterizedTest(name = "a providerless alias reaches its target saved under both {0} and {1}")
+    @MethodSource("semconvProviderNames")
+    void resolvePricesAProviderlessAliasWhoseTargetIsSavedUnderTwoSpellingsOfOneProvider(String aliasProvider,
+            String canonicalProvider) {
+        var aliasName = RandomStringUtils.secure().nextAlphanumeric(12).toLowerCase(Locale.ROOT);
+        var targetName = RandomStringUtils.secure().nextAlphanumeric(12).toLowerCase(Locale.ROOT);
+        var aliasRow = alias(aliasName, CustomModelPrice.ANY_PROVIDER, targetName, null);
+        var legacyRow = fixed(targetName, aliasProvider, "1.00");
+        var canonicalRow = fixed(targetName, canonicalProvider, "2.00");
+
+        var match = ModelPriceResolver.resolve(aliasName, null, layers(aliasRow, legacyRow, canonicalRow))
+                .orElseThrow();
+
+        assertThat(match.customRow()).isEqualTo(aliasRow);
+        // The canonical row's 2.00 per million
+        assertThat(match.price().inputPrice()).isEqualByComparingTo("0.000002");
+    }
+
     @Test
     void resolveMatchesOrganizationRowsIgnoringLetterCase() {
         var row = fixed("gpt-5-mini", "openai", "1.00");

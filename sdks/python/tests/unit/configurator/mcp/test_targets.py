@@ -388,6 +388,31 @@ class TestInstallCodex:
 
         assert result.sign_in_attempted is False
 
+    def test_install_codex__open_server__has_nothing_to_sign_in_to(self, monkeypatch):
+        monkeypatch.setattr(targets.shutil, "which", lambda name: "/usr/bin/codex")
+        monkeypatch.setattr(
+            targets.subprocess,
+            "run",
+            mock.Mock(
+                return_value=subprocess.CompletedProcess([], 0, stdout="", stderr="")
+            ),
+        )
+
+        result = targets._install_codex(OPEN_SERVER_SPEC)
+
+        assert result.succeeded is True
+        assert result.sign_in_attempted is False
+
+    def test_install_codex__open_server_timed_out__is_not_a_pending_sign_in(
+        self, monkeypatch
+    ):
+        self._codex_add_times_out(
+            monkeypatch,
+            registered_after={"type": "streamable_http", "url": OPEN_SERVER_SPEC.url},
+        )
+
+        assert targets._install_codex(OPEN_SERVER_SPEC).succeeded is False
+
     def test_install_codex__add_fails__reports_failure(self, monkeypatch):
         monkeypatch.setattr(targets.shutil, "which", lambda name: "/usr/bin/codex")
 
@@ -626,6 +651,9 @@ class TestInstallOutcomeVocabulary:
 REMOTE_SERVER_SPEC = mcp_spec.RemoteServerSpec(
     url="https://www.comet.com/opik/api/v1/mcp"
 )
+OPEN_SERVER_SPEC = mcp_spec.RemoteServerSpec(
+    url="http://localhost:5173/api/v1/mcp", needs_sign_in=False
+)
 
 #: What `claude mcp --help` prints where the login subcommand exists.
 CLAUDE_MCP_HELP_WITH_LOGIN = """Usage: claude mcp [options] [command]
@@ -690,6 +718,14 @@ def test_sign_in_command__local_server__has_nothing_to_sign_in_to(
     _fake_claude_cli(monkeypatch, CLAUDE_MCP_HELP_WITH_LOGIN)
 
     assert targets.sign_in_command("claude-code", SERVER_SPEC) is None
+
+
+def test_sign_in_command__open_server__has_nothing_to_sign_in_to(
+    monkeypatch,
+):
+    _fake_claude_cli(monkeypatch, CLAUDE_MCP_HELP_WITH_LOGIN)
+
+    assert targets.sign_in_command("claude-code", OPEN_SERVER_SPEC) is None
 
 
 def test_sign_in_command__older_client_without_login__has_none(

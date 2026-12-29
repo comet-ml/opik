@@ -7,9 +7,9 @@ from typing_extensions import override
 import opik.dict_utils as dict_utils
 import opik.llm_usage as llm_usage
 from opik.api_objects import span
+from opik.types import LLMProvider
 from opik.decorator import arguments_helpers, base_track_decorator, inspect_helpers
-
-from . import stream_wrappers
+from opik.integrations import _stream_wrappers as stream_wrappers
 
 LOGGER = logging.getLogger(__name__)
 
@@ -122,32 +122,21 @@ class OllamaChatTrackDecorator(base_track_decorator.BaseTrackDecorator):
 def _build_usage(result_dict: Dict[str, Any]) -> Optional[llm_usage.OpikUsage]:
     """Map ollama's token counters onto Opik's usage shape.
 
-    Ollama reports ``prompt_eval_count`` / ``eval_count`` rather than an
-    OpenAI-style ``usage`` object, so there is no provider builder to reuse. The
-    native counters are passed through as well, so they survive under
-    ``original_usage.*`` rather than being dropped.
-
     The ``*_duration`` fields are deliberately left out. Ollama reports them in
     nanoseconds, so any call longer than ~2.1s overflows the backend's 32-bit
     usage values and the whole span batch is rejected. They are still logged in
     the span metadata.
     """
-    prompt_tokens = result_dict.get("prompt_eval_count")
-    completion_tokens = result_dict.get("eval_count")
-
-    if prompt_tokens is None and completion_tokens is None:
+    usage = {key: result_dict.get(key) for key in ("prompt_eval_count", "eval_count")}
+    if all(value is None for value in usage.values()):
         return None
 
-    usage: Dict[str, Any] = {
-        "prompt_tokens": prompt_tokens,
-        "completion_tokens": completion_tokens,
-    }
-    for key in ("prompt_eval_count", "eval_count"):
-        value = result_dict.get(key)
-        if value is not None:
-            usage[key] = value
-
-    return llm_usage.build_opik_usage_from_unknown_provider(usage)
+    return llm_usage.try_build_opik_usage_or_log_error(
+        provider=LLMProvider.OLLAMA,
+        usage=usage,
+        logger=LOGGER,
+        error_message="Failed to build token usage of an ollama chat response",
+    )
 
 
 def _bind_call_arguments(

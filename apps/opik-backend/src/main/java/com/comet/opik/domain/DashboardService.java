@@ -67,6 +67,8 @@ public interface DashboardService {
     void delete(UUID id, DashboardScope scope);
 
     void delete(Set<UUID> ids, DashboardScope scope);
+
+    void deleteInsightsViewsByProjectIds(String workspaceId, Set<UUID> projectIds);
 }
 
 @Slf4j
@@ -353,6 +355,22 @@ class DashboardServiceImpl implements DashboardService {
 
         log.info("Deleted dashboards by ids, count '{}', scope '{}' in workspace '{}'",
                 ids.size(), scope, workspaceId);
+    }
+
+    @Override
+    public void deleteInsightsViewsByProjectIds(@NonNull String workspaceId, @NonNull Set<UUID> projectIds) {
+        if (projectIds.isEmpty()) {
+            return;
+        }
+        int deleted = template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(DashboardDAO.class);
+            dao.deleteSeedsByProjectIds(workspaceId, projectIds);
+            return dao.deleteByProjectIds(workspaceId, DashboardScope.INSIGHTS.getValue(), projectIds);
+        });
+        if (deleted > 0) {
+            log.info("Deleted the insights views of deleted projects, workspace '{}', views '{}'", workspaceId,
+                    deleted);
+        }
     }
 
     private void validateWidgets(JsonNode config) {

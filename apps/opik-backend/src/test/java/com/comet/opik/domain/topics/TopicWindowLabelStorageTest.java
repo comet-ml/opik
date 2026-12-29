@@ -15,6 +15,8 @@ import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.TopicsConfig;
+import com.comet.opik.infrastructure.bi.AnalyticsService;
+import com.comet.opik.infrastructure.bi.UsageReportService;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
@@ -956,7 +958,9 @@ class TopicWindowLabelStorageTest {
 
     private TopicRunStore store(TopicsConfig config, TraceTopicsDAO traceTopicsDAO) {
         return new TopicRunStore(config, template, traceTopicsDAO, mock(ProjectService.class), ID_GENERATOR,
-                TopicsMetricsReader.metrics(InMemoryMetricReader.create()), mock(WorkspaceNameService.class));
+                TopicsMetricsReader.metrics(InMemoryMetricReader.create()),
+                new TopicsAnalytics(mock(AnalyticsService.class), mock(UsageReportService.class), template),
+                mock(WorkspaceNameService.class));
     }
 
     private static UUID id() {

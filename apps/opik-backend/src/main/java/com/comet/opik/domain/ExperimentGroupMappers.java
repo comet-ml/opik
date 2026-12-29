@@ -64,6 +64,7 @@ public final class ExperimentGroupMappers {
 
     public static void bindGroupCriteria(Statement statement, ExperimentGroupCriteria criteria,
             FilterQueryBuilder filterQueryBuilder) {
+        GroupingQueryBuilder.bindGroupingKeys(statement, criteria.groups());
         Optional.ofNullable(criteria.name())
                 .ifPresent(name -> statement.bind("name", name));
         Optional.ofNullable(criteria.types())

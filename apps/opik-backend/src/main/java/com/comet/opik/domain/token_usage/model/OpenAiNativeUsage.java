@@ -15,6 +15,10 @@ import lombok.NonNull;
  * @param textPromptTokens     the text part of the prompt when the provider reports it (OpenAI Realtime), which is
  *                             more exact than subtracting the cached and audio tokens, as those can overlap.
  * @param textCompletionTokens the text part of the completion, when reported.
+ * @param audioPromptTokens    the audio part of the prompt, its cache reads included.
+ * @param cachedAudioTokens    the audio part of {@code cachedTokens}, and so of {@code audioPromptTokens}.
+ * @param imagePromptTokens    the image part of the prompt, its cache reads included.
+ * @param cachedImageTokens    the image part of {@code cachedTokens}, and so of {@code imagePromptTokens}.
  */
 @Builder(toBuilder = true)
 public record OpenAiNativeUsage(
@@ -25,9 +29,13 @@ public record OpenAiNativeUsage(
         long cacheWriteTokens,
         long cacheWrite1hTokens,
         long audioPromptTokens,
+        long cachedAudioTokens,
+        long imagePromptTokens,
+        long cachedImageTokens,
         long completionTokens,
         long reasoningTokens,
         long audioCompletionTokens,
+        long imageCompletionTokens,
         long totalTokens,
         @Nullable Long textPromptTokens,
         @Nullable Long textCompletionTokens) implements NativeUsage {

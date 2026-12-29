@@ -39,6 +39,10 @@ import java.util.stream.Collectors;
  * remote shards, and there a read the shard query nests is in neither source, so it fails closed.
  * A Distributed wrapper ({@code traces}) on the initiator's entry counts as covered when its local table's policy was
  * applied: it reads nothing itself, and every entry reading the local table is checked on its own. Tables outside the database ({@code system.one}, {@code numbers}) carry no policy by design.
+ * <p>A policy that applied says nothing of what it filtered on, so {@link #scopeMismatch} separately compares the
+ * workspace and project every entry ran with against the ones requested. The log records the query-level settings
+ * only: one changed for a single subquery is not in it, and is rejected before running from the resolved query tree
+ * ({@link FreeFormSqlQueryService}).
  */
 @UtilityClass
 class FreeFormSqlPolicyCheck {
@@ -50,6 +54,23 @@ class FreeFormSqlPolicyCheck {
     /** Reads with nothing to check here: row generators, and remote reads, whose shard entries the log covers. */
     private static final Set<String> UNCHECKED_READS = Set.of("ReadFromSystemOne", "ReadFromSystemNumbers",
             "ReadFromSystemZeros", "ReadFromRemote", "ReadFromRemoteParallelReplicas");
+
+    /**
+     * The row policies filter on the {@code SQL_workspace_id} and {@code SQL_project_id} settings, and each log entry
+     * records the pair its query ran with. An entry that logged neither compares as empty, and fails.
+     *
+     * @return the first entry, initial or shard-side, that ran with another scope than the requested one, described;
+     *     empty when every entry ran with it
+     */
+    static Optional<String> scopeMismatch(@NonNull String workspaceId, @NonNull String projectId,
+            @NonNull List<FreeFormSqlQueryLogEntry> entries) {
+        return entries.stream()
+                .filter(entry -> !entry.workspaceId().equals(workspaceId) || !entry.projectId().equals(projectId))
+                .findFirst()
+                .map(entry -> "entry '%s', workspace '%s', project '%s', expected workspace '%s', expected project '%s'"
+                        .formatted(entry.initial() ? "query" : "shard read", entry.workspaceId(),
+                                entry.projectId(), workspaceId, projectId));
+    }
 
     /** @return the first read that cannot be shown to have run under its row policy; empty when there is none. */
     static Optional<FreeFormSqlPolicyViolation> violation(@NonNull String database, @NonNull String user,

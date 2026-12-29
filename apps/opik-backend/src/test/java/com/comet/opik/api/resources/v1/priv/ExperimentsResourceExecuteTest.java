@@ -1,11 +1,14 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.DatasetItem;
 import com.comet.opik.api.DatasetItemBatch;
 import com.comet.opik.api.DatasetItemSource;
 import com.comet.opik.api.DatasetType;
+import com.comet.opik.api.ErrorInfo;
 import com.comet.opik.api.Experiment;
 import com.comet.opik.api.ExperimentExecutionRequest;
+import com.comet.opik.api.ExperimentStatus;
 import com.comet.opik.api.LlmProvider;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.ProviderApiKey;
@@ -20,6 +23,7 @@ import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.DatasetResourceClient;
 import com.comet.opik.api.resources.utils.resources.ExperimentResourceClient;
 import com.comet.opik.api.resources.utils.resources.LlmProviderApiKeyResourceClient;
+import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.llm.gemini.GeminiModelName;
@@ -105,6 +109,7 @@ class ExperimentsResourceExecuteTest {
     private final PodamFactory podamFactory = PodamFactoryUtils.newPodamFactory();
 
     private ExperimentResourceClient experimentResourceClient;
+    private TraceResourceClient traceResourceClient;
     private DatasetResourceClient datasetResourceClient;
     private LlmProviderApiKeyResourceClient llmProviderApiKeyResourceClient;
 
@@ -113,6 +118,7 @@ class ExperimentsResourceExecuteTest {
         var baseURI = TestUtils.getBaseUrl(client);
         ClientSupportUtils.config(client);
         experimentResourceClient = new ExperimentResourceClient(client, baseURI, podamFactory);
+        traceResourceClient = new TraceResourceClient(client, baseURI);
         datasetResourceClient = new DatasetResourceClient(client, baseURI);
         llmProviderApiKeyResourceClient = new LlmProviderApiKeyResourceClient(client);
     }
@@ -145,6 +151,40 @@ class ExperimentsResourceExecuteTest {
         assertThat(awaitUpstreamRequestBodies(upstreamPath))
                 .hasSize(1)
                 .allSatisfy(body -> assertThat(body.has("reasoning_effort")).isFalse());
+    }
+
+    @Test
+    void executeRecordsAnItemOverTheRenderBudgetAsATraceWithTheReason() {
+        var workspace = newWorkspace();
+        var upstreamPath = stubUpstream();
+        createProviderApiKey(workspace, customProviderApiKey(upstreamPath));
+        var maxRenderedChars = TestConfigUtils.loadConfigTest().getTemplates().maxRenderedChars();
+        var dataset = createDatasetWithOneItem(workspace,
+                RandomStringUtils.secure().nextAlphanumeric(maxRenderedChars + 1));
+
+        var response = experimentResourceClient.execute(ExperimentExecutionRequest.builder()
+                .datasetName(dataset.name())
+                .datasetId(dataset.id())
+                .prompts(List.of(promptVariant(CUSTOM_MODEL)))
+                .build(), workspace.apiKey(), workspace.name());
+        var experimentId = response.experiments().getFirst().experimentId();
+
+        var experiment = await().atMost(Duration.ofSeconds(60))
+                .until(() -> experimentResourceClient.getExperiment(experimentId, workspace.apiKey(),
+                        workspace.name()), found -> found.status() != null && found.status().isTerminal());
+        assertThat(experiment.status()).isEqualTo(ExperimentStatus.COMPLETED);
+        var items = experimentResourceClient.getExperimentItems(experiment.name(), workspace.apiKey(),
+                workspace.name());
+        assertThat(items).hasSize(1);
+        var trace = traceResourceClient.getById(items.getFirst().traceId(), workspace.name(), workspace.apiKey());
+        var expectedMessage = "Rendered template exceeds max characters '%d'".formatted(maxRenderedChars);
+        assertThat(trace.errorInfo()).isEqualTo(ErrorInfo.builder()
+                .exceptionType("IllegalArgumentException")
+                .message(expectedMessage)
+                .traceback(expectedMessage)
+                .build());
+        assertThat(wireMock.server().findAll(postRequestedFor(urlPathEqualTo(upstreamPath + "/chat/completions"))))
+                .isEmpty();
     }
 
     @Test
@@ -320,13 +360,17 @@ class ExperimentsResourceExecuteTest {
     }
 
     private CreatedDataset createDatasetWithOneItem(Workspace workspace) {
+        return createDatasetWithOneItem(workspace, "What is 2 + 2?");
+    }
+
+    private CreatedDataset createDatasetWithOneItem(Workspace workspace, String question) {
         var dataset = DatasetResourceClient.buildDataset(podamFactory);
         var datasetId = datasetResourceClient.createDataset(dataset, workspace.apiKey(), workspace.name());
         datasetResourceClient.createDatasetItems(DatasetItemBatch.builder()
                 .datasetId(datasetId)
                 .items(List.of(DatasetItem.builder()
                         .source(DatasetItemSource.MANUAL)
-                        .data(Map.of("question", TextNode.valueOf("What is 2 + 2?")))
+                        .data(Map.of("question", TextNode.valueOf(question)))
                         .build()))
                 .build(), workspace.name(), workspace.apiKey());
         return new CreatedDataset(dataset.name(), datasetId);

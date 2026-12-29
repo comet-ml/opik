@@ -20,9 +20,4 @@ public class AnnotationQueueFilter extends FilterImpl {
             @JsonProperty(value = "value", required = true) String value) {
         super(field, operator, key, value);
     }
-
-    @Override
-    public Filter build(String decodedValue) {
-        return toBuilder().value(decodedValue).build();
-    }
 }

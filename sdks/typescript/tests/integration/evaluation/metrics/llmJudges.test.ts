@@ -309,7 +309,7 @@ describe.skipIf(!shouldRunApiTests)("LLM Judge Metrics Integration", () => {
   describe("Metric Configuration", () => {
     it.skipIf(!hasOpenAiApiKey())("should work with custom model configuration", async () => {
       const metric = new AnswerRelevance({
-        model: "gpt-5-nano",
+        model: "gpt-6-luna",
         temperature: 0.3,
         requireContext: false,
       });

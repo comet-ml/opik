@@ -141,10 +141,10 @@ If you call Together AI through LiteLLM rather than the Together SDK, use the Li
 
 #### Configuring Opik
 
-To start tracking your Together AI calls, you'll need to have both `opik` and `litellm` installed. You can install them using pip:
+To start tracking your Together AI calls, you'll need to have both `opik` and `litellm` installed. Opik's `evaluation` extra brings LiteLLM in at the versions Opik supports:
 
 ```bash wordWrap
-pip install opik litellm
+pip install "opik[evaluation]"
 ```
 
 In addition, you can configure Opik using the `opik configure` command which will prompt you for the correct local server address or if you are using the Cloud platform your API key:

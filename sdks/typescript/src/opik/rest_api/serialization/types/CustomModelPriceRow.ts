@@ -4,6 +4,7 @@ import type * as OpikApi from "../../api/index.js";
 import * as core from "../../core/index.js";
 import type * as serializers from "../index.js";
 import { CustomModelPriceAliasOf } from "./CustomModelPriceAliasOf.js";
+import { CustomModelPriceRate } from "./CustomModelPriceRate.js";
 import { CustomModelPriceRowKind } from "./CustomModelPriceRowKind.js";
 
 export const CustomModelPriceRow: core.serialization.ObjectSchema<
@@ -20,6 +21,7 @@ export const CustomModelPriceRow: core.serialization.ObjectSchema<
     cacheWritePrice: core.serialization.property("cache_write_price", core.serialization.string().optional()),
     aliasOf: core.serialization.property("alias_of", CustomModelPriceAliasOf.optional()),
     note: core.serialization.string().optional(),
+    customRates: core.serialization.property("custom_rates", core.serialization.list(CustomModelPriceRate).optional()),
     createdAt: core.serialization.property("created_at", core.serialization.date().optional()),
     createdBy: core.serialization.property("created_by", core.serialization.string().optional()),
     lastUpdatedAt: core.serialization.property("last_updated_at", core.serialization.date().optional()),
@@ -38,6 +40,7 @@ export declare namespace CustomModelPriceRow {
         cache_write_price?: string | null;
         alias_of?: CustomModelPriceAliasOf.Raw | null;
         note?: string | null;
+        custom_rates?: CustomModelPriceRate.Raw[] | null;
         created_at?: string | null;
         created_by?: string | null;
         last_updated_at?: string | null;

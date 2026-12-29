@@ -16,8 +16,6 @@ import org.apache.commons.lang3.tuple.Pair;
 
 import java.io.UncheckedIOException;
 import java.math.BigDecimal;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.Arrays;
@@ -135,7 +133,7 @@ public class FiltersFactory {
         filters = filters.stream()
                 .distinct()
                 .map(this::mapCustom)
-                .map(this::toValidAndDecoded)
+                .map(this::toValid)
                 .toList();
         return filters.isEmpty() ? null : filters;
     }
@@ -146,26 +144,13 @@ public class FiltersFactory {
         }
         return filters.stream()
                 .map(this::mapCustom)
-                .map(this::toValidAndDecoded)
+                .map(this::toValid)
                 .map(filter -> (T) filter)
                 .toList();
     }
 
-    private Filter toValidAndDecoded(Filter filter) {
-        if (filter.field().getType() != FieldType.STRING
-                && filter.field().getType() != FieldType.STRING_EXACT
-                && filter.field().getType() != FieldType.STRING_LIST
-                && filter.field().getType() != FieldType.ENUM
-                && !Operator.NO_VALUE_OPERATORS.contains(filter.operator())) {
-            // don't decode value for string fields or no-value operators (IS_EMPTY, IS_NOT_EMPTY)
-            try {
-                filter = filter.build(URLDecoder.decode(filter.value(), StandardCharsets.UTF_8));
-            } catch (IllegalArgumentException exception) {
-                log.warn("failed to URL decode filter value '{}'", filter.value(), exception);
-                throw new BadRequestException("Invalid filter '%s'".formatted(filter.value()), exception);
-            }
-        }
-
+    // Values are used as sent: JAX-RS already decodes query params, and JSON bodies aren't URL-encoded
+    private Filter toValid(Filter filter) {
         if (filterQueryBuilder.toAnalyticsDbOperator(filter) == null) {
             throw new BadRequestException("Invalid operator '%s' for field '%s' of type '%s'"
                     .formatted(filter.operator().getQueryParamOperator(), filter.field().getQueryParamField(),
@@ -186,8 +171,6 @@ public class FiltersFactory {
         if (filter.field().getType() != FieldType.CUSTOM) {
             return filter;
         }
-
-        filter = (T) filter.build(URLDecoder.decode(filter.value(), StandardCharsets.UTF_8));
 
         Pair<String, String> T2 = getFieldAndKey(filter.key());
         String customField = T2.getLeft();

@@ -5,7 +5,9 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
+from .custom_model_price_field import CustomModelPriceField
 from .custom_model_price_history_entry_action import CustomModelPriceHistoryEntryAction
+from .custom_model_price_history_entry_entity import CustomModelPriceHistoryEntryEntity
 from .custom_model_price_row import CustomModelPriceRow
 
 
@@ -17,8 +19,15 @@ class CustomModelPriceHistoryEntry(UniversalBaseModel):
 
     row_id: typing.Optional[str] = None
     action: typing.Optional[CustomModelPriceHistoryEntryAction] = None
+    entity: typing.Optional[CustomModelPriceHistoryEntryEntity] = pydantic.Field(default=None)
+    """
+    price for a row's change, field for a priced field's
+    """
+
     before: typing.Optional[CustomModelPriceRow] = None
     after: typing.Optional[CustomModelPriceRow] = None
+    before_field: typing.Optional[CustomModelPriceField] = None
+    after_field: typing.Optional[CustomModelPriceField] = None
     created_at: typing.Optional[dt.datetime] = None
     created_by: typing.Optional[str] = None
 

@@ -11,5 +11,6 @@ public record ModelPriceReplaceResult(
         long version,
         boolean saved,
         @NonNull ModelPriceDiff diff,
+        @NonNull ModelPriceFieldDiff fieldDiff,
         @NonNull List<CustomModelPriceValidator.Problem> warnings) {
 }

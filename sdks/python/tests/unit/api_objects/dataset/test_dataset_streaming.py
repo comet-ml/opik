@@ -2,11 +2,13 @@
 
 import base64
 import datetime
+import enum
 import json
 import tracemalloc
 import uuid
 from unittest.mock import Mock
 
+import pydantic
 import pytest
 import tenacity
 
@@ -53,6 +55,52 @@ def test_insert__list__still_accepted():
     dataset.insert(_items(3))
 
     assert len(capture.items) == 3
+
+
+@pytest.mark.parametrize("mode", ["stdlib", "accelerated"])
+@pytest.mark.parametrize(
+    "number,mutable,expected,expected_calls",
+    [
+        case
+        for number in (42, 2**64)
+        for case in (
+            (number, False, {"serial": 1, "number": number}, 1),
+            (
+                number,
+                True,
+                [{"serial": 1}, {"serial": 2}, number],
+                2,
+            ),
+        )
+    ],
+)
+def test_insert__integer_fallback__preserves_successful_model_serialization(
+    mode, number, mutable, expected, expected_calls, request
+):
+    request.getfixturevalue(mode)
+    calls = []
+
+    class Choice(enum.Enum):
+        PAYLOAD = {"serial": 0}
+
+    class Model(pydantic.BaseModel):
+        @pydantic.model_serializer
+        def serialize(self):
+            calls.append(self)
+            if not mutable:
+                return {"serial": len(calls), "number": number}
+            Choice.PAYLOAD.value["serial"] = len(calls)
+            return Choice.PAYLOAD
+
+    capture = UploadCapture()
+    dataset = make_dataset(Dataset, Mock(), capture)
+
+    model = Model()
+    value = [model, model, number] if mutable else model
+    dataset.insert([{"input": value}], deduplication=False, num_threads=1)
+
+    assert capture.items[0]["data"]["input"] == expected
+    assert len(calls) == expected_calls
 
 
 def test_update__list__still_accepted():

@@ -72,9 +72,7 @@ def detect_hosted_mcp_server(
     if not isinstance(metadata, dict) or "authorization_endpoint" not in metadata:
         return None
 
-    mcp_url = urllib.parse.urljoin(
-        url_helpers.ensure_ending_slash(api_url), MCP_ENDPOINT_PATH
-    )
+    mcp_url = _mcp_endpoint_url(api_url)
     # The Opik backend serves the metadata, while the MCP server is a service of
     # its own: with MCP OAuth on and no server deployed, the backend answers 404
     # at the MCP path. Only that answer rules the server out, so an outage does
@@ -87,6 +85,48 @@ def detect_hosted_mcp_server(
         return None
 
     return mcp_url
+
+
+def detect_open_source_mcp_server(
+    api_url: str, check_tls_certificate: bool
+) -> Optional[str]:
+    """Return the MCP server URL an open-source Opik serves, or ``None``.
+
+    Open-source Opik has no sign-in, so there is no OAuth metadata to look for:
+    the MCP endpoint (``api_url`` plus ``v1/mcp``) is probed directly.
+    """
+    mcp_url = _mcp_endpoint_url(api_url)
+    if not serves_mcp_without_sign_in(mcp_url, check_tls_certificate):
+        return None
+    return mcp_url
+
+
+def serves_mcp_without_sign_in(mcp_url: str, check_tls_certificate: bool) -> bool:
+    """Whether an MCP server that takes no sign-in answers at ``mcp_url``.
+
+    A bodyless GET has no MCP session, so the server answers it with a JSON-RPC
+    error. An Opik without the server answers 404, and one that wants a sign-in
+    answers 401.
+    """
+    try:
+        response = _probe(mcp_url, check_tls_certificate)
+    except (httpx.HTTPError, OSError):
+        LOGGER.debug("Could not probe for an MCP server at %s", mcp_url, exc_info=True)
+        return False
+    # An AI client sends POST, which a redirect can turn into a GET.
+    if response.history or response.status_code in (401, 403, 404):
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("jsonrpc") == "2.0"
+
+
+def _mcp_endpoint_url(api_url: str) -> str:
+    return urllib.parse.urljoin(
+        url_helpers.ensure_ending_slash(api_url), MCP_ENDPOINT_PATH
+    )
 
 
 def _probe(url: str, check_tls_certificate: bool) -> httpx.Response:

@@ -1,7 +1,7 @@
 from collections import defaultdict
 from typing import Dict, List, Optional, Tuple
 
-from rich import align, console, panel, table, text
+from rich import align, console, padding, panel, table, text
 
 
 from . import test_result, evaluation_result
@@ -72,26 +72,33 @@ def display_experiment_results(
     nb_samples_text.stylize("bold", 0, 18)
     nb_samples_text = align.Align.left(nb_samples_text)
 
-    # Create test results text
-    score_strings = text.Text("")
+    # Create test results rows
+    score_rows: List[console.RenderableType] = []
     for name, avg_score in average_scores.items():
-        score_strings += text.Text(f"{name}: {avg_score} (avg)", style="green bold")
+        # Each part keeps its own style, so " - N failed" stays plain red.
+        score_line = text.Text.assemble((f"{name}: {avg_score} (avg)", "green bold"))
         if failed_scores[name] > 0:
-            score_strings += text.Text(f" - {failed_scores[name]} failed", style="red")
-        score_strings += text.Text("\n")
+            score_line.append(f" - {failed_scores[name]} failed", style="red")
+        score_rows.append(score_line)
 
     # Add experiment scores if available
     if experiment_scores:
         for score in experiment_scores:
             if score.scoring_failed:
-                score_strings += text.Text(f"{score.name}: failed", style="red")
+                score_rows.append(text.Text(f"{score.name}: failed", style="red"))
+                # Failed experiment scores aren't logged to the experiment, so this
+                # summary is often the only place their reason can be seen. A custom
+                # scoring function may set a non-string reason, which must not make
+                # the summary raise.
+                reason = "" if score.reason is None else str(score.reason).strip()
+                if reason:
+                    score_rows.append(
+                        padding.Padding(text.Text(reason, style="dim"), (0, 0, 0, 2))
+                    )
             else:
-                score_strings += text.Text(
-                    f"{score.name}: {score.value:.4f}", style="green bold"
+                score_rows.append(
+                    text.Text(f"{score.name}: {score.value:.4f}", style="green bold")
                 )
-            score_strings += text.Text("\n")
-
-    aligned_test_results = align.Align.left(score_strings)
 
     # Combine table, time text, and test results
     content = table.Table.grid()
@@ -99,7 +106,9 @@ def display_experiment_results(
     content.add_row(time_text)
     content.add_row(nb_samples_text)
     content.add_row(text.Text(""))
-    content.add_row(aligned_test_results)
+    for score_row in score_rows:
+        content.add_row(align.Align.left(score_row))
+    content.add_row(text.Text(""))
 
     # Create panel with content inside
     if nb_runs != nb_items:
@@ -169,13 +178,18 @@ def display_evaluation_scores_statistics(
     # Add rows for each metric
     for name, stats in aggregated_view.aggregated_scores.items():
         std_value = f"{stats.std:.4f}" if stats.std is not None else "N/A"
+        failed_display = (
+            f"{stats.failed_count} (incomplete)"
+            if stats.failed_count_incomplete
+            else str(stats.failed_count)
+        )
         stats_table.add_row(
             name,
             f"{stats.mean:.4f}",
             f"{stats.min:.4f}",
             f"{stats.max:.4f}",
             std_value,
-            str(stats.failed_count),
+            failed_display,
         )
 
     # Create a panel with the table inside

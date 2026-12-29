@@ -105,3 +105,41 @@ function parseObjectAt(content: string, start: number): [unknown, number] {
   }
   throw new Error("Unterminated or invalid JSON object found in content");
 }
+
+export const DECIMAL_OR_SPECIAL =
+  /^[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|inf(?:inity)?|nan)$/i;
+
+/**
+ * Converts a judge's raw `score` value to a number.
+ *
+ * Numbers (and booleans) convert as before. A string must be a decimal or
+ * exponent number, or `inf` / `nan` (case-insensitive, optional sign),
+ * matching Python's `float()`; surrounding whitespace is allowed. A blank
+ * string, a radix-prefixed string (`0x`, `0b`, `0o`), an array or an object
+ * gives `NaN`, so the caller's range check rejects it. (`inf` / `nan` parse
+ * as in Python and are then rejected by that range check.) Plain `Number()`
+ * turns `""`, `" "` and `[]` into `0`, `[0.4]` into `0.4`, and `"0x1"` into
+ * `1`, which let a judge with no verdict, or a hex/binary/octal string, pass
+ * as a valid score.
+ *
+ * @param rawScore - The `score` value from the parsed judge output
+ * @returns The numeric score, or `NaN` when the value is not a number
+ */
+export function toJudgeScore(rawScore: unknown): number {
+  if (typeof rawScore === "number" || typeof rawScore === "boolean") {
+    return Number(rawScore);
+  }
+  if (typeof rawScore === "string") {
+    const trimmed = rawScore.trim();
+    if (DECIMAL_OR_SPECIAL.test(trimmed)) {
+      if (/^[+-]?nan$/i.test(trimmed)) {
+        return NaN;
+      }
+      if (/^[+-]?inf(?:inity)?$/i.test(trimmed)) {
+        return trimmed.startsWith("-") ? -Infinity : Infinity;
+      }
+      return Number(trimmed);
+    }
+  }
+  return NaN;
+}

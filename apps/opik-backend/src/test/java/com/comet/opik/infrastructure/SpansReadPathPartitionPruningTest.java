@@ -323,6 +323,11 @@ class SpansReadPathPartitionPruningTest {
                     batchUpdateTags(span, Set.of(span.id()));
                     return span.id();
                 }),
+                // Only a batch update that changes the usage reads the spans to price them first.
+                arguments("get_span_pricing_inputs", (Function<Span, UUID>) span -> {
+                    batchUpdateUsage(span, Set.of(span.id()));
+                    return span.id();
+                }),
                 arguments("get_span_workspace", (Function<Span, UUID>) span -> {
                     datasetResourceClient.createDatasetItems(datasetItemReferencing(span), WORKSPACE_NAME, API_KEY);
                     return span.id();
@@ -924,6 +929,17 @@ class SpansReadPathPartitionPruningTest {
                         .traceId(span.traceId())
                         .parentSpanId(span.parentSpanId())
                         .tags(Set.of("week-bound"))
+                        .build())
+                .build(), API_KEY, WORKSPACE_NAME);
+    }
+
+    private void batchUpdateUsage(Span span, Set<UUID> ids) {
+        spanResourceClient.batchUpdateSpans(SpanBatchUpdate.builder()
+                .ids(ids)
+                .update(SpanUpdate.builder()
+                        .traceId(span.traceId())
+                        .parentSpanId(span.parentSpanId())
+                        .usage(Map.of("prompt_tokens", 10, "completion_tokens", 5))
                         .build())
                 .build(), API_KEY, WORKSPACE_NAME);
     }

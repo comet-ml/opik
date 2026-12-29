@@ -94,6 +94,7 @@ The `opik.sh` and `opik.ps1` scripts support the following options:
 | `--infra`      | Start only the infrastructure services (MySQL, Redis, ClickHouse, ZooKeeper, MinIO etc.)   |
 | `--backend`    | Start the infrastructure and backend services                                              |
 | `--guardrails` | Also start the standalone guardrails backend container. The SDK's guardrails do not use it |
+| `--no-mcp`     | Don't start the [MCP server](/self-host/configure/mcp-server) at `/api/v1/mcp`              |
 | `--build`      | Build the containers from source before starting                                           |
 | `--verify`     | Check that all containers are healthy                                                      |
 | `--stop`       | Stop all containers                                                                        |

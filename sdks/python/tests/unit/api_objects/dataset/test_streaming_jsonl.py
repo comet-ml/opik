@@ -132,3 +132,13 @@ def test_read_jsonl_from_file__uploads_every_item(tmp_path):
 
     sent = sorted(item["data"]["input"] for item in capture.items)
     assert sent == ["in-0", "in-1", "in-2"]
+
+
+def test_from_jsonl_file__utf8_bom__first_item_parsed(tmp_path):
+    """Files saved by Excel/Notepad/PowerShell start with a UTF-8 BOM."""
+    path = tmp_path / "items.jsonl"
+    path.write_bytes(b'\xef\xbb\xbf{"input": "a"}\n{"input": "b"}\n')
+
+    items = converters.from_jsonl_file(str(path), {}, [])
+
+    assert [item.get_content()["input"] for item in items] == ["a", "b"]

@@ -3,10 +3,10 @@ package com.comet.opik.domain.topics;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.comet.opik.api.resources.utils.AiLabelsTestUtils;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
-import com.comet.opik.domain.ailabels.AiLabelWorkspaceDAO;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.TopicsStage;
 import com.comet.opik.infrastructure.lock.LockService;
@@ -166,11 +166,7 @@ public final class TopicsRunsTestSupport {
     /** Opted in to ai-labels only, not listed in topics.enabledWorkspaces. */
     public String aiLabelsOnlyWorkspace() {
         var workspaceId = TopicsTestData.newId().toString();
-        template.inTransaction(WRITE, handle -> {
-            handle.attach(AiLabelWorkspaceDAO.class).upsert(workspaceId, true,
-                    RandomStringUtils.secure().nextAlphanumeric(16));
-            return null;
-        });
+        AiLabelsTestUtils.setEnabled(opikConfig.getAiLabels(), workspaceId, true);
         return workspaceId;
     }
 

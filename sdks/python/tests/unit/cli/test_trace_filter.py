@@ -600,3 +600,94 @@ class TestMatchesTraceFilterFeedbackScores:
         }
 
         assert matches_trace_filter(trace, filter_string) is expected
+
+
+class TestMatchesTraceFilterBackendSemantics:
+    """The client-side filter must match the traces the backend would match."""
+
+    @pytest.mark.parametrize(
+        "filter_string, expected",
+        [
+            pytest.param('tags = "prod"', True, id="list_equal__has_tag"),
+            pytest.param('tags = "Prod"', False, id="list_equal__case_sensitive"),
+            pytest.param('tags = "experiment"', False, id="list_equal__no_partial"),
+            pytest.param('tags != "prod"', False, id="list_not_equal__has_tag"),
+            pytest.param('tags != "staging"', True, id="list_not_equal__no_tag"),
+            pytest.param(
+                'tags contains "experiment"', True, id="list_contains__any_tag_icase"
+            ),
+            pytest.param('tags contains "\'"', False, id="list_contains__no_repr"),
+            pytest.param('tags contains ","', False, id="list_contains__no_join"),
+            pytest.param(
+                'tags not_contains "experiment"', False, id="list_not_contains__match"
+            ),
+            pytest.param(
+                'tags not_contains "staging"', True, id="list_not_contains__no_match"
+            ),
+            pytest.param('name = "chatbot run"', True, id="string_equal__icase"),
+            pytest.param('name != "chatbot run"', False, id="string_not_equal__icase"),
+            pytest.param('name contains "CHATBOT"', True, id="string_contains__icase"),
+            pytest.param('name starts_with "chat"', True, id="starts_with__icase"),
+            pytest.param('name ends_with "RUN"', True, id="ends_with__icase"),
+            pytest.param('metadata.model = "gpt-4o"', True, id="dict_equal__icase"),
+            pytest.param('metadata.model contains "gpt"', True, id="dict_contains"),
+            pytest.param('id = "ABC-123"', False, id="id_equal__case_sensitive"),
+            pytest.param('thread_id = "thread-1"', False, id="thread_id__exact"),
+            pytest.param('thread_id = "Thread-1"', True, id="thread_id__exact_match"),
+            pytest.param(
+                'environment = "Production"', True, id="enum_equal__exact_match"
+            ),
+            pytest.param(
+                'environment = "production"', False, id="enum_equal__case_sensitive"
+            ),
+            pytest.param(
+                'environment != "production"', True, id="enum_not_equal__case_sensitive"
+            ),
+            pytest.param(
+                'environment in ("production")', False, id="enum_in__case_sensitive"
+            ),
+            pytest.param('start_time > "2026-11-30"', True, id="date_only__gt"),
+            pytest.param('start_time < "2026-11-30"', False, id="date_only__lt"),
+            pytest.param(
+                'start_time > "2026-12-01T09:00:00"', True, id="naive_value__utc"
+            ),
+            pytest.param(
+                'start_time > "2026-12-01T11:00:00"', False, id="naive_value__utc_after"
+            ),
+            pytest.param(
+                'end_time > "2026-12-01T10:00:00Z"', True, id="naive_trace_string__utc"
+            ),
+        ],
+    )
+    def test_matches_trace_filter__backend_semantics(self, filter_string, expected):
+        from datetime import datetime, timezone
+
+        trace = {
+            "id": "abc-123",
+            "name": "Chatbot Run",
+            "tags": ["prod", "Experiment-A"],
+            "metadata": {"model": "GPT-4o"},
+            "thread_id": "Thread-1",
+            "environment": "Production",
+            "start_time": datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc),
+            "end_time": "2026-12-01T10:30:00",
+        }
+
+        assert matches_trace_filter(trace, filter_string) is expected
+
+    @pytest.mark.parametrize("tags", [None, []], ids=["none", "empty"])
+    @pytest.mark.parametrize(
+        "filter_string, expected",
+        [
+            pytest.param('tags = "prod"', False, id="equal"),
+            pytest.param('tags != "prod"', True, id="not_equal"),
+            pytest.param('tags contains "prod"', False, id="contains"),
+            pytest.param('tags not_contains "prod"', True, id="not_contains"),
+        ],
+    )
+    def test_matches_trace_filter__no_tags__treated_as_empty_list(
+        self, tags, filter_string, expected
+    ):
+        trace = {"id": "abc-123", "tags": tags}
+
+        assert matches_trace_filter(trace, filter_string) is expected

@@ -23,6 +23,7 @@ import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.redis.testcontainers.RedisContainer;
@@ -370,6 +371,35 @@ class GuardrailsValidationsResourceTest {
                     .isEqualTo("Guardrails is available on the Enterprise plan");
         }
         wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(DECIDE_PATH)));
+    }
+
+    @Test
+    @DisplayName("a member without the guardrail policy update permission runs checks and logs their results")
+    void validateAndBatch__whenOnlyGuardrailPolicyUpdateDenied__thenAllowed() {
+        var apiKey = randomUUID().toString();
+        var workspaceName = randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, randomUUID().toString(), USER);
+        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                WorkspaceUserPermission.GUARDRAIL_POLICY_UPDATE.getValue());
+        mockWorkspaceFeatures(apiKey, workspaceName, true);
+        wireMock.server().stubFor(post(urlPathEqualTo(DECIDE_PATH)).willReturn(okJson(
+                "{\"request_id\":\"req_3\",\"cache_hit\":false,\"latency_ms\":10,"
+                        + "\"result\":{\"answers\":{\"0.injection\":{\"type\":\"noul\",\"noul\":0.01}}}}")));
+
+        try (var response = guardrailsResourceClient.validate(request(descriptor(GuardrailType.PROMPT_INJECTION, "{}")),
+                apiKey, workspaceName)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
+        }
+
+        var trace = factory.manufacturePojo(Trace.class).toBuilder()
+                .id(null)
+                .projectName(randomUUID().toString())
+                .usage(null)
+                .feedbackScores(null)
+                .build();
+        var traceId = traceResourceClient.createTrace(trace, apiKey, workspaceName);
+        guardrailsResourceClient.addBatch(new GuardrailsGenerator().generateGuardrailsForTrace(traceId,
+                idGenerator.generateId(), trace.projectName()), apiKey, workspaceName);
     }
 
     @Test

@@ -10,8 +10,12 @@ from ..core.http_response import AsyncHttpResponse, HttpResponse
 from ..core.jsonable_encoder import jsonable_encoder
 from ..core.pydantic_utilities import parse_obj_as
 from ..core.request_options import RequestOptions
+from ..errors.bad_request_error import BadRequestError
+from ..errors.forbidden_error import ForbiddenError
 from ..errors.not_found_error import NotFoundError
 from ..errors.not_implemented_error import NotImplementedError
+from ..errors.service_unavailable_error import ServiceUnavailableError
+from ..errors.too_many_requests_error import TooManyRequestsError
 from ..errors.unprocessable_entity_error import UnprocessableEntityError
 from ..types.dashboard_saved_query import DashboardSavedQuery
 
@@ -23,31 +27,15 @@ class RawDashboardSavedQueriesClient:
     def __init__(self, *, client_wrapper: SyncClientWrapper):
         self._client_wrapper = client_wrapper
 
-    def create_dashboard_saved_query(
-        self,
-        *,
-        sql: str,
-        id: typing.Optional[str] = OMIT,
-        project_id: typing.Optional[str] = OMIT,
-        created_at: typing.Optional[dt.datetime] = OMIT,
-        created_by: typing.Optional[str] = OMIT,
-        request_options: typing.Optional[RequestOptions] = None,
+    def get_dashboard_query(
+        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
     ) -> HttpResponse[DashboardSavedQuery]:
         """
-        Saves the query of an Ollie chart so a dashboard widget can reference it by id.
+        Gets a saved chart query of the caller's workspace by id, its SQL as saved, placeholders included. Returns 501 when Custom Charts or its public endpoints are not enabled.
 
         Parameters
         ----------
-        sql : str
-
-        id : typing.Optional[str]
-
-        project_id : typing.Optional[str]
-            Project the query is bounded to. Omit for every project in the workspace.
-
-        created_at : typing.Optional[dt.datetime]
-
-        created_by : typing.Optional[str]
+        id : str
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -55,23 +43,12 @@ class RawDashboardSavedQueriesClient:
         Returns
         -------
         HttpResponse[DashboardSavedQuery]
-            Created
+            Dashboard saved query
         """
         _response = self._client_wrapper.httpx_client.request(
-            "v1/internal/dashboard-saved-queries",
-            method="POST",
-            json={
-                "id": id,
-                "project_id": project_id,
-                "sql": sql,
-                "created_at": created_at,
-                "created_by": created_by,
-            },
-            headers={
-                "content-type": "application/json",
-            },
+            f"v1/private/dashboard-saved-queries/{jsonable_encoder(id)}",
+            method="GET",
             request_options=request_options,
-            omit=OMIT,
         )
         try:
             if 200 <= _response.status_code < 300:
@@ -83,8 +60,30 @@ class RawDashboardSavedQueriesClient:
                     ),
                 )
                 return HttpResponse(response=_response, data=_data)
-            if _response.status_code == 422:
-                raise UnprocessableEntityError(
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Optional[typing.Any],
@@ -110,15 +109,31 @@ class RawDashboardSavedQueriesClient:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
-    def get_dashboard_saved_query(
-        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
+    def save_dashboard_query(
+        self,
+        *,
+        sql: str,
+        id: typing.Optional[str] = OMIT,
+        project_id: typing.Optional[str] = OMIT,
+        created_at: typing.Optional[dt.datetime] = OMIT,
+        created_by: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[DashboardSavedQuery]:
         """
-        Gets a dashboard saved query by id.
+        Saves the SQL of a chart so an ollie_chart dashboard widget or a view input can reference it by id and run it over the dashboard's date range, through the {{window_start}} and {{window_end}} placeholders. The SQL is checked as a widget run would check it, and rejected with 400 if a run would reject it. Returns 501 when Custom Charts or its public endpoints are not enabled.
 
         Parameters
         ----------
-        id : str
+        sql : str
+
+        id : typing.Optional[str]
+
+        project_id : typing.Optional[str]
+            Project the query is bounded to. Omit for every project in the workspace.
+
+        created_at : typing.Optional[dt.datetime]
+
+        created_by : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -126,12 +141,23 @@ class RawDashboardSavedQueriesClient:
         Returns
         -------
         HttpResponse[DashboardSavedQuery]
-            Dashboard saved query
+            Created
         """
         _response = self._client_wrapper.httpx_client.request(
-            f"v1/internal/dashboard-saved-queries/{jsonable_encoder(id)}",
-            method="GET",
+            "v1/private/dashboard-saved-queries",
+            method="POST",
+            json={
+                "id": id,
+                "project_id": project_id,
+                "sql": sql,
+                "created_at": created_at,
+                "created_by": created_by,
+            },
+            headers={
+                "content-type": "application/json",
+            },
             request_options=request_options,
+            omit=OMIT,
         )
         try:
             if 200 <= _response.status_code < 300:
@@ -143,8 +169,41 @@ class RawDashboardSavedQueriesClient:
                     ),
                 )
                 return HttpResponse(response=_response, data=_data)
-            if _response.status_code == 404:
-                raise NotFoundError(
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Optional[typing.Any],
@@ -156,6 +215,17 @@ class RawDashboardSavedQueriesClient:
                 )
             if _response.status_code == 501:
                 raise NotImplementedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Optional[typing.Any],
@@ -175,31 +245,15 @@ class AsyncRawDashboardSavedQueriesClient:
     def __init__(self, *, client_wrapper: AsyncClientWrapper):
         self._client_wrapper = client_wrapper
 
-    async def create_dashboard_saved_query(
-        self,
-        *,
-        sql: str,
-        id: typing.Optional[str] = OMIT,
-        project_id: typing.Optional[str] = OMIT,
-        created_at: typing.Optional[dt.datetime] = OMIT,
-        created_by: typing.Optional[str] = OMIT,
-        request_options: typing.Optional[RequestOptions] = None,
+    async def get_dashboard_query(
+        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
     ) -> AsyncHttpResponse[DashboardSavedQuery]:
         """
-        Saves the query of an Ollie chart so a dashboard widget can reference it by id.
+        Gets a saved chart query of the caller's workspace by id, its SQL as saved, placeholders included. Returns 501 when Custom Charts or its public endpoints are not enabled.
 
         Parameters
         ----------
-        sql : str
-
-        id : typing.Optional[str]
-
-        project_id : typing.Optional[str]
-            Project the query is bounded to. Omit for every project in the workspace.
-
-        created_at : typing.Optional[dt.datetime]
-
-        created_by : typing.Optional[str]
+        id : str
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -207,23 +261,12 @@ class AsyncRawDashboardSavedQueriesClient:
         Returns
         -------
         AsyncHttpResponse[DashboardSavedQuery]
-            Created
+            Dashboard saved query
         """
         _response = await self._client_wrapper.httpx_client.request(
-            "v1/internal/dashboard-saved-queries",
-            method="POST",
-            json={
-                "id": id,
-                "project_id": project_id,
-                "sql": sql,
-                "created_at": created_at,
-                "created_by": created_by,
-            },
-            headers={
-                "content-type": "application/json",
-            },
+            f"v1/private/dashboard-saved-queries/{jsonable_encoder(id)}",
+            method="GET",
             request_options=request_options,
-            omit=OMIT,
         )
         try:
             if 200 <= _response.status_code < 300:
@@ -235,8 +278,30 @@ class AsyncRawDashboardSavedQueriesClient:
                     ),
                 )
                 return AsyncHttpResponse(response=_response, data=_data)
-            if _response.status_code == 422:
-                raise UnprocessableEntityError(
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Optional[typing.Any],
@@ -262,15 +327,31 @@ class AsyncRawDashboardSavedQueriesClient:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
-    async def get_dashboard_saved_query(
-        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
+    async def save_dashboard_query(
+        self,
+        *,
+        sql: str,
+        id: typing.Optional[str] = OMIT,
+        project_id: typing.Optional[str] = OMIT,
+        created_at: typing.Optional[dt.datetime] = OMIT,
+        created_by: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[DashboardSavedQuery]:
         """
-        Gets a dashboard saved query by id.
+        Saves the SQL of a chart so an ollie_chart dashboard widget or a view input can reference it by id and run it over the dashboard's date range, through the {{window_start}} and {{window_end}} placeholders. The SQL is checked as a widget run would check it, and rejected with 400 if a run would reject it. Returns 501 when Custom Charts or its public endpoints are not enabled.
 
         Parameters
         ----------
-        id : str
+        sql : str
+
+        id : typing.Optional[str]
+
+        project_id : typing.Optional[str]
+            Project the query is bounded to. Omit for every project in the workspace.
+
+        created_at : typing.Optional[dt.datetime]
+
+        created_by : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -278,12 +359,23 @@ class AsyncRawDashboardSavedQueriesClient:
         Returns
         -------
         AsyncHttpResponse[DashboardSavedQuery]
-            Dashboard saved query
+            Created
         """
         _response = await self._client_wrapper.httpx_client.request(
-            f"v1/internal/dashboard-saved-queries/{jsonable_encoder(id)}",
-            method="GET",
+            "v1/private/dashboard-saved-queries",
+            method="POST",
+            json={
+                "id": id,
+                "project_id": project_id,
+                "sql": sql,
+                "created_at": created_at,
+                "created_by": created_by,
+            },
+            headers={
+                "content-type": "application/json",
+            },
             request_options=request_options,
+            omit=OMIT,
         )
         try:
             if 200 <= _response.status_code < 300:
@@ -295,8 +387,41 @@ class AsyncRawDashboardSavedQueriesClient:
                     ),
                 )
                 return AsyncHttpResponse(response=_response, data=_data)
-            if _response.status_code == 404:
-                raise NotFoundError(
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Optional[typing.Any],
@@ -308,6 +433,17 @@ class AsyncRawDashboardSavedQueriesClient:
                 )
             if _response.status_code == 501:
                 raise NotImplementedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Optional[typing.Any],

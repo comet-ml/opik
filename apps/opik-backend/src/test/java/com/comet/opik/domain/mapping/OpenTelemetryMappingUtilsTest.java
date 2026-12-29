@@ -391,6 +391,9 @@ public class OpenTelemetryMappingUtilsTest {
         var prefixOpikMetadata = OpenTelemetryMappingRule.builder()
                 .rule("opik.metadata").isPrefix(true).source("General")
                 .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build();
+        var prefixGenAiRequestKept = OpenTelemetryMappingRule.builder()
+                .rule("gen_ai.request.").isPrefix(true).keepKey(true).source("GenAI")
+                .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build();
         var exactPrompt = OpenTelemetryMappingRule.builder()
                 .rule("gen_ai.prompt").source("GenAI")
                 .outcome(OpenTelemetryMappingRule.Outcome.INPUT).build();
@@ -409,6 +412,8 @@ public class OpenTelemetryMappingUtilsTest {
                         "opik.metadata.integration", "integration"),
                 Arguments.of("opik.metadata prefix, key shorter than prefix kept", prefixOpikMetadata,
                         "opik.meta", "opik.meta"),
+                Arguments.of("prefix rule keeping the key, full key kept", prefixGenAiRequestKept,
+                        "gen_ai.request.max_tokens", "gen_ai.request.max_tokens"),
                 Arguments.of("exact rule, full key kept", exactPrompt, "gen_ai.prompt", "gen_ai.prompt"));
     }
 

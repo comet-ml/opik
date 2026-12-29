@@ -132,6 +132,9 @@ def no_hosted_mcp(monkeypatch):
     monkeypatch.setattr(
         install.mcp_detection, "detect_hosted_mcp_server", lambda **kwargs: None
     )
+    monkeypatch.setattr(
+        install.mcp_detection, "detect_open_source_mcp_server", lambda **kwargs: None
+    )
 
 
 def _make_args(**overrides):
@@ -396,6 +399,7 @@ def test_setup_mcp_server__hosted_detected__installs_remote_spec(monkeypatch):
     server_spec = install_spy.call_args.args[0]
     assert isinstance(server_spec, spec.RemoteServerSpec)
     assert server_spec.url == "https://dev.comet.com/opik/api/v1/mcp"
+    assert server_spec.needs_sign_in is True
 
 
 def test_setup_mcp_server__hosted_detected__does_not_prefetch(
@@ -462,6 +466,130 @@ def test_setup_mcp_server__force_local__skips_probe_and_installs_uvx(monkeypatch
     install_spy.assert_called_once()
     server_spec = install_spy.call_args.args[0]
     assert isinstance(server_spec, spec.StdioServerSpec)
+
+
+def test_setup_mcp_server__open_source_opik_serves_it__installs_it_without_sign_in(
+    monkeypatch,
+):
+    hosted_probe = mock.Mock(return_value="https://never.example/opik/api/v1/mcp")
+    monkeypatch.setattr(install.mcp_detection, "detect_hosted_mcp_server", hosted_probe)
+    monkeypatch.setattr(
+        install.mcp_detection,
+        "detect_open_source_mcp_server",
+        lambda **kwargs: "http://localhost:5173/api/v1/mcp",
+    )
+    install_spy = mock.Mock(return_value=targets.InstallResult("Cursor", True, "Added"))
+    monkeypatch.setattr(targets, "HOST_TARGETS", [_target("cursor", True, install_spy)])
+    monkeypatch.setattr("builtins.input", lambda message: "y")
+    args = _make_args(
+        api_key=None,
+        workspace="default",
+        base_url="http://localhost:5173/",
+        api_url="http://localhost:5173/api/",
+        use_local=True,
+    )
+
+    install.setup_mcp_server(**args)
+
+    hosted_probe.assert_not_called()
+    server_spec = install_spy.call_args.args[0]
+    assert server_spec == spec.RemoteServerSpec(
+        url="http://localhost:5173/api/v1/mcp", needs_sign_in=False
+    )
+    assert args["view"]._needs_sign_in is False
+    assert "no sign-in" in args["view"].said
+
+
+def test_setup_mcp_server__open_server__next_steps_ask_for_no_sign_in(monkeypatch):
+    monkeypatch.setattr(
+        install.mcp_detection,
+        "detect_open_source_mcp_server",
+        lambda **kwargs: "http://localhost:5173/api/v1/mcp",
+    )
+    install_spy = mock.Mock(return_value=targets.InstallResult("Cursor", True, "Added"))
+    monkeypatch.setattr(targets, "HOST_TARGETS", [_target("cursor", True, install_spy)])
+    monkeypatch.setattr("builtins.input", lambda message: "y")
+
+    report = install.setup_mcp_server(
+        **_make_args(api_key=None, api_url="http://localhost:5173/api/", use_local=True)
+    )
+
+    assert report.registered == ("cursor",)
+    assert "sign in" not in " ".join(report.next_steps)
+
+
+def test_setup_mcp_server__comet_on_localhost__keeps_its_hosted_server(monkeypatch):
+    """A port-forwarded Comet has a localhost address and still asks for a sign-in."""
+    mcp_url = "http://localhost:8080/opik/api/v1/mcp"
+    monkeypatch.setattr(
+        install.mcp_detection, "detect_hosted_mcp_server", lambda **kwargs: mcp_url
+    )
+    install_spy = mock.Mock(return_value=targets.InstallResult("Cursor", True, "Added"))
+    monkeypatch.setattr(targets, "HOST_TARGETS", [_target("cursor", True, install_spy)])
+    monkeypatch.setattr("builtins.input", lambda message: "y")
+
+    install.setup_mcp_server(
+        **_make_args(
+            api_key=None,
+            base_url="http://localhost:8080/",
+            api_url="http://localhost:8080/opik/api/",
+            use_local=True,
+            self_hosted_comet=True,
+        )
+    )
+
+    assert install_spy.call_args.args[0] == spec.RemoteServerSpec(url=mcp_url)
+
+
+def test_setup_mcp_server__open_source_opik_under_opik_root_path__installs_it_without_sign_in(
+    monkeypatch,
+):
+    """An `/opik` root path makes open-source Opik look like a Comet deployment."""
+    monkeypatch.setattr(
+        install.mcp_detection,
+        "detect_open_source_mcp_server",
+        lambda **kwargs: "https://opik.example.com/opik/api/v1/mcp",
+    )
+    install_spy = mock.Mock(return_value=targets.InstallResult("Cursor", True, "Added"))
+    monkeypatch.setattr(targets, "HOST_TARGETS", [_target("cursor", True, install_spy)])
+    monkeypatch.setattr("builtins.input", lambda message: "y")
+    args = _make_args(
+        api_key=None,
+        base_url="https://opik.example.com/",
+        api_url="https://opik.example.com/opik/api/",
+        self_hosted_comet=True,
+    )
+
+    install.setup_mcp_server(**args)
+
+    assert install_spy.call_args.args[0] == spec.RemoteServerSpec(
+        url="https://opik.example.com/opik/api/v1/mcp", needs_sign_in=False
+    )
+    assert args["view"]._needs_sign_in is False
+    assert args["view"].plans == [("Open-source Opik", "Hosted server, no sign-in")]
+
+
+def test_setup_mcp_server__open_source_opik_without_it__installs_the_local_server(
+    monkeypatch,
+):
+    monkeypatch.setattr(install.shutil, "which", lambda name: "/usr/bin/uvx")
+    install_spy = mock.Mock(return_value=targets.InstallResult("Cursor", True, "Added"))
+    monkeypatch.setattr(targets, "HOST_TARGETS", [_target("cursor", True, install_spy)])
+    monkeypatch.setattr("builtins.input", lambda message: "y")
+
+    install.setup_mcp_server(
+        **_make_args(
+            api_key=None,
+            workspace="default",
+            base_url="http://localhost:5173/",
+            api_url="http://localhost:5173/api/",
+            use_local=True,
+        )
+    )
+
+    server_spec = install_spy.call_args.args[0]
+    assert isinstance(server_spec, spec.StdioServerSpec)
+    assert server_spec.env["OPIK_URL"] == "http://localhost:5173/api/"
 
 
 def test_setup_mcp_server__hosted_detected__no_uvx_still_installs(monkeypatch):
@@ -661,6 +789,31 @@ class TestVerification:
             "https://c.example/opik/api/v1/mcp"
         )
 
+    def test_verify__remote_spec_without_sign_in__probes_the_open_endpoint(
+        self, monkeypatch
+    ):
+        open_spy = mock.Mock(
+            return_value=verification.VerificationResult(True, "reachable")
+        )
+        hosted_spy = mock.Mock()
+        monkeypatch.setattr(verification, "verify_open_endpoint", open_spy)
+        monkeypatch.setattr(verification, "verify_hosted_endpoint", hosted_spy)
+
+        _REAL_VERIFY(
+            server_spec=spec.RemoteServerSpec(
+                url="http://localhost:5173/api/v1/mcp", needs_sign_in=False
+            ),
+            api_key=None,
+            workspace="default",
+            api_url="http://localhost:5173/api/",
+            check_tls_certificate=True,
+        )
+
+        assert (
+            open_spy.call_args.kwargs["mcp_url"] == "http://localhost:5173/api/v1/mcp"
+        )
+        hosted_spy.assert_not_called()
+
     def test_verify__stdio_spec__exercises_the_credentials(self, monkeypatch):
         local_spy = mock.Mock(
             return_value=verification.VerificationResult(True, "connected")
@@ -831,6 +984,13 @@ class TestPlanLabels:
 
     def test_deployment_label__self_hosted_comet(self):
         assert "Self-hosted Comet" in install._deployment_label(False, True, "acme-ai")
+
+    def test_deployment_label__open_source_under_opik_root_path__names_open_source(
+        self,
+    ):
+        assert install._deployment_label(False, True, None, open_source=True) == (
+            "Open-source Opik"
+        )
 
     def test_deployment_label__local_needs_no_workspace(self):
         assert install._deployment_label(True, False, None) == "Local Opik"

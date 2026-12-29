@@ -19,7 +19,7 @@ Then you can run the example:
     from opik.integrations.guardrails import track_guardrails
 
     politeness_check = PolitenessCheck(
-        llm_callable="gpt-3.5-turbo", on_fail=OnFailAction.NOOP
+        llm_callable="gpt-5.6-terra", on_fail=OnFailAction.NOOP
     )
 
     guard: Guard = Guard()

@@ -64,11 +64,15 @@ class ConversationalCoherenceMetric(ConversationThreadMetric):
         window_size: The window size to use for calculating the score. It defines the
             maximal number of historical turns to include in each window when assessing
             the coherence of the current turn in the conversation. Default is 10.
+            Must be at least 1.
         temperature: The temperature to use for the model. Defaults to 1e-8.
         reasoning_effort: Optional reasoning effort level for the model. Applies to
             providers/models that expose a reasoning_effort parameter (e.g. OpenAI
             gpt-5 family). Supported values typically include "minimal", "low",
             "medium", "high". Defaults to None (provider default applies — typically "medium" for OpenAI reasoning models). Pass explicitly if you want to cut token spend on reasoning.
+
+    Raises:
+        ValueError: If ``window_size`` is less than 1.
 
     Example:
         >>> from opik.evaluation.metrics import ConversationalCoherenceMetric
@@ -97,6 +101,9 @@ class ConversationalCoherenceMetric(ConversationThreadMetric):
         temperature: float = 1e-8,
         reasoning_effort: Optional[str] = None,
     ):
+        if window_size < 1:
+            raise ValueError(f"window_size must be at least 1, got {window_size}.")
+
         super().__init__(
             name=name,
             track=track,

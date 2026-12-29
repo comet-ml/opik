@@ -11,11 +11,11 @@ record CacheWrites(long fiveMinutes, long oneHour) {
 
     // The split under the names clients report Claude's usage with, wherever it's served: Claude's own (Bedrock
     // InvokeModel, OpenAI-compatible gateways), LiteLLM's, a flattened OTel span's, and the SDK's for Bedrock Converse.
-    private static final String[] FIVE_MINUTE_WRITES = {"cache_creation.ephemeral_5m_input_tokens",
+    static final String[] FIVE_MINUTE_WRITES = {"cache_creation.ephemeral_5m_input_tokens",
             "cache_creation_token_details.ephemeral_5m_input_tokens",
             "prompt_tokens_details.cache_creation_token_details.ephemeral_5m_input_tokens",
             "cache_creation_ephemeral_5m_input_tokens", "cache_details.5m.input_tokens"};
-    private static final String[] ONE_HOUR_WRITES = {"cache_creation.ephemeral_1h_input_tokens",
+    static final String[] ONE_HOUR_WRITES = {"cache_creation.ephemeral_1h_input_tokens",
             "cache_creation_token_details.ephemeral_1h_input_tokens",
             "prompt_tokens_details.cache_creation_token_details.ephemeral_1h_input_tokens",
             "cache_creation_ephemeral_1h_input_tokens", "cache_details.1h.input_tokens"};

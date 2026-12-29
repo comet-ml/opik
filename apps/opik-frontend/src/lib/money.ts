@@ -1,5 +1,5 @@
 import isUndefined from "lodash/isUndefined";
-import floor from "lodash/floor";
+import round from "lodash/round";
 import isNull from "lodash/isNull";
 import { formatNumberInK } from "@/lib/utils";
 
@@ -35,7 +35,9 @@ export const formatCost = (
     return `${CURRENCY}${formatNumberInK(numValue, precision)}`;
   }
 
-  return `${CURRENCY}${floor(numValue, precision)}`;
+  // lodash's round shifts the decimal point before rounding, so 1.005 shows as $1.01 where toFixed alone gives
+  // $1.00 from its binary value.
+  return `${CURRENCY}${round(numValue, precision).toFixed(precision)}`;
 };
 
 const EXACT_COST_DIGITS = new Intl.NumberFormat("en-US", {

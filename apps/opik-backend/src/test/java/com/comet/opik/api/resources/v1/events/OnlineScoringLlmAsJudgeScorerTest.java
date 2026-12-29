@@ -1,9 +1,15 @@
 package com.comet.opik.api.resources.v1.events;
 
+import com.comet.opik.TestConfigUtils;
+import com.comet.opik.api.EvaluatorItem;
+import com.comet.opik.api.EvaluatorType;
 import com.comet.opik.api.FeedbackScoreItem;
 import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 import com.comet.opik.api.LlmProvider;
+import com.comet.opik.api.ModelParams;
+import com.comet.opik.api.ModelParams.ChatCompletionsTools;
 import com.comet.opik.api.PromptType;
+import com.comet.opik.api.ProviderApiKey;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorLlmAsJudge.LlmAsJudgeCode;
@@ -19,6 +25,7 @@ import com.comet.opik.api.resources.v1.events.tools.ToolRegistry;
 import com.comet.opik.api.resources.v1.events.tools.TraceCompressor;
 import com.comet.opik.api.resources.v1.events.tools.TraceToolContext;
 import com.comet.opik.domain.FeedbackScoreService;
+import com.comet.opik.domain.LlmProviderApiKeyService;
 import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.TestSuiteAssertionCounterService;
 import com.comet.opik.domain.TraceService;
@@ -30,12 +37,19 @@ import com.comet.opik.domain.evaluation.OnlineEvaluationRecorder;
 import com.comet.opik.domain.evaluators.OnlineScoringStatusService;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
+import com.comet.opik.domain.llm.LlmProviderService;
+import com.comet.opik.domain.llm.ParamResolver;
+import com.comet.opik.domain.llm.ProviderErrorMessageValidator;
 import com.comet.opik.domain.llm.structuredoutput.ToolCallingStrategy;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.infrastructure.TestSuiteConfig;
 import com.comet.opik.infrastructure.llm.LlmModelRegistryTestUtils;
+import com.comet.opik.infrastructure.llm.LlmModule;
 import com.comet.opik.infrastructure.llm.LlmProviderClientApiConfig;
+import com.comet.opik.infrastructure.llm.LlmServiceProvider;
+import com.comet.opik.infrastructure.llm.customllm.CustomLlmModule;
 import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException;
 import com.comet.opik.infrastructure.llm.decisions.DecisionModels;
 import com.comet.opik.infrastructure.llm.decisions.DecisionsQuestion;
@@ -51,8 +65,10 @@ import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
+import dev.langchain4j.model.chat.request.ResponseFormatType;
 import dev.langchain4j.model.chat.request.ToolChoice;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -61,6 +77,7 @@ import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.ServerErrorException;
+import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
 import org.junit.jupiter.api.AfterEach;
@@ -69,7 +86,9 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -81,17 +100,21 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -210,6 +233,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
         scorer = new OnlineScoringLlmAsJudgeScorer(
                 onlineScoringConfig,
                 serviceTogglesConfig,
+                TestConfigUtils.loadConfigTest().getTemplates(),
                 redissonClient,
                 feedbackScoreService,
                 aiProxyService,
@@ -1531,6 +1555,149 @@ class OnlineScoringLlmAsJudgeScorerTest {
                     .experimentId(UUID.randomUUID())
                     .judgeFallbackModels(judgeFallbackModels)
                     .build();
+        }
+    }
+
+    @Nested
+    class DefaultTestSuiteJudgeTests {
+
+        private record SentCall(LlmAsJudgeModelParameters judge, ChatCompletionsTools chatCompletionsTools,
+                ToolChoice toolChoice, List<String> tools, ResponseFormatType responseFormat) {
+        }
+
+        private static final String SAVED_EVALUATOR = """
+                {
+                  "model": { "name": "saved-model", "temperature": 0.2 },
+                  "messages": [ { "role": "USER", "content": "Check this output: {{output}}" } ],
+                  "schema": [ { "name": "Is polite", "type": "BOOLEAN", "description": "Is polite" } ],
+                  "variables": {}
+                }
+                """;
+
+        private final List<SentCall> sentCalls = new CopyOnWriteArrayList<>();
+
+        static Stream<Arguments> readsTheTraceWithToolsThenAnswersInTheSchema() {
+            return Stream.of(
+                    arguments(LlmProvider.OPEN_AI, "gpt-6-luna", ChatCompletionsTools.EFFORT_NONE_ONLY),
+                    arguments(LlmProvider.GEMINI, "gemini-3.5-flash-lite", null),
+                    arguments(LlmProvider.VERTEX_AI, "vertex_ai/gemini-3.5-flash-lite", null));
+        }
+
+        @ParameterizedTest(name = "{0} -> {1}")
+        @MethodSource
+        void readsTheTraceWithToolsThenAnswersInTheSchema(LlmProvider provider, String expectedModel,
+                ChatCompletionsTools expectedChatCompletionsTools) {
+            when(onlineScoringConfig.getAgenticToolsThresholdTokens()).thenReturn(1_000_000);
+            when(spanService.getByTraceIds(any())).thenReturn(Flux.empty());
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<List<FeedbackScoreBatchItem>> scores = ArgumentCaptor.forClass(List.class);
+            when(feedbackScoreService.scoreBatchOfTraces(scores.capture())).thenReturn(Mono.empty());
+            when(testSuiteAssertionCounterService.decrementAndFinishIfComplete(any(), any())).thenReturn(Mono.empty());
+            useRealJudgeCallsUpTo(provider);
+
+            scorer.doScore(messageForDefaultJudgeOf(provider)).block();
+
+            // The saved temperature is gone: none of these models takes one.
+            var expectedJudge = LlmAsJudgeModelParameters.builder().name(expectedModel).build();
+            var tools = List.of(GetTraceSpansTool.NAME, ReadTool.NAME);
+            assertThat(sentCalls).containsExactly(
+                    new SentCall(expectedJudge, expectedChatCompletionsTools, ToolChoice.REQUIRED, tools, null),
+                    new SentCall(expectedJudge, expectedChatCompletionsTools, ToolChoice.AUTO, tools, null),
+                    new SentCall(expectedJudge, expectedChatCompletionsTools, null, List.of(),
+                            ResponseFormatType.JSON));
+            assertThat(scores.getValue())
+                    .extracting(FeedbackScoreBatchItem::name, item -> item.value().intValue(),
+                            FeedbackScoreBatchItem::reason)
+                    .containsExactly(tuple("Is polite", 1, "polite"));
+        }
+
+        private TraceToScoreLlmAsJudge messageForDefaultJudgeOf(LlmProvider provider) {
+            var model = SupportedJudgeProvider.resolveModels(Set.of(provider)).getFirst();
+            var evaluator = EvaluatorItem.builder()
+                    .name("suite-evaluator")
+                    .type(EvaluatorType.LLM_JUDGE)
+                    .config(JsonUtils.getJsonNodeFromString(SAVED_EVALUATOR))
+                    .build();
+            var prepared = new TestSuiteEvaluatorMapper(new TestSuiteConfig())
+                    .prepareEvaluators(List.of(evaluator), model, true).getFirst();
+            return TraceToScoreLlmAsJudge.builder()
+                    .trace(Trace.builder()
+                            .id(UUID.randomUUID())
+                            .projectId(UUID.randomUUID())
+                            .name(UUID.randomUUID().toString())
+                            .startTime(Instant.now())
+                            .output(JsonUtils.valueToTree(Map.of("answer", "hello")))
+                            .build())
+                    .ruleId(UUID.randomUUID())
+                    .ruleName(prepared.name())
+                    .llmAsJudgeCode(prepared.code())
+                    .workspaceId(UUID.randomUUID().toString())
+                    .userName("user-" + RandomStringUtils.secure().nextAlphanumeric(8))
+                    .categoryName(TestSuiteAssertionSampler.SUITE_ASSERTION_CATEGORY)
+                    .scoreNameMapping(prepared.scoreNameMapping())
+                    .promptType(PromptType.PYTHON)
+                    .experimentId(UUID.randomUUID())
+                    .build();
+        }
+
+        private void useRealJudgeCallsUpTo(LlmProvider provider) {
+            var config = TestConfigUtils.loadConfigTest();
+            var clientConfig = config.getLlmProviderClient();
+            var registryService = LlmModelRegistryTestUtils.bundledRegistry();
+            var apiKeyService = mock(LlmProviderApiKeyService.class);
+            when(apiKeyService.findByProviders(anyString(), eq(Set.of(provider))))
+                    .thenReturn(List.of(ProviderApiKey.builder().provider(provider).build()));
+
+            var providerFactory = new LlmModule().createInstance(apiKeyService, config, registryService,
+                    new CustomLlmModule().providerBaseUrlGuard(clientConfig));
+            providerFactory.register(provider, new RecordingProvider(sentCalls));
+            var chatCompletionService = new ChatCompletionService(clientConfig, providerFactory,
+                    new ParamResolver(providerFactory, registryService),
+                    new ProviderErrorMessageValidator(clientConfig));
+
+            when(llmProviderFactory.getLlmProvider(anyString())).thenAnswer(delegatesTo(providerFactory));
+            when(llmProviderFactory.getStructuredOutputStrategy(anyString())).thenAnswer(delegatesTo(providerFactory));
+            when(aiProxyService.scoreTrace(any(), any(), anyString())).thenAnswer(delegatesTo(chatCompletionService));
+        }
+
+        @RequiredArgsConstructor
+        private static class RecordingProvider implements LlmServiceProvider {
+
+            private final List<SentCall> sentCalls;
+            private final Iterator<AiMessage> answers = List.of(
+                    AiMessage.from(ToolExecutionRequest.builder()
+                            .id("call-1").name(ReadTool.NAME).arguments("{}").build()),
+                    AiMessage.from("done"),
+                    AiMessage.from("""
+                            {"assertion_1": {"score": true, "reason": "polite"}}
+                            """)).iterator();
+
+            @Override
+            public LlmProviderService getService(LlmProviderClientApiConfig config) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public ChatModel getLanguageModel(LlmProviderClientApiConfig config,
+                    LlmAsJudgeModelParameters modelParameters) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public ChatModel getToolCallingLanguageModel(LlmProviderClientApiConfig config,
+                    LlmAsJudgeModelParameters modelParameters, ModelParams.ToolsParam tools) {
+                return new ChatModel() {
+                    @Override
+                    public ChatResponse chat(ChatRequest request) {
+                        sentCalls.add(new SentCall(modelParameters,
+                                tools == null ? null : tools.chatCompletions(),
+                                request.toolChoice(),
+                                request.toolSpecifications().stream().map(ToolSpecification::name).toList(),
+                                request.responseFormat() == null ? null : request.responseFormat().type()));
+                        return ChatResponse.builder().aiMessage(answers.next()).build();
+                    }
+                };
+            }
         }
     }
 

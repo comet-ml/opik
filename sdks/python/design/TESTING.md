@@ -343,7 +343,7 @@ def test_litellm_chat_model_e2e(opik_client_unique_project_name):
 
     # Real LiteLLM call (which calls real LLM provider)
     response = completion(
-        model="gpt-3.5-turbo",
+        model="gpt-5.6-terra",
         messages=[{"role": "user", "content": "Hello"}]
     )
 

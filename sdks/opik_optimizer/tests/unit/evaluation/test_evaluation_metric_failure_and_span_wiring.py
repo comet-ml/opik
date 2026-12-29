@@ -51,6 +51,35 @@ def test_create_metric_class_forwards_task_span_to_callable_metric() -> None:
     assert result.scoring_failed is False
 
 
+def test_multi_metric_objective_forwards_task_span_to_callable_metric() -> None:
+    span = object()
+
+    def span_metric(
+        dataset_item: dict[str, object],
+        llm_output: str,
+        *,
+        task_span: object | None = None,
+    ) -> float:
+        return float(task_span is span and dataset_item["task_span"] is span)
+
+    def output_metric(dataset_item: dict[str, object], llm_output: str) -> float:
+        return float(llm_output == "ok")
+
+    objective = MultiMetricObjective(
+        metrics=[span_metric, output_metric], weights=[0.75, 0.25]
+    )
+    results = evaluation._create_metric_class(objective).score(
+        llm_output="ok", task_span=span
+    )
+
+    assert isinstance(results, list)
+    combined, span_score, output_score = results
+    assert not any(score.scoring_failed for score in results)
+    assert combined.value == pytest.approx(1.0)
+    assert span_score.value == pytest.approx(1.0)
+    assert output_score.value == pytest.approx(1.0)
+
+
 def _failed_score(reason: str = "judge failed") -> ScoreResult:
     return ScoreResult(
         name="objective",

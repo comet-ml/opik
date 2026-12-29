@@ -9,9 +9,11 @@ import com.comet.opik.domain.LlmProviderApiKeyService;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.ParamResolver;
 import com.comet.opik.domain.llm.ProviderErrorMessageValidator;
+import com.comet.opik.domain.template.RenderBudget;
 import com.comet.opik.infrastructure.EncryptionUtils;
 import com.comet.opik.infrastructure.FreeModelConfig;
 import com.comet.opik.infrastructure.OpikConfiguration;
+import com.comet.opik.infrastructure.TemplateConfig;
 import com.comet.opik.infrastructure.llm.antropic.AnthropicModule;
 import com.comet.opik.infrastructure.llm.customllm.CustomLlmModule;
 import com.comet.opik.infrastructure.llm.openai.OpenAIModule;
@@ -67,6 +69,12 @@ import static org.mockito.Mockito.when;
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class WireBodyTableTest {
+
+    private static final TemplateConfig TEMPLATE_CONFIG = TestConfigUtils.loadConfigTest().getTemplates();
+
+    private static RenderBudget renderBudget() {
+        return new RenderBudget(TEMPLATE_CONFIG.maxRenderedChars());
+    }
 
     private static final String JUDGE_PATH = "judge";
     // Parsing would otherwise hide a duplicate key: Jackson keeps only the last of two.
@@ -320,7 +328,7 @@ class WireBodyTableTest {
     private void scoreTrace(Provider provider, Row row) {
         var code = JsonUtils.treeToValue(row.request(), LlmAsJudgeCode.class);
         var chatRequest = OnlineScoringEngine.prepareLlmRequest(code, null,
-                llmProviderFactory.getStructuredOutputStrategy(row.model()), List.of());
+                llmProviderFactory.getStructuredOutputStrategy(row.model()), List.of(), renderBudget());
         chatCompletionService.scoreTrace(chatRequest, code.model(), provider.name());
     }
 

@@ -10,6 +10,10 @@ describe("getAttachmentTypeByMimeType", () => {
     expect(getAttachmentTypeByMimeType("application/pdf")).toBe(
       ATTACHMENT_TYPE.PDF,
     );
+    expect(getAttachmentTypeByMimeType("text/csv")).toBe(ATTACHMENT_TYPE.CSV);
+    expect(getAttachmentTypeByMimeType("application/csv")).toBe(
+      ATTACHMENT_TYPE.CSV,
+    );
   });
 
   it("classifies well-formed types outside the table by top-level type", () => {

@@ -15,14 +15,15 @@ ANTHROPIC_CLAUDE_HAIKU_SHORT = "claude-haiku-4"
 ANTHROPIC_CLAUDE_OPUS = "claude-opus-4-8"
 
 # The opik_optimizer SDK default. The model-passing regression fell back to it,
-# so tests assert it never leaks into a run's traces.
+# so tests assert it never leaks into a run's traces. It tracks the
+# opik-optimizer version pinned in requirements.txt, not the repo's
+# sdks/opik_optimizer, so it moves only when that pin is bumped.
 OPENAI_GPT_NANO = "gpt-5-nano"
 
 # OpenAI stand-in for the e2e task model when Anthropic is unavailable.
-# Deliberately NOT gpt-5-nano: that is the SDK default the leak assertion
-# guards against, so reusing it would make a correct fallback run and the
-# model-passing regression indistinguishable.
-OPENAI_GPT_MINI = "gpt-5-mini"
+# Deliberately NOT the SDK default (old or new): reusing it would make a
+# correct fallback run and the model-passing regression indistinguishable.
+OPENAI_GPT_4O = "gpt-4o"
 
 # A Gemini 3 task model, which Google asks to keep at its default temperature.
 GEMINI_3_FLASH = "gemini-3-flash-preview"

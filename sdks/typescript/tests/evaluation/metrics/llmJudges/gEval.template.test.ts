@@ -139,6 +139,19 @@ describe("GEval Template Generation", () => {
       expect(prompt).toContain('"reason"');
     });
 
+    it("should state the 0 to 10 score range when the steps name no scale", () => {
+      const prompt = generateQueryPrompt(
+        taskIntroduction,
+        "The answer must not add facts the context lacks.",
+        "Step 1: Compare each claim with the context.",
+        output,
+      );
+
+      expect(prompt).toContain(
+        'The "score" value must be an integer from 0 to 10.',
+      );
+    });
+
     it("should include all four components in order", () => {
       const prompt = generateQueryPrompt(
         taskIntroduction,

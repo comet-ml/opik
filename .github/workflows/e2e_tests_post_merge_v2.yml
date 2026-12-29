@@ -61,6 +61,8 @@ permissions:
 jobs:
   e2e-tests:
     name: "🧪 E2E v2 Tests (${{ github.event.inputs.tier || (github.event_name == 'schedule' && 'llm-daily' || 't1') }})"
+    # Fork PRs get no secrets, so they cannot fetch the suite.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -79,6 +81,21 @@ jobs:
       # ========================================
       - name: "📥 Checkout repository"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # The suite lives in comet-ml/comet-automation-tests; installer_utils stays here.
+      - name: "📥 Check out the e2e suite"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: comet-ml/comet-automation-tests
+          ref: master
+          # A read-only deploy key on that one repo.
+          ssh-key: ${{ secrets.COMET_AUTOMATION_TESTS_DEPLOY_KEY }}
+          persist-credentials: false
+          sparse-checkout: tests_end_to_end
+          path: .e2e-suite
+
+      - name: "📥 Lay the e2e suite over tests_end_to_end"
+        run: cp -a .e2e-suite/tests_end_to_end/. tests_end_to_end/
 
       - name: "🔍 Get PR/commit information"
         id: get-pr-info
@@ -369,6 +386,7 @@ jobs:
         env:
           SCAN_SECRET_OPENAI_API_KEY_E2E_APP: ${{ secrets.OPENAI_API_KEY_E2E_APP }}
           SCAN_SECRET_ALLURE_TOKEN: ${{ secrets.ALLURE_TOKEN }}
+          SCAN_SECRET_COMET_AUTOMATION_TESTS_DEPLOY_KEY: ${{ secrets.COMET_AUTOMATION_TESTS_DEPLOY_KEY }}
         run: |
           python3 .github/scripts/check_reports_for_secrets.py \
             tests_end_to_end/e2e/allure-results \

@@ -271,7 +271,7 @@ def test_opik_tracer_with_sample_agent__openai(
     for span in spans:
         if span.type == "llm":
             assert span.provider == "openai"
-            assert span.model.startswith(llm_constants.OPENAI_GPT_NANO)
+            assert span.model.startswith(llm_constants.OPENAI_GPT_LUNA)
             OpenAICompletionsUsage.from_original_usage_dict(span.usage)
         elif span.type == "tool":
             assert span.name == "get_weather"

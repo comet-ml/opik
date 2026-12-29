@@ -63,6 +63,7 @@ import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.common.base.Suppliers;
 import com.google.common.collect.Lists;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.core.Response;
@@ -112,6 +113,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -1012,12 +1014,20 @@ class GetTracesByProjectResourceTest {
                     filters, Map.of());
         }
 
+        /** Created once: the queue cases only read it. */
+        private final Supplier<QueueFixture> queueFixture = Suppliers.memoize(this::createQueueFixture);
+
         /** Queue ids of the fixture: trace 0 is in queue A, trace 1 in queue B, trace 2 in a deleted queue. */
-        private record QueueFixture(String projectName, List<Trace> traces, UUID queueA, UUID queueB,
-                UUID deletedQueue) {
+        private record QueueFixture(String workspaceName, String apiKey, String projectName, List<Trace> traces,
+                UUID queueA, UUID queueB, UUID deletedQueue) {
         }
 
-        private QueueFixture createQueueFixture(String apiKey, String workspaceName) {
+        private QueueFixture createQueueFixture() {
+            var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var workspaceId = UUID.randomUUID().toString();
+            var apiKey = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
             var project = factory.manufacturePojo(Project.class);
             var projectId = projectResourceClient.createProject(project, apiKey, workspaceName);
 
@@ -1060,7 +1070,8 @@ class GetTracesByProjectResourceTest {
             var tracesWithSpans = traces.stream()
                     .map(trace -> trace.toBuilder().spanCount(1).build())
                     .toList();
-            return new QueueFixture(project.name(), tracesWithSpans, queueA.id(), queueB.id(), deletedQueue.id());
+            return new QueueFixture(workspaceName, apiKey, project.name(), tracesWithSpans, queueA.id(), queueB.id(),
+                    deletedQueue.id());
         }
 
         private static TraceFilter queueFilter(Operator operator, String value) {
@@ -1072,8 +1083,7 @@ class GetTracesByProjectResourceTest {
         }
 
         private <T> void assertQueueSelection(TracePageTestAssertion<T, Trace> testAssertion, QueueFixture fixture,
-                Set<Integer> expectedIndexes, List<TraceFilter> filters, Map<String, String> queryParams,
-                String apiKey, String workspaceName) {
+                Set<Integer> expectedIndexes, List<TraceFilter> filters, Map<String, String> queryParams) {
             var expected = IntStream.range(0, fixture.traces().size())
                     .filter(expectedIndexes::contains)
                     .mapToObj(fixture.traces()::get)
@@ -1085,8 +1095,8 @@ class GetTracesByProjectResourceTest {
 
             var values = testAssertion.transformTestParams(fixture.traces(), expected.reversed(), unexpected);
 
-            testAssertion.assertTest(fixture.projectName(), null, apiKey, workspaceName, values.expected(),
-                    values.unexpected(), values.all(), filters, queryParams);
+            testAssertion.assertTest(fixture.projectName(), null, fixture.apiKey(), fixture.workspaceName(),
+                    values.expected(), values.unexpected(), values.all(), filters, queryParams);
         }
 
         private Stream<Arguments> annotationQueueIdsFilterArguments() {
@@ -1150,15 +1160,10 @@ class GetTracesByProjectResourceTest {
                 Function<QueueFixture, List<TraceFilter>> getFilters,
                 Function<QueueFixture, Set<Integer>> getExpectedIndexes,
                 TracePageTestAssertion<?, Trace> testAssertion) {
-            var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
-            var workspaceId = UUID.randomUUID().toString();
-            var apiKey = UUID.randomUUID().toString();
-            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
-
-            var fixture = createQueueFixture(apiKey, workspaceName);
+            var fixture = queueFixture.get();
 
             assertQueueSelection(testAssertion, fixture, getExpectedIndexes.apply(fixture), getFilters.apply(fixture),
-                    Map.of(), apiKey, workspaceName);
+                    Map.of());
         }
 
         private Stream<Arguments> annotationQueueIdParamArguments() {
@@ -1202,15 +1207,10 @@ class GetTracesByProjectResourceTest {
                 Function<QueueFixture, List<TraceFilter>> getFilters,
                 Set<Integer> expectedIndexes,
                 TracePageTestAssertion<?, Trace> testAssertion) {
-            var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
-            var workspaceId = UUID.randomUUID().toString();
-            var apiKey = UUID.randomUUID().toString();
-            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
-
-            var fixture = createQueueFixture(apiKey, workspaceName);
+            var fixture = queueFixture.get();
 
             assertQueueSelection(testAssertion, fixture, expectedIndexes, getFilters.apply(fixture),
-                    Map.of("annotation_queue_id", getQueueId.apply(fixture).toString()), apiKey, workspaceName);
+                    Map.of("annotation_queue_id", getQueueId.apply(fixture).toString()));
         }
 
         @Test
@@ -5053,7 +5053,7 @@ class GetTracesByProjectResourceTest {
         @MethodSource
         @DisplayName("when paginating a result sorted by a field while excluding a field, then every page matches the expected sorted slice (OPIK-6747)")
         void getTracesByProject__whenPaginatingSortedAndExcludingField__thenEachPageMatchesExpectedSlice(
-                SortingField sorting, Comparator<Trace> comparator, Trace.TraceField excludeField) {
+                SortingField sorting, Comparator<Trace> comparator, List<Trace.TraceField> excludeFields) {
             var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
@@ -5102,10 +5102,12 @@ class GetTracesByProjectResourceTest {
                     .map(t -> t.toBuilder().usage(aggregateSpansUsage(spansByTrace.get(t.id()))).build())
                     .toList();
 
-            // Full expected order: sorted by the field, with the excluded field nulled to match the response.
+            // Full expected order: sorted by the field, with the excluded fields nulled to match the response.
             var expected = createdTraces.stream()
                     .sorted(comparator)
-                    .map(t -> TraceAssertions.EXCLUDE_FUNCTIONS.get(excludeField).apply(t))
+                    .map(t -> excludeFields.stream()
+                            .map(TraceAssertions.EXCLUDE_FUNCTIONS::get)
+                            .reduce(t, (trace, exclude) -> exclude.apply(trace), (left, right) -> right))
                     .toList();
 
             // Walk every page (size < total) and assert the FULL page content equals the expected sorted slice.
@@ -5113,7 +5115,7 @@ class GetTracesByProjectResourceTest {
             int pages = (total + pageSize - 1) / pageSize;
             for (int p = 1; p <= pages; p++) {
                 var page = traceResourceClient.getTracesByPage(apiKey, workspaceName, projectName, List.of(sorting),
-                        List.of(excludeField), p, pageSize);
+                        excludeFields, p, pageSize);
                 var expectedSlice = expected.subList((p - 1) * pageSize, Math.min(p * pageSize, total));
                 TraceAssertions.assertPage(page, p, expectedSlice.size(), total);
                 TraceAssertions.assertTraces(page.content(), expectedSlice, USER);
@@ -5123,14 +5125,24 @@ class GetTracesByProjectResourceTest {
         private Stream<Arguments> getTracesByProject__whenPaginatingSortedAndExcludingField__thenEachPageMatchesExpectedSlice() {
             Comparator<Trace> byOutput = Comparator.comparing(trace -> trace.output().toString());
             Comparator<Trace> byName = Comparator.comparing(Trace::name);
+            Comparator<Trace> byCompletionTokens = Comparator
+                    .comparing(trace -> trace.usage().get("completion_tokens"));
 
             return Stream.of(
                     // Sort by a wide column while EXCLUDING that same column (the deferred-wide core case).
                     Arguments.of(SortingField.builder().field(SortableFields.OUTPUT).direction(Direction.ASC).build(),
-                            byOutput, Trace.TraceField.OUTPUT),
+                            byOutput, List.of(Trace.TraceField.OUTPUT)),
                     // Sort by a regular column while excluding a wide column.
                     Arguments.of(SortingField.builder().field(SortableFields.NAME).direction(Direction.DESC).build(),
-                            byName.reversed(), Trace.TraceField.OUTPUT));
+                            byName.reversed(), List.of(Trace.TraceField.OUTPUT)),
+                    // Sort by a usage key while excluding every span-derived field: the sort still needs the span
+                    // aggregate.
+                    Arguments.of(
+                            SortingField.builder().field("usage.completion_tokens").direction(Direction.DESC).build(),
+                            byCompletionTokens.reversed(),
+                            List.of(Trace.TraceField.USAGE, Trace.TraceField.TOTAL_ESTIMATED_COST,
+                                    Trace.TraceField.SPAN_COUNT, Trace.TraceField.LLM_SPAN_COUNT,
+                                    Trace.TraceField.HAS_TOOL_SPANS, Trace.TraceField.PROVIDERS)));
         }
 
         @Test
@@ -5802,9 +5814,13 @@ class GetTracesByProjectResourceTest {
                     sortingFields, Set.of());
         }
 
-        @ParameterizedTest
-        @EnumSource(Trace.TraceField.class)
-        void getTracesByProject__whenExcludeParamIdDefined__thenReturnSpanExcludingFields(Trace.TraceField field) {
+        /** Created once: the exclude cases only read it. */
+        private final Supplier<ExcludeData> excludeData = Suppliers.memoize(this::createExcludeData);
+
+        private record ExcludeData(String workspaceName, String apiKey, String projectName, List<Trace> traces) {
+        }
+
+        private ExcludeData createExcludeData() {
             var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
@@ -5908,13 +5924,22 @@ class GetTracesByProjectResourceTest {
 
             guardrailsResourceClient.addBatch(guardrailsByTraceId, apiKey, workspaceName);
 
-            traces = traces.stream()
+            return new ExcludeData(workspaceName, apiKey, projectName, traces);
+        }
+
+        @ParameterizedTest
+        @EnumSource(Trace.TraceField.class)
+        void getTracesByProject__whenExcludeParamIdDefined__thenReturnSpanExcludingFields(Trace.TraceField field) {
+            var data = excludeData.get();
+
+            var traces = data.traces().stream()
                     .map(span -> TraceAssertions.EXCLUDE_FUNCTIONS.get(field).apply(span))
                     .toList();
 
             Set<Trace.TraceField> exclude = Set.of(field);
 
-            getAndAssertPage(workspaceName, projectName, null, List.of(), traces, traces.reversed(), List.of(), apiKey,
+            getAndAssertPage(data.workspaceName(), data.projectName(), null, List.of(), traces, traces.reversed(),
+                    List.of(), data.apiKey(),
                     List.of(), exclude);
 
         }
@@ -5969,9 +5994,17 @@ class GetTracesByProjectResourceTest {
                     unexpectedTraces, apiKey, List.of(), Set.of(Trace.TraceField.FEEDBACK_SCORES));
         }
 
-        @Test
-        @DisplayName("should handle filter with percent characters in value correctly")
-        void shouldHandleTracesWithPercentCharactersInName() {
+        private enum SpecialCharTraceField {
+            NAME,
+            TAGS,
+            METADATA,
+            CUSTOM
+        }
+
+        @ParameterizedTest
+        @MethodSource("specialCharacterFilterCases")
+        @DisplayName("should not URL-decode filter values a second time")
+        void shouldNotUrlDecodeFilterValues(SpecialCharTraceField field, String targetValue, String decoyValue) {
             var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
@@ -5979,25 +6012,106 @@ class GetTracesByProjectResourceTest {
             mockTargetWorkspace(apiKey, workspaceName, workspaceId);
 
             var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
-            var traceName = "test%";
+            var key = RandomStringUtils.secure().nextAlphabetic(8);
 
-            // Create a trace with % characters in the name
-            var traces = List.of(setCommonTraceDefaults(createTrace().toBuilder())
-                    .projectName(projectName)
-                    .name(traceName)
-                    .build());
+            var targetTrace = buildTraceForSpecialCharFilter(projectName, field, key, targetValue);
+            var decoyTrace = buildTraceForSpecialCharFilter(projectName, field, key, decoyValue);
+            var traces = List.of(targetTrace, decoyTrace);
 
             traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
 
-            // Create a filter to search for the trace by name
+            var filter = switch (field) {
+                case NAME -> TraceFilter.builder()
+                        .field(TraceField.NAME)
+                        .operator(Operator.EQUAL)
+                        .value(targetValue)
+                        .build();
+                case TAGS -> TraceFilter.builder()
+                        .field(TraceField.TAGS)
+                        .operator(Operator.CONTAINS)
+                        .value(targetValue)
+                        .build();
+                case METADATA -> TraceFilter.builder()
+                        .field(TraceField.METADATA)
+                        .operator(Operator.EQUAL)
+                        .key(key)
+                        .value(targetValue)
+                        .build();
+                case CUSTOM -> TraceFilter.builder()
+                        .field(CUSTOM)
+                        .operator(Operator.EQUAL)
+                        .key("input.%s".formatted(key))
+                        .value(targetValue)
+                        .build();
+            };
+
+            getAndAssertPage(workspaceName, projectName, null, List.of(filter), traces,
+                    List.of(targetTrace), List.of(decoyTrace), apiKey, null, Set.of());
+        }
+
+        @Test
+        @DisplayName("should preserve + timezone offset in DATE_TIME filter")
+        void shouldPreservePlusOffsetInDateTimeFilter() {
+            var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var workspaceId = UUID.randomUUID().toString();
+            var apiKey = UUID.randomUUID().toString();
+
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var targetStartTime = Instant.parse("2026-12-19T02:00:00Z");
+            var decoyStartTime = Instant.parse("2026-12-19T10:00:00Z");
+
+            var targetTrace = setCommonTraceDefaults(createTrace().toBuilder())
+                    .projectName(projectName)
+                    .startTime(targetStartTime)
+                    .endTime(targetStartTime.plusSeconds(10))
+                    .build();
+            var decoyTrace = setCommonTraceDefaults(createTrace().toBuilder())
+                    .projectName(projectName)
+                    .startTime(decoyStartTime)
+                    .endTime(decoyStartTime.plusSeconds(10))
+                    .build();
+            var traces = List.of(targetTrace, decoyTrace);
+
+            traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
+
             var filter = TraceFilter.builder()
-                    .field(TraceField.NAME)
+                    .field(TraceField.START_TIME)
                     .operator(Operator.EQUAL)
-                    .value(traceName)
+                    .value("2026-12-19T10:00:00+08:00")
                     .build();
 
-            getAndAssertPage(workspaceName, projectName, null, List.of(filter), traces, traces, List.of(),
-                    apiKey, null, Set.of());
+            getAndAssertPage(workspaceName, projectName, null, List.of(filter), traces,
+                    List.of(targetTrace), List.of(decoyTrace), apiKey, null, Set.of());
+        }
+
+        private Trace buildTraceForSpecialCharFilter(String projectName, SpecialCharTraceField field, String key,
+                String value) {
+            var builder = setCommonTraceDefaults(createTrace().toBuilder())
+                    .projectName(projectName);
+            return switch (field) {
+                case NAME -> builder.name(value).build();
+                case TAGS -> builder.tags(Set.of(value)).build();
+                case METADATA -> builder
+                        .metadata(JsonUtils.getJsonNodeFromString("{\"%s\": \"%s\"}".formatted(key, value)))
+                        .build();
+                case CUSTOM -> builder
+                        .input(JsonUtils.getJsonNodeFromString("{\"%s\": \"%s\"}".formatted(key, value)))
+                        .build();
+            };
+        }
+
+        private static Stream<Arguments> specialCharacterFilterCases() {
+            return Stream.of(SpecialCharTraceField.values())
+                    .flatMap(field -> {
+                        var prefix = RandomStringUtils.secure().nextAlphanumeric(10);
+                        var unrelatedDecoy = RandomStringUtils.secure().nextAlphanumeric(10);
+                        return Stream.of(
+                                Arguments.of(field, "%s+b".formatted(prefix), "%s b".formatted(prefix)),
+                                Arguments.of(field, "%s%%25".formatted(prefix), "%s%%".formatted(prefix)),
+                                Arguments.of(field, "%s%%".formatted(prefix), unrelatedDecoy));
+                    });
         }
     }
 

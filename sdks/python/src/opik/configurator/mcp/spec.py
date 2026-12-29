@@ -10,7 +10,8 @@ Two transports are supported:
 - :class:`RemoteServerSpec` — the Opik-hosted MCP server reached over HTTP, with
   the AI host handling browser-based OAuth. Used when the configured deployment
   advertises an MCP auth server and serves the MCP endpoint (see
-  ``detection.detect_hosted_mcp_server``).
+  ``detection.detect_hosted_mcp_server``), and with no sign-in when an
+  open-source Opik serves it (``detection.detect_open_source_mcp_server``).
 - :class:`StdioServerSpec` — a local server run via ``uvx opik-mcp`` and
   authenticated with an API key passed through the environment. Used as the
   fallback when no hosted server is available.
@@ -63,6 +64,10 @@ class McpConnectionMode(enum.Enum):
 
 
 class McpServerSpec(abc.ABC):
+    #: Whether the AI client signs in before the server answers: only the
+    #: hosted server of Opik Cloud and Comet deployments.
+    needs_sign_in: bool = False
+
     @abc.abstractmethod
     def to_block(self) -> Dict[str, Any]:
         """The JSON block written under a host's ``mcpServers`` / ``servers`` key."""
@@ -91,9 +96,11 @@ class RemoteServerSpec(McpServerSpec):
 
     No credentials are written into the host config: the AI host performs the
     OAuth browser flow against the deployment's auth server on first connection.
+    Open-source Opik serves it with no sign-in at all.
     """
 
     url: str
+    needs_sign_in: bool = True
 
     def to_block(self) -> Dict[str, Any]:
         return {"type": "http", "url": self.url}

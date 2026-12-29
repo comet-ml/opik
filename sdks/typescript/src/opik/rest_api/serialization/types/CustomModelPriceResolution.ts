@@ -6,6 +6,7 @@ import type * as serializers from "../index.js";
 import { CustomModelPriceLine } from "./CustomModelPriceLine.js";
 import { CustomModelPriceMatch } from "./CustomModelPriceMatch.js";
 import { CustomModelPriceResolutionCostSource } from "./CustomModelPriceResolutionCostSource.js";
+import { CustomModelPriceUnitLine } from "./CustomModelPriceUnitLine.js";
 
 export const CustomModelPriceResolution: core.serialization.ObjectSchema<
     serializers.CustomModelPriceResolution.Raw,
@@ -16,8 +17,14 @@ export const CustomModelPriceResolution: core.serialization.ObjectSchema<
     cost: core.serialization.string().optional(),
     costSource: core.serialization.property("cost_source", CustomModelPriceResolutionCostSource.optional()),
     listVersion: core.serialization.property("list_version", core.serialization.number().optional()),
+    costVersion: core.serialization.property("cost_version", core.serialization.string().optional()),
     match: CustomModelPriceMatch.optional(),
     lines: core.serialization.list(CustomModelPriceLine).optional(),
+    unitLines: core.serialization.property("unit_lines", core.serialization.list(CustomModelPriceUnitLine).optional()),
+    rowProviders: core.serialization.property(
+        "row_providers",
+        core.serialization.list(core.serialization.string()).optional(),
+    ),
 });
 
 export declare namespace CustomModelPriceResolution {
@@ -27,7 +34,10 @@ export declare namespace CustomModelPriceResolution {
         cost?: string | null;
         cost_source?: CustomModelPriceResolutionCostSource.Raw | null;
         list_version?: number | null;
+        cost_version?: string | null;
         match?: CustomModelPriceMatch.Raw | null;
         lines?: CustomModelPriceLine.Raw[] | null;
+        unit_lines?: CustomModelPriceUnitLine.Raw[] | null;
+        row_providers?: string[] | null;
     }
 }

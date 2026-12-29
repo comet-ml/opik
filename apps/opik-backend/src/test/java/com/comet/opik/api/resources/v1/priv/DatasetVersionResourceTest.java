@@ -63,6 +63,7 @@ import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import com.google.inject.Injector;
 import com.redis.testcontainers.RedisContainer;
 import io.r2dbc.spi.Statement;
@@ -3962,6 +3963,81 @@ class DatasetVersionResourceTest {
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class BatchVersioningTests {
 
+        Stream<Arguments> putItems__whenUpdateIsWrittenIntoCopiedVersion__thenNextVersionKeepsUpdate() {
+            return Stream.of(
+                    Arguments.of("update in a later request of the group, next version by insert", true, false),
+                    Arguments.of("update in a later request of the group, next version by batch update", true, true),
+                    Arguments.of("update without a group, next version by insert", false, false),
+                    Arguments.of("update without a group, next version by batch update", false, true));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource
+        @DisplayName("Success: an update written into a copied version is kept by the next version")
+        void putItems__whenUpdateIsWrittenIntoCopiedVersion__thenNextVersionKeepsUpdate(String description,
+                boolean updateInGroup, boolean nextVersionByBatchUpdate) {
+            var datasetId = createDataset(UUID.randomUUID().toString());
+            var dataKey = RandomStringUtils.secure().nextAlphanumeric(32);
+
+            // V1 is created by a group, V2 by a new group that adds an item, so V2 is a copy of V1
+            var target = sdkItem(dataKey);
+            putItems(datasetId, ID_GENERATOR.generateId(), target);
+            var v2GroupId = ID_GENERATOR.generateId();
+            var added = sdkItem(dataKey);
+            putItems(datasetId, v2GroupId, added);
+
+            // The update is written into V2 along with a new item, so the request is classified as both
+            var updatedTarget = target.toBuilder().data(sdkItem(dataKey).data()).build();
+            var newItem = sdkItem(dataKey);
+            putItems(datasetId, updateInGroup ? v2GroupId : null, updatedTarget, newItem);
+
+            assertLatestVersionItems(datasetId, updatedTarget, added, newItem);
+
+            // The next version copies V2 (COPY_VERSION_ITEMS) or updates the item by id (BATCH_UPDATE_ITEMS)
+            if (nextVersionByBatchUpdate) {
+                datasetResourceClient.batchUpdateDatasetItems(DatasetItemBatchUpdate.builder()
+                        .ids(Set.of(target.id()))
+                        .update(DatasetItemUpdate.builder()
+                                .tags(Set.of(RandomStringUtils.secure().nextAlphanumeric(10)))
+                                .build())
+                        .build(), API_KEY, TEST_WORKSPACE);
+
+                assertLatestVersionItems(datasetId, updatedTarget, added, newItem);
+            } else {
+                var nextItem = sdkItem(dataKey);
+                putItems(datasetId, ID_GENERATOR.generateId(), nextItem);
+
+                assertLatestVersionItems(datasetId, updatedTarget, added, newItem, nextItem);
+            }
+        }
+
+        private DatasetItem sdkItem(String dataKey) {
+            var id = ID_GENERATOR.generateId();
+            return DatasetItem.builder()
+                    .id(id)
+                    .datasetItemId(id)
+                    .source(DatasetItemSource.SDK)
+                    .data(Map.of(dataKey, TextNode.valueOf(RandomStringUtils.secure().nextAlphanumeric(32))))
+                    .build();
+        }
+
+        private void putItems(UUID datasetId, UUID batchGroupId, DatasetItem... items) {
+            datasetResourceClient.createDatasetItems(DatasetItemBatch.builder()
+                    .datasetId(datasetId)
+                    .batchGroupId(batchGroupId)
+                    .items(List.of(items))
+                    .build(), TEST_WORKSPACE, API_KEY);
+        }
+
+        private void assertLatestVersionItems(UUID datasetId, DatasetItem... expected) {
+            var version = getLatestVersion(datasetId);
+            var stored = datasetResourceClient.getDatasetItems(
+                    datasetId, 1, 100, version.versionHash(), API_KEY, TEST_WORKSPACE).content();
+
+            assertDatasetItemsInAnyOrder(stored, expected);
+            assertThat(version.itemsTotal()).isEqualTo(expected.length);
+        }
+
         @Test
         @DisplayName("Success: Duplicate stable id in the version-creating batch counts once (OPIK-7891)")
         void putItems__whenCreatingBatchRepeatsStableId__thenCountedOnce() {
@@ -6297,7 +6373,7 @@ class DatasetVersionResourceTest {
 
             // Every writer re-sends the SAME stable id (the documented upsert key). This is the SDK-retry shape the
             // reviewer flagged: with the append unlocked, each batch can classify the id as new
-            // (countExistingItemIds sees the pre-existing row, but concurrent siblings do not see each
+            // (findExistingRowIds sees the pre-existing row, but concurrent siblings do not see each
             // other) and each increments items_total, while ReplacingMergeTree keeps a single row.
             int writers = 6;
             List<DatasetItemBatch> batches = IntStream.range(0, writers)

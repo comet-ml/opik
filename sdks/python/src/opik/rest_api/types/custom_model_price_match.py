@@ -4,6 +4,7 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
+from .custom_model_price_match_type import CustomModelPriceMatchType
 from .custom_model_price_row import CustomModelPriceRow
 
 
@@ -20,6 +21,10 @@ class CustomModelPriceMatch(UniversalBaseModel):
 
     row: typing.Optional[CustomModelPriceRow] = None
     target_row: typing.Optional[CustomModelPriceRow] = None
+    type: typing.Optional[CustomModelPriceMatchType] = pydantic.Field(default=None)
+    """
+    How the Cost center lists the row the name matched: override, custom or alias; absent for a built-in price
+    """
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2

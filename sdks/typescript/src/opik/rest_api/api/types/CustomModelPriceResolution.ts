@@ -10,7 +10,13 @@ export interface CustomModelPriceResolution {
     costSource?: OpikApi.CustomModelPriceResolutionCostSource;
     /** The organization's list version it was priced with; 0 for the built-in list only */
     listVersion?: number;
+    /** The total_estimated_cost_version a span priced this way gets; blank for no cost */
+    costVersion?: string;
     match?: OpikApi.CustomModelPriceMatch;
     /** The rates that went into the cost */
     lines?: OpikApi.CustomModelPriceLine[];
+    /** What each custom rate billed; absent when none applied */
+    unitLines?: OpikApi.CustomModelPriceUnitLine[];
+    /** For a model with no provider and no price: the providers of the organization's rows for it, which only spans with that provider use; absent otherwise */
+    rowProviders?: string[];
 }

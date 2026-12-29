@@ -21,7 +21,7 @@ from unittest import mock
 import httpx
 import pytest
 
-from llm_constants import ANTHROPIC_CLAUDE_HAIKU, OPENAI_GPT_MINI, OPENAI_GPT_NANO
+from llm_constants import ANTHROPIC_CLAUDE_HAIKU, OPENAI_GPT_4O, OPENAI_GPT_NANO
 
 _CONFTEST_PATH = (
     pathlib.Path(__file__).resolve().parents[1] / "e2e" / "conftest.py"
@@ -188,7 +188,7 @@ class TestResolveE2eModel:
             (
                 {"ANTHROPIC_API_KEY": "a", "OPENAI_API_KEY": "o"},
                 "API key is invalid.",
-                OPENAI_GPT_MINI,
+                OPENAI_GPT_4O,
                 "openai",
             ),
             # No OpenAI to fall back to: stay on Anthropic so the fixture skips
@@ -199,7 +199,7 @@ class TestResolveE2eModel:
                 ANTHROPIC_CLAUDE_HAIKU,
                 "anthropic",
             ),
-            ({"OPENAI_API_KEY": "o"}, None, OPENAI_GPT_MINI, "openai"),
+            ({"OPENAI_API_KEY": "o"}, None, OPENAI_GPT_4O, "openai"),
             ({}, None, ANTHROPIC_CLAUDE_HAIKU, "anthropic"),
         ],
     )
@@ -236,4 +236,4 @@ class TestResolveE2eModel:
         """test_studio_optimization asserts the SDK default never leaks into
         traces. If the fallback were that model, a correct fallback run and the
         model-passing regression would be indistinguishable."""
-        assert OPENAI_GPT_MINI != OPENAI_GPT_NANO
+        assert OPENAI_GPT_4O != OPENAI_GPT_NANO

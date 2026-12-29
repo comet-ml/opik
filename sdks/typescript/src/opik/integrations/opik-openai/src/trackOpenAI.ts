@@ -24,6 +24,13 @@ export const trackOpenAI = <SDKType extends object>(
         return config.client.flush.bind(config.client);
       }
 
+      // withOptions() returns a new client, not a model call: track that client
+      // instead of logging the call itself.
+      if (propKey === "withOptions" && typeof originalProperty === "function") {
+        return (...args: unknown[]) =>
+          trackOpenAI(originalProperty.apply(wrappedSdk, args), opikConfig);
+      }
+
       if (typeof originalProperty === "function") {
         return withTracing(originalProperty.bind(wrappedSdk), config);
       }

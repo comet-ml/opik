@@ -8,6 +8,7 @@ import com.comet.opik.api.runner.RunnerType;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.RunnerService;
+import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.redis.StringRedisClient;
 import com.google.inject.ImplementedBy;
 import io.opentelemetry.api.GlobalOpenTelemetry;
@@ -82,6 +83,7 @@ class PairingServiceImpl implements PairingService {
     private final @NonNull IdGenerator idGenerator;
     private final @NonNull ProjectService projectService;
     private final @NonNull RunnerService runnerService;
+    private final @NonNull FeatureFlags featureFlags;
 
     // Security signal: spike == someone fishing for sessions or replaying activation
     // requests. This is the only counter that isn't trivially derivable from the
@@ -90,11 +92,13 @@ class PairingServiceImpl implements PairingService {
 
     @Inject
     PairingServiceImpl(@NonNull StringRedisClient redisClient, @NonNull IdGenerator idGenerator,
-            @NonNull ProjectService projectService, @NonNull RunnerService runnerService) {
+            @NonNull ProjectService projectService, @NonNull RunnerService runnerService,
+            @NonNull FeatureFlags featureFlags) {
         this.redisClient = redisClient;
         this.idGenerator = idGenerator;
         this.projectService = projectService;
         this.runnerService = runnerService;
+        this.featureFlags = featureFlags;
 
         // Instantiated at construction time (rather than in a class-level static
         // initializer) so the service stays testable when GlobalOpenTelemetry is
@@ -108,6 +112,9 @@ class PairingServiceImpl implements PairingService {
     @Override
     public CreateSessionResponse create(@NonNull String workspaceId, @NonNull String userName,
             @NonNull CreateSessionRequest request) {
+        if (request.type() == RunnerType.CONNECT) {
+            featureFlags.checkOpikConnectEnabled(Response.Status.FORBIDDEN);
+        }
 
         byte[] activationKeyBytes;
         try {
@@ -216,6 +223,11 @@ class PairingServiceImpl implements PairingService {
             log.error("pairing session has invalid type sessionId='{}' workspaceId='{}' type='{}'",
                     sessionId, workspaceId, storedType);
             throw new NotFoundException("Pairing session not found: " + sessionId);
+        }
+        if (runnerType == RunnerType.CONNECT) {
+            // Covers sessions created before Opik Connect was switched off. The pairing page reads 404 as an
+            // expired link.
+            featureFlags.checkOpikConnectEnabled(Response.Status.NOT_FOUND);
         }
 
         // Activate the runner BEFORE flipping the session's activated flag. If

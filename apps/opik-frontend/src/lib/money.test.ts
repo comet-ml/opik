@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatExactCost } from "./money";
+import { formatCost, formatExactCost } from "./money";
 
 describe("formatExactCost", () => {
   it("shows tiny costs in full, never as <$0.01 or e-notation", () => {
@@ -20,5 +20,28 @@ describe("formatExactCost", () => {
     expect(formatExactCost(undefined)).toBe("-");
     expect(formatExactCost(null, "")).toBe("");
     expect(formatExactCost("abc")).toBe("-");
+  });
+});
+
+describe("formatCost", () => {
+  it("rounds to cents instead of cutting the rest off", () => {
+    expect(formatCost(0.7175)).toBe("$0.72");
+    expect(formatCost(0.714)).toBe("$0.71");
+    expect(formatCost(1.005)).toBe("$1.01");
+    expect(formatCost(0.995)).toBe("$1.00");
+  });
+
+  it("always shows two decimals", () => {
+    expect(formatCost(0.4)).toBe("$0.40");
+    expect(formatCost(2)).toBe("$2.00");
+    expect(formatCost("3300")).toBe("$3300.00");
+  });
+
+  it("keeps the small-value and missing-value displays", () => {
+    expect(formatCost(0.0099)).toBe("<$0.01");
+    expect(formatCost(0.01)).toBe("$0.01");
+    expect(formatCost(0)).toBe("-");
+    expect(formatCost(undefined, { noValue: "$0" })).toBe("$0");
+    expect(formatCost(0.123456, { modifier: "full" })).toBe("$0.123456");
   });
 });

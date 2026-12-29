@@ -108,6 +108,7 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.EnvironmentAssertionUtils.assertEnvironments;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.FAKE_API_KEY_MESSAGE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.NO_API_KEY_RESPONSE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.UNAUTHORIZED_RESPONSE;
@@ -5461,6 +5462,39 @@ class PromptResourceTest {
 
             assertEventSentAs("environment_created", "environment_name", env, USER);
             assertEventSentAs("project_created", "project_name", projectName, USER);
+        }
+
+        @Test
+        @DisplayName("Create version with environments and non-existing project_id returns not found and registers no environment")
+        void createPromptVersionWithEnvironmentsAndNonExistingProjectId() {
+            var apiKey = UUID.randomUUID().toString();
+            var workspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var workspaceId = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var projectId = factory.manufacturePojo(UUID.class);
+            var version = factory.manufacturePojo(PromptVersion.class).toBuilder()
+                    .createdBy(USER)
+                    .versionType(PromptVersionType.PROMPT_VERSION)
+                    .environments(Set.of(uniqueEnvName("first"), uniqueEnvName("second")))
+                    .build();
+            var request = CreatePromptVersion.builder()
+                    .name("prompt-" + RandomStringUtils.secure().nextAlphanumeric(32))
+                    .projectId(projectId)
+                    .version(version)
+                    .build();
+
+            try (var response = promptResourceClient.callCreatePromptVersion(request, apiKey, workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NOT_FOUND);
+                assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                        .isEqualTo(new io.dropwizard.jersey.errors.ErrorMessage(HttpStatus.SC_NOT_FOUND,
+                                "Project id: %s not found".formatted(projectId)));
+            }
+
+            try (var response = environmentsResourceClient.callFind(apiKey, workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
+                assertEnvironments(List.of(), response.readEntity(Environment.EnvironmentPage.class).content(), USER);
+            }
         }
 
         @Test

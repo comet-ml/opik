@@ -150,9 +150,7 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
                     yield AutomationModelEvaluatorMapper.INSTANCE.map(definition);
                 }
                 case AutomationRuleEvaluatorUserDefinedMetricPython userDefinedMetricPython -> {
-                    if (!opikConfiguration.getServiceToggles().isPythonEvaluatorEnabled()) {
-                        throw new ServerErrorException("Python evaluator is disabled", 501);
-                    }
+                    checkPythonEvaluatorAllowed(userName);
                     var definition = userDefinedMetricPython.toBuilder()
                             .id(id)
                             .name(uniqueName)
@@ -175,9 +173,7 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
                     yield AutomationModelEvaluatorMapper.INSTANCE.map(definition);
                 }
                 case AutomationRuleEvaluatorTraceThreadUserDefinedMetricPython userDefinedMetricPython -> {
-                    if (!opikConfiguration.getServiceToggles().isTraceThreadPythonEvaluatorEnabled()) {
-                        throw new ServerErrorException("Python evaluator is disabled", 501);
-                    }
+                    checkPythonEvaluatorAllowed(userName);
                     var definition = userDefinedMetricPython.toBuilder()
                             .id(id)
                             .name(uniqueName)
@@ -200,9 +196,7 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
                     yield AutomationModelEvaluatorMapper.INSTANCE.map(definition);
                 }
                 case AutomationRuleEvaluatorSpanUserDefinedMetricPython spanUserDefinedMetricPython -> {
-                    if (!opikConfiguration.getServiceToggles().isPythonEvaluatorEnabled()) {
-                        throw new ServerErrorException("Python evaluator is disabled", 501);
-                    }
+                    checkPythonEvaluatorAllowed(userName);
                     var definition = spanUserDefinedMetricPython.toBuilder()
                             .id(id)
                             .name(uniqueName)
@@ -322,9 +316,7 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
                                 .lastUpdatedBy(userName)
                                 .build();
                     case AutomationRuleEvaluatorUpdateUserDefinedMetricPython evaluatorUpdateUserDefinedMetricPython -> {
-                        if (!opikConfiguration.getServiceToggles().isPythonEvaluatorEnabled()) {
-                            throw new ServerErrorException("Python evaluator is disabled", 501);
-                        }
+                        checkPythonEvaluatorAllowed(userName);
                         yield UserDefinedMetricPythonAutomationRuleEvaluatorModel.builder()
                                 .code(AutomationModelEvaluatorMapper.INSTANCE
                                         .map(evaluatorUpdateUserDefinedMetricPython.getCode()))
@@ -338,9 +330,7 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
                                 .lastUpdatedBy(userName)
                                 .build();
                     case AutomationRuleEvaluatorUpdateTraceThreadUserDefinedMetricPython evaluatorUpdateTraceThreadUserDefinedMetricPython -> {
-                        if (!opikConfiguration.getServiceToggles().isPythonEvaluatorEnabled()) {
-                            throw new ServerErrorException("Python evaluator is disabled", 501);
-                        }
+                        checkPythonEvaluatorAllowed(userName);
                         yield TraceThreadUserDefinedMetricPythonAutomationRuleEvaluatorModel.builder()
                                 .code(AutomationModelEvaluatorMapper.INSTANCE
                                         .map(evaluatorUpdateTraceThreadUserDefinedMetricPython.getCode()))
@@ -354,9 +344,7 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
                                 .lastUpdatedBy(userName)
                                 .build();
                     case AutomationRuleEvaluatorUpdateSpanUserDefinedMetricPython evaluatorUpdateSpanUserDefinedMetricPython -> {
-                        if (!opikConfiguration.getServiceToggles().isPythonEvaluatorEnabled()) {
-                            throw new ServerErrorException("Python evaluator is disabled", 501);
-                        }
+                        checkPythonEvaluatorAllowed(userName);
                         yield SpanUserDefinedMetricPythonAutomationRuleEvaluatorModel.builder()
                                 .code(AutomationModelEvaluatorMapper.INSTANCE
                                         .map(evaluatorUpdateSpanUserDefinedMetricPython.getCode()))
@@ -493,6 +481,12 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
             throw new ConflictException(
                     "Evaluator type can't be changed, delete the rule and create a new one with the new type, current type '%s', requested type '%s'"
                             .formatted(currentType.getType(), requestedType.getType()));
+        }
+    }
+
+    private void checkPythonEvaluatorAllowed(String userName) {
+        if (!opikConfiguration.getServiceToggles().isPythonEvaluatorAllowed(userName)) {
+            throw new ServerErrorException("Python evaluator is disabled", 501);
         }
     }
 

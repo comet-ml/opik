@@ -31,6 +31,7 @@ import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.bi.UsageReportService;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.redis.testcontainers.RedisContainer;
@@ -162,6 +163,22 @@ class UsageResourceTest {
 
     private void mockTargetWorkspace(String apiKey, String workspaceName, String workspaceId, String user) {
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, workspaceId, user);
+    }
+
+    @Test
+    @DisplayName("Installation id: not found until one is stored, then the stored one")
+    void getInstallationId(UsageReportService usageReportService) {
+        // The MySQL container is shared, so another test class may have stored the id already.
+        var installationId = usageReportService.getAnonymousId().orElseGet(() -> {
+            try (var response = usageResourceClient.callGetInstallationId()) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NOT_FOUND);
+            }
+            var newId = UUID.randomUUID().toString();
+            usageReportService.saveAnonymousId(newId);
+            return newId;
+        });
+
+        assertThat(usageResourceClient.getInstallationId().installationId()).isEqualTo(installationId);
     }
 
     @Nested

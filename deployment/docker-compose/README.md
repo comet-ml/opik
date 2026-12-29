@@ -66,6 +66,7 @@ Instead of running `docker compose` directly, you can use the `opik.sh` script (
 | `--infra`      | Start only the infrastructure services (MySQL, Redis, ClickHouse, ZooKeeper, MinIO etc.) |
 | `--backend`    | Start the infrastructure and backend services                                            |
 | `--guardrails` | Enable guardrails, can be combined with the other start options                          |
+| `--no-mcp`     | Don't start the MCP server at `/api/v1/mcp`                                              |
 | `--build`      | Build the containers from source before starting                                         |
 | `--verify`     | Check that all containers are healthy                                                    |
 | `--stop`       | Stop all containers                                                                      |
@@ -94,6 +95,22 @@ docker compose --profile opik pull
 
 docker compose -f docker-compose.yaml --profile opik up -d
 ```
+
+## Run the MCP server
+
+`opik.sh` starts the [Opik MCP server](https://www.comet.com/docs/opik/self-host/configure/mcp-server) at `/api/v1/mcp`. With `docker compose`, add the `mcp` profile:
+
+```bash
+docker compose -f docker-compose.yaml --profile opik --profile mcp up -d
+```
+
+| Variable | Default | Description |
+| -------- | ------- | ----------- |
+| `OPIK_MCP_VERSION` | the version this file pins | Image tag of `ghcr.io/comet-ml/opik-mcp` |
+| `OPIK_MCP_PULL_POLICY` | `missing` | Docker Compose pull policy for that image |
+| `OPIK_MCP_ALLOWED_HOSTS` | `localhost:*,127.0.0.1:*,[::1]:*` | Hosts the server answers for. Add the address you open Opik at, if it is not localhost |
+| `OPIK_MCP_ALLOWED_ORIGINS` | `http://localhost:*,http://127.0.0.1:*,http://[::1]:*` | Browser origins the server accepts, for the same addresses |
+| `OPIK_MCP_PUBLIC_UI_URL` | empty | Opik UI address for links in answers, when agents reach Opik through an address other than the browser's |
 
 ## Run `docker compose` with building application from latest code
 
@@ -164,6 +181,23 @@ NGINX_PORT=5293 ./opik.sh
 nginx config, and the backend's internal reverse-proxy URL. Use
 `OPIK_PORT_OFFSET=N` instead if you'd like to shift every Opik port (frontend,
 backend, MySQL, Redis, etc.) by the same delta.
+
+## Sizing the Backend `/tmp`
+
+The backend mounts `/tmp` as an in-memory tmpfs, capped at 2 GiB by default. It holds dataset uploads while they
+are processed and the native compression library the backend loads, so it uses up to that much RAM. A dataset
+upload takes about twice its size in `/tmp` while it is received, and keeps one copy until its items are saved, so
+keep the cap above twice `JACKSON_MAX_REQUEST_SIZE_BYTES` (512 MiB by default). An upload that does not fit fails
+with HTTP 500 and `No space left on device` in the backend log. Set `OPIK_BACKEND_TMPFS_SIZE` to change the cap,
+with a Docker size suffix (`k`, `m` or `g`):
+
+```bash
+# Give the backend's /tmp up to 4 GiB of RAM
+OPIK_BACKEND_TMPFS_SIZE=4g ./opik.sh
+```
+
+The mount is `exec` so the backend can load that native library from `/tmp`; keep it when overriding the
+compose file.
 
 ## Run Opik backend locally and the rest of the components with `docker compose`
 

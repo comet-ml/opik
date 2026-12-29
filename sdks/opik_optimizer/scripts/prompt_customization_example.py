@@ -30,7 +30,7 @@ def list_prompt_keys() -> None:
     Use this to discover which templates exist before overriding any of them.
     Keys differ per optimizer, so listing them helps avoid KeyError from typos.
     """
-    optimizer = EvolutionaryOptimizer(model="openai/gpt-5-mini")
+    optimizer = EvolutionaryOptimizer(model="openai/gpt-6-luna")
     print("EvolutionaryOptimizer prompt keys:")
     for key in optimizer.list_prompts():
         print(f"- {key}")
@@ -46,7 +46,7 @@ def dict_overrides_example() -> None:
         "Given a word, return ONE synonym with the same meaning. Return only the word."
     )
     optimizer = EvolutionaryOptimizer(
-        model="openai/gpt-5-mini",
+        model="openai/gpt-6-luna",
         prompt_overrides={"synonyms_system_prompt": custom_synonyms_prompt},
     )
     print("Custom synonyms prompt preview:")
@@ -72,7 +72,7 @@ def callable_overrides_example() -> None:
             prompts.set(key, "Always respond in English.\n\n" + prompts.get(key))
 
     optimizer = MetaPromptOptimizer(
-        model="openai/gpt-5-mini",
+        model="openai/gpt-6-luna",
         prompt_overrides=add_prefix,
     )
     print("Custom reasoning prompt preview:")

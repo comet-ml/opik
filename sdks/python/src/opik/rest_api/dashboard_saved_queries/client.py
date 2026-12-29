@@ -27,7 +27,34 @@ class DashboardSavedQueriesClient:
         """
         return self._raw_client
 
-    def create_dashboard_saved_query(
+    def get_dashboard_query(
+        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> DashboardSavedQuery:
+        """
+        Gets a saved chart query of the caller's workspace by id, its SQL as saved, placeholders included. Returns 501 when Custom Charts or its public endpoints are not enabled.
+
+        Parameters
+        ----------
+        id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        DashboardSavedQuery
+            Dashboard saved query
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.dashboard_saved_queries.get_dashboard_query(id='id', )
+        """
+        _response = self._raw_client.get_dashboard_query(id, request_options=request_options)
+        return _response.data
+
+    def save_dashboard_query(
         self,
         *,
         sql: str,
@@ -38,7 +65,7 @@ class DashboardSavedQueriesClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> DashboardSavedQuery:
         """
-        Saves the query of an Ollie chart so a dashboard widget can reference it by id.
+        Saves the SQL of a chart so an ollie_chart dashboard widget or a view input can reference it by id and run it over the dashboard's date range, through the {{window_start}} and {{window_end}} placeholders. The SQL is checked as a widget run would check it, and rejected with 400 if a run would reject it. Returns 501 when Custom Charts or its public endpoints are not enabled.
 
         Parameters
         ----------
@@ -65,9 +92,9 @@ class DashboardSavedQueriesClient:
         --------
         from Opik import OpikApi
         client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
-        client.dashboard_saved_queries.create_dashboard_saved_query(sql='sql', )
+        client.dashboard_saved_queries.save_dashboard_query(sql='sql', )
         """
-        _response = self._raw_client.create_dashboard_saved_query(
+        _response = self._raw_client.save_dashboard_query(
             sql=sql,
             id=id,
             project_id=project_id,
@@ -75,33 +102,6 @@ class DashboardSavedQueriesClient:
             created_by=created_by,
             request_options=request_options,
         )
-        return _response.data
-
-    def get_dashboard_saved_query(
-        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> DashboardSavedQuery:
-        """
-        Gets a dashboard saved query by id.
-
-        Parameters
-        ----------
-        id : str
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        DashboardSavedQuery
-            Dashboard saved query
-
-        Examples
-        --------
-        from Opik import OpikApi
-        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
-        client.dashboard_saved_queries.get_dashboard_saved_query(id='id', )
-        """
-        _response = self._raw_client.get_dashboard_saved_query(id, request_options=request_options)
         return _response.data
 
 
@@ -120,7 +120,37 @@ class AsyncDashboardSavedQueriesClient:
         """
         return self._raw_client
 
-    async def create_dashboard_saved_query(
+    async def get_dashboard_query(
+        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> DashboardSavedQuery:
+        """
+        Gets a saved chart query of the caller's workspace by id, its SQL as saved, placeholders included. Returns 501 when Custom Charts or its public endpoints are not enabled.
+
+        Parameters
+        ----------
+        id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        DashboardSavedQuery
+            Dashboard saved query
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.dashboard_saved_queries.get_dashboard_query(id='id', )
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.get_dashboard_query(id, request_options=request_options)
+        return _response.data
+
+    async def save_dashboard_query(
         self,
         *,
         sql: str,
@@ -131,7 +161,7 @@ class AsyncDashboardSavedQueriesClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> DashboardSavedQuery:
         """
-        Saves the query of an Ollie chart so a dashboard widget can reference it by id.
+        Saves the SQL of a chart so an ollie_chart dashboard widget or a view input can reference it by id and run it over the dashboard's date range, through the {{window_start}} and {{window_end}} placeholders. The SQL is checked as a widget run would check it, and rejected with 400 if a run would reject it. Returns 501 when Custom Charts or its public endpoints are not enabled.
 
         Parameters
         ----------
@@ -160,10 +190,10 @@ class AsyncDashboardSavedQueriesClient:
         import asyncio
         client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
         async def main() -> None:
-            await client.dashboard_saved_queries.create_dashboard_saved_query(sql='sql', )
+            await client.dashboard_saved_queries.save_dashboard_query(sql='sql', )
         asyncio.run(main())
         """
-        _response = await self._raw_client.create_dashboard_saved_query(
+        _response = await self._raw_client.save_dashboard_query(
             sql=sql,
             id=id,
             project_id=project_id,
@@ -171,34 +201,4 @@ class AsyncDashboardSavedQueriesClient:
             created_by=created_by,
             request_options=request_options,
         )
-        return _response.data
-
-    async def get_dashboard_saved_query(
-        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
-    ) -> DashboardSavedQuery:
-        """
-        Gets a dashboard saved query by id.
-
-        Parameters
-        ----------
-        id : str
-
-        request_options : typing.Optional[RequestOptions]
-            Request-specific configuration.
-
-        Returns
-        -------
-        DashboardSavedQuery
-            Dashboard saved query
-
-        Examples
-        --------
-        from Opik import AsyncOpikApi
-        import asyncio
-        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
-        async def main() -> None:
-            await client.dashboard_saved_queries.get_dashboard_saved_query(id='id', )
-        asyncio.run(main())
-        """
-        _response = await self._raw_client.get_dashboard_saved_query(id, request_options=request_options)
         return _response.data

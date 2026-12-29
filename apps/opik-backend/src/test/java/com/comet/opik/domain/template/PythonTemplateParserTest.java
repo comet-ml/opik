@@ -1,22 +1,36 @@
 package com.comet.opik.domain.template;
 
+import com.comet.opik.TestConfigUtils;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DisplayName("PythonTemplateParser Test")
 class PythonTemplateParserTest {
+
+    private static final int MAX_RENDERED_CHARS = TestConfigUtils.loadConfigTest().getTemplates()
+            .maxRenderedChars();
 
     private PythonTemplateParser parser;
 
     @BeforeEach
     void setUp() {
         parser = new PythonTemplateParser();
+    }
+
+    private String render(String template, Map<String, ?> context) {
+        return parser.render(template, context, new RenderBudget(MAX_RENDERED_CHARS));
     }
 
     @Test
@@ -89,7 +103,7 @@ class PythonTemplateParserTest {
         String template = "Hello {name}, you are {age} years old.";
         Map<String, Object> context = Map.of("name", "John", "age", 30);
 
-        String result = parser.render(template, context);
+        String result = render(template, context);
 
         assertThat(result).isEqualTo("Hello John, you are 30 years old.");
     }
@@ -100,7 +114,7 @@ class PythonTemplateParserTest {
         String template = "Hello {name}, you live in {city}.";
         Map<String, Object> context = Map.of("name", "John");
 
-        String result = parser.render(template, context);
+        String result = render(template, context);
 
         assertThat(result).isEqualTo("Hello John, you live in {city}.");
     }
@@ -108,7 +122,7 @@ class PythonTemplateParserTest {
     @Test
     @DisplayName("should return empty string for null template")
     void renderWhenNullReturnsEmptyString() {
-        String result = parser.render(null, Map.of());
+        String result = render(null, Map.of());
 
         assertThat(result).isEmpty();
     }
@@ -119,7 +133,7 @@ class PythonTemplateParserTest {
         String template = "Use {{literal}} and {var} here.";
         Map<String, Object> context = Map.of("var", "value");
 
-        String result = parser.render(template, context);
+        String result = render(template, context);
 
         assertThat(result).isEqualTo("Use {{literal}} and value here.");
     }
@@ -129,7 +143,7 @@ class PythonTemplateParserTest {
     void renderWhenNoVariablesReturnsOriginal() {
         String template = "Just plain text.";
 
-        String result = parser.render(template, Map.of());
+        String result = render(template, Map.of());
 
         assertThat(result).isEqualTo("Just plain text.");
     }
@@ -140,7 +154,7 @@ class PythonTemplateParserTest {
         String template = "Result: {value}";
         Map<String, Object> context = Map.of("value", "$100 & <tag>");
 
-        String result = parser.render(template, context);
+        String result = render(template, context);
 
         assertThat(result).isEqualTo("Result: $100 & <tag>");
     }
@@ -150,8 +164,49 @@ class PythonTemplateParserTest {
     void renderWhenNullContextPreservesPlaceholders() {
         String template = "Hello {name}, you live in {city}.";
 
-        String result = parser.render(template, null);
+        String result = render(template, null);
 
         assertThat(result).isEqualTo("Hello {name}, you live in {city}.");
+    }
+
+    static Stream<Arguments> outputsWithinTheBudget() {
+        var first = randomName();
+        var second = randomName();
+        var half = randomText(MAX_RENDERED_CHARS / 2);
+        var otherHalf = randomText(MAX_RENDERED_CHARS / 2);
+        return Stream.of(Arguments.of("{%s}{%s}".formatted(first, second), Map.of(first, half, second, otherHalf),
+                half + otherHalf));
+    }
+
+    @ParameterizedTest
+    @MethodSource("outputsWithinTheBudget")
+    void renderWritesOutputUpToTheBudget(String template, Map<String, String> context, String expected) {
+        assertThat(render(template, context)).isEqualTo(expected);
+    }
+
+    static Stream<Arguments> outputsOverTheBudget() {
+        var first = randomName();
+        var second = randomName();
+        var half = randomText(MAX_RENDERED_CHARS / 2);
+        var twoTags = "{%s}{%s}".formatted(first, second);
+        return Stream.of(
+                Arguments.of(twoTags, Map.of(first, half, second, randomText(MAX_RENDERED_CHARS / 2 + 1))),
+                Arguments.of(twoTags + "!", Map.of(first, half, second, randomText(MAX_RENDERED_CHARS / 2))));
+    }
+
+    @ParameterizedTest
+    @MethodSource("outputsOverTheBudget")
+    void renderRejectsOutputOverTheBudget(String template, Map<String, String> context) {
+        assertThatThrownBy(() -> render(template, context))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Rendered template exceeds max characters '%d'".formatted(MAX_RENDERED_CHARS));
+    }
+
+    private static String randomName() {
+        return "var%s".formatted(RandomStringUtils.secure().nextAlphabetic(8));
+    }
+
+    private static String randomText(int length) {
+        return RandomStringUtils.secure().nextAlphanumeric(length);
     }
 }

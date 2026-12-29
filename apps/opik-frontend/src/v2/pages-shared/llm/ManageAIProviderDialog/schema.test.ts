@@ -120,6 +120,25 @@ describe("CloudAIProviderDetailsFormSchema headers", () => {
     ]);
   });
 
+  it.each([
+    [
+      "a masked value moves to another name",
+      header("X-Renamed", "abc********xyz"),
+      ["Enter this value again, it was saved under another name"],
+    ],
+    [
+      "the masked value is kept as read",
+      header("X-Token", "abc********xyz"),
+      [],
+    ],
+  ])("masked header values on edit: %s", (_, sentHeader, messages) => {
+    const result = createAIProviderFormSchema([], {
+      headers: { "X-Token": "abc********xyz" },
+    }).safeParse(cloudForm(PROVIDER_TYPE.OPEN_AI, [sentHeader]));
+
+    expect(issueMessages(result)).toEqual(messages);
+  });
+
   it("does not validate headers for providers that ignore them", () => {
     expect(
       CloudAIProviderDetailsFormSchema.safeParse(
@@ -191,6 +210,40 @@ describe("createCustomProviderDetailsFormSchema on a URL change", () => {
     expect(issueMessages(result)).toEqual([
       "Enter the API key again to change the URL",
     ]);
+  });
+
+  it.each([
+    [
+      "a URL change keeps a masked value",
+      NEW_URL,
+      header("X-Token", "abc********xyz"),
+      ["Enter this value again to change the URL"],
+    ],
+    [
+      "a masked value moves to another name",
+      STORED_URL,
+      header("X-Renamed", "abc********xyz"),
+      ["Enter this value again, it was saved under another name"],
+    ],
+    [
+      "the masked value is kept as read",
+      STORED_URL,
+      header("X-Token", "abc********xyz"),
+      [],
+    ],
+    [
+      "a URL change carries a new value",
+      NEW_URL,
+      header("X-Token", "new-value"),
+      [],
+    ],
+  ])("masked header values: %s", (_, url, sentHeader, messages) => {
+    const result = createCustomProviderDetailsFormSchema([], {
+      base_url: STORED_URL,
+      headers: { "X-Token": "abc********xyz" },
+    }).safeParse(bedrockEdit({ url, headers: [sentHeader] }));
+
+    expect(issueMessages(result)).toEqual(messages);
   });
 
   it("accepts the change with a new API key", () => {

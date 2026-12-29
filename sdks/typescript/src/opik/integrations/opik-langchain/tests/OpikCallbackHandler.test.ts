@@ -92,14 +92,50 @@ describe("OpikCallbackHandler", () => {
       expect(handler.name).toBe("OpikCallbackHandler");
     });
 
-    it("should set project name on client config", () => {
-      const projectName = "test-project";
+    it("should log to the given project without changing the client's project", async () => {
       handler = new OpikCallbackHandler({
         client: mockOpikClient,
-        projectName,
+        projectName: "test-project",
       });
 
-      expect(mockOpikClient.config.projectName).toBe(projectName);
+      await handler.handleChainStart(
+        {
+          lc: 1 as const,
+          type: "not_implemented" as const,
+          id: ["langchain", "chains", "TestChain"],
+        },
+        { query: "q" },
+        "run-project"
+      );
+
+      expect(mockOpikClient.trace).toHaveBeenCalledWith(
+        expect.objectContaining({ projectName: "test-project" })
+      );
+      expect(mockOpikClient.config.projectName).toBeUndefined();
+    });
+
+    it("should keep each handler's project when handlers share a client", async () => {
+      const chain = {
+        lc: 1 as const,
+        type: "not_implemented" as const,
+        id: ["langchain", "chains", "TestChain"],
+      };
+      const first = new OpikCallbackHandler({
+        client: mockOpikClient,
+        projectName: "project-a",
+      });
+      const second = new OpikCallbackHandler({
+        client: mockOpikClient,
+        projectName: "project-b",
+      });
+
+      await first.handleChainStart(chain, { query: "q" }, "run-a");
+      await second.handleChainStart(chain, { query: "q" }, "run-b");
+
+      const traceCalls = (mockOpikClient.trace as ReturnType<typeof vi.fn>).mock
+        .calls;
+      expect(traceCalls[0][0]).toMatchObject({ projectName: "project-a" });
+      expect(traceCalls[1][0]).toMatchObject({ projectName: "project-b" });
     });
 
     it("should add threadId to metadata when provided", () => {
@@ -122,10 +158,32 @@ describe("OpikCallbackHandler", () => {
       handler = new OpikCallbackHandler({
         client: mockOpikClient,
         metadata,
-        tags: tags as [],
+        tags,
       });
 
       expect(handler).toBeInstanceOf(OpikCallbackHandler);
+    });
+
+    it("should pass configured tags to the root trace", async () => {
+      const tags = ["tag1", "tag2"];
+      handler = new OpikCallbackHandler({
+        client: mockOpikClient,
+        tags,
+      });
+
+      await handler.handleChainStart(
+        {
+          lc: 1 as const,
+          type: "not_implemented" as const,
+          id: ["langchain", "chains", "TestChain"],
+        },
+        { query: "q" },
+        "run-tags"
+      );
+
+      expect(mockOpikClient.trace).toHaveBeenCalledWith(
+        expect.objectContaining({ tags: ["tag1", "tag2"] })
+      );
     });
   });
 
@@ -348,6 +406,38 @@ describe("OpikCallbackHandler", () => {
         })
       );
     });
+
+    it.each([
+      ["google_genai", "google_ai"],
+      ["amazon_bedrock", "bedrock"],
+    ])(
+      "should log LangChain's %s provider under Opik's %s",
+      async (lsProvider, provider) => {
+        handler = new OpikCallbackHandler({ client: mockOpikClient });
+        const mockTrace = createMockTrace();
+        (mockOpikClient.trace as ReturnType<typeof vi.fn>).mockReturnValue(
+          mockTrace
+        );
+
+        await handler.handleChatModelStart(
+          {
+            lc: 1 as const,
+            type: "not_implemented" as const,
+            id: ["langchain", "chat_models", "TestChatModel"],
+          },
+          [[new HumanMessage("Hi")]],
+          "chat-run",
+          undefined,
+          undefined,
+          undefined,
+          { ls_provider: lsProvider, ls_model_name: "test-model" }
+        );
+
+        expect(mockTrace.span).toHaveBeenCalledWith(
+          expect.objectContaining({ provider, model: "test-model" })
+        );
+      }
+    );
   });
 
   describe("handleLLMEnd", () => {
@@ -409,6 +499,65 @@ describe("OpikCallbackHandler", () => {
       expect(mockSpan.update).toHaveBeenCalledWith(
         expect.objectContaining({
           usage: { prompt_tokens: 12, completion_tokens: 5, total_tokens: 17 },
+        })
+      );
+    });
+
+    it("should log the cache of a ChatAnthropic call on the span", async () => {
+      const mockTrace = createMockTrace();
+      const mockSpan = createMockSpan();
+      (mockTrace.span as ReturnType<typeof vi.fn>).mockReturnValue(mockSpan);
+      (mockOpikClient.trace as ReturnType<typeof vi.fn>).mockReturnValue(
+        mockTrace
+      );
+
+      const runId = "run-cache";
+      await handler.handleChatModelStart(
+        llm,
+        [[new HumanMessage("Hi")]],
+        runId
+      );
+
+      // Anthropic's own usage has the new input only; the message count has it
+      // all.
+      const generations: ChatGeneration[][] = [
+        [
+          {
+            text: "Hello",
+            message: new AIMessage({
+              content: "Hello",
+              usage_metadata: {
+                input_tokens: 3050,
+                output_tokens: 5,
+                total_tokens: 3055,
+                input_token_details: { cache_read: 3000, cache_creation: 0 },
+              },
+              response_metadata: {
+                usage: {
+                  input_tokens: 50,
+                  cache_read_input_tokens: 3000,
+                  cache_creation_input_tokens: 0,
+                },
+              },
+            }),
+          },
+        ],
+      ];
+      await handler.handleLLMEnd({ generations }, runId);
+
+      expect(mockSpan.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          usage: {
+            prompt_tokens: 3050,
+            completion_tokens: 5,
+            total_tokens: 3055,
+            "original_usage.prompt_tokens": 3050,
+            "original_usage.completion_tokens": 5,
+            "original_usage.total_tokens": 3055,
+            "original_usage.prompt_tokens_details.cached_tokens": 3000,
+            "original_usage.cache_read_input_tokens": 3000,
+            "original_usage.cache_creation_input_tokens": 0,
+          },
         })
       );
     });

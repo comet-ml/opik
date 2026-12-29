@@ -1,6 +1,7 @@
 package com.comet.opik.infrastructure.llm.customllm;
 
 import com.comet.opik.TestConfigUtils;
+import com.comet.opik.infrastructure.net.AllowedCidrs;
 import com.comet.opik.infrastructure.net.DestinationGuard;
 import com.comet.opik.infrastructure.net.DestinationGuardDns;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -71,6 +72,7 @@ class CustomLlmHttpClientTest {
     private static final ProviderBaseUrlGuard RELAXED_GUARD = ProviderBaseUrlGuard.builder()
             .mode(DestinationGuard.Mode.RELAXED)
             .scheme(DestinationGuard.Scheme.PLAINTEXT_OR_TLS)
+            .allowedCidrs(AllowedCidrs.NONE)
             .build();
 
     private WireMockServer wireMock;

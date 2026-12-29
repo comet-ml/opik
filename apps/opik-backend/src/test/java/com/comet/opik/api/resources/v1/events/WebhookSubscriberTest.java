@@ -14,9 +14,13 @@ import com.comet.opik.api.resources.v1.events.webhooks.WebhookHttpClient;
 import com.comet.opik.infrastructure.WebhookConfig;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.comet.opik.infrastructure.net.DestinationGuard;
+import com.comet.opik.infrastructure.net.DestinationGuardException;
+import com.comet.opik.infrastructure.net.NonPublicDestinationException;
+import com.comet.opik.infrastructure.net.RefusedHostException;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import io.dropwizard.util.DataSize;
 import io.dropwizard.util.Duration;
+import jakarta.ws.rs.ProcessingException;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,6 +36,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.test.StepVerifier;
 
+import java.net.ConnectException;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Map;
@@ -143,6 +148,106 @@ class WebhookSubscriberTest {
                 .expectNext(expectedBody)
                 .expectComplete()
                 .verify(Duration.seconds(8).toJavaDuration());
+    }
+
+    @Test
+    void sendWebhook_whenStrictGuardRefusesTheDestination_shouldNameTheGuardSetting() {
+        var config = createWebhookConfig();
+        config.setDestinationGuard(DestinationGuard.Mode.STRICT);
+        WebhookHttpClient webhookHttpClient;
+        try (MockedStatic<UserFacingLoggingFactory> mockedFactory = mockStatic(UserFacingLoggingFactory.class)) {
+            mockedFactory.when(() -> UserFacingLoggingFactory.getLogger(any(Class.class)))
+                    .thenReturn(mock(Logger.class));
+            webhookHttpClient = new WebhookHttpClient(TestHttpClientUtils.client(), config);
+        }
+
+        StepVerifier.create(webhookHttpClient.sendWebhook(
+                createWebhookEvent("http://localhost:" + wireMockServer.port() + "/webhook"))
+                .contextWrite(ctx -> setRequestContext(ctx, USER_NAME, WORKSPACE_ID)))
+                .expectErrorSatisfies(error -> assertThat(error)
+                        .isInstanceOf(DestinationGuardException.class)
+                        .hasMessage("destination was refused, it resolves to a private or internal address,"
+                                + " host 'localhost'" + WebhookHttpClient.REFUSED_HINT))
+                .verify(Duration.seconds(8).toJavaDuration());
+
+        wireMockServer.verify(0, postRequestedFor(urlEqualTo("/webhook")));
+    }
+
+    @Test
+    void sendWebhook_whenStrictGuardRefusesTheScheme_shouldNotSuggestRelaxingTheGuard() {
+        var config = createWebhookConfig();
+        config.setDestinationGuard(DestinationGuard.Mode.STRICT);
+        config.setDestinationScheme(DestinationGuard.Scheme.HTTPS_ONLY);
+        WebhookHttpClient webhookHttpClient;
+        try (MockedStatic<UserFacingLoggingFactory> mockedFactory = mockStatic(UserFacingLoggingFactory.class)) {
+            mockedFactory.when(() -> UserFacingLoggingFactory.getLogger(any(Class.class)))
+                    .thenReturn(mock(Logger.class));
+            webhookHttpClient = new WebhookHttpClient(TestHttpClientUtils.client(), config);
+        }
+
+        StepVerifier.create(webhookHttpClient.sendWebhook(
+                createWebhookEvent("http://localhost:" + wireMockServer.port() + "/webhook"))
+                .contextWrite(ctx -> setRequestContext(ctx, USER_NAME, WORKSPACE_ID)))
+                .expectErrorSatisfies(error -> assertThat(error)
+                        .isInstanceOf(DestinationGuardException.class)
+                        .hasMessage("destination was refused, only https URLs are allowed, scheme 'http'"))
+                .verify(Duration.seconds(8).toJavaDuration());
+
+        wireMockServer.verify(0, postRequestedFor(urlEqualTo("/webhook")));
+    }
+
+    @Test
+    void processEvent_whenStrictGuardRefusesTheDestination_shouldLogTheHintButNotTheToken() {
+        var config = createWebhookConfig();
+        config.setDestinationGuard(DestinationGuard.Mode.STRICT);
+        var token = RandomStringUtils.secure().nextAlphanumeric(24);
+        var webhookPath = "/services/T%s/B%s/%s".formatted(token, token, token);
+        var userFacingLogger = mock(Logger.class);
+        WebhookHttpClient webhookHttpClient;
+        try (MockedStatic<UserFacingLoggingFactory> mockedFactory = mockStatic(UserFacingLoggingFactory.class)) {
+            mockedFactory.when(() -> UserFacingLoggingFactory.getLogger(any(Class.class)))
+                    .thenReturn(userFacingLogger);
+            webhookHttpClient = new WebhookHttpClient(TestHttpClientUtils.client(), config);
+        }
+        var subscriber = new WebhookSubscriber(config, redisson, webhookHttpClient);
+        var webhookEvent = createWebhookEvent("http://localhost:%d%s".formatted(wireMockServer.port(), webhookPath));
+        var logger = ((LoggerContext) LoggerFactory.getILoggerFactory()).getLogger("com.comet.opik");
+        var appender = new ListAppender<ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+
+        try {
+            StepVerifier.create(subscriber.processEvent(webhookEvent)).verifyComplete();
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        wireMockServer.verify(0, postRequestedFor(urlEqualTo(webhookPath)));
+        var actualServerLogs = appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+        var actualUserFacingLogs = mockingDetails(userFacingLogger).getInvocations().stream()
+                .map(invocation -> Arrays.deepToString(invocation.getArguments()))
+                .toList();
+        assertThat(actualServerLogs).anyMatch(line -> line.contains(WebhookHttpClient.REFUSED_HINT))
+                .noneMatch(line -> line.contains(token));
+        assertThat(actualUserFacingLogs).anyMatch(line -> line.contains(WebhookHttpClient.REFUSED_HINT))
+                .noneMatch(line -> line.contains(token));
+    }
+
+    @Test
+    void loggableFailure_whenRefusedAtConnectTime_shouldAddTheHintOnce() {
+        var refusal = "destination was refused, it resolves to a private or internal address, host 'hooks.internal'";
+        var atConnectTime = new ProcessingException(
+                new RefusedHostException(refusal, new NonPublicDestinationException(refusal)));
+        var beforeConnecting = new DestinationGuardException(refusal + WebhookHttpClient.REFUSED_HINT,
+                new NonPublicDestinationException(refusal));
+
+        assertThat(WebhookHttpClient.loggableFailure(atConnectTime))
+                .isEqualTo(refusal + WebhookHttpClient.REFUSED_HINT);
+        assertThat(WebhookHttpClient.loggableFailure(beforeConnecting))
+                .isEqualTo(refusal + WebhookHttpClient.REFUSED_HINT);
+        assertThat(WebhookHttpClient.loggableFailure(
+                new ProcessingException(new ConnectException("refused: http://hooks.internal/services/secret"))))
+                .isEqualTo("error type 'ConnectException'");
     }
 
     /**

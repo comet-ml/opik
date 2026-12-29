@@ -2,6 +2,7 @@ package com.comet.opik.domain;
 
 import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
+import com.comet.opik.domain.attachment.AttachmentReinjectorService;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.opentelemetry.instrumentation.annotations.WithSpan;
 import jakarta.inject.Inject;
@@ -28,6 +29,7 @@ public class TraceEnrichmentService {
 
     private final @NonNull TraceService traceService;
     private final @NonNull SpanService spanService;
+    private final @NonNull AttachmentReinjectorService attachmentReinjectorService;
 
     /**
      * Enriches multiple traces with additional metadata based on the provided options.
@@ -49,8 +51,9 @@ public class TraceEnrichmentService {
 
         log.info("Enriching '{}' traces with options '{}'", traceIds.size(), options);
 
-        // Fetch all traces
-        Mono<List<Trace>> tracesMono = traceService.getByIds(List.copyOf(traceIds))
+        // Fetch all traces, with their attachments back in input, output and metadata like their spans
+        Mono<List<Trace>> tracesMono = attachmentReinjectorService
+                .reinjectTraces(traceService.getByIds(List.copyOf(traceIds)))
                 .collectList();
 
         // Fetch all spans if needed
@@ -59,7 +62,8 @@ public class TraceEnrichmentService {
                         .collect(Collectors.groupingBy(Span::traceId))
                 : Mono.just(Map.of());
 
-        return Mono.zip(tracesMono, spansMono)
+        // One after the other: each read downloads attachments, and the download limit is per request
+        return tracesMono.zipWhen(traces -> spansMono)
                 .flatMap(tuple -> {
                     List<Trace> traces = tuple.getT1();
                     Map<UUID, List<Span>> spansByTraceId = tuple.getT2();

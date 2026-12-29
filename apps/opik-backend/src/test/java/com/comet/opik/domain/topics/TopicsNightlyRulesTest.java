@@ -3,6 +3,7 @@ package com.comet.opik.domain.topics;
 import com.comet.opik.domain.ailabels.AiLabelTask;
 import com.comet.opik.domain.topics.NightState.RetiredReason;
 import com.comet.opik.domain.topics.TopicProject.RunError;
+import com.comet.opik.infrastructure.ShippedConfig;
 import com.comet.opik.infrastructure.TopicsConfig.AlgorithmConfig;
 import com.comet.opik.infrastructure.inference.InferenceJson;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -25,6 +26,7 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -618,6 +620,30 @@ class TopicsNightlyRulesTest {
         }
 
         @Test
+        @DisplayName("with the shipped config two topics with near centres both stay and no LLM is called; a merge "
+                + "cosine of 0.96 folds them")
+        void nearTopicsStayByDefault() throws Exception {
+            // Cosine 0.98 to East.
+            float[] nearEast = {0.98f, 0.199f};
+            var vectors = new ArrayList<float[]>(Collections.nCopies(15, EAST));
+            vectors.addAll(Collections.nCopies(10, nearEast));
+            var config = ShippedConfig.load(Map.of()).getTopics().getAlgorithm();
+            var state = state(1, topic("East", EAST), topic("Near East", nearEast));
+
+            var result = drive(NightlyUpdate.run(state, window(vectors), 10, config, TASKS), NO_LLM);
+
+            assertThat(state.live()).containsExactly(0, 1);
+            assertThat(state.getTopics()).extracting(NightTopic::getSize).containsExactly(15, 10);
+            assertThat(result.labels()).containsOnly(0, 1);
+
+            var merging = ShippedConfig.load(Map.of("TOPICS_ALGORITHM_MERGE_COSINE", "0.96")).getTopics()
+                    .getAlgorithm();
+            var merged = state(1, topic("East", EAST), topic("Near East", nearEast));
+            TopicsTestAlgorithm.finished(NightlyUpdate.run(merged, window(vectors), 10, merging, TASKS));
+            assertThat(merged.live()).containsExactly(0);
+        }
+
+        @Test
         @DisplayName("a known-Other prototype that held no trace in the final assignment leaves the memory, one gated by "
                 + "a topic's prototype included; tonight's labels stay")
         void memoryIdle() {
@@ -794,11 +820,8 @@ class TopicsNightlyRulesTest {
         @DisplayName("small groups the naming merges into one new topic are born when their window share reaches 2%")
         void merged() {
             var state = state(1, topic("East", EAST), topic("North", NORTH));
-            // In two dimensions the newborn's two far groups average out next to East; merging is tested apart.
-            var noMerge = TopicsTestAlgorithm.config();
-            noMerge.setMergeCosine(2.0);
 
-            var result = drive(NightlyUpdate.run(state, window(twoSmall()), 10, noMerge, TASKS),
+            var result = drive(NightlyUpdate.run(state, window(twoSmall()), 10, CONFIG, TASKS),
                     named(Map.of("naming",
                             newTopics("{\"name\": \"Both\", \"definition\": \"B.\", \"clusters\": [0, 1]}"))));
 

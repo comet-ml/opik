@@ -1,9 +1,7 @@
 package com.comet.opik.domain.cost;
 
 import com.comet.opik.domain.IdGenerator;
-import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.ModelPricesConfig;
-import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.OrganizationResolver;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
@@ -20,7 +18,6 @@ import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class ModelPriceServiceLayersTest {
@@ -29,13 +26,10 @@ class ModelPriceServiceLayersTest {
     private final OrganizationResolver organizationResolver = mock(OrganizationResolver.class);
     private final Duration loadTimeout = Duration.ofMillis(RandomUtils.secure().randomLong(100, 30_000));
 
-    private ModelPriceService service(boolean enabled) {
-        var configuration = new OpikConfiguration();
-        configuration.getServiceToggles().setModelPricesEnabled(enabled);
+    private ModelPriceService service() {
         var config = new ModelPricesConfig();
         config.setLoadTimeout(io.dropwizard.util.Duration.milliseconds(loadTimeout.toMillis()));
-        return new ModelPriceServiceImpl(transactionTemplate, mock(IdGenerator.class), organizationResolver,
-                new FeatureFlags(configuration), config);
+        return new ModelPriceServiceImpl(transactionTemplate, mock(IdGenerator.class), organizationResolver, config);
     }
 
     @Test
@@ -47,16 +41,9 @@ class ModelPriceServiceLayersTest {
     }
 
     @Test
-    void switchedOffPricesWithBuiltInOnlyWithoutLookingAnythingUp() {
-        assertThat(service(false).layersFor().block()).isSameAs(PriceLayers.BUILT_IN_ONLY);
-
-        verifyNoInteractions(organizationResolver, transactionTemplate);
-    }
-
-    @Test
     void slowLoadPricesWithBuiltInAfterTheTimeout() {
         when(organizationResolver.organizationIdOrError()).thenReturn(Mono.never());
-        var service = service(true);
+        var service = service();
 
         StepVerifier.withVirtualTime(service::layersFor)
                 .expectSubscription()

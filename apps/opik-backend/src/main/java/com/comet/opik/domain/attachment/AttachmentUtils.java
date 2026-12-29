@@ -7,14 +7,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 
-import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Utility class for attachment-related operations.
@@ -29,6 +32,14 @@ public class AttachmentUtils {
      */
     public static final String KEY_TEMPLATE = "opik/attachment/workspaces/{workspaceId}/projects/{projectId}/{entity_type}s/{entity_id}/files/{file_name}";
 
+    // Names of the fields attachments are stripped from. Each one is the context that starts the attachment filename.
+    static final String INPUT_CONTEXT = "input";
+    static final String OUTPUT_CONTEXT = "output";
+    static final String METADATA_CONTEXT = "metadata";
+
+    private static final String CONTEXT_PATTERN = "(?:%s|%s|%s)".formatted(
+            INPUT_CONTEXT, OUTPUT_CONTEXT, METADATA_CONTEXT);
+
     /**
      * Base pattern for attachment filenames without anchors or brackets.
      * Format: {context}-attachment-{number}-{timestamp}.{extension}
@@ -37,7 +48,8 @@ public class AttachmentUtils {
      *
      * Example: input-attachment-1-1234567890.jpg
      */
-    private static final String ATTACHMENT_FILENAME_BASE_PATTERN = "(?:input|output|metadata)-attachment-\\d+-\\d+\\.\\w+";
+    private static final String ATTACHMENT_FILENAME_BASE_PATTERN = "%s-attachment-\\d+-\\d+\\.\\w+"
+            .formatted(CONTEXT_PATTERN);
 
     /**
      * A regex pattern that identifies valid filenames for Python SDK-extracted attachments.
@@ -52,7 +64,8 @@ public class AttachmentUtils {
      * - input-attachment-1-1234567890.png
      * - output-attachment-5-1234567890-sdk.json
      */
-    private static final String ATTACHMENT_FILENAME_SDK_SUPPORT_PATTERN = "(?:input|output|metadata)-attachment-\\d+-\\d+(?:-sdk)?\\.\\w+";
+    private static final String ATTACHMENT_FILENAME_SDK_SUPPORT_PATTERN = "%s-attachment-\\d+-\\d+(?:-sdk)?\\.\\w+"
+            .formatted(CONTEXT_PATTERN);
 
     /**
      * Pattern for validating auto-stripped attachment filenames (whole string match).
@@ -108,6 +121,68 @@ public class AttachmentUtils {
     }
 
     /**
+     * Filters a list of attachments to the auto-stripped ones that an update makes obsolete: the update replaces the
+     * field they were stripped from, and none of the new values references them.
+     *
+     * @param attachments the attachments the entity had before the update
+     * @param input the new input, or null if the update keeps the current one
+     * @param output the new output, or null if the update keeps the current one
+     * @param metadata the new metadata, or null if the update keeps the current one
+     * @return a filtered list containing only the obsolete auto-stripped attachments
+     */
+    static List<AttachmentInfo> filterReplacedAttachments(@NonNull List<AttachmentInfo> attachments,
+            JsonNode input, JsonNode output, JsonNode metadata) {
+        var candidates = filterReplacedFieldAttachments(attachments, input, output, metadata);
+        if (candidates.isEmpty()) {
+            return candidates;
+        }
+        return filterUnreferencedAttachments(candidates, input, output, metadata);
+    }
+
+    /**
+     * Filters a list of attachments to the auto-stripped ones whose field the update replaces. It only matches the
+     * filenames, so it is cheap whatever the size of the new values.
+     *
+     * @param attachments the attachments the entity had before the update
+     * @param input the new input, or null if the update keeps the current one
+     * @param output the new output, or null if the update keeps the current one
+     * @param metadata the new metadata, or null if the update keeps the current one
+     * @return a filtered list containing only the auto-stripped attachments of the replaced fields
+     */
+    static List<AttachmentInfo> filterReplacedFieldAttachments(@NonNull List<AttachmentInfo> attachments,
+            JsonNode input, JsonNode output, JsonNode metadata) {
+        return filterAutoStrippedAttachments(attachments).stream()
+                .filter(attachment -> switch (StringUtils.substringBefore(attachment.fileName(), "-")) {
+                    case INPUT_CONTEXT -> input != null;
+                    case OUTPUT_CONTEXT -> output != null;
+                    case METADATA_CONTEXT -> metadata != null;
+                    default -> false;
+                })
+                .toList();
+    }
+
+    /**
+     * Filters a list of attachments to the ones none of the new values references. It parses the new values, so its
+     * cost grows with their size.
+     *
+     * @param attachments the attachments to check
+     * @param input the new input, or null if the update keeps the current one
+     * @param output the new output, or null if the update keeps the current one
+     * @param metadata the new metadata, or null if the update keeps the current one
+     * @return a filtered list containing only the attachments no new value references
+     */
+    static List<AttachmentInfo> filterUnreferencedAttachments(@NonNull List<AttachmentInfo> attachments,
+            JsonNode input, JsonNode output, JsonNode metadata) {
+        var references = Stream.of(input, output, metadata)
+                .filter(Objects::nonNull)
+                .flatMap(field -> extractAttachmentReferences(field.toString()).stream())
+                .collect(Collectors.toSet());
+        return attachments.stream()
+                .filter(attachment -> !references.contains(attachment.fileName()))
+                .toList();
+    }
+
+    /**
      * Extracts all unique attachment references from a JSON string.
      * Finds all patterns matching [filename.ext] where filename follows the auto-stripped format.
      *
@@ -119,17 +194,14 @@ public class AttachmentUtils {
             return List.of();
         }
 
-        List<String> references = new ArrayList<>();
+        Set<String> references = new LinkedHashSet<>();
         Matcher matcher = FIND_REFERENCE_PATTERN.matcher(jsonString);
 
         while (matcher.find()) {
-            String filename = matcher.group(1); // Extract filename without brackets
-            if (!references.contains(filename)) {
-                references.add(filename);
-            }
+            references.add(matcher.group(1)); // Extract filename without brackets
         }
 
-        return references;
+        return List.copyOf(references);
     }
 
     /**

@@ -1,6 +1,6 @@
 ---
 headline: MCP server use cases
-og:description: Prompts to paste into your coding assistant once it is connected to Opik — instrumenting a project, debugging a trace, reviewing a project, analysing experiments, and building evaluations.
+og:description: Prompts to paste into your coding assistant once it is connected to Opik — instrumenting a project, debugging a trace, reviewing a project, analysing experiments, building evaluations, and building dashboards.
 og:site_name: Opik Documentation
 og:title: Opik MCP server use cases
 title: Use cases
@@ -22,6 +22,7 @@ run it, read the trace back — so if it works, everything is wired up correctly
 [Review a project](#review-a-project) ·
 [Analyse experiments](#analyse-experiment-results) ·
 [Build evaluations](#build-an-evaluation-pipeline) ·
+[Build dashboards](#build-a-dashboard) ·
 [Review and score](#review-and-score)
 
 ## Set up tracing
@@ -162,6 +163,40 @@ the suite.
 Save the prompt in this file as a new version in Opik, run the suite against both
 versions, and tell me which one wins.
 ```
+
+## Build a dashboard
+
+Once you know what is worth watching, have your assistant put it on a dashboard,
+so the next person doesn't have to ask. It reads what the project records first —
+which scores, which token usage — and charts only what exists.
+
+```text title="A first dashboard" wordWrap
+Make a dashboard for this project that shows trace volume, cost, p50 and p99
+latency, and the number of failed traces.
+```
+
+```text title="From an investigation to a dashboard" wordWrap
+You just found that cost doubled after the model change. Build a dashboard that
+would have shown me that: cost by model, tokens by model, and the trace count.
+```
+
+```text title="Track a quality score" wordWrap
+Add a chart of the average "helpfulness" score per day to my "Support quality"
+dashboard.
+```
+
+```text title="Compare experiments" wordWrap
+Add a leaderboard of my latest experiments to the "Release candidates" dashboard,
+ranked by "correctness".
+```
+
+```text title="Tidy an existing one" wordWrap
+Split this dashboard into Volume, Cost and Quality sections and put each widget
+where it belongs. <paste the dashboard URL>
+```
+
+[Build dashboards with your coding agent](/tracing/dashboards/dashboards#build-dashboards-with-your-coding-agent)
+says what your assistant can and can't change.
 
 ## Review and score
 

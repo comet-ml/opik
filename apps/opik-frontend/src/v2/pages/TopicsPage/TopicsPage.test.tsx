@@ -39,6 +39,7 @@ const query = vi.hoisted(() => ({
 }));
 const toggles = vi.hoisted(() => ({ current: {} as TogglesQuery }));
 const toast = vi.hoisted(() => vi.fn());
+const trackEvent = vi.hoisted(() => vi.fn());
 const screenSize = vi.hoisted(() => ({ wide: true }));
 
 // The page's content width: past the drawer switch (820 px), or under it.
@@ -91,8 +92,11 @@ vi.mock("@/contexts/theme-provider", () => ({
 }));
 
 vi.mock("@/lib/analytics/tracking", () => ({
-  OpikEvent: {},
-  trackEvent: vi.fn(),
+  OpikEvent: {
+    TOPICS_PAGE_VIEWED: "page_viewed",
+    TOPICS_TOPIC_OPENED: "topic_opened",
+  },
+  trackEvent,
 }));
 
 vi.mock("@/v2/layout/PageBodyScrollContainer/PageBodyScrollContainer", () => ({
@@ -137,8 +141,16 @@ vi.mock("@/v2/pages/TopicsPage/TopicsMap/TopicsMap", () => ({
 }));
 
 vi.mock("@/v2/pages/TopicsPage/TopicPanel/TopicPanel", () => ({
-  default: ({ topic, inDrawer }: { topic: TopicStats; inDrawer: boolean }) => (
-    <div data-testid="panel" data-in-drawer={inDrawer}>
+  default: ({
+    topic,
+    inDrawer,
+    isDefault,
+  }: {
+    topic: TopicStats;
+    inDrawer: boolean;
+    isDefault: boolean;
+  }) => (
+    <div data-testid="panel" data-in-drawer={inDrawer} data-default={isDefault}>
       {topic.id}
     </div>
   ),
@@ -184,6 +196,7 @@ describe("TopicsPage", () => {
     query.current = loaded(makeProjectTopics());
     toggles.current = { data: { topics_enabled: true }, isError: false };
     toast.mockClear();
+    trackEvent.mockClear();
     screenSize.wide = true;
     localStorage.clear();
   });
@@ -191,6 +204,82 @@ describe("TopicsPage", () => {
   it("clears the sidebar's Ready badge once a ready project opens", () => {
     renderPage();
     expect(localStorage.getItem("topics-seen:p1")).not.toBeNull();
+  });
+
+  it("reports the page once per state as a first map view, not again on a refetch", () => {
+    query.current = loaded(twoTopics());
+    const { rerender } = renderPage();
+    query.current = loaded(twoTopics());
+    rerender(
+      <QueryParamProvider adapter={WindowHistoryAdapter}>
+        <TopicsPage />
+      </QueryParamProvider>,
+    );
+    const views = trackEvent.mock.calls.filter(([e]) => e === "page_viewed");
+    expect(views).toEqual([
+      [
+        "page_viewed",
+        expect.objectContaining({
+          project_id: "p1",
+          state: "ready",
+          is_first_map_view: true,
+          topics_count: 2,
+        }),
+      ],
+    ]);
+  });
+
+  it("reports a clicked topic, not the one selected by default", () => {
+    query.current = loaded(twoTopics());
+    renderPage();
+    expect(trackEvent).not.toHaveBeenCalledWith(
+      "topic_opened",
+      expect.anything(),
+    );
+    fireEvent.click(screen.getByText("select newest"));
+    expect(trackEvent).toHaveBeenCalledWith(
+      "topic_opened",
+      expect.objectContaining({
+        project_id: "p1",
+        topic_id: "newest",
+        rank: 2,
+        source: "map",
+      }),
+    );
+  });
+
+  it("reports no open for a click on the topic already open", () => {
+    query.current = loaded(twoTopics());
+    renderPage("?topic=newest");
+    fireEvent.click(screen.getByText("select newest"));
+    expect(trackEvent).not.toHaveBeenCalledWith(
+      "topic_opened",
+      expect.anything(),
+    );
+  });
+
+  it("reports each step of the first build the user sees", () => {
+    query.current = loaded(makeFirstBuildTopics(TOPICS_ATTEMPT_STATUS.running));
+    const { rerender } = renderPage();
+    query.current = loaded(makeFirstBuildTopics(TOPICS_ATTEMPT_STATUS.failed));
+    rerender(
+      <QueryParamProvider adapter={WindowHistoryAdapter}>
+        <TopicsPage />
+      </QueryParamProvider>,
+    );
+    const steps = trackEvent.mock.calls
+      .filter(([e]) => e === "page_viewed")
+      .map(([, properties]) => properties.first_build);
+    expect(steps).toEqual(["building", "failed"]);
+  });
+
+  it.each([
+    ["", "true"],
+    ["?topic=old", "false"],
+  ])("tells the panel whether its topic is the default one: %s", (url, is) => {
+    query.current = loaded(twoTopics());
+    renderPage(url);
+    expect(screen.getByTestId("panel").dataset.default).toBe(is);
   });
 
   it("keeps the Ready badge while the project collects traces", () => {

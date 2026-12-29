@@ -48,6 +48,8 @@ public record AgentInsightsJob(
         // Comet's free-run budget is spent, not the customer's credits. Not the customer's failure: it
         // cancels the auto-first-run rollout instead of being recorded against their project.
         public static final String FREE_POOL_EXHAUSTED = "free_pool_exhausted";
+        // Comet's skill reviews budget is spent. Only skill runs see it, and they are logged, never recorded on a job.
+        public static final String SKILL_REVIEWS_BUDGET_EXHAUSTED = "skill_reviews_budget_exhausted";
         // An automatic run claimed longer ago than the timeout, with neither a result nor a failure: it died
         // without reporting. Retryable.
         public static final String TIMED_OUT = "timed_out";

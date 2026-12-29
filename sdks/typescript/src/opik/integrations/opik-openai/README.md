@@ -55,7 +55,7 @@ const trackedOpenAI = trackOpenAI(openai, {
 // Use the tracked client just like the original
 async function main() {
   const completion = await trackedOpenAI.chat.completions.create({
-    model: "gpt-5",
+    model: "gpt-6-luna",
     messages: [{ role: "user", content: "Hello world" }],
   });
 

@@ -204,7 +204,7 @@ Tests against real or simulated backend.
 
 **Location**: `tests/integration/`
 
-**Note**: Excluded from default test run; requires `npm run test:integration`
+**Note**: Excluded from default test run; requires `npm run build` after every change to `src` (the runner tests start the built SDK from `dist`) and `npm run test:integration`, which raises the default test timeout to 30 s because many tests poll the backend.
 
 ```typescript
 // tests/integration/api/traces.test.ts
@@ -479,11 +479,8 @@ npm test -- tests/batch.test.ts
 # Run tests matching pattern
 npm test -- --grep "BatchQueue"
 
-# Run integration tests (requires backend)
-npm run test:integration
-
-# Run CI tests (excludes some integration tests)
-npm run test:ci
+# Run integration tests (requires backend and a built SDK)
+npm run build && npm run test:integration
 
 # Run with coverage
 npm test -- --coverage

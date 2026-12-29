@@ -11,7 +11,7 @@ from opik.integrations.adk import OpikTracer
 
 # ADK loads this file as a top-level module, so relative imports above this
 # package are unavailable — keep the model id inline.
-MODEL = "openai/gpt-5-nano"
+MODEL = "openai/gpt-6-luna"
 
 
 def get_weather(city: str) -> dict:
@@ -78,7 +78,7 @@ def after_agent_callback(
 
 root_agent = LlmAgent(
     name="weather_time_agent",
-    model=LiteLlm(model=MODEL, reasoning_effort="minimal"),
+    model=LiteLlm(model=MODEL, reasoning_effort="none"),
     description="Agent to answer questions about the time and weather in a city.",
     # Kept inline because ADK's AgentLoader imports each sample_agent as
     # a top-level module, so relative imports from the rest of the test

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterEach, afterAll } from "vitest";
 import { Opik } from "@/index";
-import { track } from "@/decorators/track";
+import { getTrackOpikClient, track } from "@/decorators/track";
 import type { PromptInfoDict } from "@/tracer/types";
 import { getGlobalCache } from "@/prompt/promptCache";
 import {
@@ -296,7 +296,8 @@ describe.skipIf(!shouldRunApiTests)("Trace Prompts Integration Tests", () => {
         return "done";
       });
       await trackedFn();
-      await client.flush();
+      // track() logs through its own client; the prompts reach the trace in updates sent after it is created.
+      await getTrackOpikClient().flush();
 
       // Verify the trace has opik_prompts with both prompts
       const results = await searchWithWait(`name = "${traceName}"`, 1);

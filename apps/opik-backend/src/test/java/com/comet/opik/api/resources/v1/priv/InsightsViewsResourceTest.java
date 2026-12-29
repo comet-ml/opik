@@ -2,6 +2,7 @@ package com.comet.opik.api.resources.v1.priv;
 
 import com.comet.opik.api.Dashboard;
 import com.comet.opik.api.DashboardScope;
+import com.comet.opik.api.DashboardSeedKey;
 import com.comet.opik.api.DashboardType;
 import com.comet.opik.api.DashboardUpdate;
 import com.comet.opik.api.PinnedInsightsViews;
@@ -28,6 +29,7 @@ import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.http.HttpStatus;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -224,6 +226,58 @@ class InsightsViewsResourceTest {
             var stored = insightsViewClient.find(workspace.apiKey(), workspace.name(), 1, 10, null, projectId, null,
                     null, HttpStatus.SC_OK);
             assertThat(stored.content()).extracting(Dashboard::id).containsExactly(seededId);
+        }
+
+        @Test
+        @DisplayName("Deleting projects deletes their insights views and keeps workspace dashboards and other projects' views")
+        void projectDeleteRemovesItsViews() {
+            var workspace = newWorkspace();
+            var deletedProject = newProject(workspace);
+            var otherDeletedProject = newProject(workspace);
+            var keptProject = newProject(workspace);
+            var seededId = findPinned(deletedProject, null, workspace).defaults().getFirst().id();
+            var otherSeededId = findPinned(otherDeletedProject, null, workspace).defaults().getFirst().id();
+            var ownId = insightsViewClient.create(insightsViewClient.createPartialInsightsView()
+                    .name(RandomStringUtils.secure().nextAlphanumeric(32))
+                    .projectId(deletedProject)
+                    .build(), workspace.apiKey(), workspace.name());
+            var workspaceDashboardId = dashboardResourceClient.create(dashboardResourceClient.createPartialDashboard()
+                    .projectId(deletedProject)
+                    .build(), workspace.apiKey(), workspace.name());
+            var keptId = findPinned(keptProject, null, workspace).defaults().getFirst().id();
+            var workspaceDashboard = dashboardResourceClient.get(workspaceDashboardId, workspace.apiKey(),
+                    workspace.name(), HttpStatus.SC_OK);
+            var kept = insightsViewClient.get(keptId, workspace.apiKey(), workspace.name(), HttpStatus.SC_OK);
+
+            projectResourceClient.deleteProjectsBatch(Set.of(deletedProject, otherDeletedProject), workspace.apiKey(),
+                    workspace.name());
+
+            Awaitility.await().untilAsserted(() -> {
+                insightsViewClient.get(seededId, workspace.apiKey(), workspace.name(), HttpStatus.SC_NOT_FOUND);
+                insightsViewClient.get(otherSeededId, workspace.apiKey(), workspace.name(), HttpStatus.SC_NOT_FOUND);
+                insightsViewClient.get(ownId, workspace.apiKey(), workspace.name(), HttpStatus.SC_NOT_FOUND);
+            });
+            assertThat(dashboardResourceClient.get(workspaceDashboardId, workspace.apiKey(), workspace.name(),
+                    HttpStatus.SC_OK)).isEqualTo(workspaceDashboard);
+            assertThat(insightsViewClient.get(keptId, workspace.apiKey(), workspace.name(), HttpStatus.SC_OK))
+                    .isEqualTo(kept);
+        }
+
+        @Test
+        @DisplayName("Every seeded default passes the widget checks of an update")
+        void seededConfigPassesValidation() {
+            var workspace = newWorkspace();
+            var projectId = newProject(workspace);
+            var defaults = findPinned(projectId, null, workspace).defaults();
+
+            assertThat(defaults).hasSize(DashboardSeedKey.values().length);
+            defaults.forEach(view -> {
+                var seeded = insightsViewClient.get(view.id(), workspace.apiKey(), workspace.name(), HttpStatus.SC_OK);
+                var updated = insightsViewClient.updateAndGet(view.id(),
+                        DashboardUpdate.builder().config(seeded.config()).build(), workspace.apiKey(),
+                        workspace.name());
+                assertThat(updated.config()).isEqualTo(seeded.config());
+            });
         }
 
         @Test

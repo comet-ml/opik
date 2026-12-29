@@ -183,7 +183,7 @@ class TracesFilterByTopicResourceTest {
         this.traceTopicsDAO = injector.getInstance(TraceTopicsDAO.class);
         this.connectionFactory = injector.getInstance(ConnectionFactory.class);
         this.opikConfig = opikConfig;
-        this.topics = new TopicsReadTestUtils(wireMock.server(), client, baseUrl, projectClient, template, opikConfig);
+        this.topics = new TopicsReadTestUtils(wireMock.server(), client, baseUrl, projectClient, opikConfig);
     }
 
     @AfterAll

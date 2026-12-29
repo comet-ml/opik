@@ -12,7 +12,7 @@ import json
 from typing import Any, TypeVar, cast
 from collections.abc import Coroutine, Mapping
 
-from .mcp import ToolCallingDependencyError
+from .mcp import ToolCallingDependencyError, list_all_session_tools
 from .session_pool import SessionPool
 from ... import throttle as _throttle
 
@@ -119,12 +119,7 @@ def list_tools_from_remote(
     async def _inner() -> Any:
         """Async inner to list tools over a remote session."""
         session, _transport = await _get_or_create_client(url, headers, auth)
-        if hasattr(session, "list_tools"):
-            response = await session.list_tools()
-            return getattr(response, "tools", response)
-        if hasattr(session, "tools"):
-            return await session.tools()
-        raise RuntimeError("MCP session missing list_tools")
+        return await list_all_session_tools(session)
 
     return _POOL.run(_inner())
 

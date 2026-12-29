@@ -126,6 +126,7 @@ non-negotiable in that index blocks the review; everything else is a suggestion.
 - Zustand selectors are specific (not whole store)
 - Proper memoization (useMemo/useCallback where needed)
 - Lodash imports are direct (not barrel imports)
+- UI follows Oort: run the checks in `.agents/skills/oort/checks.md` on the lines the change adds, and report failures by check name
 
 **SDKs (Python/TypeScript)**
 

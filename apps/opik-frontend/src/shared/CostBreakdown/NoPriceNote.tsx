@@ -1,12 +1,13 @@
 import React from "react";
-import { Link } from "@tanstack/react-router";
-import { Button } from "@/ui/button";
-import usePluginsStore from "@/store/PluginsStore";
-import { useActiveWorkspaceName } from "@/store/AppStore";
-import { CONFIGURATION_TABS } from "@/v2/constants/configuration";
 import { Span } from "@/types/traces";
+import { Tag } from "@/ui/tag";
+import useModelPriceResolve from "@/api/model-prices/useModelPriceResolve";
+import CostCenterLink from "./CostCenterLink";
 import {
+  UnpricedModel,
   modelKey,
+  rowProvidersModelLabel,
+  rowProvidersReason,
   unpricedModelLabel,
   unpricedModelsOf,
   unpricedReason,
@@ -16,47 +17,63 @@ import {
 type NoPriceNoteProps = {
   spans: Pick<Span, "model" | "provider">[];
   scope: "span" | "trace";
+  showsCostCenterLink?: boolean;
 };
 
-const CostCenterLine: React.FC = () => {
-  const workspaceName = useActiveWorkspaceName();
-  // Only the Comet plugin installs the Members tab, and inside Comet prices live on EM's admin page, not in Opik.
-  const isInsideComet = usePluginsStore((state) =>
-    Boolean(state.CollaboratorsTab),
-  );
+// A span with no provider only reaches Any provider rows, so the organization's rows for the model under a provider
+// don't price it, and the note names them instead of asking for a price the organization already has.
+const useRowProviders = (model: string) =>
+  useModelPriceResolve({ model }).data?.row_providers ?? [];
 
-  if (isInsideComet) {
-    return (
-      <p className="comet-body-xs text-muted-slate">
-        An organization admin can add a price in Admin → Organization → Opik
-        cost center.
-      </p>
-    );
-  }
-
+const NoProviderReason: React.FC<{ model: string }> = ({ model }) => {
+  const rowProviders = useRowProviders(model);
   return (
-    <Button variant="link" size="2xs" className="justify-start px-0" asChild>
-      <Link
-        to="/$workspaceName/configuration"
-        params={{ workspaceName }}
-        search={{ tab: CONFIGURATION_TABS.COST_CENTER }}
-      >
-        Add a price in the Cost center
-      </Link>
-    </Button>
+    <p className="comet-body-xs">
+      {rowProviders.length
+        ? rowProvidersReason(model, rowProviders)
+        : unpricedReason({ model, provider: "" })}
+    </p>
   );
 };
 
-const NoPriceNote: React.FC<NoPriceNoteProps> = ({ spans, scope }) => {
+const UnpricedModelText: React.FC<{ entry: UnpricedModel }> = ({ entry }) => {
+  const rowProviders = useRowProviders(entry.model);
+  return rowProviders.length
+    ? rowProvidersModelLabel(entry.model, rowProviders)
+    : unpricedModelLabel(entry);
+};
+
+const modelText = (entry: UnpricedModel) =>
+  entry.provider ? (
+    unpricedModelLabel(entry)
+  ) : (
+    <UnpricedModelText entry={entry} />
+  );
+
+const NoPriceNote: React.FC<NoPriceNoteProps> = ({
+  spans,
+  scope,
+  showsCostCenterLink = true,
+}) => {
   const models = unpricedModelsOf(spans);
+  const hasNoProvider = scope === "span" && !models[0]?.provider;
 
   let explanation: React.ReactNode;
-  if (scope === "span") {
+  if (hasNoProvider) {
+    explanation = (
+      <>
+        <Tag size="sm" variant="gray">
+          Provider: none
+        </Tag>
+        <NoProviderReason model={models[0].model} />
+      </>
+    );
+  } else if (scope === "span") {
     explanation = <p className="comet-body-xs">{unpricedReason(spans[0])}</p>;
   } else if (models.length === 1) {
     explanation = (
       <p className="comet-body-xs">
-        {unpricedSpansLabel(spans.length)}: {unpricedModelLabel(models[0])}.
+        {unpricedSpansLabel(spans.length)}: {modelText(models[0])}.
       </p>
     );
   } else {
@@ -65,7 +82,7 @@ const NoPriceNote: React.FC<NoPriceNoteProps> = ({ spans, scope }) => {
         <p className="comet-body-xs">{unpricedSpansLabel(spans.length)}:</p>
         <ul className="comet-body-xs list-disc pl-4">
           {models.map((entry) => (
-            <li key={modelKey(entry)}>{unpricedModelLabel(entry)}</li>
+            <li key={modelKey(entry)}>{modelText(entry)}</li>
           ))}
         </ul>
       </>
@@ -75,7 +92,11 @@ const NoPriceNote: React.FC<NoPriceNoteProps> = ({ spans, scope }) => {
   return (
     <div className="flex flex-col items-start gap-1">
       {explanation}
-      <CostCenterLine />
+      {showsCostCenterLink && (
+        <CostCenterLink
+          action={hasNoProvider ? "add an Any provider row" : "add a price"}
+        />
+      )}
     </div>
   );
 };

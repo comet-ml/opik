@@ -15,7 +15,7 @@ def parse_model_output(content: str, name: str) -> score_result.ScoreResult:
         score = 0.0
 
         for claim in list_content:
-            claim_score = float(claim["score"])
+            claim_score = parsing_helpers.read_judge_score(claim["score"])
 
             if not (0.0 <= claim_score <= 1.0):
                 raise exceptions.MetricComputationError(

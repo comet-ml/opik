@@ -4,6 +4,8 @@ import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.resources.utils.LogCaptureUtils;
 import com.comet.opik.domain.topics.TopicProject.RunError;
 import com.comet.opik.infrastructure.TopicsConfig;
+import com.comet.opik.infrastructure.bi.AnalyticsService;
+import com.comet.opik.infrastructure.bi.UsageReportService;
 import com.comet.opik.infrastructure.inference.InferenceJson;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
@@ -17,6 +19,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
+import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -60,7 +63,9 @@ class TopicsRunSubscriberTest {
         config.getRuns().setHeartbeatInterval(TestConfigUtils.duration("50ms"));
         config.getRuns().setAbandonGrace(TestConfigUtils.duration("500ms"));
         subscriber = new TopicsRunSubscriber(config, mock(RedissonReactiveClient.class), store, runService,
-                labelService, planner, publisher);
+                labelService, planner, publisher,
+                new TopicsAnalytics(mock(AnalyticsService.class), mock(UsageReportService.class),
+                        mock(TransactionTemplate.class)));
         when(store.claim(any(), any())).thenReturn(Mono.just(true));
         when(store.resolveWorkspace(workspaceId)).thenReturn(Mono.just(workspace));
         when(store.heartbeat(any())).thenReturn(Mono.just(true));

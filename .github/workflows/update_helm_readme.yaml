@@ -28,8 +28,8 @@ jobs:
       with:
         chart-search-root: deployment/helm_chart/opik
         git-push: true
-        git-push-user-name: "CometActions"
-        git-push-user-email: "github-actions@comet.com"
+        git-push-user-name: "comet-ci"
+        git-push-user-email: "343190037+comet-ci-bot[bot]@users.noreply.github.com"
         git-commit-message: "Update Helm documentation"
 
     # If the PR does NOT have the label, just validate that docs are up-to-date

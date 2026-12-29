@@ -15,6 +15,9 @@ wrote, and reports what came back. What "works" means depends on the transport:
 - Hosted (HTTP + OAuth): nothing to exercise — the AI host performs the browser
   flow on first connect. We only confirm the endpoint is there and challenges an
   unauthenticated caller, which is the healthy answer.
+- Hosted (HTTP, no sign-in): open-source Opik. There is no sign-in to challenge
+  with, so the healthy answer to a bodyless GET is a JSON-RPC error rather than a
+  401, 403, 404 or redirect.
 """
 
 import dataclasses
@@ -24,6 +27,7 @@ from typing import Final, List, Optional
 import httpx
 
 import opik.httpx_client as httpx_client
+from opik.configurator.mcp import detection as mcp_detection
 import opik.url_helpers as url_helpers
 
 LOGGER = logging.getLogger(__name__)
@@ -182,6 +186,23 @@ def verify_hosted_endpoint(
             # client — some are signed in during the install — and the closing
             # block says so once, rather than this promising it per run.
             f"hosted server reachable at {mcp_url}"
+        ),
+    )
+
+
+def verify_open_endpoint(
+    mcp_url: str, check_tls_certificate: bool
+) -> VerificationResult:
+    """Confirm an open-source Opik's MCP server answers at ``mcp_url``."""
+    if mcp_detection.serves_mcp_without_sign_in(mcp_url, check_tls_certificate):
+        return VerificationResult(
+            succeeded=True, detail=f"hosted server reachable at {mcp_url}"
+        )
+    return VerificationResult(
+        succeeded=False,
+        detail=(
+            f"no MCP server answers at {mcp_url}. Check that Opik is running with "
+            "it, then re-run `opik mcp status`, or re-run with `--local-server`."
         ),
     )
 

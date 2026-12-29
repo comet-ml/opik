@@ -14,23 +14,27 @@ import java.util.List;
  */
 final class AnthropicUsageFormat implements UsageFormat {
 
+    static final String ITERATIONS = "iterations";
+
     private static final List<InputVariant> INPUT_VARIANTS = List.of(
             new InputVariant("otel_genai",
                     keys -> keys.hasAny("input_tokens", "prompt_tokens")
-                            && keys.hasAny("cache_read.input_tokens", "cache_creation.input_tokens"),
+                            && keys.hasAny("cache_read.input_tokens", "cache_creation.input_tokens",
+                                    "cache_write.input_tokens"),
                     AnthropicUsageFormat::fromOtelGenAi),
             // OpenAI Responses usage (the OpenAI Agents SDK running Claude): its input includes the cache.
             new InputVariant("openai_responses",
                     keys -> keys.has("input_tokens") && keys.has("input_tokens_details.cached_tokens"),
                     AnthropicUsageFormat::fromOpenAiResponses),
             new InputVariant("anthropic_native",
-                    keys -> keys.has("input_tokens") || keys.hasListItems("iterations"),
+                    keys -> keys.has("input_tokens") || keys.hasListItems(ITERATIONS),
                     AnthropicUsageFormat::fromNative),
             // Also the short cache names of Pydantic AI (cache_write_tokens) and Claude Code (cache_creation_tokens).
             new InputVariant("litellm",
                     keys -> keys.has("prompt_tokens") && keys.hasAny("cache_read_input_tokens",
-                            "prompt_tokens_details.cached_tokens", "cache_creation_input_tokens", "cache_read_tokens",
-                            "cache_write_tokens", "cache_creation_tokens"),
+                            "prompt_tokens_details.cached_tokens", "prompt_tokens_details.cache_write_tokens",
+                            "cache_creation_input_tokens", "cache_read_tokens", "cache_write_tokens",
+                            "cache_creation_tokens"),
                     AnthropicUsageFormat::fromLiteLlm),
             new InputVariant("openinference",
                     keys -> keys.has("prompt"),
@@ -47,7 +51,7 @@ final class AnthropicUsageFormat implements UsageFormat {
     private static NativeUsage fromOtelGenAi(VariantInput input) {
         var keys = input.keys();
         long cacheRead = keys.get("cache_read.input_tokens");
-        long cacheWrite = keys.get("cache_creation.input_tokens");
+        long cacheWrite = keys.first("cache_creation.input_tokens", "cache_write.input_tokens");
         long outputTokens = keys.first("output_tokens", "completion_tokens");
         return builder(input)
                 .inputTokens(input.excludingCache(keys.first("input_tokens", "prompt_tokens"), cacheRead + cacheWrite,
@@ -70,13 +74,13 @@ final class AnthropicUsageFormat implements UsageFormat {
 
     private static NativeUsage fromNative(VariantInput input) {
         var keys = input.keys();
-        if (keys.hasListItems("iterations")) {
+        if (keys.hasListItems(ITERATIONS)) {
             // Compaction: the top-level counts cover only the message iterations, while every iteration is billed.
             return builder(input)
-                    .inputTokens(keys.sumOverListItems("iterations", "input_tokens"))
-                    .cacheReadInputTokens(keys.sumOverListItems("iterations", "cache_read_input_tokens"))
-                    .cacheCreation5mInputTokens(keys.sumOverListItems("iterations", "cache_creation_input_tokens"))
-                    .outputTokens(keys.sumOverListItems("iterations", "output_tokens"))
+                    .inputTokens(keys.sumOverListItems(ITERATIONS, "input_tokens"))
+                    .cacheReadInputTokens(keys.sumOverListItems(ITERATIONS, "cache_read_input_tokens"))
+                    .cacheCreation5mInputTokens(keys.sumOverListItems(ITERATIONS, "cache_creation_input_tokens"))
+                    .outputTokens(keys.sumOverListItems(ITERATIONS, "output_tokens"))
                     .build();
         }
         // Bedrock Converse names the writes cacheWriteInputTokens.
@@ -100,12 +104,13 @@ final class AnthropicUsageFormat implements UsageFormat {
         // A client that saw no cache reads may still send its zero next to another client's count of them.
         long cacheRead = Math.max(keys.get("cache_read_input_tokens"),
                 Math.max(keys.get("prompt_tokens_details.cached_tokens"), keys.get("cache_read_tokens")));
-        var cacheWrites = CacheWrites.of(keys,
-                keys.first("cache_creation_input_tokens", "cache_write_tokens", "cache_creation_tokens"));
+        // Opik's own chat completions report the writes as OpenAI does, in the prompt's details.
+        var cacheWrites = CacheWrites.of(keys, keys.first("cache_creation_input_tokens", "cache_write_tokens",
+                "cache_creation_tokens", "prompt_tokens_details.cache_write_tokens"));
         long promptTokens = keys.get("prompt_tokens");
         return builder(input)
                 .inputTokens(keys.hasAny("prompt_tokens_details.cached_tokens",
-                        "prompt_tokens_details.cache_creation_tokens")
+                        "prompt_tokens_details.cache_creation_tokens", "prompt_tokens_details.cache_write_tokens")
                                 ? input.excludingCache(promptTokens, cacheRead + cacheWrites.total(),
                                         keys.get("completion_tokens"))
                                 : promptTokens)

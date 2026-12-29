@@ -82,7 +82,7 @@ class CustomModelPriceValidatorTest {
 
     private static Result validate(List<?> rows) {
         List<JsonNode> nodes = rows.stream().map(JsonUtils::valueToTree).toList();
-        return CustomModelPriceValidator.validate(nodes);
+        return CustomModelPriceValidator.validate(nodes, null);
     }
 
     private static CustomModelPrice fixed(String model, String provider, BigDecimal input, BigDecimal output) {
@@ -106,7 +106,8 @@ class CustomModelPriceValidatorTest {
     }
 
     private static ModelPriceDraft valid(CustomModelPrice price) {
-        return ModelPriceDraft.builder().price(price).build();
+        // Rows sent without custom_rates keep the saved ones.
+        return ModelPriceDraft.builder().price(price).customRatesOmitted(true).build();
     }
 
     private static Problem problem(Integer row, String field, Code code, String message) {
@@ -244,10 +245,12 @@ class CustomModelPriceValidatorTest {
                 problem(0, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("meta-llama")),
                 problem(0, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted("meta-llama/" + model, "'meta-llama'"))));
         var layers = PriceLayers.of("org-1", 1, List.of(result.rows().getFirst().price()));
-        assertPriced(CostService.price("meta-llama/" + model, null, Map.of("prompt_tokens", 1_000_000), null, layers),
+        assertPriced(
+                CostService.price("meta-llama/" + model, null, Map.of("prompt_tokens", 1_000_000), null, layers,
+                        PriceLookupCaller.SPAN),
                 new PricedCost(input, CostSource.ORGANIZATION));
         assertPriced(CostService.price("meta-llama/" + model, "openai", Map.of("prompt_tokens", 1_000_000), null,
-                layers), new PricedCost(BigDecimal.ZERO, CostSource.NONE));
+                layers, PriceLookupCaller.SPAN), new PricedCost(BigDecimal.ZERO, CostSource.NONE));
     }
 
     @Test
@@ -327,12 +330,17 @@ class CustomModelPriceValidatorTest {
 
         for (Result saved : List.of(firstSave, secondSave)) {
             assertPriced(CostService.price("custom-llm/local/" + model, "ollama:local", usage, null,
-                    layersOf(saved)), new PricedCost(localInput, CostSource.ORGANIZATION));
-            assertPriced(CostService.price(aliasName, "ollama:local", usage, null, layersOf(saved)),
+                    layersOf(saved), PriceLookupCaller.SPAN), new PricedCost(localInput, CostSource.ORGANIZATION));
+            assertPriced(
+                    CostService.price(aliasName, "ollama:local", usage, null, layersOf(saved), PriceLookupCaller.SPAN),
                     new PricedCost(localInput, CostSource.ORGANIZATION));
-            assertPriced(CostService.price("my-org/fine-tune/" + version, "vllm", usage, null, layersOf(saved)),
+            assertPriced(
+                    CostService.price("my-org/fine-tune/" + version, "vllm", usage, null, layersOf(saved),
+                            PriceLookupCaller.SPAN),
                     new PricedCost(fineTuneInput, CostSource.ORGANIZATION));
-            assertPriced(CostService.price("some-other/" + version, "vllm", usage, null, layersOf(saved)),
+            assertPriced(
+                    CostService.price("some-other/" + version, "vllm", usage, null, layersOf(saved),
+                            PriceLookupCaller.SPAN),
                     new PricedCost(BigDecimal.ZERO, CostSource.NONE));
         }
     }
@@ -351,9 +359,11 @@ class CustomModelPriceValidatorTest {
         var expected = accepted(List.of(valid(fixed("azure/eu/gpt-4o", "azure", tenTimesTheEuropeInput, null))));
         assertResult(firstSave, expected);
         assertResult(secondSave, expected);
-        assertPriced(CostService.price("azure/eu/gpt-4o", "azure", usage, null, layersOf(secondSave)),
+        assertPriced(
+                CostService.price("azure/eu/gpt-4o", "azure", usage, null, layersOf(secondSave),
+                        PriceLookupCaller.SPAN),
                 new PricedCost(tenTimesTheEuropeInput, CostSource.ORGANIZATION));
-        assertPriced(CostService.price("gpt-4o", "azure", usage, null, layersOf(secondSave)),
+        assertPriced(CostService.price("gpt-4o", "azure", usage, null, layersOf(secondSave), PriceLookupCaller.SPAN),
                 new PricedCost(global.inputPrice().movePointRight(6), CostSource.BUILT_IN));
     }
 
@@ -412,7 +422,8 @@ class CustomModelPriceValidatorTest {
                 input.toPlainString(), "output_price", outputText, "note", note));
 
         assertResult(result, accepted(List.of(ModelPriceDraft.builder().price(fixed(model, "openai", input, output))
-                .note(note).build()), problem(0, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(model, "'openai'"))));
+                .note(note).customRatesOmitted(true).build()),
+                problem(0, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(model, "'openai'"))));
     }
 
     private static Stream<Arguments> invalidRows() {
@@ -459,8 +470,8 @@ class CustomModelPriceValidatorTest {
                         "kind", Code.UNKNOWN_KIND, "The kind is fixed or alias, got '%s'".formatted(echoedLongText)),
                 Arguments.of(row("model", "gpt-5-mini", "kind", "fixed", "input_price", 1, longText, 1),
                         echoedLongText, Code.UNKNOWN_FIELD, "Unknown field '%s'".formatted(echoedLongText)),
-                Arguments.of(row("model", "gpt-5-mini", "kind", "fixed"),
-                        null, Code.NO_PRICE, "A fixed row needs at least one price"),
+                Arguments.of(row("model", "gpt-5-mini", "kind", "fixed", "custom_rates", List.of()),
+                        null, Code.NO_PRICE, "A fixed row needs at least one price or custom rate"),
                 Arguments.of(row("model", "gpt-5-mini", "kind", "fixed", "input_price", 1,
                         "alias_of", target("gpt-4o", null)),
                         "alias_of", Code.FIELD_NOT_FOR_KIND, "A fixed row can't have alias_of"),
@@ -540,9 +551,9 @@ class CustomModelPriceValidatorTest {
                 "prompt_tokens_details.cached_tokens", promptTokens / 2);
         var free = new PricedCost(BigDecimal.ZERO, CostSource.ORGANIZATION);
         assertPriced(CostService.price("gpt-5-mini", "openai", usage, null, PriceLayers.of("org-1", 1,
-                List.of(saved))), free);
+                List.of(saved)), PriceLookupCaller.SPAN), free);
         assertPriced(CostService.price("gpt-5-mini", "openai", usage, null, PriceLayers.of("org-1", 1,
-                List.of(leftOut))), free);
+                List.of(leftOut)), PriceLookupCaller.SPAN), free);
     }
 
     @Test
@@ -802,6 +813,7 @@ class CustomModelPriceValidatorTest {
                                 "input_price", gpt5MiniInput, "note", note)),
                         List.of(ModelPriceDraft.builder().price(fixed("gpt-5-mini", "openai", gpt5MiniInput, null))
                                 .note(note)
+                                .customRatesOmitted(true)
                                 .build()),
                         List.of()));
     }
@@ -1036,5 +1048,79 @@ class CustomModelPriceValidatorTest {
                 problem(1, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(target, "'vllm'")),
                 problem(2, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("ollama:local")),
                 problem(2, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(target, "'ollama:local'"))));
+    }
+
+    private static ModelPriceChange change(CustomModelPrice before, CustomModelPrice after) {
+        return ModelPriceChange.builder()
+                .before(ModelPriceRow.builder()
+                        .id(UUID.randomUUID())
+                        .price(before)
+                        .createdAt(Instant.EPOCH)
+                        .createdBy("admin")
+                        .lastUpdatedAt(Instant.EPOCH)
+                        .lastUpdatedBy("admin")
+                        .build())
+                .after(ModelPriceDraft.builder().price(after).build())
+                .build();
+    }
+
+    private static List<Problem> savedPriceWarnings(List<Map<String, Object>> sentRows,
+            List<ModelPriceChange> changes) {
+        Result validation = validate(sentRows);
+        assertThat(validation.errors()).isEmpty();
+        return CustomModelPriceValidator.savedPriceWarnings(
+                sentRows.stream().map(row -> (JsonNode) JsonUtils.valueToTree(row)).toList(), validation.rows(),
+                changes);
+    }
+
+    private static CustomRate rate(String fieldKey, String rate) {
+        return CustomRate.builder().fieldKey(fieldKey).rate(new BigDecimal(rate)).build();
+    }
+
+    @Test
+    void savedPriceWarningsFlagEachPriceMovedOverThreeTimesOrUnderAThirdOfItsSavedValue() {
+        String model = customName();
+        var saved = fixed(model, "openai", new BigDecimal("0.12"), new BigDecimal("0.6")).toBuilder()
+                .cacheReadPerMillion(new BigDecimal("0.06"))
+                .cacheWritePerMillion(new BigDecimal("0.3"))
+                .build();
+        var sent = row("model", model, "provider", "openai", "kind", "fixed", "input_price", "1.2",
+                "output_price", "0.19", "cache_read_price", "0.18", "cache_write_price", "0.1");
+        var other = row("model", customName(), "provider", "openai", "kind", "fixed", "input_price", "1");
+        var updated = validate(sent).rows().getFirst().price();
+
+        var warnings = savedPriceWarnings(List.of(other, sent), List.of(change(saved, updated)));
+
+        assertThat(warnings).containsExactly(
+                problem(1, "input_price", Code.FAR_FROM_SAVED,
+                        "Input price changed from 0.12 to 1.2 per 1M tokens, over 3 times the saved price"),
+                problem(1, "output_price", Code.FAR_FROM_SAVED,
+                        "Output price changed from 0.6 to 0.19 per 1M tokens, under a third of the saved price"));
+    }
+
+    @Test
+    void savedPriceWarningsSkipAPriceThatWasOrBecomesUnsetOrFree() {
+        String model = customName();
+        var saved = fixed(model, "openai", new BigDecimal("2"), BigDecimal.ZERO);
+        var sent = row("model", model, "provider", "openai", "kind", "fixed", "output_price", "8",
+                "cache_read_price", "5");
+        var updated = validate(sent).rows().getFirst().price();
+
+        assertThat(savedPriceWarnings(List.of(sent), List.of(change(saved, updated)))).isEmpty();
+    }
+
+    @Test
+    void savedPriceWarningsNameACustomRateByItsPlaceInTheSentRow() {
+        String model = customName();
+        var saved = fixed(model, "openai", BigDecimal.ONE, null).toBuilder()
+                .customRates(List.of(rate("web_searches", "10"), rate("images", "0.04")))
+                .build();
+        var sent = row("model", model, "provider", "openai", "kind", "fixed", "input_price", "1", "custom_rates",
+                List.of(row("field_key", "web_searches", "rate", "12"), row("field_key", "images", "rate", "0.4")));
+        var updated = validate(sent).rows().getFirst().price();
+
+        assertThat(savedPriceWarnings(List.of(sent), List.of(change(saved, updated))))
+                .containsExactly(problem(0, "custom_rates[1].rate", Code.FAR_FROM_SAVED,
+                        "The images rate changed from 0.04 to 0.4, over 3 times the saved rate"));
     }
 }

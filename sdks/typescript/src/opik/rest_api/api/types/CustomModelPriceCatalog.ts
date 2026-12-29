@@ -7,4 +7,10 @@ export interface CustomModelPriceCatalog {
     version?: number;
     /** The organization's rows by model and provider, then the built-in prices, by provider and model, less those a row of the same model and provider replaces */
     entries?: OpikApi.CustomModelPriceCatalogEntry[];
+    /** The organization's priced fields, as the list returns them; absent when custom rates are off */
+    fields?: OpikApi.CustomModelPriceField[];
+    /** Fields every organization can rate without defining them; absent when custom rates are off */
+    builtInFields?: OpikApi.CustomModelPriceField[];
+    /** Whether this organization can define fields and set custom rates */
+    customRatesEnabled?: boolean;
 }

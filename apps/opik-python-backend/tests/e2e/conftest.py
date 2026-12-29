@@ -23,7 +23,7 @@ import pytest
 
 import opik
 
-from llm_constants import ANTHROPIC_CLAUDE_HAIKU, OPENAI_GPT_MINI
+from llm_constants import ANTHROPIC_CLAUDE_HAIKU, OPENAI_GPT_4O
 from opik_backend.executor_process import PROCESS_NETWORK_ISOLATION_ENV_VAR
 from opik_backend.jobs.optimizer import process_optimizer_job
 
@@ -86,7 +86,7 @@ def _anthropic_rejection_reason(api_key: str) -> str | None:
     gateway AuthenticationError several minutes into an optimization. Probing up
     front turns that into a provider choice made before any test runs.
 
-    Deliberately narrow, mirroring tests_end_to_end/e2e/core/llm-key-preflight.ts:
+    Deliberately narrow, mirroring the Playwright end-to-end suite's LLM key preflight:
     only an authoritative rejection counts, so a timeout or 5xx keeps the key
     rather than letting a flaky network silently switch providers.
     """
@@ -150,9 +150,9 @@ def resolve_e2e_model() -> str:
 
     print(
         f"[e2e-preflight] Anthropic unusable ({rejection}); "
-        f"running against {OPENAI_GPT_MINI} instead."
+        f"running against {OPENAI_GPT_4O} instead."
     )
-    return OPENAI_GPT_MINI
+    return OPENAI_GPT_4O
 
 
 def pytest_configure(config: pytest.Config) -> None:

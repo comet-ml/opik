@@ -33,7 +33,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -47,7 +46,9 @@ class AiLabelSweepServiceTest {
 
     private final AiLabelSweepDAO sweepDAO = mock(AiLabelSweepDAO.class);
     private final TransactionTemplate template = mock(TransactionTemplate.class);
-    private final AiLabelSweepService service = new AiLabelSweepService(sweepDAO, template, new AiLabelsConfig());
+    private final AiLabelWorkspaceService workspaceService = mock(AiLabelWorkspaceService.class);
+    private final AiLabelSweepService service = new AiLabelSweepService(sweepDAO, workspaceService, template,
+            new AiLabelsConfig());
 
     @Test
     void healthKeepsTheLastCompleteSnapshotWhenABucketsHealthQueryFails() {
@@ -98,7 +99,7 @@ class AiLabelSweepServiceTest {
         var config = new AiLabelsConfig();
         config.setHealthInterval(io.dropwizard.util.Duration.seconds(healthInterval.toSeconds()));
         config.getSweep().setBuckets(BUCKETS.size());
-        var measured = new AiLabelSweepService(sweepDAO, template, config,
+        var measured = new AiLabelSweepService(sweepDAO, workspaceService, template, config,
                 SdkMeterProvider.builder().registerMetricReader(reader).build().get("opik.ai_labels"), clock);
         var a = WorkspaceHealth.builder().workspaceId(RandomStringUtils.secure().nextAlphanumeric(32))
                 .unsettled(RandomUtils.secure().randomLong(1, 1_000))
@@ -154,10 +155,10 @@ class AiLabelSweepServiceTest {
     @Test
     void eachReadOfTheEnabledListCountsEveryEnabledWorkspace() {
         var reader = InMemoryMetricReader.create();
-        var counted = new AiLabelSweepService(sweepDAO, template, new AiLabelsConfig(),
+        var counted = new AiLabelSweepService(sweepDAO, workspaceService, template, new AiLabelsConfig(),
                 SdkMeterProvider.builder().registerMetricReader(reader).build().get("opik.ai_labels"),
                 Clock.systemUTC());
-        doReturn(List.of("workspace-a", "workspace-b")).when(template).inTransaction(any(TxConfig.class), any());
+        when(workspaceService.enabledWorkspaceIds()).thenReturn(List.of("workspace-a", "workspace-b"));
 
         counted.buckets();
         counted.buckets();

@@ -82,7 +82,6 @@ Not all UI actions have permission guards yet. This is expected. Do not add guar
 - **Forgetting to guard delete actions** — delete buttons in row action menus and bulk action panels are easy to miss
 - **Forgetting navigation visibility** — sidebar menu items should be hidden or disabled based on view permissions (see `SideBarMenuItems.tsx`)
 - **Forgetting to disable queries** — even if a button is hidden, the underlying query may still fire; use `enabled` to prevent this
-- **Inconsistent v1/v2 coverage** — if a permission guard is added in `v1/`, the equivalent `v2/` component should also be guarded, and vice versa
 
 ### Reference
 

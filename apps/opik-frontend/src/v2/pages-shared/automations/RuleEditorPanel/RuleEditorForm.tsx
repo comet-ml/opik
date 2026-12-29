@@ -177,6 +177,12 @@ const RuleEditorForm: React.FC<RuleEditorFormProps> = ({
                       templateActions={templateActions}
                     />
                   )}
+                  {isDecisionModelRule && hasPrompt && (
+                    <DecisionModelPromptField
+                      form={form}
+                      datasetColumnNames={datasetColumnNames}
+                    />
+                  )}
                   {ruleType === UI_EVALUATORS_RULE_TYPE.python_code && (
                     <CodeEvaluatorField
                       form={form}
@@ -202,12 +208,6 @@ const RuleEditorForm: React.FC<RuleEditorFormProps> = ({
                   />
                   <FilteringSamplingCard form={form} projectId={projectId} />
                   {isLLMJudge && <ScoreConfigurationCard form={form} />}
-                  {isDecisionModelRule && hasPrompt && (
-                    <DecisionModelPromptField
-                      form={form}
-                      datasetColumnNames={datasetColumnNames}
-                    />
-                  )}
                   {isLLMJudge && !isSpanScope && <CostLimitField form={form} />}
                 </div>
               </div>

@@ -7,24 +7,25 @@ import { PIP_INSTALL_OPIK_COMMAND } from "@/constants/shared";
 
 type InstallOpikSectionProps = {
   title: string;
+  command?: string;
 };
 
-const InstallOpikSection: React.FC<InstallOpikSectionProps> = ({ title }) => {
+const InstallOpikSection: React.FC<InstallOpikSectionProps> = ({
+  title,
+  command = PIP_INSTALL_OPIK_COMMAND,
+}) => {
   const { isPhonePortrait } = useIsPhone();
 
   return (
     <div>
       <CodeSectionTitle>{title}</CodeSectionTitle>
       {isPhonePortrait ? (
-        <CodeBlockWithHeader
-          title="Terminal"
-          copyText={PIP_INSTALL_OPIK_COMMAND}
-        >
-          <CodeHighlighter data={PIP_INSTALL_OPIK_COMMAND} />
+        <CodeBlockWithHeader title="Terminal" copyText={command}>
+          <CodeHighlighter data={command} />
         </CodeBlockWithHeader>
       ) : (
         <div className="min-h-7">
-          <CodeHighlighter data={PIP_INSTALL_OPIK_COMMAND} />
+          <CodeHighlighter data={command} />
         </div>
       )}
     </div>

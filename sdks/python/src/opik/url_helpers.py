@@ -1,7 +1,9 @@
 import base64
 import json
 import urllib.parse
-from typing import Final, Optional
+from typing import Final, Optional, Tuple
+
+import httpx
 
 import opik.config
 
@@ -27,10 +29,15 @@ def get_ui_url(url_override: Optional[str] = None) -> str:
     return url_override.rstrip("/").removesuffix("/api") + "/"
 
 
+def _encode_path_segment(value: str) -> str:
+    return urllib.parse.quote(value, safe="")
+
+
 def get_experiment_url_by_id(
     dataset_id: str, experiment_id: str, base_url: str, workspace: str
 ) -> str:
     ui_url = get_ui_url(base_url)
+    workspace = _encode_path_segment(workspace)
     experiments = urllib.parse.quote(json.dumps([experiment_id]))
     return (
         f"{ui_url}{workspace}/experiments/{dataset_id}/compare"
@@ -65,6 +72,7 @@ def get_dataset_url_by_id(
     base_url: str, workspace: str, project_id: str, dataset_id: str
 ) -> str:
     ui_url = get_ui_url(base_url)
+    workspace = _encode_path_segment(workspace)
     return f"{ui_url}{workspace}/projects/{project_id}/datasets/{dataset_id}/items"
 
 
@@ -72,6 +80,7 @@ def get_test_suite_url_by_id(
     base_url: str, workspace: str, project_id: str, test_suite_id: str
 ) -> str:
     ui_url = get_ui_url(base_url)
+    workspace = _encode_path_segment(workspace)
     return (
         f"{ui_url}{workspace}/projects/{project_id}/test-suites/{test_suite_id}/items"
     )
@@ -79,6 +88,7 @@ def get_test_suite_url_by_id(
 
 def get_project_url_by_id(base_url: str, project_id: str, workspace: str) -> str:
     ui_url = get_ui_url(base_url)
+    workspace = _encode_path_segment(workspace)
     return f"{ui_url}{workspace}/projects/{project_id}/"
 
 
@@ -86,6 +96,7 @@ def get_agent_playground_url_by_project_id(
     base_url: str, project_id: str, workspace: str
 ) -> str:
     ui_url = get_ui_url(base_url)
+    workspace = _encode_path_segment(workspace)
     return f"{ui_url}{workspace}/projects/{project_id}/agent-playground"
 
 
@@ -112,6 +123,23 @@ def is_aws_presigned_url(url: str) -> bool:
     return "X-Amz-Signature" in url or (
         "Signature=" in url and "AWSAccessKeyId=" in url
     )
+
+
+def _origin(url: str) -> Optional[Tuple[str, bytes, Optional[int]]]:
+    # Parsed with httpx, the same parser that sends the request, so the host
+    # compared here is the host that receives it.
+    try:
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL:
+        return None
+    if parsed.scheme not in ("http", "https") or not parsed.raw_host:
+        return None
+    return parsed.scheme, parsed.raw_host.lower().rstrip(b"."), parsed.port
+
+
+def is_same_origin(url: str, base_url: str) -> bool:
+    origin = _origin(url)
+    return origin is not None and origin == _origin(base_url)
 
 
 def get_user_permissions_url(url_override: str) -> str:

@@ -61,6 +61,21 @@ describe("detectOpenAIFormat", () => {
       expect(detectOpenAIFormat(data, { fieldType: "input" })).toBe(true);
     });
 
+    it("should detect GenAI messages logged with system instructions and other keys", () => {
+      const data = {
+        messages: [
+          { role: "user", parts: [{ type: "text", content: "Summarise" }] },
+        ],
+        input: "Summarise",
+        text_without_html: "Summarise",
+        stream: false,
+        "gen_ai.system_instructions": [
+          { type: "text", content: "You are a support assistant." },
+        ],
+      };
+      expect(detectOpenAIFormat(data, { fieldType: "input" })).toBe(true);
+    });
+
     it("should reject a tool message with neither content nor parts", () => {
       const data = { messages: [{ role: "tool", tool_call_id: "call_1" }] };
       expect(detectOpenAIFormat(data, { fieldType: "input" })).toBe(false);

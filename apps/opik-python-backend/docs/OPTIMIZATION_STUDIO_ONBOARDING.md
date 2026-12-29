@@ -72,7 +72,8 @@ Step by step:
    crux for OPIK-6924 (see §5):
    - `OPENAI_API_BASE` → `OPIK_GATEWAY_BASE_URL` (the gateway), so LiteLLM treats
      the Opik backend as an OpenAI-compatible endpoint.
-   - `OPENAI_API_KEY` → the workspace's `opik_api_key`, or the literal
+   - `OPENAI_API_KEY` → the job's Opik API key, which the worker decrypts from
+     `opik_api_key_enc` ([job_credentials.py](../src/opik_backend/job_credentials.py)), or the literal
      `"opik-local"` placeholder for self-hosted. **This is not a provider key** —
      it satisfies LiteLLM's "credentials required" check; real auth is the
      workspace header (below).

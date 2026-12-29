@@ -1,4 +1,4 @@
-<div align="center"><b><a href="README.md">English</a> | <a href="readme_CN.md">简体中文</a> | <a href="readme_ES.md">Español</a> | <a href="readme_FR.md">Français</a> | <a href="readme_DE.md">Deutsch</a> | <a href="readme_JA.md">日本語</a></b></div>
+<div align="center"><b><a href="README.md">English</a> | <a href="readme_CN.md">简体中文</a> | <a href="readme_ES.md">Español</a> | <a href="readme_FR.md">Français</a> | <a href="readme_DE.md">Deutsch</a> | <a href="readme_JA.md">日本語</a> | <a href="readme_KO.md">한국어</a></b></div>
 
 > Hinweis: Diese Datei wurde automatisch übersetzt. Verbesserungen der Übersetzung sind willkommen!
 
@@ -391,7 +391,13 @@ def my_llm_function(user_question: str) -> str:
 
 Das Python Opik SDK enthält eine Reihe von LLM-as-a-Judge-Metriken, die Ihnen bei der Evaluierung Ihrer LLM-Anwendung helfen. Erfahren Sie mehr darüber in der [Metrik-Dokumentation](https://www.comet.com/docs/opik/evaluation/metrics/overview/?from=llm&utm_source=opik&utm_medium=github&utm_content=metrics_2_link&utm_campaign=opik).
 
-Um sie zu verwenden, importieren Sie einfach die relevante Metrik und nutzen Sie die `score`-Funktion:
+Diese Metriken rufen ein LLM über LiteLLM auf. LiteLLM ist eine optionale Abhängigkeit des SDK und muss zuerst installiert werden:
+
+```bash
+pip install "opik[evaluation]"
+```
+
+Importieren Sie dann einfach die relevante Metrik und nutzen Sie die `score`-Funktion:
 
 ```python
 from opik.evaluation.metrics import Hallucination

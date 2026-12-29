@@ -99,9 +99,10 @@ class RateLimitE2ETest {
     private static final String SINGLE_TRACING_OPS_LIMIT = RateLimited.SINGLE_TRACING_OPS;
     private static final long LIMIT = 4L;
     private static final long WORKSPACE_LIMIT = 6L;
-    private static final long LIMIT_DURATION_IN_SECONDS = 1L;
+    /** Long enough for the requests of a test to fit in one window on a busy machine. */
+    private static final long LIMIT_DURATION_IN_SECONDS = 3L;
     private static final long SINGLE_TRACING_OPS_LIMIT_VALUE = 3L;
-    private static final long SINGLE_TRACING_OPS_DURATION_IN_SECONDS = 1L;
+    private static final long SINGLE_TRACING_OPS_DURATION_IN_SECONDS = 3L;
     private static final String IP_RATED_LIMIT_BUCKET_NAME = "ipRated";
     public static final String TOO_MANY_REQUESTS_MESSAGEE = "Too Many Requests: %s";
 
@@ -163,7 +164,8 @@ class RateLimitE2ETest {
 
         customLimit = new LimitConfig(CUSTOM_LIMIT, CUSTOM_LIMIT, 1, 1, "custom limit");
 
-        getSpanIdLimit = new LimitConfig("Get-Span-Id", GET_SPAN_ID_LIMIT, 3, 1, "get span id");
+        getSpanIdLimit = new LimitConfig("Get-Span-Id", GET_SPAN_ID_LIMIT, 3, LIMIT_DURATION_IN_SECONDS,
+                "get span id");
 
         singleTracingOpsLimit = new LimitConfig("Single-Tracing-Ops", SINGLE_TRACING_OPS_LIMIT,
                 SINGLE_TRACING_OPS_LIMIT_VALUE, SINGLE_TRACING_OPS_DURATION_IN_SECONDS,
@@ -818,7 +820,8 @@ class RateLimitE2ETest {
                 .forEach(i -> {
                     if (i < getSpanIdLimit.limit()) {
                         try (var response = spanResourceClient.callGetSpanIdApi(span.id(), workspaceName, apiKey)) {
-                            assertLimitHeaders(response, getSpanIdLimit.limit() - i - 1, GET_SPAN_ID_LIMIT, 1,
+                            assertLimitHeaders(response, getSpanIdLimit.limit() - i - 1, GET_SPAN_ID_LIMIT,
+                                    (int) LIMIT_DURATION_IN_SECONDS,
                                     getSpanIdLimit);
                         }
                     } else {

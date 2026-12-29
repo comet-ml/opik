@@ -552,6 +552,26 @@ def test_custom_keywords_replace_defaults_entirely():
     assert result.metadata["keyword_hits"] == ["mango smoothie"]
 
 
+@pytest.mark.parametrize(
+    "keywords,expected_value,expected_keyword_hits",
+    [
+        ([""], 0.0, []),
+        (["", "concise"], 0.5, ["concise"]),
+        (["", "missing keyword"], 0.0, []),
+        ([" "], 0.5, [" "]),
+    ],
+)
+def test_prompt_injection__empty_custom_keywords__are_dropped(
+    keywords, expected_value, expected_keyword_hits
+):
+    result = PromptInjection(track=False, patterns=[], keywords=keywords).score(
+        "A concise answer."
+    )
+
+    assert result.value == expected_value
+    assert result.metadata["keyword_hits"] == expected_keyword_hits
+
+
 def test_custom_patterns_and_keywords_do_not_affect_other_instances():
     default_metric = PromptInjection(track=False)
     PromptInjection(track=False, patterns=["banana split"], keywords=["mango smoothie"])

@@ -1,6 +1,9 @@
 package com.comet.opik.domain.ailabels;
 
+import com.comet.opik.api.resources.utils.AiLabelsTestUtils;
+import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
+import com.comet.opik.api.resources.utils.LogCaptureUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
@@ -8,7 +11,9 @@ import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppContextConfig;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
+import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
+import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.api.resources.v1.jobs.AiLabelsJob;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
@@ -25,6 +30,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.inference.InferenceClient;
 import com.comet.opik.infrastructure.inference.InferenceJson;
 import com.comet.opik.infrastructure.lock.LockService;
+import com.comet.opik.podam.PodamFactoryUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
@@ -66,6 +72,7 @@ import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import ru.vyarus.dropwizard.guice.test.jupiter.param.Jit;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
@@ -113,6 +120,7 @@ import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.assertj.core.api.InstanceOfAssertFactories.STRING;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -232,6 +240,7 @@ class AiLabelsTickTest {
     private AiLabelsTickService tickService;
     private InferenceClient client;
     private AiLabelSweepService sweepService;
+    private AiLabelWorkspaceService workspaceService;
     private AiLabelTaskRegistry registry;
     private AiLabelRenderer renderer;
     private AiLabelItemBuilder itemBuilder;
@@ -241,6 +250,7 @@ class AiLabelsTickTest {
     private TopicVectorsDAO topicVectorsDAO;
     private TraceTopicsDAO traceTopicsDAO;
     private Connection clickHouseConnection;
+    private ProjectResourceClient projectClient;
 
     private Instant lastTick = Instant.EPOCH;
     private Instant lastTickEnd = Instant.EPOCH;
@@ -259,19 +269,24 @@ class AiLabelsTickTest {
     private final Set<String> lostJobs = ConcurrentHashMap.newKeySet();
 
     @BeforeAll
-    void beforeAll(OpikConfiguration opikConfig, TransactionTemplate template, @Jit LockService lockService,
+    void beforeAll(ClientSupport clientSupport, OpikConfiguration opikConfig, TransactionTemplate template,
+            @Jit LockService lockService,
             GuiceJobManager jobManager, @Jit AiLabelsTickService tickService, @Jit InferenceClient client,
-            @Jit AiLabelSweepService sweepService, @Jit AiLabelTaskRegistry registry, @Jit AiLabelRenderer renderer,
+            @Jit AiLabelSweepService sweepService, @Jit AiLabelWorkspaceService workspaceService,
+            @Jit AiLabelTaskRegistry registry, @Jit AiLabelRenderer renderer,
             @Jit AiLabelItemBuilder itemBuilder, @Jit AiLabelResultMapper resultMapper,
             @Jit AiLabelStatusDAO statusDAO, @Jit AiLabelsDAO labelsDAO, @Jit TopicVectorsDAO topicVectorsDAO,
             @Jit TraceTopicsDAO traceTopicsDAO) throws SQLException {
         this.opikConfig = opikConfig;
+        this.projectClient = new ProjectResourceClient(clientSupport, TestUtils.getBaseUrl(clientSupport),
+                PodamFactoryUtils.newPodamFactory());
         this.template = template;
         this.lockService = lockService;
         this.jobManager = jobManager;
         this.tickService = tickService;
         this.client = client;
         this.sweepService = sweepService;
+        this.workspaceService = workspaceService;
         this.registry = registry;
         this.renderer = renderer;
         this.itemBuilder = itemBuilder;
@@ -308,11 +323,11 @@ class AiLabelsTickTest {
     @BeforeEach
     void setUp() {
         template.inTransaction(WRITE, handle -> {
-            handle.execute("UPDATE ai_label_workspaces SET enabled = FALSE");
             handle.execute("DELETE FROM ai_label_jobs");
             handle.execute("DELETE FROM ai_label_job_items");
             return null;
         });
+        config().setEnabledWorkspaces(Set.of());
         jobStatuses.clear();
         lostJobs.clear();
         wireMock.server().resetAll();
@@ -582,6 +597,80 @@ class AiLabelsTickTest {
     }
 
     @Test
+    @DisplayName("only a workspace in enabledWorkspaces is labeled, and none while it is empty")
+    void onlyListedWorkspacesAreLabeled() {
+        var listed = ID_GENERATOR.generateId().toString();
+        var unlisted = ID_GENERATOR.generateId().toString();
+        trace(listed, ID_GENERATOR.generateId(), 1);
+        trace(unlisted, ID_GENERATOR.generateId(), 1);
+
+        tick();
+
+        assertThat(submits(DECIDE_PATH, listed)).isEmpty();
+
+        AiLabelsTestUtils.setEnabled(config(), listed, true);
+        tick();
+
+        assertThat(submits(DECIDE_PATH, listed)).hasSize(1);
+        assertThat(submits(DECIDE_PATH, unlisted)).isEmpty();
+        assertThat(submits(GENERATE_PATH, unlisted)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("enabledWorkspaces *: labels a workspace created after the config was read, with no entry of its own")
+    void everyWorkspaceIsLabeled() {
+        config().setEnabledWorkspaces(Set.of("*"));
+        var workspaceId = ID_GENERATOR.generateId().toString();
+        var workspaceName = RandomStringUtils.secure().nextAlphanumeric(32);
+        var apiKey = RandomStringUtils.secure().nextAlphanumeric(32);
+        AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, workspaceId,
+                RandomStringUtils.secure().nextAlphanumeric(32));
+        var projectId = projectClient.createProject(RandomStringUtils.secure().nextAlphanumeric(32), apiKey,
+                workspaceName);
+        var traceId = trace(workspaceId, projectId, 1);
+
+        tick();
+
+        assertThat(submits(DECIDE_PATH, workspaceId)).singleElement()
+                .satisfies(body -> assertThat(items(body)).extracting(item -> item.path("item_id").asText())
+                        .containsExactly(traceId.toString()));
+    }
+
+    @Test
+    @DisplayName("enabled rows of the old opt-in table that the config misses are counted in a warning")
+    void unlistedRowsAreWarnedAbout() {
+        var listed = ID_GENERATOR.generateId().toString();
+        var unlisted = ID_GENERATOR.generateId().toString();
+        oldOptIn(listed, true);
+        oldOptIn(unlisted, true);
+        oldOptIn(ID_GENERATOR.generateId().toString(), false);
+        AiLabelsTestUtils.setEnabled(config(), listed, true);
+
+        assertThat(unlistedRowWarnings()).singleElement(STRING).endsWith("count '1'");
+
+        AiLabelsTestUtils.setEnabled(config(), unlisted, true);
+
+        assertThat(unlistedRowWarnings()).isEmpty();
+
+        config().setEnabledWorkspaces(Set.of("*"));
+
+        assertThat(unlistedRowWarnings()).isEmpty();
+    }
+
+    private List<String> unlistedRowWarnings() {
+        return LogCaptureUtils.logEventsOf(workspaceService::warnAboutUnlistedRows).stream()
+                .filter(event -> event.contains("ai_label_workspaces"))
+                .toList();
+    }
+
+    /** Raw SQL, since only earlier versions wrote this table. */
+    private void oldOptIn(String workspaceId, boolean enabled) {
+        template.inTransaction(WRITE, handle -> handle.execute(
+                "INSERT INTO ai_label_workspaces (workspace_id, enabled, added_by) VALUES (?, ?, ?)",
+                workspaceId, enabled, RandomStringUtils.secure().nextAlphanumeric(32)));
+    }
+
+    @Test
     @DisplayName("a full budget skips the sweep until loading frees room")
     void fullBudgetSkipsTheSweep(@Jit AiLabelSweepDAO sweepDAO) {
         var workspaceId = enabledWorkspace();
@@ -591,7 +680,7 @@ class AiLabelsTickTest {
         config().setBudgetBytes(cost);
         var sweeps = new AtomicInteger();
         var service = tickService(template, statusDAO, registry,
-                new AiLabelSweepService(countingSweeps(sweepDAO, sweeps), template, config()));
+                new AiLabelSweepService(countingSweeps(sweepDAO, sweeps), workspaceService, template, config()));
 
         tick(service);
 
@@ -834,7 +923,7 @@ class AiLabelsTickTest {
                     : invocation.callRealMethod();
         }).when(guardedDAO).sweep(anyList(), anyList(), anyInt(), anyCollection());
         var service = tickService(template, statusDAO, registry,
-                new AiLabelSweepService(guardedDAO, template, config()));
+                new AiLabelSweepService(guardedDAO, workspaceService, template, config()));
 
         tick(service);
 
@@ -929,6 +1018,50 @@ class AiLabelsTickTest {
                                         entry(AttributeKey.stringKey("workspace_id"), workspaceId),
                                         entry(AttributeKey.stringKey("reason"), "empty"));
                             }));
+        } finally {
+            GlobalOpenTelemetry.resetForTest();
+        }
+    }
+
+    @Test
+    @DisplayName("rendered bytes and each item's tokens are recorded per workspace, the tokens once for a job "
+            + "loaded twice")
+    void sizeAndTokensAreRecordedPerWorkspace() {
+        var reader = InMemoryMetricReader.create();
+        GlobalOpenTelemetry.resetForTest();
+        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder()
+                .setMeterProvider(SdkMeterProvider.builder().registerMetricReader(reader).build()).build());
+        try {
+            var workspaceId = enabledWorkspace();
+            var traceId = trace(workspaceId, UUID.randomUUID(), 1);
+            var service = tickService(template, statusDAO);
+            tick(service);
+            completeJobs(workspaceId);
+            // The first load fails after its rows are written, so the job is loaded twice; its tokens count once.
+            var failing = spy(labelsDAO);
+            doReturn(Mono.error(new IllegalStateException("check failed"))).when(failing)
+                    .findLiveTraceIds(anyString(), any(UUID.class), anyCollection(), anyLong());
+            tick(tickService(template, statusDAO, failing));
+
+            tick(service);
+
+            var workspace = entry(AttributeKey.stringKey("workspace_id"), workspaceId);
+            var metrics = reader.collectAllMetrics();
+            assertThat(metrics).filteredOn(metric -> metric.getName().equals("ai_labels.render.bytes"))
+                    .singleElement()
+                    .satisfies(metric -> assertThat(metric.getHistogramData().getPoints())
+                            .allSatisfy(point -> assertThat(point.getAttributes().asMap()).containsOnly(workspace)));
+            for (var name : List.of("ai_labels.items.input_tokens", "ai_labels.items.output_tokens")) {
+                long perItem = name.endsWith("input_tokens") ? 100 : 10;
+                assertThat(metrics).filteredOn(metric -> metric.getName().equals(name))
+                        .singleElement()
+                        .satisfies(metric -> assertThat(metric.getHistogramData().getPoints())
+                                .extracting(point -> point.getAttributes().asMap().get(AttributeKey.stringKey(
+                                        "endpoint")), point -> point.getCount(), point -> point.getSum())
+                                .as("%s of trace '%s'", name, traceId)
+                                .containsExactlyInAnyOrder(tuple("decide", 1L, (double) perItem),
+                                        tuple("generate", 1L, (double) perItem)));
+            }
         } finally {
             GlobalOpenTelemetry.resetForTest();
         }
@@ -1815,10 +1948,7 @@ class AiLabelsTickTest {
     }
 
     private void enable(String workspaceId) {
-        template.inTransaction(WRITE, handle -> {
-            handle.attach(AiLabelWorkspaceDAO.class).upsert(workspaceId, true, "test");
-            return null;
-        });
+        AiLabelsTestUtils.setEnabled(config(), workspaceId, true);
     }
 
     /**

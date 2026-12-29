@@ -25,6 +25,14 @@ public class DestinationGuardDnsResolver implements DnsResolver {
     /** The guard of the call in progress on this thread, bound only within {@link #resolveWith}. */
     private static final ScopedValue<DestinationGuard> GUARD = ScopedValue.newInstance();
 
+    /** The state of calls without a guard. Not null: the pool lends a connection with a null state for any state. */
+    private static final Object UNGUARDED = new Object() {
+        @Override
+        public String toString() {
+            return "unguarded";
+        }
+    };
+
     public <T> T resolveWith(DestinationGuard destinationGuard, @NonNull Supplier<T> call) {
         if (destinationGuard == null) {
             return call.get();
@@ -35,6 +43,11 @@ public class DestinationGuardDnsResolver implements DnsResolver {
     /** Whether the current call is to a user-supplied destination. */
     public boolean inScope() {
         return GUARD.isBound();
+    }
+
+    /** The connection pool state of the current call: its guard, or a fixed value without one. */
+    public Object connectionState() {
+        return GUARD.isBound() ? GUARD.get() : UNGUARDED;
     }
 
     @Override

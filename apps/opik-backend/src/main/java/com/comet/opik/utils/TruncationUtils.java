@@ -35,6 +35,11 @@ public final class TruncationUtils {
      */
     static final String TRUNCATION_SUFFIX = "...";
 
+    // The longest text JSON writes for one character: a six-character unicode escape.
+    private static final int MAX_ESCAPED_CHARS = 6;
+    // Quotes, separators and the longest double, int or long a node writes.
+    private static final int NODE_ALLOWANCE_CHARS = 32;
+
     /**
      * Converts a JsonNode to its string representation, returning empty string for null.
      * This provides consistent null handling across all DAO classes.
@@ -132,6 +137,56 @@ public final class TruncationUtils {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether the slim JSON of a container node is its full JSON, so one text can fill both columns, and that text is
+     * short enough to hold in memory: no string value is longer than the slim max length, and an upper bound of the
+     * JSON's length is at most {@code maxChars}. The bound counts each character of a key or string as six, the
+     * longest a JSON escape writes, plus a fixed allowance per node for quotes, separators and a scalar. Stops at
+     * the first long string or as soon as the bound passes the limit.
+     */
+    public static boolean isSlimSameAndShort(@NonNull JsonNode node, int maxChars) {
+        if (!node.isContainerNode()) {
+            return false;
+        }
+        long bound = 0;
+        Deque<JsonNode> pending = new ArrayDeque<>();
+        pending.push(node);
+        while (!pending.isEmpty()) {
+            JsonNode current = pending.pop();
+            bound += NODE_ALLOWANCE_CHARS;
+            switch (current.getNodeType()) {
+                case OBJECT -> {
+                    for (var property : current.properties()) {
+                        bound += (long) MAX_ESCAPED_CHARS * property.getKey().length() + NODE_ALLOWANCE_CHARS;
+                        pending.push(property.getValue());
+                    }
+                }
+                case ARRAY -> current.forEach(pending::push);
+                case STRING -> {
+                    int length = current.textValue().length();
+                    if (length > DEFAULT_SLIM_STRING_MAX_LENGTH) {
+                        return false;
+                    }
+                    bound += (long) MAX_ESCAPED_CHARS * length;
+                }
+                case NUMBER -> {
+                    if (current.isBigInteger() || current.isBigDecimal()) {
+                        bound += current.asText().length();
+                    }
+                }
+                case BOOLEAN, NULL, MISSING -> {
+                }
+                case BINARY, POJO -> {
+                    return false;
+                }
+            }
+            if (bound > maxChars) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

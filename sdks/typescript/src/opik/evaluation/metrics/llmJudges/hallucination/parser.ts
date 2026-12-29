@@ -1,6 +1,6 @@
 import { EvaluationScoreResult } from "@/evaluation/types";
 import { MetricComputationError } from "../../errors";
-import { extractJsonContentOrRaise } from "../parsingHelpers";
+import { extractJsonContentOrRaise, toJudgeScore } from "../parsingHelpers";
 import { logger } from "@/utils/logger";
 
 /**
@@ -28,7 +28,7 @@ export function parseModelOutput(
       throw new Error(`Hallucination score is required but got ${rawScore}`);
     }
 
-    const score = Number(rawScore);
+    const score = toJudgeScore(rawScore);
 
     // Check for NaN after conversion (catches "NaN" strings and invalid values)
     if (isNaN(score) || score < 0.0 || score > 1.0) {

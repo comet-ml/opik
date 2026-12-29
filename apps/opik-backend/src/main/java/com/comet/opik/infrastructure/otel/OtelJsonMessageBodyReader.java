@@ -1,5 +1,6 @@
 package com.comet.opik.infrastructure.otel;
 
+import com.comet.opik.infrastructure.metrics.IngestionSizeGuardMetrics;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.google.protobuf.InvalidProtocolBufferException;
@@ -46,6 +47,14 @@ public class OtelJsonMessageBodyReader<T extends Message> implements MessageBody
 
             return (T) builder.build();
         } catch (UncheckedIOException e) {
+            // A body over a stream-read size limit (maxDocumentLength, maxStringLength) is too large, not malformed.
+            // Rethrown for JsonProcessingExceptionMapper, which answers 413 and records the size-guard metric, as
+            // every other ingestion endpoint does. Reached when the body has no Content-Length for
+            // RequestSizeLimitFilter to check: chunked, or gzip, whose Content-Length Jetty drops while inflating.
+            if (e.getCause() instanceof JsonProcessingException tooLarge
+                    && IngestionSizeGuardMetrics.findStreamConstraint(tooLarge).isPresent()) {
+                throw tooLarge;
+            }
             // A body that is not valid JSON is the client's error: answer 400 so exporters don't retry it.
             if (e.getCause() instanceof JsonProcessingException invalid) {
                 throw badRequest(invalid.getOriginalMessage(), invalid);

@@ -31,7 +31,12 @@ _ValueType = TypeVar("_ValueType")
 def keep_only_values_of_type(
     d: Dict[str, Any], value_type: Type[_ValueType]
 ) -> Dict[str, _ValueType]:
-    return {key: value for key, value in d.items() if isinstance(value, value_type)}  # type: ignore
+    return {
+        key: value
+        for key, value in d.items()
+        if isinstance(value, value_type)
+        and not (value_type is int and isinstance(value, bool))
+    }  # type: ignore
 
 
 def deepmerge(

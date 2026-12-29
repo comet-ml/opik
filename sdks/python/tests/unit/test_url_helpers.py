@@ -165,6 +165,50 @@ def test_get_experiment_url_by_id__returns_direct_dataset_scoped_url(
     )
 
 
+def test_ui_url_builders__workspace_with_reserved_characters__encode_one_path_segment():
+    workspace = "Research #1/West?"
+    base_url = "https://www.comet.com/opik/api/"
+
+    urls = [
+        url_helpers.get_experiment_url_by_id(
+            dataset_id="dataset-id",
+            experiment_id="experiment-id",
+            base_url=base_url,
+            workspace=workspace,
+        ),
+        url_helpers.get_dataset_url_by_id(
+            base_url=base_url,
+            workspace=workspace,
+            project_id="project-id",
+            dataset_id="dataset-id",
+        ),
+        url_helpers.get_test_suite_url_by_id(
+            base_url=base_url,
+            workspace=workspace,
+            project_id="project-id",
+            test_suite_id="suite-id",
+        ),
+        url_helpers.get_project_url_by_id(
+            base_url=base_url,
+            project_id="project-id",
+            workspace=workspace,
+        ),
+        url_helpers.get_agent_playground_url_by_project_id(
+            base_url=base_url,
+            project_id="project-id",
+            workspace=workspace,
+        ),
+    ]
+
+    for url in urls:
+        parsed = urllib.parse.urlparse(url)
+        decoded_segments = [
+            urllib.parse.unquote(segment) for segment in parsed.path.split("/")
+        ]
+        assert workspace in decoded_segments
+        assert parsed.fragment == ""
+
+
 @pytest.mark.parametrize(
     ("project_name", "expected_query"),
     [
@@ -188,3 +232,39 @@ def test_get_project_url_by_workspace__project_name_with_special_characters__ful
     )
     query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
     assert query == {"name": [project_name]}
+
+
+@pytest.mark.parametrize(
+    "url, base_url",
+    [
+        ("http://localhost:5173/api/v1/x?a=1", "http://localhost:5173/api"),
+        ("HTTP://LocalHost:5173/x", "http://localhost:5173/api/"),
+        ("http://example.com:80/x", "http://example.com/opik/api"),
+        ("https://example.com/x", "https://example.com:443/opik/api"),
+        ("https://example.com./x", "https://example.com/opik/api"),
+        ("http://[::1]:5173/x", "http://[::1]:5173/api"),
+        ("http://user@localhost:5173/x", "http://localhost:5173/api"),
+    ],
+)
+def test_is_same_origin__same_scheme_host_and_port__true(url, base_url):
+    assert url_helpers.is_same_origin(url, base_url)
+
+
+@pytest.mark.parametrize(
+    "url, base_url",
+    [
+        ("http://other.example.com/x", "http://example.com/api"),
+        ("https://example.com/x", "http://example.com/api"),
+        ("http://example.com:8080/x", "http://example.com/api"),
+        ("http://127.0.0.1:5173/x", "http://localhost:5173/api"),
+        ("http://localhost:5173@other.example.com/x", "http://localhost:5173/api"),
+        ("http://example.com.other.example.com/x", "http://example.com/api"),
+        ("//example.com/x", "http://example.com/api"),
+        ("/api/v1/x", "http://example.com/api"),
+        ("ftp://example.com/x", "ftp://example.com/api"),
+        ("http://example.com/x", ""),
+        ("http://example.com/x", "not a url"),
+    ],
+)
+def test_is_same_origin__different_or_invalid_origin__false(url, base_url):
+    assert not url_helpers.is_same_origin(url, base_url)

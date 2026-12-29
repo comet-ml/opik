@@ -237,6 +237,14 @@ public abstract class OnlineScoringBaseScorer<M extends RedisSubscriberMessage> 
                         Collectors.mapping(FeedbackScoreItem::value, Collectors.toList())));
     }
 
+    protected static List<TraceFilter> threadFilters(String threadId) {
+        return List.of(TraceFilter.builder()
+                .field(TraceField.THREAD_ID)
+                .operator(Operator.EQUAL)
+                .value(threadId)
+                .build());
+    }
+
     /**
      * Retrieves the full thread context for a given thread ID, recursively fetching traces until no more are found.
      *
@@ -251,11 +259,7 @@ public abstract class OnlineScoringBaseScorer<M extends RedisSubscriberMessage> 
 
         return Flux.defer(() -> traceService.search(TRACE_PAGE_LIMIT, TraceSearchCriteria.builder()
                 .projectId(projectId)
-                .filters(List.of(TraceFilter.builder()
-                        .field(TraceField.THREAD_ID)
-                        .operator(Operator.EQUAL)
-                        .value(threadId)
-                        .build()))
+                .filters(threadFilters(threadId))
                 .lastReceivedId(lastReceivedIdRef.get())
                 .build())
                 .collectList()

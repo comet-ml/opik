@@ -44,6 +44,7 @@ public class OpenAIModule extends AbstractModule {
         var guard = DestinationGuard.builder()
                 .mode(config.getDestinationGuard())
                 .scheme(config.getDestinationScheme())
+                .allowedCidrs(config.getDestinationGuardAllowedCidrs())
                 .build();
         return new NonClosingHttpClient(new OkHttpClient(OneShotRequestBodies
                 .failOverWithoutResending(DestinationGuardDns.clientBuilder(guard))

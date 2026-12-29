@@ -676,7 +676,9 @@ def test_bedrock_invoke_model__openai___streaming__happyflow(fake_backend):
 
     request_body = {
         "messages": [{"role": "user", "content": "Hello"}],
-        "max_completion_tokens": 200,
+        # gpt-oss reasons before it answers: with too few tokens the answer is
+        # cut off and the stream ends with finish_reason "length", not "stop".
+        "max_completion_tokens": 1000,
     }
 
     response = tracked_client.invoke_model_with_response_stream(

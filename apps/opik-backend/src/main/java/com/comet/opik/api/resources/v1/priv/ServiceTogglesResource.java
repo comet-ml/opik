@@ -39,9 +39,13 @@ public class ServiceTogglesResource {
             @ApiResponse(responseCode = "200", description = "Service Toggles", content = @Content(schema = @Schema(implementation = ServiceTogglesConfig.class)))})
     public Response getToggles() {
         ServiceTogglesConfig toggles = config.getServiceToggles();
+        boolean pythonEvaluatorAllowed = toggles.isPythonEvaluatorAllowed(requestContext.get().getUserName());
         return Response.ok()
                 .entity(toggles.withCustomChartsEnabledForWorkspace(config.getCustomCharts().isEnabled(toggles))
-                        .withTopicsEnabled(isTopicsEnabled()))
+                        .withTopicsEnabled(isTopicsEnabled())
+                        .withPythonEvaluatorEnabled(pythonEvaluatorAllowed)
+                        .withTraceThreadPythonEvaluatorEnabled(pythonEvaluatorAllowed)
+                        .withSpanUserDefinedMetricPythonEnabled(pythonEvaluatorAllowed))
                 .build();
     }
 

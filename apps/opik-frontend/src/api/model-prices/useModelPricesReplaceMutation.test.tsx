@@ -51,6 +51,36 @@ describe("useModelPricesReplaceMutation", () => {
     ]);
   });
 
+  it("keeps a save pending until the catalog is reloaded, so the next save sends the new version", async () => {
+    put.mockResolvedValueOnce({ data: { saved: true, version: 3 } });
+    const { result, invalidate } = setup();
+    let finishReload = () => {};
+    invalidate.mockImplementation(((filters: { queryKey: unknown[] }) =>
+      filters.queryKey[0] === MODEL_PRICE_CATALOG_KEY
+        ? new Promise<void>((resolve) => {
+            finishReload = resolve;
+          })
+        : Promise.resolve()) as typeof invalidate);
+    let isDone = false;
+
+    const saving = result.current
+      .mutateAsync({ request, dryRun: false })
+      .then(() => {
+        isDone = true;
+      });
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    expect(isDone).toBe(false);
+    expect(result.current.isPending).toBe(true);
+
+    await act(async () => {
+      finishReload();
+      await saving;
+    });
+    expect(isDone).toBe(true);
+  });
+
   it("refreshes the history when someone else saved first", async () => {
     put.mockRejectedValueOnce({ response: { status: 409 } });
     const { result, invalidate } = setup();

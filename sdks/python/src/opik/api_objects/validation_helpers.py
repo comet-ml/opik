@@ -3,7 +3,7 @@ from typing import Any, Optional, cast, Union, Dict
 
 from ..types import BatchFeedbackScoreDict
 from ..validation import feedback_score as feedback_score_validator
-from .. import logging_messages, llm_usage
+from .. import dict_utils, logging_messages, llm_usage
 from opik.types import LLMProvider
 
 
@@ -14,7 +14,10 @@ def _is_already_backend_format(usage: Dict[str, Any]) -> bool:
     This is used to detect usage data from exports that should be passed through
     without reprocessing.
     """
-    return any(key.startswith("original_usage.") for key in usage.keys())
+    return any(
+        isinstance(key, str) and key.startswith("original_usage.")
+        for key in usage.keys()
+    )
 
 
 def validate_and_parse_usage(
@@ -32,7 +35,7 @@ def validate_and_parse_usage(
     # If so, return it as-is to preserve the original values
     if isinstance(usage, dict) and _is_already_backend_format(usage):
         # Filter to only keep integer values as expected by backend
-        return {k: v for k, v in usage.items() if isinstance(v, int)}
+        return dict_utils.keep_only_values_of_type(usage, int)
 
     unknown_provider = (provider is None) or (not LLMProvider.has_value(provider))
 

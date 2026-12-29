@@ -17,6 +17,8 @@ export interface SpanSearchStreamRequestPublic {
     lastRetrievedId?: string;
     /** Truncate image included in either input, output or metadata */
     truncate?: boolean;
+    /** If true, returns attachment references like [file.png]; if false, downloads and reinjects stripped attachments */
+    stripAttachments?: boolean;
     /** Fields to exclude from the response */
     exclude?: OpikApi.SpanSearchStreamRequestPublicExcludeItem[];
     /** Filter spans created from this time (ISO-8601 format). */

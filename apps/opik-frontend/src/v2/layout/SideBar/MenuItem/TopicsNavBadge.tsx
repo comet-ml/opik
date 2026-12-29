@@ -1,9 +1,14 @@
-import React from "react";
+import React, { useEffect } from "react";
+import { useRouterState } from "@tanstack/react-router";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import { useActiveProjectId } from "@/store/AppStore";
 import useProjectTopics from "@/api/topics/useProjectTopics";
 import useTopicsSeen from "@/hooks/useTopicsSeen";
 import { Tag } from "@/ui/tag";
 import { hasTopicsMap } from "@/v2/pages/TopicsPage/helpers/pageState";
+
+// Projects whose badge was reported in this page load: it stays mounted and re-renders on every refetch.
+const reportedProjects = new Set<string>();
 
 type TopicsNavBadgeProps = {
   collapsed: boolean;
@@ -21,7 +26,22 @@ const TopicsNavBadge: React.FC<TopicsNavBadgeProps> = ({ collapsed }) => {
     { enabled: !seen, refetchOnWindowFocus: true },
   );
 
-  if (seen || !hasTopicsMap(data)) return null;
+  const isOnTopics = useRouterState({
+    select: (state) => state.location.pathname.endsWith("/topics"),
+  });
+
+  const shown = !seen && hasTopicsMap(data);
+  useEffect(() => {
+    // On the page itself the badge invites no one: a map that gets ready there clears it at once.
+    if (!shown || isOnTopics || reportedProjects.has(projectId)) return;
+    reportedProjects.add(projectId);
+    trackEvent(OpikEvent.TOPICS_NAV_BADGE_SHOWN, {
+      project_id: projectId,
+      collapsed,
+    });
+  }, [shown, isOnTopics, projectId, collapsed]);
+
+  if (!shown) return null;
 
   return collapsed ? (
     <span className="absolute right-0.5 top-0.5 flex items-center justify-center">

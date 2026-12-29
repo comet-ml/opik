@@ -50,8 +50,8 @@ class RemoteOrganizationResolverFallbacksTest {
                 .build();
     }
 
-    private RemoteOrganizationResolver resolver(boolean lookupEnabled) {
-        return new RemoteOrganizationResolver(client, cache, lookupEnabled);
+    private RemoteOrganizationResolver resolver() {
+        return new RemoteOrganizationResolver(client, cache);
     }
 
     private <T> Mono<T> inRequest(Mono<T> mono) {
@@ -74,7 +74,7 @@ class RemoteOrganizationResolverFallbacksTest {
     void organizationIdOrErrorWhenCometFailsServesTheStaleOrganization() {
         when(cache.find(workspaceId)).thenReturn(Mono.just(staleEntry(organizationId)));
 
-        StepVerifier.create(inRequest(resolver(true).organizationIdOrError()))
+        StepVerifier.create(inRequest(resolver().organizationIdOrError()))
                 .expectNext(organizationId)
                 .verifyComplete();
     }
@@ -83,7 +83,7 @@ class RemoteOrganizationResolverFallbacksTest {
     void organizationIdOrErrorWhenCometFailsServesAStaleNoOrganization() {
         when(cache.find(workspaceId)).thenReturn(Mono.just(staleEntry(null)));
 
-        StepVerifier.create(inRequest(resolver(true).organizationIdOrError()))
+        StepVerifier.create(inRequest(resolver().organizationIdOrError()))
                 .verifyComplete();
     }
 
@@ -92,7 +92,7 @@ class RemoteOrganizationResolverFallbacksTest {
         when(cache.find(workspaceId)).thenReturn(Mono.just(staleEntry(organizationId)));
         when(cache.startLookup(workspaceId)).thenReturn(Mono.just(false));
 
-        StepVerifier.create(inRequest(resolver(true).organizationIdOrError()))
+        StepVerifier.create(inRequest(resolver().organizationIdOrError()))
                 .expectNext(organizationId)
                 .verifyComplete();
         verifyNoInteractions(client);
@@ -103,7 +103,7 @@ class RemoteOrganizationResolverFallbacksTest {
         when(cache.find(workspaceId)).thenReturn(Mono.just(staleEntry(organizationId)));
         when(cache.startLookup(workspaceId)).thenReturn(Mono.error(new RedisException("Redis is down")));
 
-        StepVerifier.create(inRequest(resolver(true).organizationIdOrError()))
+        StepVerifier.create(inRequest(resolver().organizationIdOrError()))
                 .expectNext(organizationId)
                 .verifyComplete();
         verifyNoInteractions(client);
@@ -118,7 +118,7 @@ class RemoteOrganizationResolverFallbacksTest {
         when(client.fetch(any(), any())).thenReturn(Mono.just(new WorkspaceOrganizationClient.Found(
                 movedOrganizationId, false)));
 
-        StepVerifier.create(inRequest(resolver(true).organizationIdOrError()))
+        StepVerifier.create(inRequest(resolver().organizationIdOrError()))
                 .expectNext(movedOrganizationId)
                 .verifyComplete();
     }
@@ -131,7 +131,7 @@ class RemoteOrganizationResolverFallbacksTest {
         when(client.fetch(any(), any())).thenReturn(Mono.just(new WorkspaceOrganizationClient.Found(
                 organizationId, false)));
 
-        StepVerifier.create(inRequest(resolver(true).organizationIdOrError()))
+        StepVerifier.create(inRequest(resolver().organizationIdOrError()))
                 .expectNext(organizationId)
                 .verifyComplete();
     }
@@ -139,7 +139,7 @@ class RemoteOrganizationResolverFallbacksTest {
     @Test
     void organizationIdOrErrorWhenARequestCannotReadTheCacheFailsWhereOrganizationIdIsEmpty() {
         when(cache.find(workspaceId)).thenReturn(Mono.error(new RedisException("Redis is down")));
-        var resolver = resolver(true);
+        var resolver = resolver();
 
         StepVerifier.create(inRequest(resolver.organizationIdOrError()))
                 .expectErrorMessage("Redis is down")
@@ -151,7 +151,7 @@ class RemoteOrganizationResolverFallbacksTest {
     @Test
     void organizationIdOrErrorWhenAJobCannotReadTheCacheFailsWhereOrganizationIdIsEmpty() {
         when(cache.organizationId(workspaceId)).thenReturn(Mono.error(new RedisException("Redis is down")));
-        var resolver = resolver(true);
+        var resolver = resolver();
 
         StepVerifier.create(inJob(resolver.organizationIdOrError()))
                 .expectErrorMessage("Redis is down")
@@ -165,15 +165,8 @@ class RemoteOrganizationResolverFallbacksTest {
         requestContext = request(null);
         when(cache.organizationId(workspaceId)).thenReturn(Mono.just(organizationId));
 
-        StepVerifier.create(inRequest(resolver(true).fetchOrganizationId()))
+        StepVerifier.create(inRequest(resolver().fetchOrganizationId()))
                 .expectNext(organizationId)
-                .verifyComplete();
-        verifyNoInteractions(client);
-    }
-
-    @Test
-    void fetchOrganizationIdWithTheLookupOffAsksNobody() {
-        StepVerifier.create(inRequest(resolver(false).fetchOrganizationId()))
                 .verifyComplete();
         verifyNoInteractions(client);
     }

@@ -154,7 +154,7 @@ class BudgetGuardTest {
         var response = responseWith(100_000, 0);
 
         try (var costService = mockStatic(CostService.class)) {
-            costService.when(() -> CostService.price(any(), any(), any(), any(), any()))
+            costService.when(() -> CostService.price(any(), any(), any(), any(), any(), any()))
                     .thenThrow(new RuntimeException("pricing failure"));
 
             assertThat(guard.track(Mono.just(response)).block()).isSameAs(response);

@@ -1,6 +1,7 @@
 package com.comet.opik.api.resources.utils.resources;
 
 import com.comet.opik.api.BiInformationResponse;
+import com.comet.opik.api.InstallationIdResponse;
 import com.comet.opik.api.SpansCountResponse;
 import com.comet.opik.api.TraceCountResponse;
 import com.comet.opik.api.UsageByWorkspaceProjectUserResponse;
@@ -26,6 +27,17 @@ public class UsageResourceClient {
 
     private final ClientSupport client;
     private final String baseURI;
+
+    public InstallationIdResponse getInstallationId() {
+        return get("installation-id", InstallationIdResponse.class);
+    }
+
+    public Response callGetInstallationId() {
+        return client.target(RESOURCE_PATH.formatted(baseURI))
+                .path("installation-id")
+                .request()
+                .get();
+    }
 
     public TraceCountResponse getWorkspaceTraceCounts() {
         return get("workspace-trace-counts", TraceCountResponse.class);

@@ -80,7 +80,6 @@ class RemoteOrganizationResolver implements OrganizationResolver {
 
     private final @NonNull WorkspaceOrganizationClient client;
     private final @NonNull WorkspaceOrganizationCache cache;
-    private final boolean organizationIdLookupEnabled;
     private final Meter meter = GlobalOpenTelemetry.getMeter(METRIC_NAMESPACE);
     private final LongCounter answers = meter.counterBuilder("%s_answers_total".formatted(METRIC_NAMESPACE))
             .setDescription("""
@@ -108,7 +107,7 @@ class RemoteOrganizationResolver implements OrganizationResolver {
             }
             Optional<String> workspaceId = ctx.<String>getOrEmpty(RequestContext.WORKSPACE_ID)
                     .filter(StringUtils::isNotBlank);
-            if (!organizationIdLookupEnabled || workspaceId.isEmpty()) {
+            if (workspaceId.isEmpty()) {
                 return Mono.empty();
             }
             String workspaceName = ctx.getOrDefault(RequestContext.WORKSPACE_NAME, null);
@@ -129,9 +128,7 @@ class RemoteOrganizationResolver implements OrganizationResolver {
             String workspaceId = ctx.getOrDefault(RequestContext.WORKSPACE_ID, null);
             String workspaceName = ctx.getOrDefault(RequestContext.WORKSPACE_NAME, null);
             Optional<CometCredentials> credentials = ctx.<CometCredentials>getOrEmpty(RequestContext.COMET_CREDENTIALS)
-                    .filter(present -> organizationIdLookupEnabled
-                            && StringUtils.isNotBlank(workspaceId)
-                            && isCometWorkspace(workspaceName));
+                    .filter(present -> StringUtils.isNotBlank(workspaceId) && isCometWorkspace(workspaceName));
             if (credentials.isEmpty()) {
                 return organizationId();
             }

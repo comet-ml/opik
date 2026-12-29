@@ -26,6 +26,7 @@ class RunStateStore:
         self._span_data_by_run_id: Dict[UUID, span.SpanData] = {}
         self._trace_data_by_run_id: Dict[UUID, trace.TraceData] = {}
         self._skipped_langgraph_root_run_ids: Set[UUID] = set()
+        self._batched_root_run_ids: Set[UUID] = set()
 
     def save_span_data(self, run_id: UUID, span_data: span.SpanData) -> None:
         self._span_data_by_run_id[run_id] = span_data
@@ -38,6 +39,12 @@ class RunStateStore:
 
     def get_trace_data(self, run_id: UUID) -> Optional[trace.TraceData]:
         return self._trace_data_by_run_id.get(run_id)
+
+    def find_run_id_by_span_id(self, span_id: str) -> Optional[UUID]:
+        for run_id, span_data in self._span_data_by_run_id.items():
+            if span_data.id == span_id:
+                return run_id
+        return None
 
     def spans_for_trace(self, trace_id: str) -> Iterable[span.SpanData]:
         return [
@@ -74,6 +81,20 @@ class RunStateStore:
     def is_skipped_langgraph_root(self, run_id: UUID) -> bool:
         return run_id in self._skipped_langgraph_root_run_ids
 
+    def mark_batched_root_run(self, run_id: UUID) -> None:
+        self._batched_root_run_ids.add(run_id)
+
+    def is_batched_root_run(self, run_id: UUID) -> bool:
+        return run_id in self._batched_root_run_ids
+
+    def is_trace_of_batched_root_run(self, trace_id: str) -> bool:
+        """Whether the trace was created for one prompt of a multi-prompt call."""
+        return any(
+            (trace_data := self._trace_data_by_run_id.get(run_id)) is not None
+            and trace_data.id == trace_id
+            for run_id in self._batched_root_run_ids
+        )
+
     def owns_trace(self, trace_id: str) -> bool:
         """Whether this tracer created the trace (and so must finalize it).
 
@@ -91,6 +112,7 @@ class RunStateStore:
             self._span_data_by_run_id
             or self._trace_data_by_run_id
             or self._skipped_langgraph_root_run_ids
+            or self._batched_root_run_ids
         )
 
     def release_run_tree(self, root_run: "Run") -> None:
@@ -108,3 +130,4 @@ class RunStateStore:
             self._span_data_by_run_id.pop(run_id, None)
             self._trace_data_by_run_id.pop(run_id, None)
             self._skipped_langgraph_root_run_ids.discard(run_id)
+            self._batched_root_run_ids.discard(run_id)

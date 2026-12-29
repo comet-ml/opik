@@ -108,7 +108,7 @@ public class OnlineScoringSpanSampler {
                 evaluators.addAll(ruleEvaluatorService.findAll(
                         projectId, spansBatch.workspaceId(), AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE));
             }
-            if (serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()) {
+            if (serviceTogglesConfig.isPythonEvaluatorEnabled()) {
                 evaluators.addAll(ruleEvaluatorService.findAll(
                         projectId, spansBatch.workspaceId(),
                         AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON));
@@ -152,16 +152,17 @@ public class OnlineScoringSpanSampler {
                     case AutomationRuleEvaluatorTraceThreadUserDefinedMetricPython rule ->
                         logUnsupportedEvaluatorType(rule);
                     case AutomationRuleEvaluatorSpanUserDefinedMetricPython rule -> {
-                        // Toggle is already checked before fetching evaluators, so this should not happen
-                        // but keeping as a safety check
-                        if (!serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()) {
-                            log.warn(
-                                    "Span Python evaluator is disabled. This should not happen as evaluators are filtered before fetching.");
-                            return;
-                        }
                         var samples = scorableSpans.stream()
                                 .filter(span -> shouldSampleSpan(rule, spansBatch.workspaceId(), span))
                                 .toList();
+                        // After the usual checks, so a disabled or unmatched rule keeps its own skip reason.
+                        if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
+                            if (!samples.isEmpty()) {
+                                UserLog.logPythonEvaluatorNotAllowed(userFacingLogger, log,
+                                        spansBatch.workspaceId(), rule.getId());
+                            }
+                            return;
+                        }
                         var messages = samples.stream()
                                 .map(span -> toUserDefinedMetricPythonMessage(spansBatch, rule, span))
                                 .toList();
@@ -244,6 +245,7 @@ public class OnlineScoringSpanSampler {
                 .workspaceId(spansBatch.workspaceId())
                 .userName(spansBatch.userName())
                 .workspaceName(spansBatch.workspaceName())
+                .ruleLastUpdatedBy(evaluator.getLastUpdatedBy())
                 .build();
     }
 

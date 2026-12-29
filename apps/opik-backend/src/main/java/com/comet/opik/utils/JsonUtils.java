@@ -263,6 +263,18 @@ public class JsonUtils {
         }
     }
 
+    /**
+     * Same as {@link #getJsonNodeFromString(String)}, but refuses a string that continues after its first JSON value,
+     * such as {@code [1] According to the report}, instead of ignoring the rest.
+     */
+    public static JsonNode getJsonNodeFromWholeString(@NonNull String value) {
+        try {
+            return MAPPER.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(value);
+        } catch (JsonProcessingException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     public static JsonNode getJsonNodeFromStringWithFallback(@NonNull String value) {
         try {
             return getJsonNodeFromString(value);

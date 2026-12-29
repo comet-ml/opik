@@ -189,11 +189,7 @@ public interface LlmProviderLangChainMapper {
 
     @Named("mapToUsage")
     default Usage mapToUsage(@NonNull ChatResponse response) {
-        return Usage.builder()
-                .promptTokens(response.tokenUsage().inputTokenCount())
-                .completionTokens(response.tokenUsage().outputTokenCount())
-                .totalTokens(response.tokenUsage().totalTokenCount())
-                .build();
+        return ChatCompletionUsage.of(response.tokenUsage());
     }
 
     default List<ChatMessage> mapMessages(ChatCompletionRequest request,

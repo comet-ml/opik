@@ -3,6 +3,7 @@ package com.comet.opik.domain.cost;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import lombok.Builder;
 import org.apache.commons.lang3.StringUtils;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.math.MathContext;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -63,9 +65,9 @@ class PriceFileTest {
                     + "bill at cache_read_input_token_cost",
             Pattern.compile("(input|output)_dbu_cost_per_token"),
             "Databricks DBU units; the entries also publish dollar prices",
-            Pattern.compile("(input|output)_cost_per_(image|video)_token|cache_read_input_(image|audio)_token_cost"
-                    + "|cache_creation_input_audio_token_cost|citation_cost_per_token"),
-            "image and video tokens, cached audio and Perplexity's citations: no usage format reads those counts, so "
+            Pattern.compile("(input|output)_cost_per_video_token|cache_creation_input_audio_token_cost"
+                    + "|citation_cost_per_token"),
+            "video tokens, audio cache writes and Perplexity's citations: no usage format reads those counts, so "
                     + "they bill at the text rates",
             Pattern.compile("(input_|output_)?cost_per_(image|pixel|second|character)(_[\\w.]+)?"
                     + "|input_cost_per_(video|audio)_per_second(_\\w+)?|output_cost_per_(video(_clip)?|billable_unit)"),
@@ -82,12 +84,8 @@ class PriceFileTest {
             Format.GEMINI, Map.of(
                     Pattern.compile("cache_creation_input_token_cost(_above_\\d+k?_tokens)?"),
                     "Gemini's usage has no cache-write count: explicit caches are created by a separate call",
-                    Pattern.compile("(input|output)_cost_per_audio_token(_above_\\d+k?_tokens)?"),
-                    "Gemini reports audio tokens only in its per-modality list, which no usage format reads, so they "
-                            + "bill at the text rates"),
-            Format.BEDROCK_CONVERSE, Map.of(
-                    Pattern.compile("(input|output)_cost_per_audio_token"),
-                    "Bedrock's usage has no audio count, so Nova's audio tokens bill at the text rates"),
+                    Pattern.compile("(input|output)_cost_per_audio_token_above_\\d+k?_tokens"),
+                    "audio rates of a prompt tier: above a tier, audio keeps its base ratio to the tier's text rate"),
             Format.OPENAI, Map.of(
                     Pattern.compile("cache_creation_input_token_cost_above_12hr(_above_\\d+k?_tokens)?"),
                     "OpenAI's 12-hour cache writes: no usage format reads OpenAI's split of cache writes by retention "
@@ -336,30 +334,49 @@ class PriceFileTest {
             BigDecimal reasoning = scaled(entry.price("output_cost_per_reasoning_token"), baseOutput, output);
             BigDecimal audioInput = scaled(entry.price("input_cost_per_audio_token"), baseInput, input);
             BigDecimal audioOutput = scaled(entry.price("output_cost_per_audio_token"), baseOutput, output);
+            BigDecimal imageInput = scaled(entry.price("input_cost_per_image_token"), baseInput, input);
+            BigDecimal imageOutput = scaled(entry.price("output_cost_per_image_token"), baseOutput, output);
+            BigDecimal baseCacheRead = entry.price("cache_read_input_token_cost");
+            BigDecimal tierCacheRead = entry.price(tiered.apply("cache_read_input_token_cost"));
+            BigDecimal audioCacheRead = scaled(entry.price("cache_read_input_audio_token_cost"), baseCacheRead,
+                    tierCacheRead);
+            BigDecimal imageCacheRead = scaled(entry.price("cache_read_input_image_token_cost"), baseCacheRead,
+                    tierCacheRead);
+            // A modality bills as text unless the model has a rate for it.
+            long audioIn = audioInput.signum() > 0 ? tokens.audioInput() : 0;
+            long imageIn = imageInput.signum() > 0 ? tokens.imageInput() : 0;
+            long audioCached = audioCacheRead.signum() > 0 ? tokens.audioCacheRead() : 0;
+            long imageCached = imageCacheRead.signum() > 0 ? tokens.imageCacheRead() : 0;
+            long audioOut = audioOutput.signum() > 0 ? tokens.audioOutput() : 0;
+            long imageOut = imageOutput.signum() > 0 ? tokens.imageOutput() : 0;
+            BigDecimal modalities = cost(input, tokens.input() + tokens.audioInput() - audioIn + tokens.imageInput()
+                    - imageIn)
+                    .add(cost(audioInput, audioIn))
+                    .add(cost(imageInput, imageIn))
+                    .add(cost(cacheRead, tokens.cacheRead() + tokens.audioCacheRead() - audioCached
+                            + tokens.imageCacheRead() - imageCached))
+                    .add(cost(audioCacheRead, audioCached))
+                    .add(cost(imageCacheRead, imageCached))
+                    .add(cost(audioOutput, audioOut))
+                    .add(cost(imageOutput, imageOut));
+            long modalityOutputAsText = tokens.audioOutput() - audioOut + tokens.imageOutput() - imageOut;
 
             return switch (Format.of(entry.provider())) {
-                case ANTHROPIC, BEDROCK_CONVERSE -> cost(input, tokens.input())
-                        .add(cost(cacheRead, tokens.cacheRead()))
+                case ANTHROPIC, BEDROCK_CONVERSE -> modalities
                         .add(cost(fiveMinuteWrite, tokens.fiveMinuteWrite()))
                         .add(cost(oneHourWrite, tokens.oneHourWrite()))
-                        .add(cost(output, tokens.output()));
-                case GEMINI -> cost(input, tokens.input())
-                        .add(cost(cacheRead, tokens.cacheRead()))
-                        .add(cost(output, tokens.output()))
+                        .add(cost(output, tokens.output() + modalityOutputAsText));
+                case GEMINI -> modalities
+                        .add(cost(output, tokens.output() + modalityOutputAsText))
                         .add(cost(orElse(reasoning, output), tokens.reasoning()));
-                // Audio and reasoning bill as text unless the model has a rate for them.
+                // Reasoning bills as output unless the model has a rate for it.
                 case OPENAI -> {
-                    long audioIn = audioInput.signum() > 0 ? tokens.audioInput() : 0;
-                    long audioOut = audioOutput.signum() > 0 ? tokens.audioOutput() : 0;
                     long reasoningTokens = reasoning.signum() > 0 ? tokens.reasoning() : 0;
-                    yield cost(input, tokens.input() + tokens.audioInput() - audioIn)
-                            .add(cost(audioInput, audioIn))
-                            .add(cost(cacheRead, tokens.cacheRead()))
+                    yield modalities
                             .add(cost(fiveMinuteWrite, tokens.fiveMinuteWrite()))
                             .add(cost(oneHourWrite, tokens.oneHourWrite()))
-                            .add(cost(output, tokens.output() + tokens.reasoning() + tokens.audioOutput()
-                                    - audioOut - reasoningTokens))
-                            .add(cost(audioOutput, audioOut))
+                            .add(cost(output, tokens.output() + tokens.reasoning() - reasoningTokens
+                                    + modalityOutputAsText))
                             .add(cost(reasoning, reasoningTokens));
                 }
             };
@@ -389,8 +406,10 @@ class PriceFileTest {
             var violations = entriesPricedByTokens(provider)
                     .flatMap(entry -> promptSizes(entry).filter(promptSize -> {
                         int writes = promptSize / 2;
-                        var fiveMinute = new Tokens(promptSize - writes, 0, writes, 0, 100, 0, 0, 0);
-                        var oneHour = new Tokens(promptSize - writes, 0, 0, writes, 100, 0, 0, 0);
+                        var fiveMinute = Tokens.builder().input(promptSize - writes).fiveMinuteWrite(writes)
+                                .output(100).build();
+                        var oneHour = Tokens.builder().input(promptSize - writes).oneHourWrite(writes).output(100)
+                                .build();
                         return billed(entry, oneHour).compareTo(billed(entry, fiveMinute)) < 0;
                     }).map(promptSize -> "%s with a %,d-token prompt".formatted(entry.name(), promptSize)))
                     .toList();
@@ -436,102 +455,120 @@ class PriceFileTest {
         /** The token rates the format's usage has a count for, besides their prompt-size tiers. */
         Set<String> billedRates() {
             return switch (this) {
-                case ANTHROPIC, BEDROCK_CONVERSE -> Set.of("input_cost_per_token", "output_cost_per_token",
+                case ANTHROPIC -> Set.of("input_cost_per_token", "output_cost_per_token",
                         "cache_read_input_token_cost", "cache_creation_input_token_cost",
                         "cache_creation_input_token_cost_above_1hr");
+                case BEDROCK_CONVERSE -> Set.of("input_cost_per_token", "output_cost_per_token",
+                        "cache_read_input_token_cost", "cache_creation_input_token_cost",
+                        "cache_creation_input_token_cost_above_1hr", "input_cost_per_audio_token",
+                        "input_cost_per_image_token", "output_cost_per_audio_token");
                 case GEMINI -> Set.of("input_cost_per_token", "output_cost_per_token", "cache_read_input_token_cost",
-                        "output_cost_per_reasoning_token");
+                        "output_cost_per_reasoning_token", "input_cost_per_audio_token", "input_cost_per_image_token",
+                        "cache_read_input_audio_token_cost", "cache_read_input_image_token_cost",
+                        "output_cost_per_audio_token", "output_cost_per_image_token");
                 case OPENAI -> Set.of("input_cost_per_token", "output_cost_per_token", "cache_read_input_token_cost",
                         "cache_creation_input_token_cost", "cache_creation_input_token_cost_above_1hr",
-                        "output_cost_per_reasoning_token", "input_cost_per_audio_token", "output_cost_per_audio_token");
+                        "output_cost_per_reasoning_token", "input_cost_per_audio_token", "output_cost_per_audio_token",
+                        "input_cost_per_image_token", "output_cost_per_image_token",
+                        "cache_read_input_audio_token_cost", "cache_read_input_image_token_cost");
             };
         }
     }
 
     /**
-     * A call's tokens by what they bill as. The prompt is the uncached input, the cache and the audio input; the
-     * completion is the output, the reasoning and the audio output.
+     * A call's tokens by what they bill as. The prompt is the uncached text input, the text cache, the cache writes and
+     * each modality's uncached input and cache reads; the completion is the output, the reasoning and each modality's
+     * output. Each format reports the modalities it has a rate for.
      */
+    @Builder(toBuilder = true)
     record Tokens(long input, long cacheRead, long fiveMinuteWrite, long oneHourWrite, long output, long reasoning,
-            long audioInput, long audioOutput) {
+            long audioInput, long audioCacheRead, long imageInput, long imageCacheRead, long audioOutput,
+            long imageOutput) {
 
         /** A prompt of the given size, split over every bucket the format reports. */
         static Tokens forPrompt(Format format, int prompt) {
-            long cacheRead = prompt / 5;
-            long fiveMinuteWrite = format == Format.GEMINI ? 0 : prompt / 10;
-            long oneHourWrite = format == Format.GEMINI ? 0 : prompt / 20;
-            long reasoning = format == Format.OPENAI || format == Format.GEMINI ? 300 : 0;
-            long audioInput = format == Format.OPENAI ? 40 : 0;
-            long audioOutput = format == Format.OPENAI ? 20 : 0;
-            return new Tokens(prompt - cacheRead - fiveMinuteWrite - oneHourWrite - audioInput, cacheRead,
-                    fiveMinuteWrite, oneHourWrite, 700, reasoning, audioInput, audioOutput);
+            boolean cacheInside = format == Format.OPENAI || format == Format.GEMINI;
+            var tokens = Tokens.builder()
+                    .cacheRead(prompt / 5)
+                    .fiveMinuteWrite(format == Format.GEMINI ? 0 : prompt / 10)
+                    .oneHourWrite(format == Format.GEMINI ? 0 : prompt / 20)
+                    .output(700)
+                    .reasoning(cacheInside ? 300 : 0)
+                    .audioInput(format == Format.ANTHROPIC ? 0 : 40)
+                    .imageInput(format == Format.ANTHROPIC ? 0 : 30)
+                    .audioOutput(format == Format.ANTHROPIC ? 0 : 20)
+                    .audioCacheRead(cacheInside ? 10 : 0)
+                    .imageCacheRead(cacheInside ? 10 : 0)
+                    .imageOutput(cacheInside ? 15 : 0)
+                    .build();
+            return tokens.toBuilder().input(prompt - tokens.prompt()).build();
         }
 
         long prompt() {
-            return input + cacheRead + fiveMinuteWrite + oneHourWrite + audioInput;
+            return input + cacheRead + fiveMinuteWrite + oneHourWrite + audioInput + audioCacheRead + imageInput
+                    + imageCacheRead;
         }
 
         Tokens withMoreInput(long more) {
-            return new Tokens(input + more, cacheRead, fiveMinuteWrite, oneHourWrite, output, reasoning, audioInput,
-                    audioOutput);
+            return toBuilder().input(input + more).build();
         }
 
         Stream<Tokens> withEachBucketGrown(Format format) {
             var forPrompt = forPrompt(format, 2_000);
             return Stream.of(
                     withMoreInput(100),
-                    forPrompt.cacheRead == 0
-                            ? null
-                            : new Tokens(input, cacheRead + 100, fiveMinuteWrite,
-                                    oneHourWrite, output, reasoning, audioInput, audioOutput),
-                    forPrompt.fiveMinuteWrite == 0
-                            ? null
-                            : new Tokens(input, cacheRead, fiveMinuteWrite + 100,
-                                    oneHourWrite, output, reasoning, audioInput, audioOutput),
-                    forPrompt.oneHourWrite == 0
-                            ? null
-                            : new Tokens(input, cacheRead, fiveMinuteWrite,
-                                    oneHourWrite + 100, output, reasoning, audioInput, audioOutput),
-                    new Tokens(input, cacheRead, fiveMinuteWrite, oneHourWrite, output + 100, reasoning, audioInput,
-                            audioOutput),
-                    forPrompt.reasoning == 0
-                            ? null
-                            : new Tokens(input, cacheRead, fiveMinuteWrite, oneHourWrite,
-                                    output, reasoning + 100, audioInput, audioOutput),
-                    forPrompt.audioInput == 0
-                            ? null
-                            : new Tokens(input, cacheRead, fiveMinuteWrite, oneHourWrite,
-                                    output, reasoning, audioInput + 100, audioOutput),
-                    forPrompt.audioOutput == 0
-                            ? null
-                            : new Tokens(input, cacheRead, fiveMinuteWrite, oneHourWrite,
-                                    output, reasoning, audioInput, audioOutput + 100))
+                    forPrompt.cacheRead == 0 ? null : toBuilder().cacheRead(cacheRead + 100).build(),
+                    forPrompt.fiveMinuteWrite == 0 ? null : toBuilder().fiveMinuteWrite(fiveMinuteWrite + 100).build(),
+                    forPrompt.oneHourWrite == 0 ? null : toBuilder().oneHourWrite(oneHourWrite + 100).build(),
+                    toBuilder().output(output + 100).build(),
+                    forPrompt.reasoning == 0 ? null : toBuilder().reasoning(reasoning + 100).build(),
+                    forPrompt.audioInput == 0 ? null : toBuilder().audioInput(audioInput + 100).build(),
+                    forPrompt.audioCacheRead == 0 ? null : toBuilder().audioCacheRead(audioCacheRead + 100).build(),
+                    forPrompt.imageInput == 0 ? null : toBuilder().imageInput(imageInput + 100).build(),
+                    forPrompt.imageCacheRead == 0 ? null : toBuilder().imageCacheRead(imageCacheRead + 100).build(),
+                    forPrompt.audioOutput == 0 ? null : toBuilder().audioOutput(audioOutput + 100).build(),
+                    forPrompt.imageOutput == 0 ? null : toBuilder().imageOutput(imageOutput + 100).build())
                     .filter(tokens -> tokens != null);
         }
 
-        /** The usage as the format's provider reports it. */
+        /**
+         * The usage as the format's provider reports it, with the semconv per-modality counts next to it. Those count
+         * the cache reads inside each modality's input, as the semantic conventions define them.
+         */
         Map<String, Integer> usage(Format format) {
-            var usage = switch (format) {
-                case ANTHROPIC -> Map.of("input_tokens", input, "output_tokens", output,
+            var usage = new HashMap<String, Long>();
+            switch (format) {
+                case ANTHROPIC -> usage.putAll(Map.of("input_tokens", input, "output_tokens", output,
                         "cache_read_input_tokens", cacheRead,
                         "cache_creation_input_tokens", fiveMinuteWrite + oneHourWrite,
                         "cache_creation.ephemeral_5m_input_tokens", fiveMinuteWrite,
-                        "cache_creation.ephemeral_1h_input_tokens", oneHourWrite);
-                // The SDK logs Converse's cacheDetails keyed by TTL.
-                case BEDROCK_CONVERSE -> Map.of("inputTokens", input, "outputTokens", output,
-                        "cacheReadInputTokens", cacheRead, "cacheWriteInputTokens", fiveMinuteWrite + oneHourWrite,
-                        "cacheDetails.5m.inputTokens", fiveMinuteWrite, "cacheDetails.1h.inputTokens", oneHourWrite);
-                case GEMINI -> Map.of("prompt_token_count", prompt(), "candidates_token_count", output,
-                        "cached_content_token_count", cacheRead, "thoughts_token_count", reasoning);
-                case OPENAI -> Map.of("prompt_tokens", prompt(),
-                        "completion_tokens", output + reasoning + audioOutput,
-                        "prompt_tokens_details.cached_tokens", cacheRead,
+                        "cache_creation.ephemeral_1h_input_tokens", oneHourWrite));
+                // The SDK logs Converse's cacheDetails keyed by TTL. Converse's input and output include the
+                // modalities.
+                case BEDROCK_CONVERSE -> usage.putAll(Map.of("inputTokens", input + audioInput + imageInput,
+                        "outputTokens", output + audioOutput, "cacheReadInputTokens", cacheRead,
+                        "cacheWriteInputTokens", fiveMinuteWrite + oneHourWrite,
+                        "cacheDetails.5m.inputTokens", fiveMinuteWrite, "cacheDetails.1h.inputTokens", oneHourWrite));
+                case GEMINI -> usage.putAll(Map.of("prompt_token_count", prompt(),
+                        "candidates_token_count", output + audioOutput + imageOutput,
+                        "cached_content_token_count", cacheRead + audioCacheRead + imageCacheRead,
+                        "thoughts_token_count", reasoning));
+                case OPENAI -> usage.putAll(Map.of("prompt_tokens", prompt(),
+                        "completion_tokens", output + reasoning + audioOutput + imageOutput,
+                        "prompt_tokens_details.cached_tokens", cacheRead + audioCacheRead + imageCacheRead,
                         "prompt_tokens_details.cache_write_tokens", fiveMinuteWrite + oneHourWrite,
                         "prompt_tokens_details.cache_creation_token_details.ephemeral_1h_input_tokens", oneHourWrite,
-                        "prompt_tokens_details.audio_tokens", audioInput,
+                        "prompt_tokens_details.audio_tokens", audioInput + audioCacheRead,
                         "completion_tokens_details.reasoning_tokens", reasoning,
-                        "completion_tokens_details.audio_tokens", audioOutput);
-            };
+                        "completion_tokens_details.audio_tokens", audioOutput));
+            }
+            if (format != Format.ANTHROPIC) {
+                usage.putAll(Map.of("audio.input_tokens", audioInput + audioCacheRead,
+                        "audio.cache_read.input_tokens", audioCacheRead, "image.input_tokens",
+                        imageInput + imageCacheRead,
+                        "image.cache_read.input_tokens", imageCacheRead, "audio.output_tokens", audioOutput,
+                        "image.output_tokens", imageOutput));
+            }
             return usage.entrySet().stream()
                     .collect(Collectors.toMap(Map.Entry::getKey, count -> Math.toIntExact(count.getValue())));
         }
