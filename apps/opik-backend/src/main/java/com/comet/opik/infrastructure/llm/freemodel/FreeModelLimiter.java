@@ -118,7 +118,7 @@ public class FreeModelLimiter {
     }
 
     private ProviderRequestRefusedException refused(Reason reason, long tokens, String workspaceId) {
-        log.info("Refused a free model request, reason '{}', estimated tokens '{}', workspaceId '{}'", reason, tokens,
+        log.debug("Refused a free model request, reason '{}', estimated tokens '{}', workspaceId '{}'", reason, tokens,
                 workspaceId);
         return new ProviderRequestRefusedException(reason);
     }

@@ -20,7 +20,7 @@ import java.util.List;
 
 /**
  * Remembers the plan and the organization of each workspace for the free model's daily limits, as judges run later and
- * without the caller's credentials. Best effort: a failure is logged, and reads as not known.
+ * without the caller's credentials. Best effort: a failure reads as not known.
  */
 @Slf4j
 @Singleton
@@ -70,7 +70,8 @@ public class FreeModelWorkspaces {
     private <T> Mono<T> bestEffort(String workspaceId, Mono<T> redisCall) {
         return redisCall.timeout(REDIS_TIMEOUT)
                 .onErrorResume(error -> {
-                    log.warn("Could not reach the free model's workspace data, workspaceId '{}', exception '{}'",
+                    // Debug, as this runs on every request. The rate limiter warns when Redis fails.
+                    log.debug("Could not reach the free model's workspace data, workspaceId '{}', exception '{}'",
                             workspaceId, RedisErrors.type(error), RedisErrors.sanitized(error));
                     return Mono.empty();
                 });
