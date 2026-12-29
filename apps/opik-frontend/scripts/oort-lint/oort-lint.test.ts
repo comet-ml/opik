@@ -480,6 +480,30 @@ describe("the base the added lines are measured from", () => {
     expect(found).toEqual(["src/pages/Page.tsx:3 hex-color"]);
   });
 
+  it("while main is being merged in, leaves out the lines that come from main", () => {
+    const m = createRepo();
+    const OTHER = "apps/opik-frontend/src/pages/Other.tsx";
+    try {
+      m.write(PAGE, page("ok"));
+      m.git("update-ref", "refs/remotes/origin/main", m.commit("main"));
+      m.git("checkout", "-q", "-b", "feature");
+      m.write(PAGE, page("mine"));
+      m.commit("feature");
+      m.git("checkout", "-q", "trunk");
+      m.write(PAGE, page("theirs"));
+      m.write(OTHER, page("#555555"));
+      m.git("update-ref", "refs/remotes/origin/main", m.commit("main moves"));
+      m.git("checkout", "-q", "feature");
+      expect(() => m.git("merge", "-q", "origin/main")).toThrow();
+      m.write(PAGE, page("mine", "#666666"));
+      m.git("add", "-A");
+
+      expect(m.problems([]).found).toEqual(["src/pages/Page.tsx:2 hex-color"]);
+    } finally {
+      m.cleanup();
+    }
+  });
+
   it("warns and passes when there is no main to compare with", () => {
     const lone = createRepo();
     try {

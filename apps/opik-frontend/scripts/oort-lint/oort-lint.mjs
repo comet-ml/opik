@@ -162,10 +162,27 @@ function lines(output) {
   return output ? output.split("\n").filter(Boolean) : [];
 }
 
+function isCommit(ref) {
+  return Boolean(git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]));
+}
+
+function newestOf(commits) {
+  return commits.reduce((newest, commit) =>
+    git(["merge-base", "--is-ancestor", newest, commit]) === null
+      ? newest
+      : commit,
+  );
+}
+
+// While main is being merged in, HEAD is still the branch without main's new
+// lines, and measuring from it alone would count them as added by the branch.
 function mergeBase(ref) {
-  if (!git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]))
-    return null;
-  return git(["merge-base", ref, "HEAD"]) ?? ref;
+  if (!isCommit(ref)) return null;
+  const tips = isCommit("MERGE_HEAD") ? ["HEAD", "MERGE_HEAD"] : ["HEAD"];
+  const bases = tips
+    .map((tip) => git(["merge-base", ref, tip]))
+    .filter(Boolean);
+  return bases.length ? newestOf(bases) : ref;
 }
 
 // In a fork, origin/main is often older than upstream/main, and measuring from
@@ -174,9 +191,7 @@ function resolveBase(ref) {
   if (ref) return mergeBase(ref);
   const bases = DEFAULT_BASES.map(mergeBase).filter(Boolean);
   if (!bases.length) return mergeBase("main");
-  return bases.reduce((newest, base) =>
-    git(["merge-base", "--is-ancestor", newest, base]) === null ? newest : base,
-  );
+  return newestOf(bases);
 }
 
 function toFrontendPaths(arg, repoRoot) {
