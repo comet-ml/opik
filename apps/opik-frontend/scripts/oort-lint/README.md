@@ -29,7 +29,7 @@ Both commands keep the rest of your settings and your own hooks.
 ### Good to know
 
 - The hooks need the frontend dependencies (`npm ci` in `apps/opik-frontend`). Without them, or outside a git checkout, they stay silent. If the checks themselves can't run, you see the reason once per session. Neither ever blocks Claude.
-- A check adds about 0.3 s to a frontend edit, or about 0.5 s when it finds problems. Every terminal command takes about 0.15 s longer, because the hook asks git what changed. Edits outside `apps/opik-frontend/src` are not checked.
+- A check adds about 0.3 s to a frontend edit, or about 0.5 s when it finds problems. Every terminal command takes about 0.2 s longer, because the hook asks git what changed. Edits outside `apps/opik-frontend/src` are not checked.
 - The hooks remember which files a session changed in `~/.cache/oort-claude-hooks`, one small file per session, removed after 30 days.
 - The hooks watch only the checkout where the session started. If Claude works in another worktree, start the session there.
 - If you change a frontend file yourself while a session runs, Claude may be told about it too.
