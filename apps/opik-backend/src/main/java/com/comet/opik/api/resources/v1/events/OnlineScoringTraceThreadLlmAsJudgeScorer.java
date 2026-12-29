@@ -133,6 +133,12 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
      */
     @Override
     protected Mono<Void> score(@NonNull TraceThreadToScoreLlmAsJudge message) {
+        var model = message.code().model();
+        return withinFreeModelLimit(aiProxyService, model == null ? null : model.name(), message.workspaceId(),
+                message.ruleId(), userFacingLogger, Mono.defer(() -> judgeWithinLimit(message)));
+    }
+
+    private Mono<Void> judgeWithinLimit(TraceThreadToScoreLlmAsJudge message) {
 
         log.info("Message received with projectId: '{}', ruleId: '{}', threadIds: '{}' for workspace '{}'",
                 message.projectId(), message.ruleId(), message.threadIds(), message.workspaceId());

@@ -3595,8 +3595,9 @@ class Opik:
           the fallback instance with ``is_fallback=True``. If an explicit
           ``env``/``version`` is requested but missing, raises
           :class:`~opik.exceptions.ConfigNotFound`. If no config exists at all,
-          auto-creates from the fallback. The return value is an instance of
-          ``type(fallback)``.
+          auto-creates from the fallback, or returns the fallback instance if
+          the API key is not allowed to create configs. The return value is an
+          instance of ``type(fallback)``.
         * **Without fallback**: Backend errors are re-raised. If no config
           exists at all, raises :class:`~opik.exceptions.ConfigNotFound`
           instead of auto-creating. The return value is a generic ``Config``

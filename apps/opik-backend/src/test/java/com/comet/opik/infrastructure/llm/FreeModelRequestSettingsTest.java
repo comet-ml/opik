@@ -10,6 +10,7 @@ import com.comet.opik.infrastructure.EncryptionUtils;
 import com.comet.opik.infrastructure.FreeModelConfig;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.llm.customllm.CustomLlmModule;
+import com.comet.opik.infrastructure.llm.freemodel.FreeModelLimiter;
 import com.comet.opik.infrastructure.llm.freemodel.FreeModelServiceProvider;
 import com.comet.opik.infrastructure.llm.openai.OpenAIClientGenerator;
 import com.comet.opik.utils.JsonUtils;
@@ -148,7 +149,7 @@ class FreeModelRequestSettingsTest {
 
         return new ChatCompletionService(clientConfig, llmProviderFactory,
                 new ParamResolver(llmProviderFactory, registryService),
-                new ProviderErrorMessageValidator(clientConfig));
+                new ProviderErrorMessageValidator(clientConfig), mock(FreeModelLimiter.class));
     }
 
     private void assertSent(String actualModel, Map<String, Object> expectedSettings) {
