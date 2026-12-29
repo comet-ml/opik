@@ -43,6 +43,8 @@ public class ServiceTogglesResource {
         return Response.ok()
                 .entity(toggles.withCustomChartsEnabledForWorkspace(config.getCustomCharts().isEnabled(toggles))
                         .withTopicsEnabled(isTopicsEnabled())
+                        .withJudgeAlignmentEnabled(
+                                config.getJudgeAlignment().isEnabled(requestContext.get().getWorkspaceId()))
                         .withPythonEvaluatorEnabled(pythonEvaluatorAllowed)
                         .withTraceThreadPythonEvaluatorEnabled(pythonEvaluatorAllowed)
                         .withSpanUserDefinedMetricPythonEnabled(pythonEvaluatorAllowed))
