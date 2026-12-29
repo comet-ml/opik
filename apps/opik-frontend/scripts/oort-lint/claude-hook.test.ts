@@ -4,14 +4,17 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   addHooks,
   describeProblems,
@@ -30,6 +33,8 @@ describe("isFrontendSource", () => {
 
     expect(check("src/pages/A.tsx")).toBe(true);
     expect(check("src/styles/a.scss")).toBe(true);
+    expect(check("src/lib/a.mjs")).toBe(true);
+    expect(check("src/lib/a.cjs")).toBe(true);
     expect(check("src/data/a.json")).toBe(false);
     expect(check("scripts/a.mjs")).toBe(false);
     expect(check("../../sdks/a.ts")).toBe(false);
@@ -95,6 +100,7 @@ describe("addHooks and removeHooks", () => {
 
     expect(Object.keys(added.hooks).sort()).toEqual([
       "PostToolUse",
+      "PostToolUseFailure",
       "PreToolUse",
       "SessionStart",
       "Stop",
@@ -105,6 +111,7 @@ describe("addHooks and removeHooks", () => {
         (entry: { matcher: string }) => entry.matcher,
       ),
     ).toEqual(["Edit|Write|MultiEdit", "Bash"]);
+    expect(added.hooks.PostToolUseFailure[0].matcher).toBe("Bash");
     expect(removeHooks(added)).toEqual(own);
     expect(removeHooks(addHooks({}))).toEqual({});
   });
@@ -112,6 +119,7 @@ describe("addHooks and removeHooks", () => {
 
 describe("claude-hook.mjs on a git repository", () => {
   let repo: string;
+  let home: string;
   const git = (...args: string[]) =>
     execFileSync(
       "git",
@@ -140,7 +148,13 @@ describe("claude-hook.mjs on a git repository", () => {
         cwd: repo,
         encoding: "utf8",
         input: JSON.stringify(input),
-        env: { ...process.env, CI: "", OORT_LINT_BASE: "" },
+        env: {
+          ...process.env,
+          CI: "",
+          OORT_LINT_BASE: "",
+          HOME: home,
+          USERPROFILE: home,
+        },
       },
     );
     return {
@@ -156,7 +170,8 @@ describe("claude-hook.mjs on a git repository", () => {
     tool_input: { file_path: file },
   });
 
-  beforeAll(() => {
+  beforeEach(() => {
+    home = mkdtempSync(path.join(os.tmpdir(), "oort-home-"));
     repo = mkdtempSync(path.join(os.tmpdir(), "oort-hook-"));
     const frontend = path.join(repo, "apps/opik-frontend");
     for (const file of [
@@ -177,8 +192,9 @@ describe("claude-hook.mjs on a git repository", () => {
     git("commit", "-q", "--no-verify", "-m", "base");
   });
 
-  afterAll(() => {
+  afterEach(() => {
     rmSync(repo, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
   });
 
   it("stays quiet after a clean edit and outside the frontend", () => {
@@ -238,11 +254,11 @@ describe("claude-hook.mjs on a git repository", () => {
       hook("session-start", { session_id: session });
       return session;
     };
-    const command = (session: string, transcript = "missing.jsonl") =>
+    const command = (session: string, event = "PostToolUse") =>
       hook("after-command", {
         session_id: session,
-        transcript_path: path.join(repo, transcript),
-        hook_event_name: "PostToolUse",
+        transcript_path: path.join(repo, "missing.jsonl"),
+        hook_event_name: event,
         tool_name: "Bash",
         tool_input: { command: "python3 edit.py" },
       }).output;
@@ -269,20 +285,56 @@ describe("claude-hook.mjs on a git repository", () => {
       expect(command(session).reason).toContain("brand-new/New.tsx:1");
     });
 
-    it("when Claude stops, also checks files it committed or changed in a failed command", () => {
+    it("finds a file that the same command changed and committed", () => {
       git("checkout", "-q", "-b", "feature");
+      write("apps/opik-frontend/src/pages/Earlier.tsx", BAD);
+      git("add", "-A");
+      git("commit", "-q", "--no-verify", "-m", "before the session");
       const session = start();
       write("apps/opik-frontend/src/pages/Committed.tsx", BAD);
-      command(session);
       git("add", "-A");
       git("commit", "-q", "--no-verify", "-m", "more");
-      write("apps/opik-frontend/src/pages/Failed.tsx", BAD);
 
-      const { reason } = hook("stop", { session_id: session }).output;
-      git("checkout", "-q", "main");
+      const { reason } = command(session);
 
       expect(reason).toMatch(/Committed\.tsx:1:\d+ arbitrary-value/);
-      expect(reason).toMatch(/Failed\.tsx:1:\d+ arbitrary-value/);
+      expect(reason).not.toContain("Earlier.tsx");
+      expect(command(session)).toBeNull();
+      expect(hook("stop", { session_id: session }).output.reason).toMatch(
+        /Committed\.tsx:1:\d+ arbitrary-value/,
+      );
+    });
+
+    it("ignores commits that came from main", () => {
+      const session = start();
+      write("apps/opik-frontend/src/pages/Theirs.tsx", "export const T = 1;\n");
+      git("add", "-A");
+      git("commit", "-q", "--no-verify", "-m", "a teammate's change");
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+
+      expect(command(session)).toBeNull();
+    });
+
+    it("reports what a failed command changed", () => {
+      const session = start();
+      write("apps/opik-frontend/src/pages/Failed.tsx", BAD);
+
+      expect(command(session, "PostToolUseFailure").reason).toMatch(
+        /Failed\.tsx:1:\d+ arbitrary-value/,
+      );
+
+      write("apps/opik-frontend/src/pages/Ok.tsx", "export const Ok = 1;\n");
+      expect(command(session, "PostToolUseFailure")).toBeNull();
+    });
+
+    it("when Claude stops, also checks files changed after the last command", () => {
+      const session = start();
+      expect(command(session)).toBeNull();
+      write("apps/opik-frontend/src/pages/Background.tsx", BAD);
+
+      expect(hook("stop", { session_id: session }).output.reason).toMatch(
+        /Background\.tsx:1:\d+ arbitrary-value/,
+      );
     });
 
     it("doesn't repeat what an edit already reported", () => {
@@ -338,6 +390,34 @@ describe("claude-hook.mjs on a git repository", () => {
     expect(
       before({ session_id: randomUUID(), transcript_path: loaded }).output,
     ).toBeNull();
+  });
+
+  it("tells the user once when the checks can't run", () => {
+    const session = randomUUID();
+    write("apps/opik-frontend/.oxlintrc.oort.json", "{ broken");
+    const file = write("apps/opik-frontend/src/pages/A.tsx", "let a = 1;\n");
+
+    const { status, output } = hook("after-edit", edit(session, file));
+
+    expect(status).toBe(0);
+    expect(output.decision).toBeUndefined();
+    expect(output.systemMessage).toContain("was not checked");
+    expect(output.systemMessage).toContain("oxlint failed");
+    expect(hook("after-edit", edit(session, file)).output).toBeNull();
+    expect(hook("stop", { session_id: session }).output).toBeNull();
+  });
+
+  it("keeps its notes in the user's own folder and removes old ones", () => {
+    const notes = path.join(home, ".cache/oort-claude-hooks");
+    hook("session-start", { session_id: "old" });
+    hook("session-start", { session_id: "recent" });
+    const longAgo = Date.now() / 1000 - 31 * 24 * 60 * 60;
+    utimesSync(path.join(notes, "old.json"), longAgo, longAgo);
+
+    hook("session-start", { session_id: "new" });
+
+    expect(readdirSync(notes).sort()).toEqual(["new.json", "recent.json"]);
+    expect(statSync(notes).mode & 0o077).toBe(0);
   });
 
   it("does nothing when the frontend dependencies are missing", () => {

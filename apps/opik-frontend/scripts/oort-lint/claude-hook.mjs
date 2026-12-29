@@ -3,14 +3,18 @@ import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isLintable } from "./oort-lint.mjs";
 
 const FRONTEND_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -18,8 +22,15 @@ const FRONTEND_DIR = path.resolve(
 );
 const REPO_DIR = path.resolve(FRONTEND_DIR, "../..");
 const LINT = path.join(FRONTEND_DIR, "scripts/oort-lint/oort-lint.mjs");
-const LINTED = /\.(ts|tsx|js|jsx|css|scss|sass)$/;
+const NEEDED = [
+  LINT,
+  path.join(FRONTEND_DIR, "node_modules/.bin/oxlint"),
+  path.join(REPO_DIR, ".git"),
+];
+const STATE_DIR = path.join(os.homedir(), ".cache/oort-claude-hooks");
+const STATE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_SHOWN = 20;
+const MAX_FAILURE_LENGTH = 500;
 const LINT_TIMEOUT_MS = 20_000;
 const GIT_TIMEOUT_MS = 5_000;
 const HOOK_PATH = "apps/opik-frontend/scripts/oort-lint/claude-hook.mjs";
@@ -54,7 +65,7 @@ export function realPath(file) {
 }
 
 export function isFrontendSource(file, frontendDir = FRONTEND_DIR) {
-  if (!file || !LINTED.test(file)) return false;
+  if (!file || !isLintable(file)) return false;
   const relative = path.relative(path.join(frontendDir, "src"), file);
   return !relative.startsWith("..") && !path.isAbsolute(relative);
 }
@@ -88,7 +99,7 @@ export function describeProblems(problems, intro) {
 
 function statePath(sessionId) {
   const safe = String(sessionId || "unknown").replace(/[^\w-]/g, "_");
-  return path.join(os.tmpdir(), "oort-claude-hooks", `${safe}.json`);
+  return path.join(STATE_DIR, `${safe}.json`);
 }
 
 function readState(sessionId) {
@@ -101,28 +112,53 @@ function readState(sessionId) {
 
 function writeState(sessionId, state) {
   try {
-    mkdirSync(path.dirname(statePath(sessionId)), { recursive: true });
-    writeFileSync(statePath(sessionId), JSON.stringify(state));
+    mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
+    // Claude can run several tools at once, so another hook may be reading.
+    const partial = `${statePath(sessionId)}.${process.pid}`;
+    writeFileSync(partial, JSON.stringify(state));
+    renameSync(partial, statePath(sessionId));
   } catch {
     return;
   }
 }
 
+function removeOldStates() {
+  if (!existsSync(STATE_DIR)) return;
+  const oldest = Date.now() - STATE_MAX_AGE_MS;
+  for (const name of readdirSync(STATE_DIR)) {
+    const file = path.join(STATE_DIR, name);
+    if (modifiedAt(file) < oldest) rmSync(file, { force: true });
+  }
+}
+
 export function lint(files) {
-  if (!files.length || !existsSync(LINT)) return [];
+  if (!files.length || !NEEDED.every((file) => existsSync(file)))
+    return { problems: [] };
   const result = spawnSync(process.execPath, [LINT, "--json", ...files], {
     cwd: FRONTEND_DIR,
     encoding: "utf8",
     timeout: LINT_TIMEOUT_MS,
     env: { ...process.env, CI: "" },
   });
-  if (result.error || (result.status !== 0 && result.status !== 1)) return [];
+  if (result.error) return { problems: [], failure: result.error.message };
   try {
-    const problems = JSON.parse(result.stdout);
-    return Array.isArray(problems) ? problems : [];
+    return { problems: JSON.parse(result.stdout) };
   } catch {
-    return [];
+    const reason = result.stderr.trim() || `exit code ${result.status}`;
+    return { problems: [], failure: reason.slice(0, MAX_FAILURE_LENGTH) };
   }
+}
+
+function describeFailure(input, failure) {
+  if (!failure) return null;
+  const state = readState(input.session_id);
+  if (state.failureShown) return null;
+  writeState(input.session_id, { ...state, failureShown: true });
+  return {
+    systemMessage:
+      "The Oort checks couldn't run, so this change was not checked. " +
+      `To see why, run npm run lint:oort in apps/opik-frontend.\n${failure}`,
+  };
 }
 
 function readTranscript(file) {
@@ -142,23 +178,56 @@ function modifiedAt(file) {
   return statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? null;
 }
 
+function git(...args) {
+  const result = spawnSync("git", args, {
+    cwd: FRONTEND_DIR,
+    encoding: "utf8",
+    timeout: GIT_TIMEOUT_MS,
+  });
+  return result.error || result.status !== 0 ? "" : result.stdout;
+}
+
 function uncommittedFiles() {
-  const result = spawnSync(
-    "git",
-    ["status", "--porcelain", "-z", "-uall", "--no-renames", "--", "src"],
-    { cwd: FRONTEND_DIR, encoding: "utf8", timeout: GIT_TIMEOUT_MS },
-  );
-  if (result.error || result.status !== 0) return [];
-  return result.stdout
+  return git(
+    "status",
+    "--porcelain",
+    "-z",
+    "-uall",
+    "--no-renames",
+    "--",
+    "src",
+  )
     .split("\0")
-    .filter(Boolean)
-    .map((entry) => path.join(REPO_DIR, entry.slice(3)))
-    .filter((file) => isFrontendSource(file));
+    .map((entry) => entry.slice(3));
+}
+
+// One command can change a file and commit it, and then git status is clean.
+function filesCommittedSince(startedAt) {
+  return git(
+    "log",
+    `--since=@${Math.floor(startedAt / 1000)}`,
+    "--format=",
+    "--name-only",
+    "--no-renames",
+    "-z",
+    "HEAD",
+    "--not",
+    "--remotes=*/main",
+    "--",
+    "src",
+  ).split("\0");
 }
 
 function changedSinceStart({ startedAt }) {
   if (!startedAt) return [];
-  return uncommittedFiles().filter((file) => modifiedAt(file) > startedAt);
+  const files = new Set([
+    ...uncommittedFiles(),
+    ...filesCommittedSince(startedAt),
+  ]);
+  return [...files]
+    .filter(Boolean)
+    .map((file) => path.join(REPO_DIR, file))
+    .filter((file) => isFrontendSource(file) && modifiedAt(file) > startedAt);
 }
 
 function needsReminder(input, state) {
@@ -168,8 +237,9 @@ function needsReminder(input, state) {
 // A resumed session keeps its id, and its earlier edits still count.
 export function sessionStart(input) {
   const state = readState(input.session_id);
-  if (!state.startedAt)
-    writeState(input.session_id, { ...state, startedAt: Date.now() });
+  if (state.startedAt) return null;
+  writeState(input.session_id, { ...state, startedAt: Date.now() });
+  removeOldStates();
   return null;
 }
 
@@ -196,8 +266,8 @@ export function afterEdit(input) {
     ...state,
     files: { ...state.files, [absolute]: modifiedAt(absolute) },
   });
-  const problems = lint([absolute]);
-  if (!problems.length) return null;
+  const { problems, failure } = lint([absolute]);
+  if (!problems.length) return describeFailure(input, failure);
   return {
     decision: "block",
     reason: describeProblems(problems, "After this edit"),
@@ -220,7 +290,7 @@ export function afterCommand(input) {
       ...Object.fromEntries(changed.map((file) => [file, modifiedAt(file)])),
     },
   });
-  const problems = lint(changed);
+  const { problems, failure } = lint(changed);
   if (problems.length)
     return {
       decision: "block",
@@ -229,17 +299,19 @@ export function afterCommand(input) {
         ...(remind ? [REMINDER] : []),
       ].join("\n"),
     };
-  if (!remind) return null;
+  const failed = describeFailure(input, failure);
+  if (!remind) return failed;
   return {
+    ...failed,
     hookSpecificOutput: {
-      hookEventName: "PostToolUse",
+      hookEventName: input.hook_event_name,
       additionalContext: REMINDER,
     },
   };
 }
 
-// A command that changed a file and then failed never reaches afterCommand, so
-// the changed files are looked up again here.
+// A command left running in the background can change files after afterCommand
+// looked, so the changed files are looked up again here.
 export function beforeStop(input) {
   if (input.stop_hook_active) return null;
   const state = readState(input.session_id);
@@ -247,8 +319,8 @@ export function beforeStop(input) {
     ...Object.keys(state.files).filter((file) => existsSync(file)),
     ...changedSinceStart(state),
   ]);
-  const problems = lint([...files]);
-  if (!problems.length) return null;
+  const { problems, failure } = lint([...files]);
+  if (!problems.length) return describeFailure(input, failure);
   return {
     decision: "block",
     reason: describeProblems(problems, "Before you finish"),
@@ -275,6 +347,12 @@ const HOOKS = [
   },
   {
     name: "PostToolUse",
+    matcher: "Bash",
+    event: "after-command",
+    timeout: 30,
+  },
+  {
+    name: "PostToolUseFailure",
     matcher: "Bash",
     event: "after-command",
     timeout: 30,
