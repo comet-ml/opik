@@ -17,6 +17,7 @@ import com.comet.opik.infrastructure.FreeModelConfig;
 import com.comet.opik.infrastructure.LlmModelRegistryConfig;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.llm.customllm.CustomLlmModule;
+import com.comet.opik.infrastructure.llm.freemodel.FreeModelLimiter;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
@@ -98,7 +99,8 @@ class GeminiCatalogRefusalsTest {
 
         paramResolver = new ParamResolver(llmProviderFactory, registryService);
         chatCompletionService = new ChatCompletionService(config.getLlmProviderClient(), llmProviderFactory,
-                paramResolver, new ProviderErrorMessageValidator(config.getLlmProviderClient()));
+                paramResolver, new ProviderErrorMessageValidator(config.getLlmProviderClient()),
+                mock(FreeModelLimiter.class));
     }
 
     @BeforeEach
