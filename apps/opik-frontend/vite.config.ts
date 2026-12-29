@@ -45,6 +45,19 @@ const genuiReload = (): Plugin => ({
   },
 });
 
+// The page carries the version, and src/constants/app.ts reads it there. In the code it would rename our files on every
+// release, and the browser would download them again even when nothing else changed.
+const appVersion = (version = ""): Plugin => ({
+  name: "opik-app-version",
+  transformIndexHtml: () => [
+    {
+      tag: "meta",
+      attrs: { name: "app-version", content: version },
+      injectTo: "head",
+    },
+  ],
+});
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
 
@@ -77,6 +90,7 @@ export default defineConfig(({ mode }) => {
       }),
       react(),
       genuiReload(),
+      appVersion(env.VITE_APP_VERSION),
     ],
     test: {
       globals: true,
