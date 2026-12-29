@@ -74,6 +74,8 @@ class BaseTrackedGenerator(Generic[YieldType]):
         self._created_trace_data: Optional[trace.TraceData] = None
 
         self._accumulated_values: List[YieldType] = []
+        # Spans the generator body opened and had not closed at its last `yield`.
+        self._suspended_spans: List[span.SpanData] = []
 
         self._finally_callback = finally_callback
 
@@ -101,11 +103,13 @@ class BaseTrackedGenerator(Generic[YieldType]):
             with context_storage.temporary_context(
                 self._created_span_data, self._created_trace_data
             ):
-                yield
+                with context_storage.resumed_span_stack(self._suspended_spans):
+                    yield
             return
 
         with context_storage.temporary_trace_only_context(self._created_trace_data):
-            yield
+            with context_storage.resumed_span_stack(self._suspended_spans):
+                yield
 
     def _call_finally(self, output: Any, error_info: Optional[ErrorInfoDict]) -> None:
         if self._trace_only:

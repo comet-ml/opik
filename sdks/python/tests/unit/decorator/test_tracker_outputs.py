@@ -3252,6 +3252,88 @@ async def test_track__async_generator_closed_early_inside_tracked_consumer__clea
     assert consumer_span.metadata is None
 
 
+def test_track__generator_yields_inside_start_as_current_span__span_context_kept_for_generator_and_consumer(
+    fake_backend,
+):
+    # The span opened by the generator is still open at the `yield`: it must be
+    # current again when the generator resumes, and the consumer's own calls in
+    # between must not be nested under the generator.
+    @tracker.track
+    def inside_stream():
+        return "inside-output"
+
+    @tracker.track
+    def between_tokens():
+        return "between-output"
+
+    @tracker.track
+    def stream():
+        with opik.start_as_current_span("inner"):
+            yield "a"
+            inside_stream()
+            yield "b"
+
+    @tracker.track
+    def consumer():
+        for _ in stream():
+            between_tokens()
+        return "consumer-output"
+
+    consumer()
+    tracker.flush_tracker()
+
+    consumer_span = fake_backend.trace_trees[0].spans[0]
+    child_spans = {span.name: span for span in consumer_span.spans}
+    assert sorted(span.name for span in consumer_span.spans) == [
+        "between_tokens",
+        "between_tokens",
+        "stream",
+    ]
+    inner_span = child_spans["stream"].spans[0]
+    assert inner_span.name == "inner"
+    assert [span.name for span in inner_span.spans] == ["inside_stream"]
+
+
+@pytest.mark.asyncio
+async def test_track__async_generator_yields_inside_start_as_current_span__span_context_kept_for_generator_and_consumer(
+    fake_backend,
+):
+    @tracker.track
+    def inside_stream():
+        return "inside-output"
+
+    @tracker.track
+    def between_tokens():
+        return "between-output"
+
+    @tracker.track
+    async def stream():
+        with opik.start_as_current_span("inner"):
+            yield "a"
+            inside_stream()
+            yield "b"
+
+    @tracker.track
+    async def consumer():
+        async for _ in stream():
+            between_tokens()
+        return "consumer-output"
+
+    await consumer()
+    tracker.flush_tracker()
+
+    consumer_span = fake_backend.trace_trees[0].spans[0]
+    child_spans = {span.name: span for span in consumer_span.spans}
+    assert sorted(span.name for span in consumer_span.spans) == [
+        "between_tokens",
+        "between_tokens",
+        "stream",
+    ]
+    inner_span = child_spans["stream"].spans[0]
+    assert inner_span.name == "inner"
+    assert [span.name for span in inner_span.spans] == ["inside_stream"]
+
+
 @pytest.mark.parametrize("read_again", [False, True])
 def test_track__generator_exhausted_then_dropped_inside_tracked_consumer__consumer_span_kept_on_context(
     fake_backend,
