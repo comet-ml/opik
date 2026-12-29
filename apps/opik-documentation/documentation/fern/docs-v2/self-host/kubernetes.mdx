@@ -299,13 +299,19 @@ component:
 | Value | Behavior | Requirements |
 | --- | --- | --- |
 | `proxy` | The backend uploads and downloads on behalf of clients. | None. |
-| `direct` | SDKs and browsers use presigned URLs and talk to the store themselves. | The store must be reachable from clients, and the bucket needs a CORS configuration that allows the Opik UI origin. Use an `https://` endpoint: a presigned URL grants access to whoever sees it. |
+| `direct` | SDKs and browsers use presigned URLs and talk to the store themselves. | The store must be reachable from clients, and from the LLM provider if you use [online evaluation](/production/online-evaluation/rules) on attachments, because the backend sends it the presigned URLs. The bucket needs a CORS configuration that allows the Opik UI origin. Use an `https://` endpoint: a presigned URL grants access to whoever sees it. |
+
+With `s3-compatible`, `S3_URL` is both the address the backend uses and the host of the presigned URLs. In `direct` mode it must therefore resolve and be reachable at that same address from the backend pods, the SDKs, the browsers and the LLM provider; an in-cluster name such as `http://minio:9000` only works with `proxy`.
 
 `OBJECT_STORAGE_PROVIDER: aws` uses the endpoint the AWS SDK resolves for `S3_REGION` and ignores `S3_URL`.
 
 <Note>
-  `IS_MINIO` is deprecated. It is only read when `OBJECT_STORAGE_PROVIDER` and `OBJECT_STORAGE_TRANSFER_MODE` are both unset: `true` means `s3-compatible` + `proxy`, `false` means `aws` + `direct`. The two new settings must be set together.
+  `IS_MINIO` is deprecated. It is only read when `OBJECT_STORAGE_PROVIDER` and `OBJECT_STORAGE_TRANSFER_MODE` are both unset: `true` means `s3-compatible` + `proxy`, `false` means `aws` + `direct`. The two new settings must be set together: the backend refuses to start with only one of them.
 </Note>
+
+<Warning>
+  Backends older than the release that added the two settings (see the [self-host changelog](/self-host/changelog)) ignore them. With `minio.enabled: false` the chart also sets `IS_MINIO: "false"`, so after a rollback, or with a pinned older image, the backend silently uses AWS S3 instead of `S3_URL`. Set `IS_MINIO: "true"` in `env` before running an older version; that always means `proxy`.
+</Warning>
 
 ## Configure ClickHouse force-merge (LWD reclaim)
 
