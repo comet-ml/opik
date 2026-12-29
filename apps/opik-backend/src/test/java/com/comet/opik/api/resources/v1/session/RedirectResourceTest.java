@@ -15,6 +15,8 @@ import com.comet.opik.api.resources.utils.resources.DatasetResourceClient;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.api.resources.utils.resources.RedirectResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
+import com.comet.opik.domain.IdGenerator;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
@@ -65,6 +67,7 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 @ExtendWith(DropwizardAppExtensionProvider.class)
 class RedirectResourceTest {
 
+    private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
     private static final String USER = UUID.randomUUID().toString();
     private static final String WORKSPACE_ID = UUID.randomUUID().toString();
     private static final String WORKSPACE_NAME = UUID.randomUUID().toString();
@@ -190,6 +193,18 @@ class RedirectResourceTest {
         };
     }
 
+    /** Requests the redirect of an item in {@link #WORKSPACE_NAME} and asserts that it lands in that workspace. */
+    private void assertRedirectsToItemsWorkspace(Endpoint endpoint, String sessionToken, String linkWorkspaceName) {
+        var redirect = redirect(endpoint, sessionToken, linkWorkspaceName, getBaseUrlEncoded(), 303);
+
+        assertThat(redirect.location())
+                .isEqualTo(frontendBasePath() + "/" + WORKSPACE_NAME + redirect.expectedSuffix());
+    }
+
+    private static String newSessionToken() {
+        return RandomStringUtils.secure().nextAlphanumeric(32);
+    }
+
     /** Requests the redirect of a random id. */
     private void redirectUnknownId(Endpoint endpoint, String sessionToken, int expectedStatus) {
         var id = UUID.randomUUID();
@@ -251,34 +266,29 @@ class RedirectResourceTest {
         @EnumSource(Endpoint.class)
         @DisplayName("when the user has several workspaces, the redirect goes to the item's, not the first")
         void redirect__whenUserHasSeveralWorkspaces__thenRedirectToItemsWorkspace(Endpoint endpoint) {
-            var sessionToken = UUID.randomUUID().toString();
+            var sessionToken = newSessionToken();
             var workspaceNamesById = new LinkedHashMap<String, String>();
             workspaceNamesById.put(OTHER_WORKSPACE_ID, OTHER_WORKSPACE_NAME);
-            workspaceNamesById.put(UUID.randomUUID().toString(), UUID.randomUUID().toString());
+            workspaceNamesById.put(ID_GENERATOR.generateId().toString(),
+                    RandomStringUtils.secure().nextAlphanumeric(32));
             workspaceNamesById.put(WORKSPACE_ID, WORKSPACE_NAME);
             mockSessionWorkspaces(sessionToken, workspaceNamesById);
 
-            var redirect = redirect(endpoint, sessionToken, null, getBaseUrlEncoded(), 303);
-
-            assertThat(redirect.location())
-                    .isEqualTo(frontendBasePath() + "/" + WORKSPACE_NAME + redirect.expectedSuffix());
+            assertRedirectsToItemsWorkspace(endpoint, sessionToken, null);
         }
 
         @ParameterizedTest
         @EnumSource(Endpoint.class)
         @DisplayName("when the user administers the item's workspace without having joined it, redirect to it")
         void redirect__whenUserAdministersWorkspaceWithoutJoiningIt__thenRedirectToItemsWorkspace(Endpoint endpoint) {
-            var sessionToken = UUID.randomUUID().toString();
+            var sessionToken = newSessionToken();
             var accessibleWorkspaceNamesById = new LinkedHashMap<String, String>();
             accessibleWorkspaceNamesById.put(OTHER_WORKSPACE_ID, OTHER_WORKSPACE_NAME);
             accessibleWorkspaceNamesById.put(WORKSPACE_ID, WORKSPACE_NAME);
             AuthTestUtils.mockSessionWorkspaces(wireMock.server(), sessionToken,
                     Map.of(OTHER_WORKSPACE_ID, OTHER_WORKSPACE_NAME), accessibleWorkspaceNamesById);
 
-            var redirect = redirect(endpoint, sessionToken, null, getBaseUrlEncoded(), 303);
-
-            assertThat(redirect.location())
-                    .isEqualTo(frontendBasePath() + "/" + WORKSPACE_NAME + redirect.expectedSuffix());
+            assertRedirectsToItemsWorkspace(endpoint, sessionToken, null);
         }
 
         static Stream<Arguments> endpointsAndMissingLiteListStatuses() {
@@ -290,24 +300,18 @@ class RedirectResourceTest {
         @MethodSource("endpointsAndMissingLiteListStatuses")
         @DisplayName("when the react service has no lite workspace list, resolve in the workspaces the user joined")
         void redirect__whenLiteListIsMissing__thenUseJoinedWorkspaces(Endpoint endpoint, int liteListStatus) {
-            var sessionToken = UUID.randomUUID().toString();
+            var sessionToken = newSessionToken();
             AuthTestUtils.mockSessionWorkspacesWithoutLiteList(wireMock.server(), sessionToken,
                     Map.of(WORKSPACE_ID, WORKSPACE_NAME), liteListStatus);
 
-            var redirect = redirect(endpoint, sessionToken, null, getBaseUrlEncoded(), 303);
-
-            assertThat(redirect.location())
-                    .isEqualTo(frontendBasePath() + "/" + WORKSPACE_NAME + redirect.expectedSuffix());
+            assertRedirectsToItemsWorkspace(endpoint, sessionToken, null);
         }
 
         @ParameterizedTest
         @EnumSource(Endpoint.class)
         @DisplayName("the redirect goes to the item's workspace, whatever workspace name the link carries")
         void redirect__whenWorkspaceNameDiffers__thenRedirectToItemsWorkspace(Endpoint endpoint) {
-            var redirect = redirect(endpoint, MEMBER_SESSION, OTHER_WORKSPACE_NAME, getBaseUrlEncoded(), 303);
-
-            assertThat(redirect.location())
-                    .isEqualTo(frontendBasePath() + "/" + WORKSPACE_NAME + redirect.expectedSuffix());
+            assertRedirectsToItemsWorkspace(endpoint, MEMBER_SESSION, OTHER_WORKSPACE_NAME);
         }
     }
 
