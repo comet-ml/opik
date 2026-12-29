@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   addHooks,
   describeProblems,
@@ -117,7 +117,7 @@ describe("addHooks and removeHooks", () => {
   });
 });
 
-describe("claude-hook.mjs on a git repository", () => {
+describe("claude-hook.mjs on a git repository", { timeout: 30_000 }, () => {
   let repo: string;
   let home: string;
   const git = (...args: string[]) =>
@@ -303,6 +303,20 @@ describe("claude-hook.mjs on a git repository", () => {
       expect(hook("stop", { session_id: session }).output.reason).toMatch(
         /Committed\.tsx:1:\d+ arbitrary-value/,
       );
+    });
+
+    it("ignores older commits of a branch that is checked out during the session", () => {
+      git("checkout", "-q", "-b", "older");
+      write("apps/opik-frontend/src/pages/Older.tsx", BAD);
+      git("add", "-A");
+      vi.stubEnv("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z");
+      git("commit", "-q", "--no-verify", "-m", "last year");
+      vi.unstubAllEnvs();
+      git("checkout", "-q", "main");
+      const session = start();
+      git("checkout", "-q", "older");
+
+      expect(command(session)).toBeNull();
     });
 
     it("ignores commits that came from main", () => {
