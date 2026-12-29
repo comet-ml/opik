@@ -4,10 +4,10 @@ import tailwindcss, { Config } from "tailwindcss";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { cn } from "@/lib/utils";
-import { OORT_COLORS } from "./tokens";
+import { DS_COLORS } from "./dsColors";
 
 const MODES = ["light", "dark"] as const;
-type OortMode = (typeof MODES)[number];
+type Mode = (typeof MODES)[number];
 
 const read = (path: string) =>
   readFileSync(new URL(path, import.meta.url), "utf8");
@@ -16,8 +16,8 @@ const darkStart = mainScss.indexOf("\n  .dark {");
 
 const definedIn = (scss: string) =>
   Array.from(
-    scss.matchAll(/--oort-([\w-]+): ([^;]+); \/\* (#[0-9A-F]{6}) \*\//g),
-    ([, name, channels, figmaHex]) => ({ name, channels, figmaHex }),
+    scss.matchAll(/--ds-([\w-]+): (#[0-9a-f]{6});/g),
+    ([, name, hex]) => ({ name, hex }),
   );
 
 const DEFINED = {
@@ -28,41 +28,8 @@ const DEFINED = {
 const HUES = ["cyan", "fuchsia", "lime", "pink", "teal", "violet", "yellow"];
 const STATUSES = ["error", "success", "warning"];
 
-const hslChannelsToHex = (channels: string) => {
-  const [h, s, l] = channels
-    .replaceAll("%", "")
-    .split(" ")
-    .map(Number)
-    .map((v, i) => (i === 0 ? v : v / 100));
-  const c = (1 - Math.abs(2 * l - 1)) * s;
-  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-  const m = l - c / 2;
-  const [r, g, b] =
-    h < 60
-      ? [c, x, 0]
-      : h < 120
-        ? [x, c, 0]
-        : h < 180
-          ? [0, c, x]
-          : h < 240
-            ? [0, x, c]
-            : h < 300
-              ? [x, 0, c]
-              : [c, 0, x];
-  return `#${[r, g, b]
-    .map((v) =>
-      Math.round((v + m) * 255)
-        .toString(16)
-        .padStart(2, "0"),
-    )
-    .join("")
-    .toUpperCase()}`;
-};
-
-const oortHex = (name: string, mode: OortMode) =>
-  hslChannelsToHex(
-    DEFINED[mode].find((color) => color.name === name)?.channels ?? "",
-  );
+const hexOf = (name: string, mode: Mode) =>
+  DEFINED[mode].find((color) => color.name === name)?.hex ?? "";
 
 const luminance = (hex: string) => {
   const [r, g, b] = [1, 3, 5].map((i) => {
@@ -180,15 +147,15 @@ const KNOWN_CONTRAST_GAPS = [
 const failingPairs = () =>
   MODES.flatMap((mode) =>
     CONTRAST_PAIRS.filter(
-      ([fg, bg, min]) => contrast(oortHex(fg, mode), oortHex(bg, mode)) < min,
+      ([fg, bg, min]) => contrast(hexOf(fg, mode), hexOf(bg, mode)) < min,
     ).map(([fg, bg]) => `${mode} ${fg} on ${bg}`),
   );
 
-describe("Oort colors in main.scss", () => {
+describe("DS 2.0 colors in main.scss", () => {
   it("defines the colors the Tailwind config uses, once in light and once in dark", () => {
     const used = new Set(
       Array.from(
-        JSON.stringify(OORT_COLORS).matchAll(/var\(--oort-([\w-]+)\)/g),
+        JSON.stringify(DS_COLORS).matchAll(/var\(--ds-([\w-]+)\)/g),
         ([, name]) => name,
       ),
     );
@@ -197,17 +164,9 @@ describe("Oort colors in main.scss", () => {
         [...used].sort(),
       );
     });
-    expect(mainScss.match(/--oort-[\w-]+:/g)).toHaveLength(
+    expect(mainScss.match(/--ds-[\w-]+:/g)).toHaveLength(
       used.size * MODES.length,
     );
-  });
-
-  it("matches the Figma color written next to each value", () => {
-    MODES.forEach((mode) => {
-      DEFINED[mode].forEach(({ name, channels, figmaHex }) => {
-        expect(hslChannelsToHex(channels), `${name} ${mode}`).toBe(figmaHex);
-      });
-    });
   });
 
   it("meets design's contrast rule, apart from the known gaps", () => {
@@ -220,29 +179,29 @@ describe("Oort colors in main.scss", () => {
 const TAILWIND_CONFIG = "../../tailwind.config";
 
 const CLASS_TO_VARIABLE = {
-  "bg-oort-primary": "background-primary",
-  "bg-oort-secondary-hover": "background-secondary-hover",
-  "bg-oort-action-primary": "action-primary",
-  "bg-oort-border-default": "border-default",
-  "bg-oort-status-error": "status-error-default",
-  "bg-oort-status-error-tile": "status-error-tile",
-  "bg-oort-accent-lime-tile": "accent-lime-tile",
-  "text-oort-primary": "text-primary",
-  "text-oort-on-action": "text-on-action",
-  "text-oort-status-error": "status-error-text",
-  "text-oort-icon-primary": "icon-primary",
-  "text-oort-accent-lime-mark": "accent-lime-mark",
-  "border-oort-default": "border-default",
-  "border-oort-status-error": "status-error-default",
-  "divide-oort-default": "border-default",
-  "ring-oort-focus": "border-focus",
-  "ring-offset-oort-background-primary": "background-primary",
-  "outline-oort-focus": "border-focus",
-  "fill-oort-icon-on-color": "icon-on-color",
-  "stroke-oort-chart-series-1": "chart-series-1",
+  "bg-ds-primary": "background-primary",
+  "bg-ds-secondary-hover": "background-secondary-hover",
+  "bg-ds-action-primary": "action-primary",
+  "bg-ds-border-default": "border-default",
+  "bg-ds-status-error": "status-error-default",
+  "bg-ds-status-error-tile": "status-error-tile",
+  "bg-ds-accent-lime-tile": "accent-lime-tile",
+  "text-ds-primary": "text-primary",
+  "text-ds-on-action": "text-on-action",
+  "text-ds-status-error": "status-error-text",
+  "text-ds-icon-primary": "icon-primary",
+  "text-ds-accent-lime-mark": "accent-lime-mark",
+  "border-ds-default": "border-default",
+  "border-ds-status-error": "status-error-default",
+  "divide-ds-default": "border-default",
+  "ring-ds-focus": "border-focus",
+  "ring-offset-ds-background-primary": "background-primary",
+  "outline-ds-focus": "border-focus",
+  "fill-ds-icon-on-color": "icon-on-color",
+  "stroke-ds-chart-series-1": "chart-series-1",
 };
 
-describe("Oort classes", () => {
+describe("DS 2.0 classes", () => {
   let config: Config;
 
   const compile = async (classes: string[]) => {
@@ -252,8 +211,8 @@ describe("Oort classes", () => {
     ]).process("@tailwind utilities;", { from: undefined });
     const compiled: Record<string, string> = {};
     root.walkRules((rule) => {
-      const [, className] = rule.selector.match(/^\.([\w-]+)/) ?? [];
-      if (className) compiled[className] = rule.toString();
+      const [, className] = rule.selector.match(/^\.([\w\\/-]+)/) ?? [];
+      if (className) compiled[className.replace("\\", "")] = rule.toString();
     });
     return compiled;
   };
@@ -265,21 +224,26 @@ describe("Oort classes", () => {
   it("use the variable they are named after", async () => {
     const compiled = await compile(Object.keys(CLASS_TO_VARIABLE));
     Object.entries(CLASS_TO_VARIABLE).forEach(([className, variable]) => {
-      expect(compiled[className], className).toContain(
-        `var(--oort-${variable})`,
-      );
+      expect(compiled[className], className).toContain(`var(--ds-${variable})`);
     });
   });
 
   it("exist only for the utilities a color is meant for", async () => {
     expect(
       await compile([
-        "bg-oort-placeholder",
-        "text-oort-subtle",
-        "text-oort-status-error-tile",
-        "border-oort-chart-series-1",
+        "bg-ds-placeholder",
+        "text-ds-subtle",
+        "text-ds-status-error-tile",
+        "border-ds-chart-series-1",
       ]),
     ).toEqual({});
+  });
+
+  it("can be made transparent", async () => {
+    const compiled = await compile(["bg-ds-primary/50"]);
+    expect(compiled["bg-ds-primary/50"]).toContain(
+      "var(--ds-background-primary) calc(0.5 * 100%)",
+    );
   });
 
   it("leave today's classes as they were", async () => {
@@ -289,14 +253,12 @@ describe("Oort classes", () => {
   });
 
   it("replace a color but keep a text size in cn()", () => {
-    expect(cn("text-sm", "text-oort-secondary")).toBe(
-      "text-sm text-oort-secondary",
+    expect(cn("text-sm", "text-ds-secondary")).toBe(
+      "text-sm text-ds-secondary",
     );
-    expect(cn("text-muted-slate", "text-oort-secondary")).toBe(
-      "text-oort-secondary",
+    expect(cn("text-muted-slate", "text-ds-secondary")).toBe(
+      "text-ds-secondary",
     );
-    expect(cn("border", "border-oort-default")).toBe(
-      "border border-oort-default",
-    );
+    expect(cn("border", "border-ds-default")).toBe("border border-ds-default");
   });
 });

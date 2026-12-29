@@ -1,5 +1,5 @@
 import { fontFamily } from "tailwindcss/defaultTheme";
-import { OORT_COLORS } from "./src/oort/tokens";
+import { DS_COLORS } from "./src/constants/dsColors";
 
 /** @type {import("tailwindcss").Config} */
 module.exports = {
@@ -157,7 +157,7 @@ module.exports = {
         "template-icon-performance": "var(--template-icon-performance)",
         "template-icon-scratch": "var(--template-icon-scratch)",
       },
-      ...OORT_COLORS,
+      ...DS_COLORS,
       borderRadius: {
         xxl: "calc(var(--radius) + 4px)",
         xl: "calc(var(--radius) + 2px)",
