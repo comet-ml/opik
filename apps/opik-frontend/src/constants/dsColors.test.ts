@@ -25,11 +25,16 @@ const DEFINED = {
   dark: definedIn(mainScss.slice(darkStart)),
 };
 
-const HUES = ["cyan", "fuchsia", "lime", "pink", "teal", "violet", "yellow"];
 const STATUSES = ["error", "success", "warning"];
 
-const hexOf = (name: string, mode: Mode) =>
-  DEFINED[mode].find((color) => color.name === name)?.hex ?? "";
+const namesMatching = (pattern: RegExp) =>
+  DEFINED.light.map(({ name }) => name).filter((name) => pattern.test(name));
+
+const hexOf = (name: string, mode: Mode) => {
+  const color = DEFINED[mode].find((color) => color.name === name);
+  if (!color) throw new Error(`--ds-${name} is not defined in ${mode}`);
+  return color.hex;
+};
 
 const luminance = (hex: string) => {
   const [r, g, b] = [1, 3, 5].map((i) => {
@@ -64,8 +69,6 @@ const ACTIONS = [
   "action-primary-hover",
   "action-primary-active",
 ];
-const SERIES = [1, 2, 3, 4, 5, 6, 7].map((i) => `chart-series-${i}`);
-const ACCENT_MARKS = HUES.map((h) => `accent-${h}-mark`);
 
 const CONTRAST_PAIRS: Pair[] = [
   ...pairs(
@@ -92,25 +95,14 @@ const CONTRAST_PAIRS: Pair[] = [
     ["background-primary-active"],
     GRAPHIC,
   ),
-  ...pairs(
-    ["icon-on-color"],
-    [
-      ...STATUSES.map((s) => `status-${s}-tile`),
-      ...HUES.map((h) => `accent-${h}-tile`),
-    ],
-    GRAPHIC,
-  ),
+  ...pairs(["icon-on-color"], namesMatching(/-tile$/), GRAPHIC),
   ...pairs(
     [
       "border-focus",
       "border-strong",
-      ...STATUSES.flatMap((s) => [
-        `status-${s}-default`,
-        `status-${s}-mark`,
-        `chart-${s}`,
-      ]),
-      ...ACCENT_MARKS,
-      ...SERIES,
+      ...STATUSES.flatMap((s) => [`status-${s}-default`, `chart-${s}`]),
+      ...namesMatching(/-mark$/),
+      ...namesMatching(/^chart-series-/),
     ],
     ["background-primary"],
     GRAPHIC,
@@ -139,8 +131,20 @@ const KNOWN_CONTRAST_GAPS = [
     "status-warning-mark",
     "chart-success",
     "chart-warning",
-    ...ACCENT_MARKS,
-    ...SERIES,
+    "accent-cyan-mark",
+    "accent-fuchsia-mark",
+    "accent-lime-mark",
+    "accent-pink-mark",
+    "accent-teal-mark",
+    "accent-violet-mark",
+    "accent-yellow-mark",
+    "chart-series-1",
+    "chart-series-2",
+    "chart-series-3",
+    "chart-series-4",
+    "chart-series-5",
+    "chart-series-6",
+    "chart-series-7",
   ].map((name) => `light ${name} on background-primary`),
 ];
 
