@@ -55,6 +55,7 @@ import com.comet.opik.infrastructure.llm.decisions.DecisionModels;
 import com.comet.opik.infrastructure.llm.decisions.DecisionsQuestion;
 import com.comet.opik.infrastructure.llm.decisions.DecisionsRequest;
 import com.comet.opik.infrastructure.llm.decisions.DecisionsResponse;
+import com.comet.opik.infrastructure.llm.freemodel.FreeModelLimiter;
 import com.comet.opik.infrastructure.llm.openai.OpenAiDecisionsClient;
 import com.comet.opik.infrastructure.llm.openrouter.decisions.OpenRouterDecisionsClient;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
@@ -1653,7 +1654,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
             providerFactory.register(provider, new RecordingProvider(sentCalls));
             var chatCompletionService = new ChatCompletionService(clientConfig, providerFactory,
                     new ParamResolver(providerFactory, registryService),
-                    new ProviderErrorMessageValidator(clientConfig));
+                    new ProviderErrorMessageValidator(clientConfig), mock(FreeModelLimiter.class));
 
             when(llmProviderFactory.getLlmProvider(anyString())).thenAnswer(delegatesTo(providerFactory));
             when(llmProviderFactory.getStructuredOutputStrategy(anyString())).thenAnswer(delegatesTo(providerFactory));

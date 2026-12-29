@@ -27,6 +27,7 @@ import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.structuredoutput.ToolCallingStrategy;
 import com.comet.opik.domain.threads.TraceThreadService;
+import com.comet.opik.infrastructure.FreeModelConfig;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.llm.LlmModelRegistryTestUtils;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
@@ -41,6 +42,7 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import io.dropwizard.util.Duration;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.NotFoundException;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.AfterEach;
@@ -307,6 +309,20 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
                     .name(name)
                     .parameters(JsonObjectSchema.builder().build())
                     .build();
+        }
+
+        @org.junit.jupiter.api.Test
+        void freeModelJudgeOverTheDailyLimitDoesNoWork() {
+            var message = newMessage();
+            var model = message.code().model();
+            when(model.name()).thenReturn(FreeModelConfig.FREE_MODEL);
+            Mockito.doThrow(new BadRequestException()).when(aiProxyService)
+                    .checkFreeModelDailyLimit(any(), any(), any(), any());
+
+            assertThatThrownBy(() -> scorer.score(message).block()).isInstanceOf(BadRequestException.class);
+
+            verify(aiProxyService, never()).scoreTrace(any(), any(), any());
+            Mockito.verifyNoInteractions(traceThreadService, traceService);
         }
 
         @org.junit.jupiter.api.Test

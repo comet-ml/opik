@@ -1,6 +1,7 @@
 package com.comet.opik.api.resources.v1.events;
 
 import com.comet.opik.api.events.RedisSubscriberMessage;
+import com.comet.opik.domain.llm.ProviderFailures;
 import com.comet.opik.infrastructure.StreamConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
@@ -725,8 +726,12 @@ public abstract class BaseRedisSubscriber<M> implements Managed {
         var nonRetryable = failures.stream()
                 .filter(failure -> !isRetryableException(failure.error()))
                 .map(failure -> {
-                    log.warn("Non-retryable error for messageId '{}', removing from stream",
-                            failure.messageId(), failure.error());
+                    ProviderFailures.refusalMessage(failure.error()).ifPresentOrElse(
+                            // Opik's own answer, so its stack trace says nothing
+                            reason -> log.warn("Refused messageId '{}', removing from stream, reason '{}'",
+                                    failure.messageId(), reason),
+                            () -> log.warn("Non-retryable error for messageId '{}', removing from stream",
+                                    failure.messageId(), failure.error()));
                     return failure;
                 })
                 .toList();

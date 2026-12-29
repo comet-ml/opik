@@ -16,6 +16,7 @@ import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.TemplateConfig;
 import com.comet.opik.infrastructure.llm.antropic.AnthropicModule;
 import com.comet.opik.infrastructure.llm.customllm.CustomLlmModule;
+import com.comet.opik.infrastructure.llm.freemodel.FreeModelLimiter;
 import com.comet.opik.infrastructure.llm.openai.OpenAIModule;
 import com.comet.opik.utils.ChunkedOutputHandlers;
 import com.comet.opik.utils.JsonUtils;
@@ -215,7 +216,7 @@ class WireBodyTableTest {
 
         chatCompletionService = new ChatCompletionService(config.getLlmProviderClient(), llmProviderFactory,
                 new ParamResolver(llmProviderFactory, registryService),
-                new ProviderErrorMessageValidator(config.getLlmProviderClient()));
+                new ProviderErrorMessageValidator(config.getLlmProviderClient()), mock(FreeModelLimiter.class));
     }
 
     @AfterAll

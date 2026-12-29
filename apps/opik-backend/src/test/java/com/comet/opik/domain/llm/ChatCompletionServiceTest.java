@@ -5,6 +5,7 @@ import com.comet.opik.api.evaluators.LlmAsJudgeModelParameters;
 import com.comet.opik.infrastructure.LlmProviderClientConfig;
 import com.comet.opik.infrastructure.llm.customllm.AuthTokenException;
 import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException;
+import com.comet.opik.infrastructure.llm.freemodel.FreeModelLimiter;
 import com.comet.opik.infrastructure.llm.openrouter.OpenRouterDecisionModel;
 import com.comet.opik.infrastructure.llm.vertexai.LlmProviderVertexAI.CutOffBeforeAnsweringException;
 import com.comet.opik.infrastructure.net.RefusedHostException;
@@ -135,7 +136,8 @@ class ChatCompletionServiceTest {
         providerErrorMessageValidator = new ProviderErrorMessageValidator(llmProviderClientConfig);
 
         chatCompletionService = new ChatCompletionService(llmProviderClientConfig, llmProviderFactory,
-                new ParamResolver(llmProviderFactory, bundledRegistry()), providerErrorMessageValidator);
+                new ParamResolver(llmProviderFactory, bundledRegistry()), providerErrorMessageValidator,
+                mock(FreeModelLimiter.class));
     }
 
     @Nested
@@ -487,7 +489,8 @@ class ChatCompletionServiceTest {
 
             when(llmProviderClientConfig.getMaxAttempts()).thenReturn(3);
             var retryingService = new ChatCompletionService(llmProviderClientConfig, llmProviderFactory,
-                    new ParamResolver(llmProviderFactory, bundledRegistry()), providerErrorMessageValidator);
+                    new ParamResolver(llmProviderFactory, bundledRegistry()), providerErrorMessageValidator,
+                    mock(FreeModelLimiter.class));
 
             when(llmProviderFactory.getService(anyString(), anyString())).thenReturn(llmProviderService);
             when(llmProviderService.generate(any(), anyString()))
@@ -511,7 +514,8 @@ class ChatCompletionServiceTest {
 
             when(llmProviderClientConfig.getMaxAttempts()).thenReturn(3);
             var retryingService = new ChatCompletionService(llmProviderClientConfig, llmProviderFactory,
-                    new ParamResolver(llmProviderFactory, bundledRegistry()), providerErrorMessageValidator);
+                    new ParamResolver(llmProviderFactory, bundledRegistry()), providerErrorMessageValidator,
+                    mock(FreeModelLimiter.class));
 
             when(llmProviderFactory.getService(anyString(), anyString())).thenReturn(llmProviderService);
             when(llmProviderService.generate(any(), anyString()))
@@ -1112,7 +1116,8 @@ class ChatCompletionServiceTest {
         private Throwable scoreTraceWithBudget(int maxRetries, RuntimeException providerFailure) {
             when(llmProviderClientConfig.getMaxAttempts()).thenReturn(maxRetries);
             var retryingService = new ChatCompletionService(llmProviderClientConfig, llmProviderFactory,
-                    new ParamResolver(llmProviderFactory, bundledRegistry()), providerErrorMessageValidator);
+                    new ParamResolver(llmProviderFactory, bundledRegistry()), providerErrorMessageValidator,
+                    mock(FreeModelLimiter.class));
             var chatRequest = ChatRequest.builder().messages(UserMessage.from("score this")).build();
             var modelParameters = podamFactory.manufacturePojo(LlmAsJudgeModelParameters.class);
 
