@@ -3072,6 +3072,34 @@ class SpansResourceTest {
             getAndAssert(expectedSpanBuilder.build(), null, API_KEY, TEST_WORKSPACE);
         }
 
+        @Test
+        @DisplayName("when the update is stored before the create, then the cost the create sends stays")
+        void when__spanUpdateIsStoredBeforeTheCreate__thenTheCostTheCreateSendsStays() {
+            var id = generator.generate();
+            // Only the provider's row for the full name prices this model
+            var spanUpdate = podamFactory.manufacturePojo(SpanUpdate.class).toBuilder()
+                    .projectId(null)
+                    .model("meta-llama/llama-3.3-70b-instruct")
+                    .provider("openrouter")
+                    .usage(Map.of("prompt_tokens", 1000, "completion_tokens", 200))
+                    .totalEstimatedCost(null)
+                    .build();
+            spanResourceClient.updateSpan(id, spanUpdate, API_KEY, TEST_WORKSPACE);
+
+            var newSpan = podamFactory.manufacturePojo(Span.class).toBuilder()
+                    .projectName(spanUpdate.projectName())
+                    .traceId(spanUpdate.traceId())
+                    .parentSpanId(spanUpdate.parentSpanId())
+                    .id(id)
+                    .feedbackScores(null)
+                    .totalEstimatedCost(new BigDecimal("0.25"))
+                    .build();
+            spanResourceClient.createSpan(newSpan, API_KEY, TEST_WORKSPACE);
+
+            var stored = spanResourceClient.getById(id, TEST_WORKSPACE, API_KEY);
+            assertThat(stored.totalEstimatedCost()).isEqualByComparingTo("0.25");
+        }
+
         @ParameterizedTest
         @MethodSource
         @DisplayName("when span update and insert conflict, then return 409")

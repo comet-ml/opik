@@ -354,6 +354,19 @@ class CostServicePriceTest {
     }
 
     @Test
+    void priceUnderTheProvidersFullNameOnlyFillsACostTheMetadataLacks() {
+        var filled = CostService.price("meta-llama/llama-3.3-70b-instruct", "openrouter", usage(1000, 0, 500), null,
+                PriceLayers.BUILT_IN_ONLY, PriceLookupCaller.SPAN);
+        var sent = CostService.price("meta-llama/llama-3.3-70b-instruct", "openrouter", usage(1000, 0, 500),
+                HALF_A_DOLLAR_METADATA, PriceLayers.BUILT_IN_ONLY, PriceLookupCaller.SPAN);
+
+        assertThat(filled.cost()).isPositive();
+        assertThat(filled.source()).isEqualTo(CostSource.BUILT_IN);
+        assertThat(sent.cost()).isEqualByComparingTo("0.5");
+        assertThat(sent.source()).isEqualTo(CostSource.METADATA);
+    }
+
+    @Test
     void priceOfAnUnpricedModelFallsBackToTheMetadataCost() {
         var priced = CostService.price("aide-gpt-5-mini", "azure", usage(1000, 0, 500), HALF_A_DOLLAR_METADATA,
                 PriceLayers.BUILT_IN_ONLY, PriceLookupCaller.SPAN);

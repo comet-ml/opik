@@ -66,6 +66,20 @@ class ModelPriceExplainerTest {
                 .build();
     }
 
+    @Test
+    void explainShowsTheRowForTheFullNameThatPricedTheSpan() {
+        var builtIn = ModelPriceTable.get("qwen/qwen3.8-27b", "groq");
+
+        var resolution = ModelPriceExplainer.explain(request("qwen/qwen3.8-27b", "groq", 1_000_000, 0, 0),
+                PriceLayers.NO_ORGANIZATION);
+
+        assertThat(resolution.costSource()).isEqualTo(CostSource.BUILT_IN);
+        assertThat(resolution.match().provider()).isEqualTo("groq");
+        assertThat(new BigDecimal(resolution.cost()))
+                .isEqualByComparingTo(builtIn.price().inputPrice().movePointRight(6));
+        assertThat(resolution.lines()).extracting(CustomModelPriceLine::source).contains(CostSource.BUILT_IN);
+    }
+
     private static CustomModelPriceUnitLine sliceLine(String fieldKey, String label, String rate, long amount,
             String cost) {
         return CustomModelPriceUnitLine.builder()

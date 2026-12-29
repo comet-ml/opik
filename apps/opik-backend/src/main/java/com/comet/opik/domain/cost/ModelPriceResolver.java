@@ -27,7 +27,8 @@ import java.util.stream.Stream;
  * the provider and then its siblings, each followed by the spellings that keep a vendor prefix, which only a row named
  * the way LiteLLM files a gateway's models matches, then {@link CustomModelPrice#ANY_PROVIDER}. Then the built-in
  * rows: the provider and the providers LiteLLM files the same vendor's other models under, each tried with every
- * spelling, and last the provider a model-name prefix names.
+ * spelling, and last the provider a model-name prefix names. A span none of them prices then gets the price its
+ * provider files under the full {@code <vendor>/<model>} name.
  */
 @Slf4j
 @UtilityClass
@@ -56,11 +57,12 @@ class ModelPriceResolver {
      * The price to bill, and the row the span matched: the organization's {@code customRow}, else a built-in one. For
      * an alias, {@code targetRow} is the organization's row it led to, if it led to one. {@code builtIn} is the
      * built-in row under the price: the one matched, or the base an organization row's rates replace.
+     * {@code foundByFullName} is set when only {@link #findUnderFullName} found the price.
      */
     @Builder(toBuilder = true)
     record PriceMatch(@NonNull ModelPrice price, @NonNull String provider, @NonNull NameForm nameForm,
             @Nullable CustomModelPrice customRow, @Nullable CustomModelPrice targetRow,
-            @Nullable BuiltInModelPrice builtIn) {
+            @Nullable BuiltInModelPrice builtIn, boolean foundByFullName) {
 
         /** The organization's fixed row whose rates the price carries: the matched row, or the one an alias led to. */
         @Nullable CustomModelPrice fixedRow() {
@@ -77,20 +79,28 @@ class ModelPriceResolver {
         return resolve(modelName, provider, PriceLayers.BUILT_IN_ONLY);
     }
 
+    /**
+     * The price the organization's rows are checked, listed and based on. It leaves out the prices
+     * {@link #resolveForProvider} finds by the full name, which only go to spans no row and no other lookup prices.
+     */
     Optional<PriceMatch> resolve(@Nullable String modelName, @Nullable String provider, @NonNull PriceLayers layers) {
         if (StringUtils.isBlank(modelName)) {
             return Optional.empty();
         }
-        return resolveForProvider(modelName, ProviderRegistry.resolve(provider, modelName), layers);
+        return findPrice(modelName, ProviderRegistry.resolve(provider, modelName), layers, true);
     }
 
-    // CostService needs the resolved provider for usage too, so it resolves it once per span and passes it in here.
+    /**
+     * The price of a span. CostService needs the resolved provider for usage too, so it resolves it once per span and
+     * passes it in here.
+     */
     Optional<PriceMatch> resolveForProvider(@Nullable String modelName, @NonNull Optional<String> resolvedProvider,
             @NonNull PriceLayers layers) {
         if (StringUtils.isBlank(modelName)) {
             return Optional.empty();
         }
-        Optional<PriceMatch> match = findPrice(modelName, resolvedProvider, layers, true);
+        Optional<PriceMatch> match = findPrice(modelName, resolvedProvider, layers, true)
+                .or(() -> findUnderFullName(modelName, resolvedProvider));
         if (log.isDebugEnabled()) {
             match.ifPresentOrElse(
                     found -> log.debug("Found model price, model '{}', provider '{}', name form '{}'", modelName,
@@ -433,6 +443,17 @@ class ModelPriceResolver {
             return Optional.empty();
         }
         return findUnder(ProviderRegistry.priceLookupOrder(providerFromPrefix), spellings);
+    }
+
+    // OpenRouter's meta-llama/llama-3.3-70b-instruct is filed under that whole name, while every lookup above drops the
+    // vendor. It runs after all of them, so it never changes a price a span already gets. A row without a rate, like
+    // openrouter/auto, prices nothing, so its spans still count as unpriced.
+    private Optional<PriceMatch> findUnderFullName(String modelName, Optional<String> resolvedProvider) {
+        return resolvedProvider
+                .flatMap(provider -> findUnder(ProviderRegistry.priceLookupOrder(provider),
+                        gatewaySpellings(modelName, spellings(ModelPriceTable.parseModelName(modelName)))))
+                .filter(match -> match.price().hasTokenPrices() || match.price().isPricedPerUnit())
+                .map(match -> match.toBuilder().foundByFullName(true).build());
     }
 
     private String normalize(String modelName) {
