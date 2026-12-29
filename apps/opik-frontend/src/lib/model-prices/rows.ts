@@ -172,7 +172,9 @@ const PROVIDER_ALIASES: Record<string, string> = {
 
 export const canonicalProviderOf = (provider?: string | null) => {
   const name = text(provider).toLowerCase();
-  return PROVIDER_ALIASES[name] ?? name;
+  return Object.prototype.hasOwnProperty.call(PROVIDER_ALIASES, name)
+    ? PROVIDER_ALIASES[name]
+    : name;
 };
 
 // When a row's own provider files no price under the name without its vendor,

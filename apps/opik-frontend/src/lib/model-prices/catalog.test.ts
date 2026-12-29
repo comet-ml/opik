@@ -1256,6 +1256,15 @@ describe("builtInLookup", () => {
       expect(findBuiltIn([vendor, own], row.model, "Together")).toBe(own);
     });
 
+    it.each(["constructor", "__proto__"])(
+      "finds the vendor's built-in price for a provider named %s",
+      (provider) => {
+        expect(findBuiltIn(aggregatorBuiltIns, row.model, provider)).toBe(
+          aggregatorBuiltIns[0],
+        );
+      },
+    );
+
     it("keeps the vendor's built-in price when the aggregator's has no rate", () => {
       const [vendor, aggregator] = aggregatorBuiltIns;
       const unpriced = { ...aggregator, input_price: "0", output_price: "0" };
