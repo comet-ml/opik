@@ -57,13 +57,15 @@ class EvaluationEntityFactory {
     private static final String MODE_INLINE = "inline";
     private static final String MODE_AGENTIC_TOOLS = "agentic_tools";
     private static final String BUDGET_EXCEEDED_TAG = "budget_exceeded";
+    private static final String REPORTED_MODEL_METADATA_KEY = "reported_model";
 
     private final @NonNull IdGenerator idGenerator;
     private final @NonNull @Config("responseFormatting") ResponseFormattingConfig responseFormattingConfig;
 
     /**
-     * One {@code llm} span per LLM round-trip; carries usage + resolved model/provider for costing. The model reported
-     * by the response, when there is one, wins over the configured one, as in {@link #decisionSpan}.
+     * One {@code llm} span per LLM round-trip; carries usage + resolved model/provider for costing. The span is named
+     * after the configured model, as the playground and experiments name theirs, so the organization's price for it
+     * applies. The model reported by the response, when there is one, goes to the metadata.
      */
     Span llmSpan(EvaluationContext eval, ChatRequest request, ChatResponse response, Throwable error, Instant start) {
         var spanBuilder = Span.builder()
@@ -81,10 +83,8 @@ class EvaluationEntityFactory {
 
         if (response != null) {
             spanBuilder.output(buildResponseOutput(response))
+                    .metadata(reportedModelMetadata(response.modelName()))
                     .usage(LlmUsageExtractor.toUsageMap(response));
-            if (StringUtils.isNotBlank(response.modelName())) {
-                spanBuilder.model(response.modelName());
-            }
         }
         if (error != null) {
             spanBuilder.errorInfo(toErrorInfo(error));
@@ -95,9 +95,9 @@ class EvaluationEntityFactory {
 
     /**
      * One {@code llm} span per Decisions API call. The model reported by the response (the dated slug that
-     * answered) wins over the configured alias. The cost is the one OpenRouter reports for Jev, which isn't in the
-     * price table under its OpenRouter slug; OpenAI reports none, so gpt-6-luna is priced from the price table
-     * when the span is stored.
+     * answered) goes to the metadata, as in {@link #llmSpan}. OpenRouter reports the cost for Jev, which is the
+     * answering slug's, so that slug also names the span; OpenAI reports none, so gpt-6-luna is priced from the price
+     * table, under the configured name, when the span is stored.
      */
     Span decisionSpan(EvaluationContext eval, DecisionsRequest request, DecisionsResponse response,
             Throwable error, Instant start) {
@@ -116,13 +116,14 @@ class EvaluationEntityFactory {
 
         if (response != null) {
             spanBuilder.output(JsonUtils.valueToTree(Map.of("answers", Objects.requireNonNullElse(
-                    response.answers(), Map.of()))));
-            if (response.model() != null) {
-                spanBuilder.model(response.model());
-            }
+                    response.answers(), Map.of()))))
+                    .metadata(reportedModelMetadata(response.model()));
             if (response.usage() != null) {
                 spanBuilder.usage(toUsageMap(response.usage()))
                         .totalEstimatedCost(response.usage().cost());
+                if (response.usage().cost() != null && StringUtils.isNotBlank(response.model())) {
+                    spanBuilder.model(response.model());
+                }
             }
         }
         if (error != null) {
@@ -130,6 +131,12 @@ class EvaluationEntityFactory {
         }
 
         return spanBuilder.build();
+    }
+
+    private static JsonNode reportedModelMetadata(String reportedModel) {
+        return StringUtils.isBlank(reportedModel)
+                ? null
+                : JsonUtils.valueToTree(Map.of(REPORTED_MODEL_METADATA_KEY, reportedModel));
     }
 
     private static Map<String, Integer> toUsageMap(DecisionsResponse.Usage usage) {

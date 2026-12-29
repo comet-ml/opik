@@ -3296,9 +3296,7 @@ class DatasetsResourceTest {
 
             IntStream.range(0, unexpectedDatasetCount)
                     .parallel()
-                    .mapToObj(i -> createDatasetWithExperiment(apiKey, workspaceName, null))
-                    .sorted(Comparator.comparing(Dataset::id))
-                    .toList();
+                    .forEach(i -> createDatasetWithExperiment(apiKey, workspaceName, null));
 
             List<Dataset> expectedMatchedDatasets = IntStream.range(0, expectedMatchCount)
                     .parallel()
@@ -7824,42 +7822,40 @@ class DatasetsResourceTest {
         private void createDatasetItems(List<DatasetItem> items) {
             for (int i = 0; i < 5; i++) {
                 if (i == 0) {
+                    Map<String, JsonNode> data = new HashMap<>();
+                    data.put("sql_tag", JsonUtils.readTree("sql_test"));
+                    data.put("sql_rate", JsonUtils.readTree(100));
+                    data.put("sql_urls", JsonUtils.readTree(List.of("https://example.com",
+                            "https://test.org", "https://sql_match.io")));
+                    data.put("input", JsonUtils
+                            .getJsonNodeFromString(
+                                    JsonUtils.writeValueAsString(Map.of("input", "sql_cost"))));
+                    data.put("expected_output", JsonUtils
+                            .getJsonNodeFromString(
+                                    JsonUtils.writeValueAsString(Map.of("output", "sql_cost"))));
+                    data.put("metadata", JsonUtils
+                            .getJsonNodeFromString(
+                                    JsonUtils.writeValueAsString(Map.of("sql_cost", 10))));
+                    data.put("meta_field",
+                            JsonUtils.readTree(Map.of("version", new String[]{"10", "11", "12"})));
+                    data.put("releases", JsonUtils.readTree(
+                            List.of(
+                                    Map.of("fixes", new String[]{"10", "11", "12"}, "version", "1.0"),
+                                    Map.of("fixes", new String[]{"10", "11", "12"}, "version", "1.1"),
+                                    Map.of("fixes", new String[]{"10", "45", "30"}, "version",
+                                            "1.2"))));
+                    data.put("json_node", JsonUtils.readTree(Map.of("test", "1233", "test2", "12338")));
+                    data.put(RandomStringUtils.randomAlphanumeric(5),
+                            BigIntegerNode.valueOf(new BigInteger("18446744073709551615")));
+                    data.put(RandomStringUtils.randomAlphanumeric(5), DoubleNode.valueOf(132432432.79995));
+                    data.put(RandomStringUtils.randomAlphanumeric(5),
+                            DoubleNode.valueOf(1.1844674407370955444555));
+                    data.put(RandomStringUtils.randomAlphanumeric(5), IntNode.valueOf(100000000));
+                    data.put(RandomStringUtils.randomAlphanumeric(5), BooleanNode.valueOf(true));
                     DatasetItem item = DatasetResourceClient.buildDatasetItem(factory)
                             .toBuilder()
                             .source(DatasetItemSource.SDK)
-                            .data(new HashMap<>() {
-                                {
-                                    put("sql_tag", JsonUtils.readTree("sql_test"));
-                                    put("sql_rate", JsonUtils.readTree(100));
-                                    put("sql_urls", JsonUtils.readTree(List.of("https://example.com",
-                                            "https://test.org", "https://sql_match.io")));
-                                    put("input", JsonUtils
-                                            .getJsonNodeFromString(
-                                                    JsonUtils.writeValueAsString(Map.of("input", "sql_cost"))));
-                                    put("expected_output", JsonUtils
-                                            .getJsonNodeFromString(
-                                                    JsonUtils.writeValueAsString(Map.of("output", "sql_cost"))));
-                                    put("metadata", JsonUtils
-                                            .getJsonNodeFromString(
-                                                    JsonUtils.writeValueAsString(Map.of("sql_cost", 10))));
-                                    put("meta_field",
-                                            JsonUtils.readTree(Map.of("version", new String[]{"10", "11", "12"})));
-                                    put("releases", JsonUtils.readTree(
-                                            List.of(
-                                                    Map.of("fixes", new String[]{"10", "11", "12"}, "version", "1.0"),
-                                                    Map.of("fixes", new String[]{"10", "11", "12"}, "version", "1.1"),
-                                                    Map.of("fixes", new String[]{"10", "45", "30"}, "version",
-                                                            "1.2"))));
-                                    put("json_node", JsonUtils.readTree(Map.of("test", "1233", "test2", "12338")));
-                                    put(RandomStringUtils.randomAlphanumeric(5),
-                                            BigIntegerNode.valueOf(new BigInteger("18446744073709551615")));
-                                    put(RandomStringUtils.randomAlphanumeric(5), DoubleNode.valueOf(132432432.79995));
-                                    put(RandomStringUtils.randomAlphanumeric(5),
-                                            DoubleNode.valueOf(1.1844674407370955444555));
-                                    put(RandomStringUtils.randomAlphanumeric(5), IntNode.valueOf(100000000));
-                                    put(RandomStringUtils.randomAlphanumeric(5), BooleanNode.valueOf(true));
-                                }
-                            })
+                            .data(data)
                             .traceId(null)
                             .spanId(null)
                             .build();

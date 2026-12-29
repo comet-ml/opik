@@ -1191,6 +1191,13 @@ inference:
     decideDeadline: 5s
     decideMargin: 1s
 
+judgeAlignment:
+  #  Default: empty (no workspace)
+  #  Description: Comma-separated workspace ids judge alignment is on for, or * for every workspace, those created later
+  #   included. Sets the UI toggle judge_alignment_enabled for the caller's workspace. Quoted, since a bare * is a YAML
+  #   alias
+  enabledWorkspaces: ""
+
 aiLabels:
   # Same values as config.yml's aiLabels block; see it for what each key means. Only the keys without a Java default.
   #  Default: empty (no workspace)
@@ -1586,6 +1593,47 @@ traceThreadConfig:
   # Default: 100
   # Description: Max number of entries to evict when publishing to the Redis stream (0 = no limit) if over max length
   streamTrimLimit: 100
+
+# Free Model configuration (admin-configured server-side LLM provider)
+# Note: The model name "opik-free-model" is hardcoded and cannot be changed.
+# This ensures backward compatibility with automation rules that store the model name.
+freeModel:
+  # Description: Whether to enable the free model provider
+  # Default: false
+  enabled: false
+  # Description: Actual model name sent to the AI server (the underlying LLM)
+  # Default: empty
+  actualModel: ""
+  # Description: Provider name stored in spans for cost tracking (e.g., "openai")
+  # Default: empty
+  spanProvider: ""
+  # Description: Base URL for OpenAI-compatible endpoint (e.g., "https://api.openai.com/v1")
+  # Default: empty
+  baseUrl: ""
+  # Description: API key for the endpoint (optional for auth-less endpoints)
+  # Default: empty
+  apiKey: ""
+  # Description: The most tokens one request can send to the free model, estimated from its length (4 characters per
+  #   token). Text in languages such as Chinese or Japanese has more tokens than the estimate, and the images of a
+  #   judge aren't counted. A larger request is refused with a message for the user. 0 means no limit
+  # Default: 0
+  maxTokensPerCall: 0
+  # Description: The most tokens of one answer, applied only while there is another limit. A longer answer is cut.
+  #   0 means no limit
+  # Default: 8192
+  maxAnswerTokensPerCall: 8192
+  # Description: The most tokens the workspaces of an organization on a free plan can use together in a UTC day, as the
+  #   provider reports them for the requests and answers of the calls that worked. Calls running at the same time can
+  #   go over it. A workspace whose organization isn't known has the limit for itself. 0 means no limit
+  # Default: 0
+  dailyTokensFreePlan: 0
+  # Description: The same limit for every other organization. 0 means no limit
+  # Default: 0
+  dailyTokensPaidPlan: 0
+  # Description: Comma-separated ids of the organizations without a daily limit nor maxTokensPerCall.
+  #   maxAnswerTokensPerCall still applies to them
+  # Default: empty
+  unlimitedOrganizations: ""
 
 # Dataset Versioning Migration configuration
 # Includes both lazy migration (on-demand) and items_total migration (startup)

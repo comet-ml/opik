@@ -49,8 +49,10 @@ DEFAULT_EXCLUDE = "^$"     # pre-commit default: match nothing
 TOOLCHAIN_BY_ID = {
     "spotless": "java",
     "swagger-resolve": "java",
+    "errorprone": "java",
     "fe-lint": "node-fe",
     "fe-typecheck": "node-fe",
+    "fe-oort-lint": "node-fe",
     "no-private-fe-plugins": "none",  # plain bash, but gated to FE paths
     "ts-sdk-eslint": "node-ts",
     "ts-sdk-typecheck": "node-ts",

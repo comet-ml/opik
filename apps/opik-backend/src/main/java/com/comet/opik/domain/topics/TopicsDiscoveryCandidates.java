@@ -142,7 +142,10 @@ class TopicsDiscoveryCandidates {
         return delays.get(Math.min(failures, delays.size()) - 1);
     }
 
-    /** Whether the project's last failed discovery run, if any, is older than its retry delay of {@code delays}. */
+    /**
+     * Whether the project's last discovery run that failed or found no topic, if any, is older than its retry delay of
+     * {@code delays}.
+     */
     static boolean retryDue(@NonNull List<Duration> delays, @NonNull ListlessProject project, @NonNull Instant now) {
         if (project.failedRuns() == 0 || project.runFinishedAt() == null) {
             return true;

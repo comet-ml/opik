@@ -120,6 +120,11 @@ public class OnlineScoringSpanLlmAsJudgeScorer extends OnlineScoringBaseScorer<S
      */
     @Override
     protected Mono<Void> score(@NonNull SpanToScoreLlmAsJudge message) {
+        return withinFreeModelLimit(aiProxyService, message.llmAsJudgeCode().model().name(), message.workspaceId(),
+                message.ruleId(), userFacingLogger, Mono.defer(() -> judgeWithinLimit(message)));
+    }
+
+    private Mono<Void> judgeWithinLimit(SpanToScoreLlmAsJudge message) {
         var span = message.span();
         log.info("Message received with spanId '{}', userName '{}', to be scored in '{}'",
                 span.id(), message.userName(), message.llmAsJudgeCode().model().name());

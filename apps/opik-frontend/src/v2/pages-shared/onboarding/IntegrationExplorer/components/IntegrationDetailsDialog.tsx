@@ -24,6 +24,12 @@ import { IntegrationStep } from "./IntegrationStep";
 import AdditionalIntegrationSteps from "@/shared/OnboardingIntegrationsPage/AdditionalIntegrationSteps";
 import { useFeatureFlagVariantKey } from "posthog-js/react";
 import CodeExecutor from "@/v2/pages-shared/onboarding/CodeExecutor/CodeExecutor";
+import CopyCodeButton from "@/v2/pages-shared/onboarding/CopyCodeButton";
+import OpenPromptButton from "@/v2/pages-shared/onboarding/OpenPromptButton";
+import { buildInstrumentPrompt } from "@/v2/pages-shared/onboarding/helpers";
+import { useTrackOnboardingEvent } from "@/v2/pages-shared/onboarding/useOnboardingFlow";
+import ApiKeyCopyButton from "@/shared/ApiKeyCopyButton/ApiKeyCopyButton";
+import { OpikEvent } from "@/lib/analytics/tracking";
 import { useTheme } from "@/contexts/theme-provider";
 import { THEME_MODE } from "@/constants/theme";
 import { usePermissions } from "@/contexts/PermissionsContext";
@@ -58,6 +64,7 @@ const IntegrationDetailsDialog: React.FunctionComponent<
   const { projectName, isLoading: isProjectNameLoading } =
     useActiveProjectNameQuery();
   const { themeMode } = useTheme();
+  const trackOnboardingEvent = useTrackOnboardingEvent();
   const {
     permissions: { canLogTraceSpanThread },
   } = usePermissions();
@@ -76,14 +83,6 @@ const IntegrationDetailsDialog: React.FunctionComponent<
     workspaceName,
     apiKey,
     shouldMaskApiKey: true,
-    withHighlight: true,
-    projectName,
-  });
-
-  const { code: codeWithConfigToCopy } = putConfigInCode({
-    code: selectedIntegration.code,
-    workspaceName,
-    apiKey,
     withHighlight: true,
     projectName,
   });
@@ -131,6 +130,21 @@ const IntegrationDetailsDialog: React.FunctionComponent<
             in our docs.
           </div>
 
+          {selectedIntegration.code && (
+            <IntegrationStep
+              title="Set up with your coding agent"
+              className="mb-6"
+            >
+              <OpenPromptButton
+                prompt={buildInstrumentPrompt({
+                  workspaceName,
+                  projectName,
+                  apiKey,
+                })}
+                integration={selectedIntegration.id}
+              />
+            </IntegrationStep>
+          )}
           <IntegrationStep
             title={
               selectedIntegration.installTitle ?? INSTALL_OPIK_DEFAULT_TITLE
@@ -142,7 +156,14 @@ const IntegrationDetailsDialog: React.FunctionComponent<
             className="mb-6"
           >
             <div className="min-h-7">
-              <CodeHighlighter data={selectedIntegration.installCommand} />
+              <CodeHighlighter
+                data={selectedIntegration.installCommand}
+                onCopy={() =>
+                  trackOnboardingEvent(OpikEvent.ONBOARDING_INSTALL_COPIED, {
+                    integration: selectedIntegration.id,
+                  })
+                }
+              />
             </div>
           </IntegrationStep>
           {selectedIntegration.additionalSteps && (
@@ -160,11 +181,26 @@ const IntegrationDetailsDialog: React.FunctionComponent<
               title={`2. Run the following code to get started with ${selectedIntegration.title}`}
               className="mb-6"
             >
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <CopyCodeButton
+                  code={codeWithConfig}
+                  integration={selectedIntegration.id}
+                />
+                <ApiKeyCopyButton
+                  id="copy-api-key-button-integration"
+                  size="xs"
+                  onCopy={() =>
+                    trackOnboardingEvent(OpikEvent.ONBOARDING_API_KEY_COPIED, {
+                      location: "integration-dialog",
+                      integration: selectedIntegration.id,
+                    })
+                  }
+                />
+              </div>
               {exampleRun && canShowCodeExecutor ? (
                 <CodeExecutor
                   exampleRun={exampleRun}
                   data={codeWithConfig}
-                  copyData={codeWithConfigToCopy}
                   workspaceName={workspaceName}
                   projectName={projectName}
                   isProjectNameLoading={isProjectNameLoading}
@@ -173,9 +209,9 @@ const IntegrationDetailsDialog: React.FunctionComponent<
               ) : (
                 <CodeHighlighter
                   data={codeWithConfig}
-                  copyData={codeWithConfigToCopy}
                   highlightedLines={lines}
                   language={selectedIntegration.codeLanguage}
+                  hideCopy
                 />
               )}
             </IntegrationStep>

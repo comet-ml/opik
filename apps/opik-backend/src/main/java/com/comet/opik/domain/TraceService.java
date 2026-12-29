@@ -114,7 +114,8 @@ public interface TraceService {
      */
     Mono<Set<UUID>> findTraceIdsInProject(Set<UUID> traceIds, UUID projectId);
 
-    Mono<TraceDetails> getTraceDetailsById(UUID id);
+    /** The workspace and project of a trace, among the given workspaces. */
+    Mono<TraceDetails> getTraceDetailsById(UUID id, Set<String> workspaceIds);
 
     Mono<Void> delete(Set<UUID> ids, UUID projectId);
 
@@ -597,8 +598,11 @@ class TraceServiceImpl implements TraceService {
     }
 
     @Override
-    public Mono<TraceDetails> getTraceDetailsById(UUID id) {
-        return template.nonTransaction(connection -> dao.getTraceDetailsById(id, connection))
+    public Mono<TraceDetails> getTraceDetailsById(@NonNull UUID id, @NonNull Set<String> workspaceIds) {
+        if (workspaceIds.isEmpty()) {
+            return Mono.error(failWithNotFound("Trace", id.toString()));
+        }
+        return template.nonTransaction(connection -> dao.getTraceDetailsById(id, workspaceIds, connection))
                 .switchIfEmpty(Mono.defer(() -> Mono.error(failWithNotFound("Trace", id.toString()))));
     }
 

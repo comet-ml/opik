@@ -67,15 +67,15 @@ NESTED_SPAN_ENVIRONMENT_MISMATCH_WARNING_MESSAGE = (
     'However, the environment "{}" from the parent trace will be used instead.'
 )
 
-PARSE_API_KEY_EMPTY_KEY = "Can not parse empty Opik API key"
+PARSE_OPIK_KEY_EMPTY_KEY = "Can not parse empty Opik API key"
 
-PARSE_API_KEY_EMPTY_EXPECTED_ATTRIBUTES = (
+PARSE_OPIK_KEY_EMPTY_EXPECTED_ATTRIBUTES = (
     "Expected attributes not found in the Opik API key"
 )
 
-PARSE_API_KEY_TOO_MANY_PARTS = "Too many parts (%d) found in the Opik API key"
+PARSE_OPIK_KEY_TOO_MANY_PARTS = "Too many parts (%d) found in the Opik API key"
 
-PARSE_API_KEY_MALFORMED_ATTRIBUTES = (
+PARSE_OPIK_KEY_MALFORMED_ATTRIBUTES = (
     "Can not parse the attributes encoded in the Opik API key, so the Opik URL "
     "is not taken from the key. Check that the key was copied in full, or set "
     "the URL with `url_override` or the OPIK_URL_OVERRIDE environment variable"

@@ -34,13 +34,19 @@ Read `.agents/skills/oort/checks.md` in full. Open `glossary.md`, `components.md
 
 ### 3. Run the automatic checks
 
-Run each pattern from the "Automatic checks" section of `checks.md` on the added lines:
+For the current branch, run the lint and report every error it prints. It already leaves out what is not a real hit. Look at a warning before you report it.
 
 ```bash
-perl -ne 'print "$.:$_" if /<pattern>/' <dir>/oort-added.txt
+npm --prefix apps/opik-frontend run lint:oort
 ```
 
-Look at each hit before reporting it. Drop hits that are not what the check means, such as "Error" in a type name rather than in text a user sees.
+For a PR, do not run it: your checkout does not have its code. Its CI runs the same lint, in the job with "Oort design checks" in its name:
+
+```bash
+gh pr checks <number> | grep Oort
+```
+
+If the lint cannot start or the PR has no such job, list "Automatic checks" under "Not checked".
 
 ### 4. Run the judgment checks
 
