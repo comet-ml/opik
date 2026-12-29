@@ -114,8 +114,13 @@ check_empty "test-only java omits swagger-resolve" \
 # errorprone analyzes test sources too, so a test-only change still emits it,
 # with the java toolchain.
 out=$(printf 'apps/opik-backend/src/test/java/com/comet/opik/FooTest.java\n' | python3 scripts/precommit-detect-hooks.py .pre-commit-config.yaml)
-check "test-only java emits errorprone" '"id": "errorprone"'  "$out"
+check "test-only java emits errorprone" 'errorprone'          "$(printf '%s' "$out" | leg_ids)"
 check "errorprone provisions java"      '"toolchain": "java"' "$out"
+# It gates on Java sources, pom.xml and lombok.config, not on resources such as migrations.
+check_empty "resource-only change omits errorprone" \
+	"$(printf 'apps/opik-backend/src/main/resources/liquibase/db-app-state/migrations/000001_foo.sql\n' | python3 scripts/precommit-detect-hooks.py .pre-commit-config.yaml | leg_ids | grep -o 'errorprone' || true)"
+check "lombok.config emits errorprone" 'errorprone' \
+	"$(printf 'apps/opik-backend/lombok.config\n' | python3 scripts/precommit-detect-hooks.py .pre-commit-config.yaml | leg_ids)"
 
 echo "precommit-hook-desc.py:"
 # Single shared resolver both tables use. Substring match, TSV order honoured

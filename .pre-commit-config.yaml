@@ -227,7 +227,7 @@ repos:
         name: ☕ errorprone — java backend static analysis
         entry: mvn -B -ntp -q -f apps/opik-backend/pom.xml test-compile -Perrorprone -Dspotless.skip=true -Dresolve.skip=true
         language: system
-        files: ^apps/opik-backend/(src/|pom\.xml$)
+        files: ^apps/opik-backend/(src/(main|test)/java/|pom\.xml$|lombok\.config$)
         pass_filenames: false
         stages: [manual]
 
