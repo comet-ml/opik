@@ -94,7 +94,7 @@ public class AlertBucketService {
             return cjson.decode(firstSeen) + cjson.decode(redis.call('HGET', KEYS[1], '"windowSize"'))
             """;
 
-    /** Removes bucket ARGV[1] from the index, unless it is there for a later window than one ready at ARGV[2]. */
+    /** Removes bucket ARGV[1] from the index, unless it is ready later than ARGV[2]. */
     private static final String REMOVE_FROM_INDEX_SCRIPT = """
             local readyTimestamp = redis.call('ZSCORE', KEYS[1], ARGV[1])
             if readyTimestamp and tonumber(readyTimestamp) <= tonumber(ARGV[2]) then
@@ -197,14 +197,14 @@ public class AlertBucketService {
      * Also renews the TTL on the index to 2x the bucket TTL duration.
      *
      * @param bucketKey the bucket key to remove
-     * @param readyTimestamp when the removed window was ready; entries with a later timestamp are kept
+     * @param cutoffTimestamp entries that are ready later than this are kept
      * @return Mono that completes when the bucket is removed from the index
      */
-    private Mono<Void> removeBucketFromIndex(String bucketKey, long readyTimestamp) {
+    private Mono<Void> removeBucketFromIndex(String bucketKey, long cutoffTimestamp) {
         var index = redissonClient.getScoredSortedSet(indexKey(bucketKey));
         long indexTtlMillis = webhookConfig.getDebouncing().getBucketTtl().toMilliseconds() * 2;
 
-        return runScript(REMOVE_FROM_INDEX_SCRIPT, indexKey(bucketKey), toStoredValue(bucketKey), readyTimestamp)
+        return runScript(REMOVE_FROM_INDEX_SCRIPT, indexKey(bucketKey), toStoredValue(bucketKey), cutoffTimestamp)
                 .flatMap(removed -> {
                     if (removed == 1) {
                         log.debug("Removed bucket '{}' from index", bucketKey);
@@ -344,7 +344,7 @@ public class AlertBucketService {
         return removeEvents(bucketKey, 0, 0, Instant.now().toEpochMilli());
     }
 
-    private Mono<Void> removeEvents(String bucketKey, long firstSeen, long lastEvent, long readyTimestamp) {
+    private Mono<Void> removeEvents(String bucketKey, long firstSeen, long lastEvent, long cutoffTimestamp) {
         var debouncing = webhookConfig.getDebouncing();
 
         // The index goes last: if a step fails, the bucket is still in the index and the next job run retries it
@@ -357,7 +357,7 @@ public class AlertBucketService {
                 .flatMap(newReadyTimestamp -> {
                     if (newReadyTimestamp == 0) {
                         log.info("Bucket '{}' has no events left, removing it from the index", bucketKey);
-                        return removeBucketFromIndex(bucketKey, readyTimestamp);
+                        return removeBucketFromIndex(bucketKey, cutoffTimestamp);
                     }
                     log.info("Bucket '{}' got new events while it was processed, keeping them", bucketKey);
                     return addBucketToIndex(bucketKey, newReadyTimestamp);
