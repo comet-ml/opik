@@ -44,6 +44,23 @@ public interface AutomationRuleEvaluatorDAO extends AutomationRuleDAO {
             """)
     <T> int updateEvaluator(@Bind("id") UUID id, @BindMethods("rule") AutomationRuleEvaluatorModel<T> rule);
 
+    /**
+     * The stored config, its row held until the transaction ends. A plain read would return the config as of the
+     * transaction's first read, so the second of two simultaneous edits would compare against a replaced one.
+     */
+    @SqlQuery("SELECT code FROM automation_rule_evaluators WHERE id = :id FOR UPDATE")
+    Optional<String> lockCode(@Bind("id") UUID id);
+
+    /**
+     * Compared by MySQL, which can change the last digit of a long decimal when it stores JSON: here it does so to both.
+     * It also takes 1 and 1.0 as the same value.
+     */
+    @SqlQuery("SELECT CAST(:code AS JSON) = CAST(:otherCode AS JSON)")
+    boolean isSameJson(@Bind("code") String code, @Bind("otherCode") String otherCode);
+
+    @SqlUpdate("UPDATE automation_rule_evaluators SET version = version + 1 WHERE id = :id")
+    void incrementVersion(@Bind("id") UUID id);
+
     @SqlQuery("""
             SELECT evaluator.type
             FROM automation_rule_evaluators evaluator

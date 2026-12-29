@@ -36,7 +36,7 @@ public class AutomationRuleEvaluatorRowMapper implements RowMapper<AutomationRul
      * Unknown fields in the stored code are ignored, so a rule always reads as its stored type: rows written by a
      * newer release, or holding code of another evaluator type, still load instead of failing the whole list.
      */
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper()
+    static final ObjectMapper OBJECT_MAPPER = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
     @Override
