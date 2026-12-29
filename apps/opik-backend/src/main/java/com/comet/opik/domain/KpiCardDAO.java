@@ -448,6 +448,8 @@ class KpiCardDAOImpl implements KpiCardDAO {
             SETTINGS log_comment = '<log_comment>';
             """;
 
+    // join_algorithm='hash': the default parallel_hash preallocates a hash table per thread; on these joins a single hash
+    // table uses a fraction of the memory and less CPU (OPIK-9795).
     private static final String GET_THREAD_KPI_CARDS = """
             WITH traces_final AS (
                 SELECT
@@ -663,7 +665,7 @@ class KpiCardDAOImpl implements KpiCardDAO {
                 SUMIf(tc.cost, NOT tf.is_current_period) AS previous_total_cost
             FROM threads_filtered tf
             LEFT JOIN thread_costs tc ON tf.id = tc.thread_id AND tf.is_current_period = tc.is_current_period
-            SETTINGS log_comment = '<log_comment>';
+            SETTINGS join_algorithm = 'hash', log_comment = '<log_comment>';
             """;
 
     @Override

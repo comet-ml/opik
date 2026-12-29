@@ -13,6 +13,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.MaskedValues;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -75,6 +76,7 @@ public class LlmProviderApiKeyResource {
                         .apiKey(providerApiKey.apiKey() != null
                                 ? maskApiKey(decrypt(providerApiKey.apiKey()))
                                 : "null")
+                        .headers(MaskedValues.mask(providerApiKey.headers()))
                         .authConfig(providerApiKey.authConfig() != null
                                 ? EncryptedAuthConfig.of(providerApiKey.authConfig().value().mask())
                                 : null)
@@ -108,6 +110,7 @@ public class LlmProviderApiKeyResource {
 
         return Response.ok().entity(providerApiKey.toBuilder()
                 .apiKey(providerApiKey.apiKey() != null ? maskApiKey(decrypt(providerApiKey.apiKey())) : null)
+                .headers(MaskedValues.mask(providerApiKey.headers()))
                 .authConfig(providerApiKey.authConfig() != null
                         ? EncryptedAuthConfig.of(providerApiKey.authConfig().value().mask())
                         : null)

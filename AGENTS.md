@@ -49,6 +49,7 @@ Module-specific coding rules live in the module `AGENTS.md` files and skill docs
 
 - No docstrings or JSDoc beyond what the module's conventions require.
 - A generic loader, registry or framework needs a design doc or ADR before it lands.
+- UI in `apps/opik-frontend` follows Oort, Opik's design system: `.agents/skills/oort/SKILL.md`.
 
 ## Testing Guidelines
 

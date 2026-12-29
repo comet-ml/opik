@@ -31,6 +31,7 @@ Please review the CLA before contributing:
 - Frontend:
   - Docs: <https://www.comet.com/docs/opik/contributing/guides/frontend>
   - Source: `apps/opik-documentation/documentation/fern/docs-v2/contributing/guides/frontend.mdx`
+  - Design system: UI changes follow Oort, `.agents/skills/oort/SKILL.md`. It says which component to use for which job, which tokens and words to use, and which checks a UI change must pass.
 - Python SDK:
   - Docs: <https://www.comet.com/docs/opik/contributing/guides/python-sdk>
   - Source: `apps/opik-documentation/documentation/fern/docs-v2/contributing/guides/python-sdk.mdx`

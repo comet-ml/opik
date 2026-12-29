@@ -3741,8 +3741,10 @@ _context_client_var: contextvars.ContextVar[Optional[Opik]] = contextvars.Contex
 )
 _global_singleton: Optional[Opik] = None
 # Serializes lazy creation of the global singleton so concurrent cold-start
-# callers share one client instead of racing to build several.
-_global_singleton_lock = threading.Lock()
+# callers share one client instead of racing to build several. Re-entrant
+# because a garbage collection during Opik() can run cleanup (a dropped tracked
+# generator ending its span) that asks for the global client on the same thread.
+_global_singleton_lock = threading.RLock()
 
 
 def get_current_client_raw() -> Optional[Opik]:
@@ -3782,7 +3784,13 @@ def get_global_client() -> Opik:
         client = get_current_client_raw()
         if client is not None:
             return client
-        _global_singleton = Opik()
+        new_client = Opik()
+        # A nested call made during Opik() may have created the singleton already
+        # and logged to it; keep that one, and drop ours before anything uses it.
+        client = get_current_client_raw()
+        if client is not None:
+            return client
+        _global_singleton = new_client
         return _global_singleton
 
 
