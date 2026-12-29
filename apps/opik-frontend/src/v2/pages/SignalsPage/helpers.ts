@@ -69,33 +69,35 @@ export const countAffectedTraces = (issues: AgentInsightsIssue[]): number =>
 // What the guidance-changed callout offers: run, the out-of-credits popover, or nothing
 // (no permission to run, or a run that can't start right now).
 export const getGuidanceCalloutAction = ({
-  canConfigure,
+  canRunDiagnostics,
   canRun,
   isOutOfCredits,
 }: {
-  canConfigure: boolean;
+  canRunDiagnostics: boolean;
   canRun: boolean;
   isOutOfCredits: boolean;
 }): "run" | "outOfCredits" | null => {
-  if (!canConfigure) return null;
+  if (!canRunDiagnostics) return null;
   if (isOutOfCredits) return "outOfCredits";
   return canRun ? "run" : null;
 };
 
 // Settings is there from the start, even before the first run: auto-run for
-// configurers, guidance for everyone on the project. Run waits until the job has
+// configurers, guidance for those who may edit it. Run waits until the job has
 // something to show.
 export const getHeaderControls = ({
   showClosed,
   canConfigure,
-  guidanceEnabled,
+  canRunDiagnostics,
+  canEditGuidance,
   showJobControls,
 }: {
   showClosed: boolean;
   canConfigure: boolean;
-  guidanceEnabled: boolean;
+  canRunDiagnostics: boolean;
+  canEditGuidance: boolean;
   showJobControls: boolean;
 }) => ({
-  settings: !showClosed && (canConfigure || guidanceEnabled),
-  run: !showClosed && canConfigure && showJobControls,
+  settings: !showClosed && (canConfigure || canEditGuidance),
+  run: !showClosed && canRunDiagnostics && showJobControls,
 });

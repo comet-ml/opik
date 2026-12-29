@@ -171,8 +171,9 @@ class ViewServiceImpl implements ViewService {
         View view = template.inTransaction(WRITE, handle -> {
             var dao = handle.attach(ViewDAO.class);
             lockView(dao, id, workspaceId);
-            dao.findVersion(id, version, workspaceId)
-                    .orElseThrow(() -> new NotFoundException(VIEW_VERSION_NOT_FOUND));
+            if (dao.findVersion(id, version, workspaceId).isEmpty()) {
+                throw new NotFoundException(VIEW_VERSION_NOT_FOUND);
+            }
             dao.setCurrentVersion(id, workspaceId, version, requestContext.get().getUserName());
             return loadView(dao, id, workspaceId);
         });

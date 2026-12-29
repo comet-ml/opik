@@ -10,6 +10,7 @@ import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -55,13 +56,13 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BiConsumer;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.AgentConfigValueAssertionUtils.assertConfigValue;
 import static com.comet.opik.api.resources.utils.AgentConfigValueAssertionUtils.assertConfigValues;
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.AGENT_CONFIG_UPDATE;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
@@ -157,41 +158,6 @@ class AgentConfigsResourceTest {
     @AfterAll
     void tearDownAll() {
         wireMock.server().stop();
-    }
-
-    @Nested
-    @DisplayName("Required permissions")
-    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-    class RequiredPermissionsTest {
-
-        Stream<Arguments> environmentWrites() {
-            return Stream.of(
-                    Arguments.of("create or update", (BiConsumer<String, String>) (apiKey,
-                            workspaceName) -> agentConfigsResourceClient.createOrUpdateEnvs(
-                                    factory.manufacturePojo(AgentConfigEnvUpdate.class), apiKey, workspaceName,
-                                    HttpStatus.SC_FORBIDDEN)),
-                    Arguments.of("set by blueprint name", (BiConsumer<String, String>) (apiKey,
-                            workspaceName) -> agentConfigsResourceClient.setEnvByBlueprintName("prod",
-                                    UUID.randomUUID(), factory.manufacturePojo(AgentConfigEnvSetByName.class), apiKey,
-                                    workspaceName, HttpStatus.SC_FORBIDDEN)),
-                    Arguments.of("delete", (BiConsumer<String, String>) (apiKey,
-                            workspaceName) -> agentConfigsResourceClient.deleteEnv("prod", UUID.randomUUID(), apiKey,
-                                    workspaceName, HttpStatus.SC_FORBIDDEN)));
-        }
-
-        @ParameterizedTest(name = "{0}")
-        @MethodSource("environmentWrites")
-        @DisplayName("Agent config environment writes return 403 when PROMPT_EDIT permission is denied")
-        void environmentWriteReturnsForbiddenWhenPermissionDenied(String endpoint,
-                BiConsumer<String, String> callExpectingForbidden) {
-            String apiKey = UUID.randomUUID().toString();
-            String workspaceName = "test-workspace-" + UUID.randomUUID();
-
-            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                    WorkspaceUserPermission.PROMPT_EDIT.getValue());
-
-            callExpectingForbidden.accept(apiKey, workspaceName);
-        }
     }
 
     @Nested
@@ -2089,6 +2055,56 @@ class AgentConfigsResourceTest {
             return Stream.of(
                     arguments(true),
                     arguments(false));
+        }
+    }
+
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    @DisplayName("Required permissions")
+    class RequiredPermissionsTest {
+
+        private String baseURI;
+        private ClientSupport client;
+
+        @BeforeAll
+        void setUpAll(ClientSupport client) {
+            this.baseURI = TestUtils.getBaseUrl(client);
+            this.client = client;
+        }
+
+        static Stream<ProtectedEndpoint> protectedEndpoints() {
+            var base = "/v1/private/agent-configs/blueprints";
+            var id = UUID.randomUUID();
+            var environment = RandomStringUtils.secure().nextAlphanumeric(10);
+            return Stream.of(
+                    ProtectedEndpoint.post(base, AGENT_CONFIG_UPDATE),
+                    ProtectedEndpoint.patch(base, AGENT_CONFIG_UPDATE),
+                    ProtectedEndpoint.post(base + "/remove-keys", AGENT_CONFIG_UPDATE),
+                    ProtectedEndpoint.post(base + "/projects/" + id + "/masks/" + id, AGENT_CONFIG_UPDATE),
+                    ProtectedEndpoint.post(base + "/environments", AGENT_CONFIG_UPDATE),
+                    ProtectedEndpoint.put(base + "/environments/" + environment + "/projects/" + id,
+                            AGENT_CONFIG_UPDATE),
+                    ProtectedEndpoint.delete(base + "/environments/" + environment + "/projects/" + id,
+                            AGENT_CONFIG_UPDATE));
+        }
+
+        static Stream<Arguments> permissionDenials() {
+            return ProtectedEndpoint.permissionDenials(protectedEndpoints());
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("protectedEndpoints")
+        @DisplayName("Endpoint passes exactly its required permissions to the auth endpoint")
+        void endpointPassesExactlyItsRequiredPermissions(ProtectedEndpoint endpoint) {
+            endpoint.assertSendsRequiredPermissions(wireMock.server(), client, baseURI);
+        }
+
+        @ParameterizedTest(name = "{0} without {1}")
+        @MethodSource("permissionDenials")
+        @DisplayName("Endpoint returns 403 when a required permission is denied")
+        void endpointReturnsForbiddenWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
+                WorkspaceUserPermission deniedPermission) {
+            endpoint.assertForbiddenWhenDenied(wireMock.server(), client, baseURI, deniedPermission);
         }
     }
 }

@@ -6,6 +6,8 @@ import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.VisibilityMode;
 import com.comet.opik.domain.IdGenerator;
+import com.comet.opik.domain.cost.CostService;
+import com.comet.opik.domain.cost.ModelPriceService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.observability.ObservabilityContext;
 import com.comet.opik.domain.observability.ObservabilityTraceRecorder;
@@ -17,6 +19,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.lang3.StringUtils;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
@@ -46,6 +49,7 @@ public class OnlineEvaluationRecorder {
 
     private final @NonNull ObservabilityTraceRecorder observabilityRecorder;
     private final @NonNull LlmProviderFactory llmProviderFactory;
+    private final @NonNull ModelPriceService modelPriceService;
     private final @NonNull IdGenerator idGenerator;
     private final @NonNull EvaluationEntityFactory entityFactory;
 
@@ -62,8 +66,9 @@ public class OnlineEvaluationRecorder {
             return Mono.defer(() -> {
                 var start = Instant.now();
                 return observabilityRecorder.recordSpan(call, eval.observabilityContext(),
-                        response -> entityFactory.llmSpan(eval, request, response, null, start),
-                        error -> entityFactory.llmSpan(eval, request, null, error, start));
+                        response -> nameByPricedModel(entityFactory.llmSpan(eval, request, response, null, start),
+                                response.modelName()),
+                        error -> Mono.just(entityFactory.llmSpan(eval, request, null, error, start)));
             });
         }
 
@@ -72,8 +77,9 @@ public class OnlineEvaluationRecorder {
             return Mono.defer(() -> {
                 var start = Instant.now();
                 return observabilityRecorder.recordSpan(call, eval.observabilityContext(),
-                        response -> entityFactory.decisionSpan(eval, request, response, null, start),
-                        error -> entityFactory.decisionSpan(eval, request, null, error, start));
+                        response -> nameByPricedModel(
+                                entityFactory.decisionSpan(eval, request, response, null, start), response.model()),
+                        error -> Mono.just(entityFactory.decisionSpan(eval, request, null, error, start)));
             });
         }
 
@@ -82,8 +88,9 @@ public class OnlineEvaluationRecorder {
             return Mono.defer(() -> {
                 var start = Instant.now();
                 return observabilityRecorder.recordSpan(execution, eval.observabilityContext(),
-                        result -> entityFactory.toolSpan(eval, toolName, arguments, result, null, start),
-                        error -> entityFactory.toolSpan(eval, toolName, arguments, null, error, start));
+                        result -> Mono.just(
+                                entityFactory.toolSpan(eval, toolName, arguments, result, null, start)),
+                        error -> Mono.just(entityFactory.toolSpan(eval, toolName, arguments, null, error, start)));
             });
         }
 
@@ -106,6 +113,17 @@ public class OnlineEvaluationRecorder {
                     .doOnError(error -> observabilityRecorder.recordTrace(eval.observabilityContext(),
                             () -> entityFactory.failedTrace(eval, error, budgetExceeded)));
         }
+    }
+
+    private Mono<Span> nameByPricedModel(Span span, String reportedModel) {
+        if (span.totalEstimatedCost() != null || StringUtils.isBlank(reportedModel)
+                || reportedModel.equals(span.model())) {
+            return Mono.just(span);
+        }
+        return modelPriceService.layersFor()
+                .map(priceLayers -> span.toBuilder()
+                        .model(CostService.pricedModelName(span.model(), reportedModel, span.provider(), priceLayers))
+                        .build());
     }
 
     /** Opens a recorder for a trace evaluation. */

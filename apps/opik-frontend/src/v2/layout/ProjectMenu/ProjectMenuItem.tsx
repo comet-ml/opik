@@ -43,12 +43,12 @@ const ProjectMenuItem: React.FC<ProjectMenuItemProps> = ({
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
 
   const {
-    permissions: { canCreateProjects, canDeleteProjects },
+    permissions: { canEditProjects, canDeleteProjects },
   } = usePermissions();
 
   const isDefaultProject = project.name === DEFAULT_PROJECT_NAME;
   const canDelete = canDeleteProjects && !isDefaultProject;
-  const showActions = fullDataAvailable && (canCreateProjects || canDelete);
+  const showActions = fullDataAvailable && (canEditProjects || canDelete);
 
   return (
     <div
@@ -101,7 +101,7 @@ const ProjectMenuItem: React.FC<ProjectMenuItemProps> = ({
               </DropdownMenuTrigger>
             </TooltipWrapper>
             <DropdownMenuContent align="start" className="w-40">
-              {canCreateProjects && (
+              {canEditProjects && (
                 <DropdownMenuItem
                   size="sm"
                   onClick={() => {
@@ -113,7 +113,7 @@ const ProjectMenuItem: React.FC<ProjectMenuItemProps> = ({
                   Edit
                 </DropdownMenuItem>
               )}
-              {canCreateProjects && canDelete && <DropdownMenuSeparator />}
+              {canEditProjects && canDelete && <DropdownMenuSeparator />}
               {canDelete && (
                 <DropdownMenuItem
                   variant="destructive"

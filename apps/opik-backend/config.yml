@@ -324,6 +324,14 @@ databaseAnalyticsReadOnlyCostIntelligenceSql:
   #  Description: Socket read timeout, kept above the profile's max_execution_time (180s) so the server cap fires first
   socketTimeout: ${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_SOCKET_TIMEOUT:-200s}
 
+# Judge alignment: how often an online LLM judge agrees with human scores.
+judgeAlignment:
+  #  Default: empty (no workspace)
+  #  Description: Comma-separated workspace ids judge alignment is on for, or * for every workspace, those created later
+  #   included. Sets the UI toggle judge_alignment_enabled for the caller's workspace. Quoted, since a bare * is a YAML
+  #   alias
+  enabledWorkspaces: "${JUDGE_ALIGNMENT_ENABLED_WORKSPACES:-}"
+
 # Custom Charts. The ClickHouse credentials it runs as are in databaseAnalyticsReadOnlyFreeFormExtendedSql instead:
 # those describe a database connection and keep the same shape as the account Agent Insights uses.
 customCharts:

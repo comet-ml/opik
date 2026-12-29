@@ -1009,7 +1009,7 @@ class InferenceClientTest {
             } catch (IOException exception) {
                 throw new UncheckedIOException(exception);
             }
-            catchThrowable(() -> client.getJob(JOB_ID, 0, false, later()).block());
+            var ignored = catchThrowable(() -> client.getJob(JOB_ID, 0, false, later()).block());
         });
 
         var actualHeaders = server.findAll(getRequestedFor(urlPathEqualTo(JOB_PATH))).stream()
