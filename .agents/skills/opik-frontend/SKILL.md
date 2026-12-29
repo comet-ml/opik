@@ -5,12 +5,14 @@ description: React frontend patterns for Opik. Use when working in apps/opik-fro
 
 # Opik Frontend
 
+Anything that renders goes through Oort, Opik's design system. Before writing or changing UI (components, styles, words, empty and loading states), load the `oort` skill: `.agents/skills/oort/SKILL.md`. Where this skill and Oort disagree on how the UI looks or reads, Oort wins.
+
 ## Architecture Decisions
 
 - **Routing**: TanStack Router (file-based)
 - **Data fetching**: TanStack Query (never raw fetch/useEffect)
 - **State**: Zustand for global, React state for local
-- **Components**: shadcn/ui + Radix UI base
+- **Components**: shadcn/ui + Radix UI base; which one to use for a job comes from Oort's `components.md`
 - **Forms**: React Hook Form + Zod validation
 
 ## Critical Gotchas
@@ -71,27 +73,17 @@ For timer-driven text (typewriter/counter), also avoid per-tick `setState` — w
 
 ## Layer Architecture
 
-### Shared layers (used by all versions)
-
-`ui → shared` (one-way only)
-
-### Per-version layers
-
-`ui → shared → v1/pages-shared → v1/pages` (one-way only)
-`ui → shared → v2/pages-shared → v2/pages` (one-way only)
+`ui → shared → v2/pages-shared → v2/pages` (one-way only). `v1/` no longer exists.
 
 ### Module boundaries
 
-- v1/ CANNOT import from v2/
-- v2/ CANNOT import from v1/
 - `src/components/` is BLOCKED (old structure, no longer exists)
 - After modifying imports: `npm run deps:validate`
 
 ### Shared component rules
 
 - Backward-compatible changes only
-- Must not be version-aware (use `showProjectSelector={true}` not `isV2={true}`)
-- If behavior needs to change, create a new component instead
+- If behavior needs to change, follow `behavior-changes.md` in the `oort` skill. Don't copy the component to get a variant
 
 ### Page-owned layout extras
 
@@ -121,7 +113,7 @@ const Component: React.FC<Props> = ({ prop }) => {
   // 3. Memoization (only when needed)
   // 4. Event handlers
 
-  if (isLoading) return <Loader />;
+  if (isLoading) return <Skeleton />;
   if (error) return <ErrorComponent />;
 
   return <div>...</div>;
@@ -149,7 +141,7 @@ const mutation = useMutation({
 ## Reference Files
 
 - [forms.md](forms.md) - React Hook Form + Zod patterns
-- [ui-components.md](ui-components.md) - Button variants, typography, dark theme
+- [ui-components.md](ui-components.md) - DataTable column types, layout classes, where components live (looks and words: the `oort` skill)
 - [responsive-design.md](responsive-design.md) - Tailwind breakpoints vs useIsPhone
 - [testing.md](testing.md) - When to test, Vitest patterns
 - [code-quality.md](code-quality.md) - Lodash imports, naming, deps:validate

@@ -9,6 +9,8 @@ import IntegrationDetailsDialog from "@/v2/pages-shared/onboarding/IntegrationEx
 import { useIntegrationExplorer } from "@/v2/pages-shared/onboarding/IntegrationExplorer/IntegrationExplorerContext";
 import { getIntegrationsByCategory } from "@/constants/integrations";
 import { cn } from "@/lib/utils";
+import { OpikEvent } from "@/lib/analytics/tracking";
+import { useTrackOnboardingEvent } from "@/v2/pages-shared/onboarding/useOnboardingFlow";
 import { buildDocsUrl } from "@/v2/lib/utils";
 type IntegrationGridProps = {
   className?: string;
@@ -27,6 +29,7 @@ const IntegrationGrid: React.FunctionComponent<IntegrationGridProps> = ({
   const [requestIntegrationDialogOpen, setRequestIntegrationDialogOpen] =
     useState(false);
   const { themeMode } = useTheme();
+  const trackOnboardingEvent = useTrackOnboardingEvent();
 
   const handleRequestIntegration = () => {
     setRequestIntegrationDialogOpen(true);
@@ -115,7 +118,13 @@ const IntegrationGrid: React.FunctionComponent<IntegrationGridProps> = ({
                 />
               }
               tag={integration.tag}
-              onClick={() => setSelectedIntegrationId(integration.id)}
+              onClick={() => {
+                setSelectedIntegrationId(integration.id);
+                trackOnboardingEvent(OpikEvent.ONBOARDING_INTEGRATION_OPENED, {
+                  integration: integration.id,
+                  source,
+                });
+              }}
               id={`integration-card-${integration.id}${
                 source ? `-${source}` : ""
               }`}

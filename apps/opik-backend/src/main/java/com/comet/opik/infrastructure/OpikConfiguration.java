@@ -50,6 +50,9 @@ public class OpikConfiguration extends JobConfiguration {
     private CustomChartsConfig customCharts = new CustomChartsConfig();
 
     @Valid @NotNull @JsonProperty
+    private JudgeAlignmentConfig judgeAlignment = new JudgeAlignmentConfig();
+
+    @Valid @NotNull @JsonProperty
     private FreeFormSqlPostRunCheckConfig freeFormSqlPostRunCheck = new FreeFormSqlPostRunCheckConfig();
 
     @Valid @NotNull @JsonProperty

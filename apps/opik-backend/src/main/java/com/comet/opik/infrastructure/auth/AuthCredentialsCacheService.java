@@ -24,8 +24,8 @@ import java.util.function.Supplier;
  * single command:
  * <ol>
  * <li>Workspace entry: the resolved caller as JSON.</li>
- * <li>Permission entry: present when the permission was granted. Only used when requiredPermissions are
- * specified.</li>
+ * <li>Permission entry: present when the auth service accepted a request requiring that permission, or requiring
+ * none. Every request needs its own: one accepted for a permission says nothing about one that requires none.</li>
  * </ol>
  */
 @Slf4j

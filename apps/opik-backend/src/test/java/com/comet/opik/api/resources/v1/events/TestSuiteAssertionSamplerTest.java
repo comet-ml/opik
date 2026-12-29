@@ -228,7 +228,7 @@ class TestSuiteAssertionSamplerTest {
             assertThat(message.categoryName()).isEqualTo("suite_assertion");
             assertThat(message.trace().id()).isEqualTo(trace.id());
             assertThat(message.ruleName()).isEqualTo("item-evaluator");
-            assertThat(message.llmAsJudgeCode().model().name()).isEqualTo("gpt-4o-mini");
+            assertThat(message.llmAsJudgeCode().model().name()).isEqualTo("gpt-6-luna");
             assertThat(message.llmAsJudgeCode().schema()).hasSize(1);
             // Schema names are renamed to stable assertion_N keys
             assertThat(message.llmAsJudgeCode().schema().getFirst().name()).isEqualTo("assertion_1");
@@ -1194,8 +1194,8 @@ class TestSuiteAssertionSamplerTest {
             assertThat(message.llmAsJudgeCode().model().name())
                     .isEqualTo(AnthropicModelName.CLAUDE_HAIKU_4_5.toString());
             assertThat(message.judgeFallbackModels()).containsExactly(
-                    OpenaiModelName.GPT_4O_MINI.toString(),
-                    GeminiModelName.GEMINI_2_0_FLASH.toString());
+                    OpenaiModelName.GPT_6_LUNA.toString(),
+                    GeminiModelName.GEMINI_3_5_FLASH_LITE.toString());
         }
 
         @Test

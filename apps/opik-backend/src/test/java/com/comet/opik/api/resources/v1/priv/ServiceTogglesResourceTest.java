@@ -13,6 +13,7 @@ import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.redis.testcontainers.RedisContainer;
@@ -23,6 +24,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -31,12 +35,15 @@ import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.WireMockUtils.WireMockRuntime;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @DisplayName("Service Toggles Resource Test")
@@ -83,11 +90,13 @@ class ServiceTogglesResourceTest {
 
     private String baseURI;
     private ClientSupport client;
+    private OpikConfiguration opikConfig;
 
     @BeforeAll
-    void setUpAll(ClientSupport client) {
+    void setUpAll(ClientSupport client, OpikConfiguration opikConfig) {
         this.baseURI = TestUtils.getBaseUrl(client);
         this.client = client;
+        this.opikConfig = opikConfig;
 
         ClientSupportUtils.config(client);
 
@@ -113,6 +122,36 @@ class ServiceTogglesResourceTest {
                     .isEqualTo(JsonUtils.valueToTree(expectedToggles.withCustomChartsEnabledForWorkspace(true)));
             // The key the frontend reads.
             assertThat(toggles.get("custom_charts_enabled_for_workspace").asBoolean()).isTrue();
+        }
+    }
+
+    static Stream<Arguments> judgeAlignmentWorkspaces() {
+        return Stream.of(
+                arguments(Set.of(), false),
+                arguments(Set.of(UUID.randomUUID().toString()), false),
+                arguments(Set.of(UUID.randomUUID().toString(), WORKSPACE_ID_ENABLED), true),
+                arguments(Set.of("*"), true));
+    }
+
+    @ParameterizedTest
+    @MethodSource("judgeAlignmentWorkspaces")
+    @DisplayName("judge_alignment_enabled is true only when the caller's workspace, or every one, is listed")
+    void getToggles__whenJudgeAlignmentWorkspacesListed__thenReportsCallerWorkspace(Set<String> enabledWorkspaces,
+            boolean expected) {
+        var configured = opikConfig.getJudgeAlignment().getEnabledWorkspaces();
+        opikConfig.getJudgeAlignment().setEnabledWorkspaces(enabledWorkspaces);
+
+        try (var response = client.target("%s/v1/private/toggles/".formatted(baseURI))
+                .request(MediaType.APPLICATION_JSON_TYPE)
+                .header(HttpHeaders.AUTHORIZATION, API_KEY_ENABLED)
+                .header(WORKSPACE_HEADER, WORKSPACE_NAME_ENABLED)
+                .get()) {
+
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.readEntity(JsonNode.class).get("judge_alignment_enabled").asBoolean())
+                    .isEqualTo(expected);
+        } finally {
+            opikConfig.getJudgeAlignment().setEnabledWorkspaces(configured);
         }
     }
 }

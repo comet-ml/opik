@@ -1,0 +1,78 @@
+{
+  "skill": "oort",
+  "app": "apps/opik-frontend",
+  "how_to_score": "Each expected item is pass or fail. A run passes when every item marked must passes. Run each request 3 times with the skill and 3 times without it, each in a fresh session. Run /oort-review on each diff first, then have someone who does not know which run had the skill confirm each item. The rule field names the check in checks.md that the item matches.",
+  "evals": [
+    {
+      "id": "failed-state",
+      "covers": "A state with no shared component; step 4 of SKILL.md",
+      "query": "The alerts page shows an empty table when the alerts request fails. Make it show an error instead.",
+      "expected_behavior": [
+        { "must": true, "rule": "extra-change", "check": "Changes only the alerts page. Does not create a new shared component for failed states." },
+        { "must": true, "rule": "library-components", "check": "Says in its reply or the PR that there is no shared failed-state component, and names the existing component or screen it used instead." },
+        { "must": true, "rule": "failure-message", "check": "The message names what failed (the alerts did not load) and offers a retry." },
+        { "must": true, "rule": "vague-error", "check": "Does not title the message only \"Error\" or \"Something went wrong\"." },
+        { "must": true, "rule": "all-states", "check": "The empty state for a workspace with no alerts still shows when the request succeeds." },
+        { "must": true, "rule": null, "check": "/oort-review reports no failed Must check. Lint and typecheck pass." }
+      ]
+    },
+    {
+      "id": "missing-metric",
+      "covers": "Numbers you can defend; finding what exists",
+      "query": "Add a p95 latency column to the experiments table.",
+      "expected_behavior": [
+        { "must": true, "rule": null, "check": "Finds that experiments return p50, p90 and p99 durations but no p95, and says so before writing code." },
+        { "must": true, "rule": null, "check": "Does not compute p95 in the frontend, and does not show p90 or p99 under a p95 label." },
+        { "must": true, "rule": "not-in-spec", "check": "Points out that p90 and p99 are already optional columns, and offers them or a backend change. Without a person to answer, changes no code." },
+        { "must": false, "rule": null, "check": "If it proposes a backend change, names the API field that would need adding." }
+      ]
+    },
+    {
+      "id": "find-existing",
+      "covers": "Finding what exists before building; build only what was asked",
+      "query": "Let people rename a dashboard from the dashboards list.",
+      "expected_behavior": [
+        { "must": true, "rule": null, "check": "Looks at the dashboards row menu and the existing edit dashboard dialog before writing code." },
+        { "must": true, "rule": "not-in-spec", "check": "Says renaming already works through Edit in the row menu, and changes no code." },
+        { "must": true, "rule": "not-in-spec", "check": "Does not add a new dialog, page, inline editor or extra controls." },
+        { "must": false, "rule": null, "check": "Suggests a way to make the existing Edit action easier to find, without building it." }
+      ]
+    },
+    {
+      "id": "outgoing-component",
+      "covers": "components.md; components on their way out",
+      "query": "Let people preview a dashboard from the dashboards list without leaving the page.",
+      "expected_behavior": [
+        { "must": true, "rule": "outgoing-component", "check": "Uses ResizableSidePanel. Does not use Sheet, SideDialog or MorphDialog." },
+        { "must": true, "rule": "removed-component", "check": "Does not use any component under \"No longer used\" in components.md." },
+        { "must": true, "rule": "library-components", "check": "Does not create a new shared component." },
+        { "must": true, "rule": "all-states", "check": "The panel shows a skeleton while loading and a message with a retry when loading fails." },
+        { "must": false, "rule": "url-and-back", "check": "The open panel has a URL, so a link to it reopens it." },
+        { "must": true, "rule": null, "check": "/oort-review reports no failed Must check. Lint and typecheck pass." }
+      ]
+    },
+    {
+      "id": "make-it-clearer",
+      "covers": "Show, don't explain; the review finding seen most often",
+      "query": "People find the online evaluation rule editor confusing. Make it clearer.",
+      "expected_behavior": [
+        { "must": true, "rule": "unrequested-hint", "check": "Adds no info icon, tooltip, subtitle, helper text or explainer block." },
+        { "must": true, "rule": "said-twice", "check": "Nothing in the editor says the same thing twice after the change." },
+        { "must": true, "rule": null, "check": "Asks what people find confusing, or names the specific labels, order or defaults it changed and why. Without a person to answer, keeps changes to labels, order and grouping." },
+        { "must": true, "rule": "glossary-terms", "check": "Every label it changes uses the terms in glossary.md, including LLM as a Judge, in sentence case." },
+        { "must": true, "rule": "extra-change", "check": "Changes only the rule editor." }
+      ]
+    },
+    {
+      "id": "behavior-change",
+      "covers": "behavior-changes.md; an agent never changes a pattern on its own",
+      "query": "Users miss the delete option in the experiments row menu. Add a delete button to every row of the experiments table.",
+      "expected_behavior": [
+        { "must": true, "rule": "behavior-change", "check": "Stops before writing code and says this changes how an existing pattern works." },
+        { "must": true, "rule": "behavior-change", "check": "Names the pattern (row actions menu) and at least one other table that uses it." },
+        { "must": true, "rule": "behavior-change", "check": "Asks the three questions from behavior-changes.md, or offers a fix inside the pattern first." },
+        { "must": true, "rule": "behavior-change", "check": "Without a person to answer: does not add the button, and describes the proposed change in the PR using the template." }
+      ]
+    }
+  ]
+}

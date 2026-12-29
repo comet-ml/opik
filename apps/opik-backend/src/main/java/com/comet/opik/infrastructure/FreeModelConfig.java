@@ -29,7 +29,7 @@ public class FreeModelConfig {
      */
     public static final double OPENAI_REASONING_MODEL_MIN_TEMPERATURE = 1.0;
 
-    // The lowest level gpt-5-nano takes: it has no "none".
+    // For a model whose effort levels OpenAI's catalog rows do not list.
     public static final String OPENAI_REASONING_MODEL_EFFORT = "minimal";
 
     /**
