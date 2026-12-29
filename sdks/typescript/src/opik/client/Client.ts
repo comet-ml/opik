@@ -107,6 +107,9 @@ export function resetDefaultProjectWarning() {
 const AGENT_CONFIG_PROMPT_READY_TIMEOUT_MS = PROMPT_SYNC_TIMEOUT_MS + 500;
 
 let unresolvedWorkspaces = 0;
+
+/** Projects already warned about, so an agent that asks on every request logs one warning. */
+const refusedConfigProjects = new Set<string>();
 const WORKSPACE_LOOKUP_TIMEOUT_SECONDS = 5;
 
 export class OpikClient {
@@ -123,8 +126,6 @@ export class OpikClient {
   // Process-wide prompt and config caches key their entries by server and workspace.
   private readonly cacheServerUrl: string;
   private cacheWorkspace: { apiKey: string; name: Promise<string> } | undefined;
-  /** Projects already warned about, so an agent that asks on every request logs one warning. */
-  private readonly refusedConfigProjects = new Set<string>();
 
   constructor(explicitConfig?: Partial<ConstructorOpikConfig>) {
     logger.debug("Initializing OpikClient with config:", explicitConfig);
@@ -2673,10 +2674,12 @@ export class OpikClient {
         blueprint = refetched;
       } else if (error instanceof OpikApiError && (error.statusCode === 401 || error.statusCode === 403)) {
         const message = `The API key is not allowed to create a config in project "${projectName}". Using the fallback config.`;
-        if (this.refusedConfigProjects.has(projectName)) {
+        const workspace = await this.workspaceForCaches(manager.requestOptions);
+        const key = JSON.stringify([this.cacheServerUrl, workspace, projectName]);
+        if (refusedConfigProjects.has(key)) {
           logger.debug(message);
         } else {
-          this.refusedConfigProjects.add(projectName);
+          refusedConfigProjects.add(key);
           logger.warn(message);
         }
         return this._makeFallbackConfig(fallback, maskId);

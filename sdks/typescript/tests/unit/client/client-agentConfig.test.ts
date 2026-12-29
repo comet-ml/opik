@@ -893,10 +893,11 @@ describe("when the API key can't create the config", () => {
     const createSpy = vi.spyOn(client.api.agentConfigs, "createAgentConfig").mockRejectedValue(apiError(statusCode));
     const warnSpy = vi.spyOn(logger, "warn");
 
+    const projectName = `refused-project-${statusCode}`;
     const getConfig = () =>
       trackStorage.run(
         { span: { update: vi.fn() }, trace: { update: vi.fn() } } as unknown as Parameters<typeof trackStorage.run>[0],
-        () => client.getOrCreateConfig({ fallback: { temperature: 0.5 } })
+        () => client.getOrCreateConfig({ fallback: { temperature: 0.5 }, projectName })
       );
 
     for (const config of [await getConfig(), await getConfig()]) {
@@ -905,7 +906,7 @@ describe("when the API key can't create the config", () => {
     }
     expect(createSpy).toHaveBeenCalledTimes(2);
     expect(warnSpy).toHaveBeenCalledTimes(1);
-    expect(warnSpy.mock.calls[0][0]).toContain('"test-project"');
+    expect(warnSpy.mock.calls[0][0]).toContain(`"${projectName}"`);
   });
 
   it.each([401, 403])("createConfig still throws on %i", async (statusCode) => {
