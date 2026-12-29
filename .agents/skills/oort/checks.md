@@ -1,4 +1,4 @@
-What a reviewer, person or agent, checks in a change to Opik's UI. `/oort-review` runs every check in this file on the lines a change adds. Each check has a short name, so a report can say "said-twice failed at `TracesPage.tsx:118`" and a reader knows the problem before looking it up. A lint rule that takes over a check keeps its name.
+What a reviewer, person or agent, checks in a change to Opik's UI. `/oort-review` runs every check in this file on the lines a change adds. Each check has a short name, so a report can say "said-twice failed at `TracesPage.tsx:118`" and a reader knows the problem before looking it up.
 
 ## How to report
 
@@ -11,21 +11,22 @@ What a reviewer, person or agent, checks in a change to Opik's UI. `/oort-review
 
 ## Automatic checks
 
-Run these as Perl-style searches (`perl -ne` or `rg -P`; macOS `grep` has no `-P`) on the added lines in `apps/opik-frontend/src`, leaving out `src/ui/`, `src/main.scss` (colors are defined there), tests and stories. Each one is a Must. Once a lint rule enforces a check, move it to "Enforced by lint" below and stop running it here.
+`npm run lint:oort` in `apps/opik-frontend` runs these on the lines your branch adds, new and uncommitted files included. Lines you only moved or indented don't count. It also runs in pre-commit and on every PR. It leaves out `src/ui/`, tests, stories and the lines that define a color (`--name: #...`). Each one is a Must, and the lint rule has the check's own name.
 
-- **hex-color: hand-written color.** A hex value in a class or style. Pattern: `#[0-9a-fA-F]{3,8}\b`. Fix: a token from `tokens.md`.
-- **arbitrary-value: one-off Tailwind value.** Pattern: `\b(text|bg|border|fill|stroke|w|h|min-w|max-w|p[xytrbl]?|m[xytrbl]?|gap|rounded|leading)-\[(?!var\(|calc\(|min\()`. Values built from var(), calc() or min() are allowed, since Radix sizes need them. Fix: a token or a value from the scale, see `tokens.md`.
-- **raw-element: HTML element instead of a component.** Pattern: `<(button|table)(?:[ >]|$)`. Fix: `Button` or `DataTable`.
-- **removed-component: component that is no longer used.** An import of a component in the "No longer used" list in `components.md`. Fix: the component in its "Use when" row.
-- **outgoing-component: component on its way out.** A new import of `Loader`, `Sheet`, `SideDialog` or `MorphDialog`. Fix: `Skeleton`, or `ResizableSidePanel` for a side panel.
-- **browser-dialog: browser confirm instead of a dialog.** Pattern: `\bconfirm\(`. Fix: `ConfirmDialog`.
-- **vague-error: error message that says nothing.** Pattern: `"Error"|"Something went wrong`. Fix: name what failed and the next step, see `glossary.md`.
-- **light-slate-text: low-contrast text.** Pattern: `text-light-slate`. Fix: `text-muted-slate`.
-- **wrong-term: product word not in the glossary.** Pattern: `LLM-as-a-Judge|LLM as a judge|Agent insights|Add record|"NA"`. Fix: the term in `glossary.md`.
+**To keep a line on purpose,** put `oort-ignore <check>: <why>` in a comment on that line, or alone on the line above, so the reviewer sees the reason. For duplicate-component, that is line 1 of the file. An agent never adds one by itself: it asks the person first.
 
 ### Enforced by lint
 
-None yet. When a check moves here, write the lint rule's name next to it.
+- **hex-color: hand-written color.** A hex value in a class or style. Fix: a token from `tokens.md`.
+- **arbitrary-value: one-off Tailwind value,** such as `w-[312px]`. Values built from var(), calc() or min() are allowed, since Radix sizes need them. Fix: a token or a value from the scale, see `tokens.md`.
+- **raw-element: HTML element instead of a component.** `<button>` or `<table>`. Fix: `Button` or `DataTable`.
+- **removed-component: component that is no longer used.** An import of a component in the "No longer used" list in `components.md`. Fix: the component in its "Use when" row.
+- **outgoing-component: component on its way out.** A new import of `Loader`, `Sheet`, `SideDialog` or `MorphDialog`. Fix: `Skeleton`, or `ResizableSidePanel` for a side panel.
+- **browser-dialog: browser confirm instead of a dialog.** Fix: `ConfirmDialog`.
+- **vague-error: error message that says nothing.** "Error" or "Something went wrong". Fix: name what failed and the next step, see `glossary.md`.
+- **light-slate-text: low-contrast text.** `text-light-slate`. Fix: `text-muted-slate`.
+- **wrong-term: product word not in the glossary.** "LLM-as-a-Judge", "Agent insights", "Add record", "NA". Fix: the term in `glossary.md`.
+- **duplicate-component: copy of a shared component.** A new badge, tag, chip or pill that uses no shared one. A new card, button or dialog that uses no shared one is only a warning. Fix: build it on the component `components.md` names for the job.
 
 ## Judgment checks
 
@@ -81,4 +82,4 @@ These need reading the changed screen and its PR description. Each is a yes or n
 
 - Before relying on a new check, run `/oort-review` on the last ten merged frontend PRs. Reword or remove any check that is wrong more often than right.
 - Add a check when the same mistake comes up in two reviews, the same rule as `avoid.md`.
-- When a lint rule takes over an automatic check, move it to "Enforced by lint".
+- A new automatic check is a lint rule with the same name, in `apps/opik-frontend/scripts/oort-lint/plugin.mjs`.

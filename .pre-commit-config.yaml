@@ -320,6 +320,13 @@ repos:
         language: system
         files: ^apps/opik-frontend/src/.*\.(ts|tsx)$
         pass_filenames: false
+      # Design's automatic checks (.agents/skills/oort/checks.md), reported only on
+      # the lines the branch adds; CI passes the PR base in OORT_LINT_BASE.
+      - id: fe-oort-lint
+        name: 🌐 Oort design checks — frontend
+        entry: node apps/opik-frontend/scripts/oort-lint/oort-lint.mjs
+        language: system
+        files: ^apps/opik-frontend/src/.*\.(ts|tsx|js|jsx|css|scss|sass)$
 
   # ---------------------------------------------------------------------------
   # Generative UI engine (sdks/genui) — oxlint --fix + oxfmt on changed files;
