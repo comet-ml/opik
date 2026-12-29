@@ -126,6 +126,40 @@ describe("SpanCostBreakdown", () => {
     });
   });
 
+  it("shows the requested model and the one the provider answered as", () => {
+    resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
+    render(
+      <SpanCostBreakdown
+        span={{
+          ...span,
+          metadata: { reported_model: "gpt-4.1-mini-2025-04-14" },
+        }}
+      />,
+    );
+
+    expect(screen.getByText("gpt-4.1-mini")).toBeTruthy();
+    expect(
+      screen.getByText("Provider answered as gpt-4.1-mini-2025-04-14"),
+    ).toBeTruthy();
+    expect(resolve).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "gpt-4.1-mini" }),
+    );
+  });
+
+  it.each([
+    ["no metadata", undefined],
+    ["no reported model", { created_from: "playground" }],
+    ["the requested model", { reported_model: "gpt-4.1-mini" }],
+    ["a blank reported model", { reported_model: "  " }],
+    ["a reported model that isn't text", { reported_model: 5 }],
+  ])("shows one model for a span with %s", (_, metadata) => {
+    resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
+    render(<SpanCostBreakdown span={{ ...span, metadata }} />);
+
+    expect(screen.getByText("gpt-4.1-mini")).toBeTruthy();
+    expect(screen.queryByText(/Provider answered as/)).toBeNull();
+  });
+
   it("holds a cached answer back while it is being checked again", () => {
     resolve.mockReturnValue({
       data: OVERRIDE,
