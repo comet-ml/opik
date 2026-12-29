@@ -21,6 +21,8 @@ public interface AuthService {
     void authenticateSession(Cookie sessionToken);
 
     List<WorkspaceInfo> listEligibleWorkspaces(Cookie sessionToken);
+    /** The eligible workspaces the user can open, including those of organizations they administer but never joined. */
+    List<WorkspaceInfo> listAccessibleWorkspaces(Cookie sessionToken);
     UserWorkspace authorizeWorkspace(Cookie sessionToken, String workspaceName);
 
     void authorizeOAuth(ValidatedToken token, ContextInfoHolder contextInfo);
@@ -64,6 +66,11 @@ class AuthServiceImpl implements AuthService {
 
     @Override
     public List<WorkspaceInfo> listEligibleWorkspaces(Cookie sessionToken) {
+        return ELIGIBLE_WORKSPACES;
+    }
+
+    @Override
+    public List<WorkspaceInfo> listAccessibleWorkspaces(Cookie sessionToken) {
         return ELIGIBLE_WORKSPACES;
     }
 

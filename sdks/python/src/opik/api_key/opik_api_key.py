@@ -16,10 +16,10 @@ import logging
 from typing import Any, Dict, Optional
 
 from ..logging_messages import (
-    PARSE_API_KEY_EMPTY_EXPECTED_ATTRIBUTES,
-    PARSE_API_KEY_EMPTY_KEY,
-    PARSE_API_KEY_MALFORMED_ATTRIBUTES,
-    PARSE_API_KEY_TOO_MANY_PARTS,
+    PARSE_OPIK_KEY_EMPTY_EXPECTED_ATTRIBUTES,
+    PARSE_OPIK_KEY_EMPTY_KEY,
+    PARSE_OPIK_KEY_MALFORMED_ATTRIBUTES,
+    PARSE_OPIK_KEY_TOO_MANY_PARTS,
 )
 from .base64_helper import decode_base64
 
@@ -73,7 +73,7 @@ class OpikApiKey:
 
 def parse_api_key(raw_key: str) -> Optional[OpikApiKey]:
     if raw_key is None or len(raw_key) == 0:
-        LOGGER.debug(PARSE_API_KEY_EMPTY_KEY)
+        LOGGER.debug(PARSE_OPIK_KEY_EMPTY_KEY)
         return None
 
     parts = raw_key.split(DELIMITER_CHAR)
@@ -88,18 +88,18 @@ def parse_api_key(raw_key: str) -> Optional[OpikApiKey]:
                 attributes = json.loads(decode_base64(attr_string))
             except ValueError:
                 # Bad base64, non-UTF-8 or invalid JSON: malformed key.
-                LOGGER.warning(PARSE_API_KEY_MALFORMED_ATTRIBUTES)
+                LOGGER.warning(PARSE_OPIK_KEY_MALFORMED_ATTRIBUTES)
                 return None
             if not isinstance(attributes, dict):
-                LOGGER.warning(PARSE_API_KEY_MALFORMED_ATTRIBUTES)
+                LOGGER.warning(PARSE_OPIK_KEY_MALFORMED_ATTRIBUTES)
                 return None
         else:
             # edge case - delimiter found but no encoded JSON afterward
-            LOGGER.warning(PARSE_API_KEY_EMPTY_EXPECTED_ATTRIBUTES)
+            LOGGER.warning(PARSE_OPIK_KEY_EMPTY_EXPECTED_ATTRIBUTES)
             raw_key = parts[0]  # remove obsolete delimiter
             attributes = None
 
         return OpikApiKey(api_key_raw=raw_key, api_key=parts[0], attributes=attributes)
 
-    LOGGER.warning(PARSE_API_KEY_TOO_MANY_PARTS, size)
+    LOGGER.warning(PARSE_OPIK_KEY_TOO_MANY_PARTS, size)
     return None

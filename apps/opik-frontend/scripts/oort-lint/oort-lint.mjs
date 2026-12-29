@@ -41,6 +41,10 @@ const IGNORE = /oort-ignore ([\w-]+):\s*(?!\*\/)\S/g;
 const DEFAULT_BASES = ["origin/main", "upstream/main"];
 const CUSTOM_PROPERTY = /^\s*--[\w-]+\s*:/;
 const OXLINT_BATCH = 400;
+// Short code like an import or '<button type="button"' repeats all over the app,
+// so a deleted copy doesn't show that the added one was moved. At 20, the limit
+// of git's --color-moved, new code in our merged PRs passed as moved.
+const MOVED_MIN_CHARS = 40;
 // A developer's own git settings can change how git prints paths and hunks,
 // and a path that doesn't match hides every problem in that file.
 const GIT_OUTPUT = [
@@ -53,7 +57,7 @@ const USAGE = `Usage: npm run lint:oort -- [--base <ref>] [--all-lines] [--json]
 
 Runs Oort's automatic design checks (.agents/skills/oort/checks.md) and reports
 only the lines this change adds, compared with the merge-base of <ref> and HEAD
-(default the newer of origin/main and upstream/main, else main, or $OORT_LINT_BASE).
+(lines it only moves don't count; default the newer of origin/main and upstream/main, else main, or $OORT_LINT_BASE).
 Uncommitted and untracked files count.
 
   --base <ref>   compare with this ref instead
@@ -74,33 +78,36 @@ export function inScope(file) {
   );
 }
 
-export function parseAddedLines(diff) {
+export function parseDiff(diff) {
   const added = new Map();
-  let lines = null;
+  const removed = [];
+  let file = null;
   let unread = 0;
   for (const line of diff.split("\n")) {
     // Added code can start with "++ ", which git prints as "+++ ", the same as
     // a file header. Only the counts in "@@" tell the two apart.
     if (unread > 0) {
-      if (!line.startsWith("\\")) unread--;
+      if (line.startsWith("\\")) continue;
+      if (line.startsWith("-")) removed.at(-1).lines.push(line.slice(1).trim());
+      unread--;
       continue;
     }
     if (line.startsWith("+++ ")) {
       // Git ends a path that has a space in it with a tab.
       const target = line.slice(4).replace(/\t$/, "");
-      lines = target === "/dev/null" ? null : new Set();
-      if (lines) added.set(target.replace(/^b\//, ""), lines);
+      file = target === "/dev/null" ? null : target.replace(/^b\//, "");
+      if (file) added.set(file, new Set());
       continue;
     }
     const hunk = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
     if (!hunk) continue;
-    const removed = Number(hunk[1] ?? 1);
     const start = Number(hunk[2]);
     const count = Number(hunk[3] ?? 1);
-    unread = removed + count;
-    for (let n = start; lines && n < start + count; n++) lines.add(n);
+    unread = Number(hunk[1] ?? 1) + count;
+    removed.push({ file, lines: [] });
+    for (let n = start; file && n < start + count; n++) added.get(file).add(n);
   }
-  return added;
+  return { added, removed };
 }
 
 // A StatusTag that renders the shared Tag is reuse. Only a new one that imports
@@ -116,6 +123,31 @@ export function duplicateSeverity(file, text) {
   return imported.some((source) => copy.kind.test(source))
     ? null
     : copy.severity;
+}
+
+export function definesComponent(text, name) {
+  return new RegExp(`\\b(const|function|class) ${name}\\b`).test(text);
+}
+
+export function importsFile(from, text, file) {
+  return Array.from(text.matchAll(IMPORT_SOURCE), ([, source]) =>
+    source.startsWith("@/")
+      ? `src/${source.slice(2)}`
+      : path.posix.join(path.posix.dirname(from), source),
+  ).includes(file.replace(/\.tsx$/, ""));
+}
+
+// A component cut out of a page into its own file is not a new component. It is
+// often rewritten on the way, so its code can't prove that. The page can: it
+// lost the component and now imports it.
+export function wasCutOut(file, removed, read) {
+  const name = path.basename(file, ".tsx");
+  return removed.some(
+    ({ file: from, lines: gone }) =>
+      from &&
+      definesComponent(gone.join("\n"), name) &&
+      importsFile(from, read(from), file),
+  );
 }
 
 export function styleProblems(file, text) {
@@ -138,6 +170,46 @@ export function keepAdded(problems, addedLines) {
   return problems.filter((problem) =>
     addedLines.get(problem.file)?.has(problem.line),
   );
+}
+
+function movedChars(block, at, text, index, isAdded) {
+  const matches = (step) =>
+    block[at + step] !== undefined &&
+    block[at + step] === text[index + step] &&
+    isAdded(index + step + 1);
+  let first = 0;
+  let last = 0;
+  while (matches(first - 1)) first--;
+  while (matches(last + 1)) last++;
+  return block
+    .slice(at + first, at + last + 1)
+    .join("")
+    .replace(/[^\p{L}\p{N}]/gu, "").length;
+}
+
+// Each deleted line excuses one added line, so pasting it twice is still new.
+export function dropMoved(problems, { added, removed }, read) {
+  const places = new Map();
+  removed.forEach(({ lines: block }, b) =>
+    block.forEach((line, at) => {
+      if (!places.has(line)) places.set(line, []);
+      places.get(line).push({ block, at, key: `${b}:${at}` });
+    }),
+  );
+  const usedBy = new Map();
+  return problems.filter(({ file, line }) => {
+    const text = read(file)
+      .split("\n")
+      .map((raw) => raw.trim());
+    const isAdded = (n) => added.get(file).has(n);
+    const from = (places.get(text[line - 1]) ?? []).find(
+      ({ block, at, key }) =>
+        (usedBy.get(key) ?? `${file}:${line}`) === `${file}:${line}` &&
+        movedChars(block, at, text, line - 1, isAdded) >= MOVED_MIN_CHARS,
+    );
+    if (from) usedBy.set(from.key, `${file}:${line}`);
+    return !from;
+  });
 }
 
 function isOnlyComment(line) {
@@ -272,6 +344,10 @@ function runOxlint(files) {
     }
     for (const diagnostic of report.diagnostics) {
       const span = diagnostic.labels[0]?.span;
+      if (!diagnostic.code)
+        throw new Error(
+          `Cannot read ${diagnostic.filename}:${span?.line ?? 1}: ${diagnostic.message}`,
+        );
       problems.push({
         file: diagnostic.filename,
         line: span?.line ?? 1,
@@ -293,10 +369,10 @@ export function lintFiles(files) {
   ];
 }
 
-function duplicateProblems(newFiles) {
+function duplicateProblems(newFiles, removed) {
   return newFiles.flatMap((file) => {
     const severity = duplicateSeverity(file, readSource(file));
-    if (!severity) return [];
+    if (!severity || wasCutOut(file, removed, readSource)) return [];
     const name = path.basename(file, ".tsx");
     return [
       {
@@ -364,10 +440,10 @@ function collect(options, repoRoot) {
   );
   if (!files.length) return { base, problems: [] };
 
-  const addedLines = parseAddedLines(
+  const diff = parseDiff(
     diffFrom(
       base,
-      "ACMR",
+      "ACDMR",
       "-U0",
       "--no-color",
       "--no-ext-diff",
@@ -375,13 +451,13 @@ function collect(options, repoRoot) {
       "--dst-prefix=b/",
     ),
   );
-  const unknown = [...addedLines.keys()].find((file) => !edited.includes(file));
+  const unknown = [...diff.added.keys()].find((file) => !edited.includes(file));
   if (unknown)
     throw new Error(`Cannot match a path in git's diff to a file: ${unknown}`);
   for (const file of untracked) {
     if (!files.includes(file)) continue;
     const count = readSource(file).split("\n").length;
-    addedLines.set(
+    diff.added.set(
       file,
       new Set(Array.from({ length: count }, (_, i) => i + 1)),
     );
@@ -390,8 +466,11 @@ function collect(options, repoRoot) {
   return {
     base,
     ...splitIgnored([
-      ...duplicateProblems(newFiles.filter((file) => files.includes(file))),
-      ...keepAdded(lintFiles(files), addedLines),
+      ...duplicateProblems(
+        newFiles.filter((file) => files.includes(file)),
+        diff.removed,
+      ),
+      ...dropMoved(keepAdded(lintFiles(files), diff.added), diff, readSource),
     ]),
   };
 }

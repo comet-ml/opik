@@ -33,14 +33,15 @@ class AuthCacheKeysTest {
     }
 
     @Test
-    void of__whenNoPermissionsAreGiven__thenOnlyTheWorkspaceKeyExists() {
+    void of__whenNoPermissionsAreGiven__thenThatIsAnEntryOfItsOwn() {
         String credential = getRandomId();
         String workspaceName = getRandomId();
 
         var keys = AuthCacheKeys.of(CIPX_DEVICE_TOKEN, credential, workspaceName, null);
 
         assertThat(keys.all())
-                .containsExactly("authV4:ws:cipx:%s:%s".formatted(sha256Hex(credential), workspaceName));
+                .containsExactlyInAnyOrder("authV4:ws:cipx:%s:%s".formatted(sha256Hex(credential), workspaceName),
+                        "authV4:perm:cipx:%s:-:%s".formatted(sha256Hex(credential), workspaceName));
     }
 
     @ParameterizedTest

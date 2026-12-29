@@ -1181,6 +1181,13 @@ inference:
     decideDeadline: 5s
     decideMargin: 1s
 
+judgeAlignment:
+  #  Default: empty (no workspace)
+  #  Description: Comma-separated workspace ids judge alignment is on for, or * for every workspace, those created later
+  #   included. Sets the UI toggle judge_alignment_enabled for the caller's workspace. Quoted, since a bare * is a YAML
+  #   alias
+  enabledWorkspaces: ""
+
 aiLabels:
   # Same values as config.yml's aiLabels block; see it for what each key means. Only the keys without a Java default.
   #  Default: empty (no workspace)

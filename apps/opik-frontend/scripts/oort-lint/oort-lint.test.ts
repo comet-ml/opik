@@ -12,18 +12,22 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  definesComponent,
+  dropMoved,
   inScope,
   duplicateSeverity,
+  importsFile,
   isIgnored,
   keepAdded,
-  parseAddedLines,
+  parseDiff,
   styleProblems,
+  wasCutOut,
 } from "./oort-lint.mjs";
 
 const FRONTEND_DIR = path.resolve(import.meta.dirname, "../..");
 
-describe("parseAddedLines", () => {
-  it("collects the added line numbers per file from a -U0 diff", () => {
+describe("parseDiff", () => {
+  it("collects the added line numbers and the removed lines from a -U0 diff", () => {
     const diff = [
       "diff --git a/src/a.tsx b/src/a.tsx",
       "--- a/src/a.tsx",
@@ -44,10 +48,16 @@ describe("parseAddedLines", () => {
       "-deleted",
     ].join("\n");
 
-    const added = parseAddedLines(diff);
+    const { added, removed } = parseDiff(diff);
 
     expect([...added.keys()]).toEqual(["src/a.tsx"]);
     expect([...added.get("src/a.tsx")]).toEqual([4, 5, 12]);
+    expect(removed).toEqual([
+      { file: "src/a.tsx", lines: [] },
+      { file: "src/a.tsx", lines: ["old"] },
+      { file: "src/a.tsx", lines: ["gone", "gone"] },
+      { file: null, lines: ["deleted"] },
+    ]);
   });
 
   it("reads a path with a space, and code that looks like a file header", () => {
@@ -62,10 +72,14 @@ describe("parseAddedLines", () => {
       "+last",
     ].join("\n");
 
-    const added = parseAddedLines(diff);
+    const { added, removed } = parseDiff(diff);
 
     expect([...added.keys()]).toEqual(["src/a b.tsx"]);
     expect([...added.get("src/a b.tsx")]).toEqual([1, 2, 11]);
+    expect(removed.map((r: { lines: string[] }) => r.lines)).toEqual([
+      ["-- total;"],
+      [],
+    ]);
   });
 });
 
@@ -80,6 +94,129 @@ describe("keepAdded", () => {
     expect(
       keepAdded(problems, new Map([["src/a.tsx", new Set([4, 5])]])),
     ).toEqual([{ file: "src/a.tsx", line: 4 }]);
+  });
+});
+
+describe("dropMoved", () => {
+  const BUTTON = [
+    "<button",
+    'type="button"',
+    'className="flex items-center gap-1 text-primary"',
+    ">",
+  ];
+  const kept = (removed: string[][], text: string[], addedLines?: number[]) =>
+    dropMoved(
+      text.flatMap((raw, i) =>
+        raw.trim() === "<button" ? [{ file: "a", line: i + 1 }] : [],
+      ),
+      {
+        added: new Map([
+          ["a", new Set(addedLines ?? text.map((_, i) => i + 1))],
+        ]),
+        removed: removed.map((lines) => ({ file: "b", lines })),
+      },
+      () => text.join("\n"),
+    ).map(({ line }: { line: number }) => line);
+
+  it.each([
+    ["moved", [BUTTON], BUTTON, []],
+    ["moved and indented", [BUTTON], BUTTON.map((l) => `    ${l}`), []],
+    ["moved with new code around it", [BUTTON], ["a", ...BUTTON, "b"], []],
+    ["not deleted anywhere", [["other"]], BUTTON, [1]],
+    [
+      "too short to tell from other code",
+      [["onClick,", "}) => (", ...BUTTON.slice(0, 2), "x"]],
+      ["onClick,", "}) => (", ...BUTTON.slice(0, 2), "y"],
+      [3],
+    ],
+    [
+      "moved with the lines above it",
+      [
+        [
+          '<div className="flex items-center justify-between gap-2">',
+          "<button",
+        ],
+      ],
+      ['<div className="flex items-center justify-between gap-2">', "<button"],
+      [],
+    ],
+    ["moved once and pasted twice", [BUTTON], [...BUTTON, ...BUTTON], [5]],
+    ["moved twice", [BUTTON, BUTTON], [...BUTTON, ...BUTTON], []],
+  ])("code %s", (_, removed, text, want) => {
+    expect(kept(removed, text)).toEqual(want);
+  });
+
+  it("doesn't count lines that were there before as part of the move", () => {
+    expect(kept([BUTTON], BUTTON, [1, 2])).toEqual([1]);
+  });
+
+  it("excuses every problem on a moved line", () => {
+    const line = 'className="w-[312px] text-light-slate placeholder:italic"';
+    const problems = [
+      { file: "a", line: 1, check: "arbitrary-value" },
+      { file: "a", line: 1, check: "light-slate-text" },
+    ];
+
+    expect(
+      dropMoved(
+        problems,
+        {
+          added: new Map([["a", new Set([1])]]),
+          removed: [{ file: "b", lines: [line] }],
+        },
+        () => line,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("definesComponent", () => {
+  it.each([
+    ["const RunBadge = () => {", true],
+    ["export const RunBadge: React.FC<Props> = ({ run }) => (", true],
+    ["export default function RunBadge() {", true],
+    ["<RunBadge run={run} />", false],
+    ["const RunBadgeList = () => {", false],
+    ["const OldRunBadge = () => {", false],
+  ])("%s defines RunBadge: %s", (text, want) => {
+    expect(definesComponent(text, "RunBadge")).toBe(want);
+  });
+});
+
+describe("wasCutOut", () => {
+  const PAGE = "src/v2/pages/Runs/RunsPage.tsx";
+  const CHIP = "src/v2/pages/Runs/Chip.tsx";
+  const GONE = [{ file: PAGE, lines: ["const Chip = ({ a }) => <b>{a}</b>;"] }];
+  const cutOut = (page: string, removed: object[] = GONE) =>
+    wasCutOut(CHIP, removed, () => page);
+
+  it.each([
+    ["now imports it", 'import Chip from "./Chip";', true],
+    ["imports it by alias", 'import Chip from "@/v2/pages/Runs/Chip";', true],
+    ["doesn't import it", 'import { Tag } from "@/ui/tag";', false],
+    ["imports another Chip", 'import Chip from "@/shared/Chip/Chip";', false],
+  ])("a page that lost its own Chip and %s: %s", (_, page, want) => {
+    expect(cutOut(page)).toBe(want);
+  });
+
+  it("is false when the page never had the component, or is deleted", () => {
+    const page = 'import Chip from "./Chip";';
+
+    expect(cutOut(page, [{ file: PAGE, lines: ["<Tag />"] }])).toBe(false);
+    expect(cutOut(page, [{ ...GONE[0], file: null }])).toBe(false);
+  });
+
+  it("follows a relative import out of the page's folder", () => {
+    expect(importsFile(PAGE, 'import C from "../Home/Chip";', CHIP)).toBe(
+      false,
+    );
+    expect(
+      importsFile(
+        PAGE,
+        'import C from "../Home/Chip";',
+        "src/v2/pages/Home/Chip.tsx",
+      ),
+    ).toBe(true);
   });
 });
 
@@ -428,6 +565,17 @@ describe("oort-lint.mjs on a git repository", () => {
     expect(result.stdout).toContain("Kept on purpose with oort-ignore: 1.");
   });
 
+  it("names the file and line it can't read", () => {
+    const file = "apps/opik-frontend/src/broken/Broken.tsx";
+    r.write(file, "\nexport const A = () => <div;\n");
+
+    const result = r.run(["--base", "HEAD", file]);
+    rmSync(path.join(r.repo, file));
+
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("Cannot read src/broken/Broken.tsx:2:");
+  });
+
   it("skips in CI when no base ref is given", () => {
     const result = r.run([], { CI: "true" });
 
@@ -444,6 +592,66 @@ describe("oort-lint.mjs on a git repository", () => {
     expect(result.stdout).toContain(
       "::error file=apps/opik-frontend/src/pages/Old.tsx,line=2,col=",
     );
+  });
+});
+
+describe("code that was only moved", () => {
+  const PAGES = "apps/opik-frontend/src/pages";
+  const BADGE =
+    '  <span className="w-[312px] rounded-full text-light-slate">{run.status}</span>\n';
+  const PANEL =
+    'export const Panel = () => <div className="h-[77px] text-light-slate">panel</div>;\n';
+  let r: ReturnType<typeof createRepo>;
+
+  beforeAll(() => {
+    r = createRepo();
+    r.write(
+      `${PAGES}/Runs.tsx`,
+      `const RunBadge = ({ run }) => (\n${BADGE});\n\nexport const Runs = ({ run }) => <RunBadge run={run} />;\n`,
+    );
+    r.write(`${PAGES}/Panel.tsx`, PANEL);
+    r.commit("base");
+    r.write(
+      `${PAGES}/Runs.tsx`,
+      'import RunBadge from "./RunBadge";\n\nexport const Runs = ({ run }) => <RunBadge run={run} />;\n',
+    );
+    r.write(
+      `${PAGES}/RunBadge.tsx`,
+      `const RunBadge = ({ run }) => (\n${BADGE});\n\nexport default RunBadge;\n`,
+    );
+    rmSync(path.join(r.repo, `${PAGES}/Panel.tsx`));
+    r.write(
+      `${PAGES}/BigPanel.tsx`,
+      `${Array.from({ length: 9 }, (_, i) => `export const n${i} = ${i};`).join("\n")}\n${PANEL}`,
+    );
+  });
+
+  afterAll(() => r.cleanup());
+
+  it("passes before the new files are added to git, and after", () => {
+    expect(r.problems(["--base", "HEAD"])).toEqual({ status: 0, found: [] });
+
+    r.git("add", "-A");
+
+    expect(r.problems(["--base", "HEAD"])).toEqual({ status: 0, found: [] });
+  });
+
+  it("reports a new component that only shares its name with a deleted one", () => {
+    const file = `${PAGES}/other/RunBadge.tsx`;
+    r.write(file, "export const RunBadge = () => <b>new</b>;\n");
+
+    expect(r.problems(["--base", "HEAD", file]).found).toEqual([
+      "src/pages/other/RunBadge.tsx:1 duplicate-component",
+    ]);
+  });
+
+  it("still reports what is new in a file with moved code", () => {
+    const file = `${PAGES}/BigPanel.tsx`;
+    r.write(file, `${PANEL}export const color = "#123456";\n`);
+
+    expect(r.problems(["--base", "HEAD", file]).found).toEqual([
+      "src/pages/BigPanel.tsx:2 hex-color",
+    ]);
   });
 });
 

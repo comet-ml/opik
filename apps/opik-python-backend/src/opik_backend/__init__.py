@@ -103,11 +103,13 @@ def create_app(test_config=None, should_init_executor=True):
             from opik_backend.utils.redis_utils import get_redis_client
             get_redis_client().ping()
             app.logger.info("Redis client initialized at startup")
-
-            # Initialize RQ worker (only starts when running under Gunicorn)
-            init_rq_worker(app)
         except Exception as e:
             app.logger.warning(f"Redis client initialization failed at startup: {e}")
+
+        try:
+            init_rq_worker(app)
+        except Exception as e:
+            app.logger.warning(f"RQ worker initialization failed at startup: {e}")
 
     # Ensure Redis client is closed at teardown
     from opik_backend.utils.redis_utils import get_redis_client

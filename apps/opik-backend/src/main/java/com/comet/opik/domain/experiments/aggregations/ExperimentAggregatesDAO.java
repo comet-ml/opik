@@ -437,29 +437,45 @@ class ExperimentAggregatesDAOImpl implements ExperimentAggregatesDAO {
                 AND experiment_id = :experiment_id
             ), feedback_scores_combined AS (
                 SELECT
+                    project_id,
                     entity_id,
                     name,
-                    value
+                    value,
+                    last_updated_at,
+                    feedback_scores.last_updated_by AS author,
+                    CAST('' AS FixedString(36)) AS source_queue_id
                 FROM feedback_scores
                 WHERE entity_type = 'trace'
                 AND workspace_id = :workspace_id
                 AND project_id IN :project_ids
+                AND entity_id IN (SELECT trace_id FROM experiment_items)
                 UNION ALL
                 SELECT
+                    project_id,
                     entity_id,
                     name,
-                    value
+                    value,
+                    last_updated_at,
+                    author,
+                    source_queue_id
                 FROM authored_feedback_scores
                 WHERE entity_type = 'trace'
                 AND workspace_id = :workspace_id
                 AND project_id IN :project_ids
+                AND entity_id IN (SELECT trace_id FROM experiment_items)
+            ), feedback_scores_deduped AS (
+                SELECT
+                    entity_id,
+                    name,
+                    argMax(value, last_updated_at) AS value
+                FROM feedback_scores_combined
+                GROUP BY project_id, entity_id, name, author, source_queue_id
             ), feedback_scores_final AS (
                 SELECT
                     entity_id,
                     name,
                     if(count() = 1, any(value), toDecimal64(avg(value), 9)) AS value
-                FROM feedback_scores_combined
-                INNER JOIN experiment_items ON feedback_scores_combined.entity_id = experiment_items.trace_id
+                FROM feedback_scores_deduped
                 GROUP BY entity_id, name
             ), feedback_percentiles AS (
                 SELECT

@@ -1,8 +1,8 @@
 from opik.api_key.opik_api_key import DELIMITER_CHAR, parse_api_key
 from opik.logging_messages import (
-    PARSE_API_KEY_EMPTY_EXPECTED_ATTRIBUTES,
-    PARSE_API_KEY_MALFORMED_ATTRIBUTES,
-    PARSE_API_KEY_TOO_MANY_PARTS,
+    PARSE_OPIK_KEY_EMPTY_EXPECTED_ATTRIBUTES,
+    PARSE_OPIK_KEY_MALFORMED_ATTRIBUTES,
+    PARSE_OPIK_KEY_TOO_MANY_PARTS,
 )
 
 import pytest
@@ -34,7 +34,7 @@ def test_parse_api_key__no_expected_attributes(capture_log):
     assert comet_api_key.api_key == raw_key
     assert comet_api_key.short_api_key == raw_key
 
-    assert PARSE_API_KEY_EMPTY_EXPECTED_ATTRIBUTES in capture_log.messages
+    assert PARSE_OPIK_KEY_EMPTY_EXPECTED_ATTRIBUTES in capture_log.messages
     assert "some API key" not in " ".join(capture_log.messages)
 
 
@@ -43,7 +43,7 @@ def test_parse_api_key__too_many_parts(capture_log):
     comet_api_key = parse_api_key(raw_key)
 
     assert comet_api_key is None
-    assert PARSE_API_KEY_TOO_MANY_PARTS % 3 in capture_log.messages
+    assert PARSE_OPIK_KEY_TOO_MANY_PARTS % 3 in capture_log.messages
     assert "some API key" not in " ".join(capture_log.messages)
 
 
@@ -125,6 +125,6 @@ def test_parse_api_key__malformed_attributes(attr_string, capture_log):
     parsed = parse_api_key(raw_key)
 
     assert parsed is None
-    assert PARSE_API_KEY_MALFORMED_ATTRIBUTES in capture_log.messages
+    assert PARSE_OPIK_KEY_MALFORMED_ATTRIBUTES in capture_log.messages
     assert fake_api_key.SHORT_API_KEY not in " ".join(capture_log.messages)
     assert attr_string not in " ".join(capture_log.messages)

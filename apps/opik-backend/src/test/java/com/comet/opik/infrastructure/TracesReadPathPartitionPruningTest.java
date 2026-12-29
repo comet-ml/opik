@@ -64,6 +64,7 @@ import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -72,6 +73,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import static com.comet.opik.api.resources.utils.AuthTestUtils.mockSessionWorkspaces;
 import static com.comet.opik.api.resources.utils.AuthTestUtils.mockTargetWorkspace;
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -110,6 +112,8 @@ class TracesReadPathPartitionPruningTest {
     private static final String API_KEY = "apiKey-" + UUID.randomUUID();
     private static final String WORKSPACE_NAME = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
     private static final String WORKSPACE_ID = UUID.randomUUID().toString();
+    /** A browser session of a user in {@link #WORKSPACE_NAME}, which the project redirect needs. */
+    private static final String SESSION_TOKEN = UUID.randomUUID().toString();
     private static final String USER = "user-" + RandomStringUtils.secure().nextAlphanumeric(32);
 
     /** One project for the filler and every site's trace, so no read can exclude the filler by project. */
@@ -206,6 +210,7 @@ class TracesReadPathPartitionPruningTest {
         var baseUrl = TestUtils.getBaseUrl(clientSupport);
         ClientSupportUtils.config(clientSupport);
         mockTargetWorkspace(wireMock.server(), API_KEY, WORKSPACE_NAME, WORKSPACE_ID, USER);
+        mockSessionWorkspaces(wireMock.server(), SESSION_TOKEN, Map.of(WORKSPACE_ID, WORKSPACE_NAME));
         this.traceResourceClient = new TraceResourceClient(clientSupport, baseUrl);
         this.projectResourceClient = new ProjectResourceClient(clientSupport, baseUrl, factory);
         this.datasetResourceClient = new DatasetResourceClient(clientSupport, baseUrl);
@@ -416,7 +421,7 @@ class TracesReadPathPartitionPruningTest {
     }
 
     private String redirectToProject(UUID traceId) {
-        return redirectResourceClient.projectsRedirect(traceId, UUID.randomUUID().toString(), WORKSPACE_NAME,
+        return redirectResourceClient.projectsRedirect(traceId, SESSION_TOKEN, null,
                 redirectResourceClient.encodedBackendPath(frontendBaseUrl()), HttpStatus.SC_SEE_OTHER);
     }
 

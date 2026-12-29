@@ -49,6 +49,7 @@ DEFAULT_EXCLUDE = "^$"     # pre-commit default: match nothing
 TOOLCHAIN_BY_ID = {
     "spotless": "java",
     "swagger-resolve": "java",
+    "errorprone": "java",
     "fe-lint": "node-fe",
     "fe-typecheck": "node-fe",
     "fe-oort-lint": "node-fe",
