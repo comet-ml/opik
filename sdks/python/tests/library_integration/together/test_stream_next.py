@@ -192,8 +192,10 @@ def test_together_stream__patched_again_after_foreign_wrapper__wrapper_and_untra
         for tree in fake_backend.trace_trees
         if tree.spans and tree.spans[0].end_time is not None
     ]
+    # The stream closed unread at the start now ends too, with no output.
     assert any(
-        tree.spans[0].output["choices"][0]["message"]["content"]
+        tree.spans[0].output is not None
+        and tree.spans[0].output["choices"][0]["message"]["content"]
         == "".join(helpers.WORDS)
         for tree in ended
     )

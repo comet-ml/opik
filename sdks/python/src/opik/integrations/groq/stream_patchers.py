@@ -1,7 +1,8 @@
 import functools
 import logging
 import threading
-from typing import Any, AsyncIterator, Callable, Iterator, List, Optional, TypeVar
+import weakref
+from typing import Any, AsyncIterator, Dict, Callable, Iterator, List, Optional, TypeVar
 
 import groq
 
@@ -24,6 +25,97 @@ _patch_lock = threading.Lock()
 
 StreamItem = TypeVar("StreamItem")
 AggregatedResult = TypeVar("AggregatedResult")
+
+
+def _new_state() -> Dict[str, Any]:
+    return {"items": [], "finished": False, "started": False}
+
+
+def _finish(
+    stream: Any,
+    output: Optional[Any],
+    error_info: Optional[ErrorInfoDict],
+) -> None:
+    # One-shot: the stream's finalizer, close() and the tracked generator's
+    # `finally` can all get here for the same stream, and only the first one
+    # may end the span.
+    state = stream.__dict__.get("opik_state")
+    if state is None or state["finished"]:
+        return
+    state["finished"] = True
+    if hasattr(stream, "opik_tracked_instance"):
+        delattr(stream, "opik_tracked_instance")
+    finalizer = stream.__dict__.get("opik_finalizer")
+    if finalizer is not None:
+        finalizer.detach()
+    stream.opik_finally_callback(
+        output=output,
+        error_info=error_info,
+        capture_output=True,
+        generators_span_to_end=stream.span_to_end,
+        generators_trace_to_end=stream.trace_to_end,
+    )
+
+
+def _end_abandoned_stream(
+    state: Dict[str, Any],
+    span_to_end: span.SpanData,
+    trace_to_end: Optional[trace.TraceData],
+    generations_aggregator: Callable[[List[Any]], Optional[Any]],
+    finally_callback: generator_wrappers.FinishGeneratorCallback,
+) -> None:
+    """End the span of a tracked stream that is collected before it finishes.
+
+    The tracked generator's ``finally`` only runs once the generator has
+    started, and a stream that is never read never starts it. The span is
+    already popped from the decorator when the stream is returned, so a stream
+    that is created and then dropped would leave it open for good. The
+    finalizer is registered on the stream itself with ``weakref.finalize``.
+
+    The callback arguments are kept apart from the stream, so the finalizer
+    does not keep the stream alive. Stopping early is not an error, so whatever
+    was read is aggregated and reported without one. A stream that was never
+    read has no output.
+    """
+    if state["finished"]:
+        return
+    state["finished"] = True
+    items = state["items"]
+    finally_callback(
+        output=generations_aggregator(items) if items else None,
+        error_info=None,
+        capture_output=True,
+        generators_span_to_end=span_to_end,
+        generators_trace_to_end=trace_to_end,
+    )
+
+
+def _finish_if_never_started(stream: Any) -> None:
+    # Closing a generator that never started does not run its ``finally``, and
+    # a stream closed before it was read has no tracked generator at all.
+    state = stream.__dict__.get("opik_state")
+    if state is None or state["started"]:
+        return
+    _finish(stream, output=None, error_info=None)
+
+
+def _register_finalizer(
+    stream: Any,
+    span_to_end: span.SpanData,
+    trace_to_end: Optional[trace.TraceData],
+    generations_aggregator: Callable[[List[Any]], Optional[Any]],
+    finally_callback: generator_wrappers.FinishGeneratorCallback,
+) -> None:
+    stream.opik_state = _new_state()
+    stream.opik_finalizer = weakref.finalize(
+        stream,
+        _end_abandoned_stream,
+        stream.opik_state,
+        span_to_end,
+        trace_to_end,
+        generations_aggregator,
+        finally_callback,
+    )
 
 
 def _shared_iter(tracked_iter: Callable) -> Callable:
@@ -70,6 +162,7 @@ def _Stream_close(self: groq.Stream) -> None:
         events = self.__dict__.get("opik_events")
         if events is not None and not events.gi_running:
             events.close()
+        _finish_if_never_started(self)
     finally:
         original_stream_close_method(self)
 
@@ -79,6 +172,7 @@ async def _AsyncStream_close(self: groq.AsyncStream) -> None:
         events = self.__dict__.get("opik_events")
         if events is not None and not events.ag_running:
             await events.aclose()
+        _finish_if_never_started(self)
     finally:
         await original_async_stream_close_method(self)
 
@@ -109,7 +203,12 @@ def _install_sync_stream_class() -> None:
         @functools.wraps(dunder_iter_func)
         def wrapper(self: groq.Stream) -> Iterator[StreamItem]:
             try:
-                accumulated_items: List[StreamItem] = []
+                state = self.__dict__.get("opik_state")
+                accumulated_items: List[StreamItem] = (
+                    state["items"] if state is not None else []
+                )
+                if state is not None:
+                    state["started"] = True
                 error_info: Optional[ErrorInfoDict] = None
                 for item in dunder_iter_func(self):
                     accumulated_items.append(item)
@@ -124,19 +223,12 @@ def _install_sync_stream_class() -> None:
                 raise exception
             finally:
                 if hasattr(self, "opik_tracked_instance"):
-                    delattr(self, "opik_tracked_instance")
                     output = (
                         self.opik_generations_aggregator(accumulated_items)
                         if error_info is None
                         else None
                     )
-                    self.opik_finally_callback(
-                        output=output,
-                        error_info=error_info,
-                        capture_output=True,
-                        generators_span_to_end=self.span_to_end,
-                        generators_trace_to_end=self.trace_to_end,
-                    )
+                    _finish(self, output=output, error_info=error_info)
 
         return wrapper
 
@@ -172,7 +264,12 @@ def _install_async_stream_class() -> None:
         @functools.wraps(dunder_aiter_func)
         async def wrapper(self: groq.AsyncStream) -> AsyncIterator[StreamItem]:
             try:
-                accumulated_items: List[StreamItem] = []
+                state = self.__dict__.get("opik_state")
+                accumulated_items: List[StreamItem] = (
+                    state["items"] if state is not None else []
+                )
+                if state is not None:
+                    state["started"] = True
                 error_info: Optional[ErrorInfoDict] = None
                 async for item in dunder_aiter_func(self):
                     accumulated_items.append(item)
@@ -187,19 +284,12 @@ def _install_async_stream_class() -> None:
                 raise exception
             finally:
                 if hasattr(self, "opik_tracked_instance"):
-                    delattr(self, "opik_tracked_instance")
                     output = (
                         self.opik_generations_aggregator(accumulated_items)
                         if error_info is None
                         else None
                     )
-                    self.opik_finally_callback(
-                        output=output,
-                        error_info=error_info,
-                        capture_output=True,
-                        generators_span_to_end=self.span_to_end,
-                        generators_trace_to_end=self.trace_to_end,
-                    )
+                    _finish(self, output=output, error_info=error_info)
 
         return wrapper
 
@@ -232,6 +322,9 @@ def patch_sync_stream(
     # every later stream, including ones from a client with another provider.
     stream.opik_generations_aggregator = generations_aggregator
     stream.opik_finally_callback = finally_callback
+    _register_finalizer(
+        stream, span_to_end, trace_to_end, generations_aggregator, finally_callback
+    )
 
     return stream
 
@@ -251,5 +344,8 @@ def patch_async_stream(
     stream.trace_to_end = trace_to_end
     stream.opik_generations_aggregator = generations_aggregator
     stream.opik_finally_callback = finally_callback
+    _register_finalizer(
+        stream, span_to_end, trace_to_end, generations_aggregator, finally_callback
+    )
 
     return stream
