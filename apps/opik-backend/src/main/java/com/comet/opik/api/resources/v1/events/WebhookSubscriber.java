@@ -88,9 +88,9 @@ public class WebhookSubscriber extends BaseRedisSubscriber<WebhookEvent<?>> {
     }
 
     private Mono<Void> handlePermanentFailure(@NonNull WebhookEvent<?> event, @NonNull Throwable throwable) {
-        log.error("Webhook event '{}' permanently failed after all retries, event type '{}', url '{}', error type '{}'",
+        log.error("Webhook event '{}' permanently failed after all retries, event type '{}', url '{}', {}",
                 event.getId(), event.getEventType(), LoggableUrl.of(event.getUrl()),
-                ProviderFailures.rootType(throwable));
+                WebhookHttpClient.loggableFailure(throwable), ProviderFailures.redacted(throwable));
 
         // TODO: Implement dead letter queue or notification mechanism for permanent failures
         // For now, we'll just log the failure and continue processing other events

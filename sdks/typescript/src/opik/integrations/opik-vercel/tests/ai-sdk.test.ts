@@ -1,9 +1,8 @@
 import { trace } from "@opentelemetry/api";
 import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
 import { NodeSDK } from "@opentelemetry/sdk-node";
-import { generateText, generateObject, stepCountIs, tool } from "ai";
-import { MockLanguageModelV3 } from "ai/test";
-import type { LanguageModelV2ToolCall } from "@ai-sdk/provider";
+import { generateText, generateObject, stepCountIs, tool } from "ai-v6";
+import { MockLanguageModelV3 } from "ai-v6/test";
 import { Opik } from "opik";
 import { OpikExporter } from "../src/exporter";
 import { MockInstance } from "vitest";
@@ -124,8 +123,8 @@ describe("Opik - Vercel AI SDK integration", () => {
       execute: async ({ a, b }: { a: number; b: number }) => a + b,
     });
 
-    const toolCallContent: LanguageModelV2ToolCall = {
-      type: "tool-call",
+    const toolCallContent = {
+      type: "tool-call" as const,
       toolCallId: "1",
       toolName: "calculator",
       input: JSON.stringify({ a: 2, b: 4 }),

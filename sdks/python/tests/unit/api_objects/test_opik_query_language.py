@@ -1311,11 +1311,28 @@ def test_span_oql__in_not_in_operators__happyflow(filter_string, expected):
             "environment not_in ()",
             r"Expected at least one item inside.*",
         ),
+        # A comma inside a value would be split by the backend into
+        # several values, silently matching the wrong traces.
+        (
+            'environment in ("a,b")',
+            r'Array element values cannot contain commas \(got: "a,b"\).*',
+        ),
+        (
+            'environment not_in ("staging", "b,c")',
+            r'Array element values cannot contain commas \(got: "b,c"\).*',
+        ),
     ],
 )
 def test_oql__in_operator__invalid_array_syntax(filter_string, error_pattern):
     with pytest.raises(ValueError, match=error_pattern):
         OpikQueryLanguage.for_traces(filter_string)
+
+
+def test_span_oql__in_operator__comma_in_value_rejected():
+    with pytest.raises(
+        ValueError, match=r"Array element values cannot contain commas.*"
+    ):
+        OpikQueryLanguage.for_spans('environment in ("a,b")')
 
 
 # ============================================================

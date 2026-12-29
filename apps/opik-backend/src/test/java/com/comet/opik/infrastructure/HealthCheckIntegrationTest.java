@@ -113,6 +113,10 @@ class HealthCheckIntegrationTest {
             var clickhouseFreeformExtendedSqlResponse = HealthCheckResponse.builder()
                     .name("clickhouse-readonly-freeform-extended-sql").healthy(true).critical(false).type(READY)
                     .build();
+            // Healthy without touching ClickHouse while skill reviews are off, as for the probe above.
+            var clickhouseCostIntelligenceSqlResponse = HealthCheckResponse.builder()
+                    .name("clickhouse-readonly-cost-intelligence-sql").healthy(true).critical(false).type(READY)
+                    .build();
             // Toggle off in config-test (databaseAnalytics.clusterHealthCheckEnabled / coldStorageDiskHealthCheckEnabled)
             // → healthy without touching ClickHouse. Critical when enabled, so listed critical here.
             var clickhouseClusterResponse = HealthCheckResponse.builder()
@@ -147,6 +151,7 @@ class HealthCheckIntegrationTest {
                     clickHouseResponse,
                     clickhouseFreeformSqlResponse,
                     clickhouseFreeformExtendedSqlResponse,
+                    clickhouseCostIntelligenceSqlResponse,
                     clickhouseClusterResponse,
                     clickhouseColdStorageDiskResponse,
                     clickhouseTracesTopologyResponse,
@@ -163,6 +168,8 @@ class HealthCheckIntegrationTest {
                     arguments("clickhouse-readonly-freeform-sql", List.of(clickhouseFreeformSqlResponse)),
                     arguments("clickhouse-readonly-freeform-extended-sql",
                             List.of(clickhouseFreeformExtendedSqlResponse)),
+                    arguments("clickhouse-readonly-cost-intelligence-sql",
+                            List.of(clickhouseCostIntelligenceSqlResponse)),
                     arguments("clickhouse-cluster", List.of(clickhouseClusterResponse)),
                     arguments("clickhouse-cold-storage-disk", List.of(clickhouseColdStorageDiskResponse)),
                     arguments("clickhouse-traces-topology", List.of(clickhouseTracesTopologyResponse)),

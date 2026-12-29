@@ -15,7 +15,7 @@ import {
 } from "@/constants/shared";
 import useAppStore from "@/store/AppStore";
 import useUserApiKey from "@/api/auth/useUserApiKey";
-import useActiveProjectName from "@/hooks/useActiveProjectName";
+import { useActiveProjectNameQuery } from "@/hooks/useActiveProjectName";
 import { putConfigInCode } from "@/lib/formatCodeSnippets";
 import { Integration } from "@/constants/integrations";
 import HelpLinks from "./HelpLinks";
@@ -23,10 +23,10 @@ import { ExternalLink } from "lucide-react";
 import { IntegrationStep } from "./IntegrationStep";
 import AdditionalIntegrationSteps from "@/shared/OnboardingIntegrationsPage/AdditionalIntegrationSteps";
 import { useFeatureFlagVariantKey } from "posthog-js/react";
-import { CODE_EXECUTOR_SERVICE_URL } from "@/api/api";
 import CodeExecutor from "@/v2/pages-shared/onboarding/CodeExecutor/CodeExecutor";
 import { useTheme } from "@/contexts/theme-provider";
 import { THEME_MODE } from "@/constants/theme";
+import { usePermissions } from "@/contexts/PermissionsContext";
 import { useIsPhone } from "@/hooks/useIsPhone";
 import {
   GUIDED_MOBILE_ONBOARDING_FLOW_FEATURE_FLAG_KEY,
@@ -55,8 +55,12 @@ const IntegrationDetailsDialog: React.FunctionComponent<
   const isGuidedMobileOnboardingControl =
     isPhone &&
     guidedMobileOnboardingVariant === GUIDED_MOBILE_ONBOARDING_VARIANTS.CONTROL;
-  const projectName = useActiveProjectName();
+  const { projectName, isLoading: isProjectNameLoading } =
+    useActiveProjectNameQuery();
   const { themeMode } = useTheme();
+  const {
+    permissions: { canLogTraceSpanThread },
+  } = usePermissions();
 
   if (!selectedIntegration) {
     return null;
@@ -84,14 +88,10 @@ const IntegrationDetailsDialog: React.FunctionComponent<
     projectName,
   });
 
-  const canExecuteCode =
-    selectedIntegration.executionUrl &&
-    selectedIntegration.executionLogs?.length &&
-    apiKey &&
-    Boolean(CODE_EXECUTOR_SERVICE_URL);
-
-  const shouldShowCodeExecutor =
-    Boolean(canExecuteCode) &&
+  const { exampleRun } = selectedIntegration;
+  const canShowCodeExecutor =
+    Boolean(apiKey) &&
+    canLogTraceSpanThread &&
     (variant === "test" || isGuidedMobileOnboardingControl);
 
   const handleOpenChange = (newOpen: boolean) => {
@@ -160,14 +160,14 @@ const IntegrationDetailsDialog: React.FunctionComponent<
               title={`2. Run the following code to get started with ${selectedIntegration.title}`}
               className="mb-6"
             >
-              {shouldShowCodeExecutor ? (
+              {exampleRun && canShowCodeExecutor ? (
                 <CodeExecutor
-                  executionUrl={selectedIntegration.executionUrl!}
-                  executionLogs={selectedIntegration.executionLogs!}
+                  exampleRun={exampleRun}
                   data={codeWithConfig}
                   copyData={codeWithConfigToCopy}
-                  apiKey={apiKey}
                   workspaceName={workspaceName}
+                  projectName={projectName}
+                  isProjectNameLoading={isProjectNameLoading}
                   highlightedLines={lines}
                 />
               ) : (

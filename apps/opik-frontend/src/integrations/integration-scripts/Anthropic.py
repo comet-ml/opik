@@ -10,9 +10,13 @@ configure(project_name="PROJECT_NAME_PLACEHOLDER")  # HIGHLIGHTED_LINE
 
 anthropic_client = anthropic.Anthropic()
 anthropic_client = track_anthropic(anthropic_client)  # HIGHLIGHTED_LINE
+
+prompt = "In one sentence, why do AI agents need tracing?"
 response = anthropic_client.messages.create(
     model="claude-sonnet-4-6",
     max_tokens=1024,
-    messages=[{"role": "user", "content": "Write a haiku about AI engineering."}],
+    messages=[{"role": "user", "content": prompt}],
 )
-print("Response", response.content[0].text)
+
+print("Question:", prompt)
+print("Answer:", response.content[0].text)

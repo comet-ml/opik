@@ -15,7 +15,9 @@ import RedirectProjects from "@/v2/redirect/RedirectProjects";
 
 const ACTIVE_PROJECT_ID = "proj-active";
 const EXPERIMENT_PROJECT_ID = "proj-exp";
+const TRACE_ID = "01a2bc90-d32d-760c-9e4d-2c8456220a9e";
 let mockWorkspaceName = "";
+let mockQuery: Record<string, string> = {};
 
 vi.mock("@/store/AppStore", () => {
   const getState = () => ({ activeWorkspaceName: mockWorkspaceName });
@@ -40,12 +42,15 @@ vi.mock("@/api/datasets/useExperimentById", () => ({
 }));
 
 vi.mock("@/api/projects/useProjectByName", () => ({
-  default: () => ({ data: undefined, isPending: true }),
+  default: (_: unknown, { enabled }: { enabled: boolean }) =>
+    enabled
+      ? { data: { id: "proj-by-name" }, isPending: false }
+      : { data: undefined, isPending: true },
 }));
 
 vi.mock("use-query-params", () => ({
   StringParam: {},
-  useQueryParams: () => [{ id: "proj-by-id" }],
+  useQueryParams: () => [mockQuery],
 }));
 
 vi.mock("@/shared/Loader/Loader", () => ({
@@ -68,6 +73,9 @@ async function navigateFrom(
   path: string,
 ) {
   mockWorkspaceName = workspaceName;
+  mockQuery = Object.fromEntries(
+    new URL(path, "http://localhost").searchParams,
+  );
 
   const leaf = (
     parent: AnyRoute,
@@ -85,6 +93,7 @@ async function navigateFrom(
     wsRoute.addChildren([
       projectRoute.addChildren([
         leaf(projectRoute, "/home"),
+        leaf(projectRoute, "/logs"),
         leaf(projectRoute, "/test-suites/$suiteId/items"),
         leaf(projectRoute, "/experiments/$datasetId/compare"),
         leaf(projectRoute, "/optimizations/$datasetId/compare"),
@@ -132,6 +141,50 @@ const CASES = [
     from: "/redirect/projects?id=proj-by-id",
     to: "/projects/proj-by-id/home",
   },
+  {
+    name: "SDK project-by-name link",
+    from: "/redirect/projects?name=my-project",
+    to: "/projects/proj-by-name/home",
+  },
+];
+
+const PROJECT_LINK_CASES = [
+  {
+    name: "a project name and a trace",
+    from: `/redirect/projects?name=my-project&trace=${TRACE_ID}`,
+    to: "/projects/proj-by-name/logs",
+    search: { trace: TRACE_ID },
+  },
+  {
+    name: "a project id and a trace",
+    from: `/redirect/projects?id=proj-by-id&trace=${TRACE_ID}`,
+    to: "/projects/proj-by-id/logs",
+    search: { trace: TRACE_ID },
+  },
+  {
+    name: "a project name only",
+    from: "/redirect/projects?name=my-project",
+    to: "/projects/proj-by-name/home",
+    search: {},
+  },
+  {
+    name: "a project id only",
+    from: "/redirect/projects?id=proj-by-id",
+    to: "/projects/proj-by-id/home",
+    search: {},
+  },
+  {
+    name: "an empty trace",
+    from: "/redirect/projects?name=my-project&trace=",
+    to: "/projects/proj-by-name/home",
+    search: {},
+  },
+  {
+    name: "a trace that is not an id",
+    from: "/redirect/projects?name=my-project&trace=..%2F..%2Fhome",
+    to: "/projects/proj-by-name/home",
+    search: {},
+  },
 ];
 
 const CLOUD = { label: "cloud", basepath: "/opik", prefix: "/opik" };
@@ -160,6 +213,20 @@ describe.each(DEPLOYMENTS)(
         ),
       );
     });
+
+    it.each(PROJECT_LINK_CASES)(
+      "opens a project link with $name",
+      async ({ from, to, search }) => {
+        const router = await navigateFrom(deployment, from);
+
+        await waitFor(() =>
+          expect(router.state.location.pathname).toBe(
+            `${prefix}/${workspaceName}${to}`,
+          ),
+        );
+        expect(router.state.location.search).toEqual(search);
+      },
+    );
 
     it("keeps the query params of an SDK experiment link", async () => {
       const router = await navigateFrom(

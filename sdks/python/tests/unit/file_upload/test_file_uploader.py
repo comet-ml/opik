@@ -1,6 +1,7 @@
 import os
 import re
 import importlib
+from unittest import mock
 from unittest.mock import patch
 
 import httpx
@@ -12,8 +13,10 @@ from opik import httpx_client
 from opik.file_upload import (
     file_uploader,
     file_upload_monitor,
+    upload_client,
     upload_options,
 )
+from opik.rest_api import types as rest_api_types
 from opik.rest_client_configurator import retry_decorator
 from . import conftest
 
@@ -129,6 +132,60 @@ def test_upload_attachment__file_deleted_after_upload_if_requested(
     assert route.call_count == 1
 
     assert not os.path.exists(file_to_upload.file_path)
+
+
+def _rest_client_local_with_url(upload_url):
+    rest_client = mock.Mock()
+    rest_client.attachments.start_multi_part_upload.return_value = (
+        rest_api_types.StartMultipartUploadResponse(
+            upload_id=upload_client.LOCAL_UPLOAD_MAGIC_ID, pre_sign_urls=[upload_url]
+        )
+    )
+    return rest_client
+
+
+def test_upload_attachment__local__url_on_configured_origin__sends_opik_credentials(
+    file_to_upload, respx_mock
+):
+    route = respx_mock.put("https://localhost:8080/api/upload").respond(200)
+
+    file_uploader.upload_attachment(
+        upload_options=file_to_upload,
+        rest_client=_rest_client_local_with_url("https://localhost:8080/api/upload"),
+        upload_httpx_client=httpx_client.get(
+            "some-workspace",
+            "some-api-key",
+            check_tls_certificate=False,
+            compress_json_requests=False,
+        ),
+    )
+
+    assert route.call_count == 1
+    request = route.calls.last.request
+    assert request.headers["Authorization"] == "some-api-key"
+    assert request.headers["Comet-Workspace"] == "some-workspace"
+
+
+def test_upload_attachment__local__url_on_other_origin__no_opik_credentials(
+    file_to_upload, respx_mock
+):
+    route = respx_mock.put("https://files.example.com/upload").respond(200)
+
+    file_uploader.upload_attachment(
+        upload_options=file_to_upload,
+        rest_client=_rest_client_local_with_url("https://files.example.com/upload"),
+        upload_httpx_client=httpx_client.get(
+            "some-workspace",
+            "some-api-key",
+            check_tls_certificate=False,
+            compress_json_requests=False,
+        ),
+    )
+
+    assert route.call_count == 1
+    request = route.calls.last.request
+    assert "Authorization" not in request.headers
+    assert "Comet-Workspace" not in request.headers
 
 
 class TestUploadAttachmentRetry:

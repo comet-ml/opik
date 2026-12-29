@@ -287,6 +287,70 @@ describe("trackOpenAI errors", () => {
     expect(parent.span).toHaveBeenCalledTimes(1);
     expect(parent.span.mock.calls[0][0].errorInfo.message).toBe(message);
     expect(parent.span.mock.calls[0][0].type).toBe("llm");
+    // the parent belongs to the caller, who ends it
+    expect(parent.end).not.toHaveBeenCalled();
+    expect(parent.update).not.toHaveBeenCalled();
+  });
+
+  it("leaves a parent passed in open when its stream fails", async () => {
+    const parent = { span: vi.fn(), update: vi.fn(), end: vi.fn() };
+    const client = { flush: vi.fn(), trace: vi.fn() } as unknown as Opik;
+    const message = `reset_${crypto.randomUUID()}`;
+    const tracked = trackOpenAI(
+      {
+        chat: {
+          completions: {
+            create: async function* (params: unknown) {
+              void params;
+              yield chunk({ content: "partial" });
+              throw new Error(message);
+            },
+          },
+        },
+      },
+      { parent: parent as never, client }
+    );
+
+    const stream = (await tracked.chat.completions.create({
+      model: "gpt-5.5",
+      messages: [{ role: "user", content: "hi" }],
+      stream: true,
+    })) as AsyncIterable<unknown>;
+    const consume = async () => {
+      for await (const item of stream) {
+        expect(item).toBeDefined();
+      }
+    };
+
+    await expect(consume()).rejects.toThrow(message);
+    expect(parent.span).toHaveBeenCalledTimes(1);
+    expect(parent.span.mock.calls[0][0].errorInfo).toMatchObject({ message });
+    expect(parent.end).not.toHaveBeenCalled();
+  });
+
+  it("ends the trace it created when the call fails", async () => {
+    const trace = { span: vi.fn(), update: vi.fn(), end: vi.fn() };
+    const client = { flush: vi.fn(), trace: vi.fn(() => trace) };
+    const message = `boom_${crypto.randomUUID()}`;
+    const failCompletion = async (params: unknown) => {
+      void params;
+      throw new Error(message);
+    };
+    const tracked = trackOpenAI(
+      { chat: { completions: { create: failCompletion } } },
+      { client: client as unknown as Opik }
+    );
+
+    await expect(
+      tracked.chat.completions.create({
+        model: "gpt-5.5",
+        messages: [{ role: "user", content: "hi" }],
+      })
+    ).rejects.toThrow(message);
+
+    expect(client.trace).toHaveBeenCalledTimes(1);
+    expect(trace.span.mock.calls[0][0].errorInfo.message).toBe(message);
+    expect(trace.end).toHaveBeenCalledTimes(1);
   });
 });
 

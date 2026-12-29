@@ -29,7 +29,7 @@ logfire.instrument_httpx(capture_all=True)
 
 # Create a simple Pydantic AI agent
 agent = Agent(
-    "openai:gpt-4",
+    "openai:gpt-6-luna",
     system_prompt="You are a helpful assistant.",
 )
 

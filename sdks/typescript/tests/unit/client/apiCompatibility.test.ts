@@ -21,8 +21,13 @@ import {
   mockAPIFunction,
   createMockHttpResponsePromise,
   mockAPIFunctionWithStream,
+  mockWorkspaceNameLookup,
 } from "../../mockUtils";
 
+
+beforeEach(() => {
+  mockWorkspaceNameLookup();
+});
 describe("API backward compatibility — no projectName specified anywhere", () => {
   let client: Opik;
 

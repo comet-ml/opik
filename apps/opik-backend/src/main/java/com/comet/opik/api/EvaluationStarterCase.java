@@ -13,7 +13,7 @@ import lombok.Builder;
 import java.util.List;
 import java.util.UUID;
 
-/** One case: written out (input, expected output) in the code flow, or a trace picked by a build. */
+/** One case: written out (input, expected output) in the code flow, or a trace picked by the client or a build. */
 @Builder(toBuilder = true)
 @JsonIgnoreProperties(ignoreUnknown = true)
 @JsonInclude(JsonInclude.Include.NON_NULL)

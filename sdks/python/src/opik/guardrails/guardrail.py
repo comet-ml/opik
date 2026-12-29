@@ -9,13 +9,14 @@ import httpx
 
 import opik.exceptions as exceptions
 import opik.config as config
+from opik import tracing_runtime_config
 from opik.rest_api import core as rest_api_core
 from opik.api_objects import opik_client
 from opik.message_processing.messages import (
     GuardrailBatchItemMessage,
     GuardrailBatchMessage,
 )
-from opik.opik_context import get_current_span_data, get_current_trace_data
+from opik.opik_context import get_current_span_data
 
 from . import rules as rules_module, rest_api_client, schemas, stored_policies, tracing
 
@@ -208,22 +209,16 @@ class Guardrail:
         else:
             result.guardrail_result = "passed"
 
-        batch = []
-
-        # Makes mypy happy that a current span and trace exists
         current_span = get_current_span_data()
-        current_trace = get_current_trace_data()
-        assert current_span is not None
-        assert current_trace is not None
+        if current_span is None or not tracing_runtime_config.is_tracing_active():
+            return result
 
+        batch = []
         for validation in result.validations:
             guardrail_batch_item_message = GuardrailBatchItemMessage(
-                # Guardrail results must live in the same project as the trace/span they
-                # are attached to; otherwise project-scoped reads (e.g. the traces list)
-                # cannot match them. Fall back to the client project when the trace has
-                # no explicit project (rare).
-                project_name=current_trace.project_name or self._client._project_name,
-                entity_id=current_trace.id,
+                # Distributed spans carry the project and trace ID without a local trace.
+                project_name=current_span.project_name or self._client._project_name,
+                entity_id=current_span.trace_id,
                 secondary_id=current_span.id,
                 name=validation.type,
                 result="passed" if validation.validation_passed else "failed",

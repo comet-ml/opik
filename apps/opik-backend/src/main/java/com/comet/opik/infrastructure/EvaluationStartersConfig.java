@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
  * @param maxSuggested starters suggested first; the rest are offered on request
  * @param triggerUrl   Platform endpoint that starts a build on the Ollie pod
  * @param buildTimeout how long a build may stay in progress before it reads as failed
- * @param maxCases     cases a build may propose
+ * @param maxCases     cases a build, or a client that picks the traces itself, may propose
  */
 @Builder(toBuilder = true)
 public record EvaluationStartersConfig(

@@ -1,7 +1,12 @@
-import type { AttributeValue, Tracer } from "@opentelemetry/api";
+import type {
+  Attributes,
+  AttributeValue,
+  HrTime,
+  SpanContext,
+  SpanStatus,
+  Tracer,
+} from "@opentelemetry/api";
 import { SpanStatusCode } from "@opentelemetry/api";
-import type { ExportResultCode } from "@opentelemetry/core";
-import type { NodeSDKConfiguration } from "@opentelemetry/sdk-node";
 import { Opik, generateId, logger } from "opik";
 import {
   getModel,
@@ -21,9 +26,27 @@ type ErrorInfo = {
   traceback: string;
 };
 
-type SpanExporter = NodeSDKConfiguration["traceExporter"];
-type ExportFunction = SpanExporter["export"];
-type ReadableSpan = Parameters<ExportFunction>[0][0];
+// The parts of the OpenTelemetry SDK types the exporter needs. The published
+// types must not import an SDK package: its version depends on the user's setup.
+type ReadableSpan = {
+  name: string;
+  startTime: HrTime;
+  endTime: HrTime;
+  status: SpanStatus;
+  attributes: Attributes;
+  events: { name: string; attributes?: Attributes }[];
+  parentSpanContext?: SpanContext;
+  spanContext: () => SpanContext;
+};
+type ExportFunction = (
+  spans: ReadableSpan[],
+  resultCallback: (result: { code: number; error?: Error }) => void
+) => void;
+type SpanExporter = {
+  export: ExportFunction;
+  shutdown: () => Promise<void>;
+  forceFlush?: () => Promise<void>;
+};
 
 type TelemetrySettings = {
   isEnabled?: boolean;
@@ -80,6 +103,7 @@ export class OpikExporter implements SpanExporter {
   private readonly spanIds = new Map<string, string>();
   // Wall-clock of the last export that touched each otelTraceId, for TTL pruning.
   private readonly lastSeenByTrace = new Map<string, number>();
+  private receivedAISDKSpans = false;
 
   private readonly client: Opik;
   private readonly tags: string[];
@@ -188,6 +212,13 @@ export class OpikExporter implements SpanExporter {
   };
 
   shutdown = async (): Promise<void> => {
+    if (!this.receivedAISDKSpans) {
+      logger.warn(
+        "OpikExporter received no AI SDK spans, so no traces were sent to Opik. " +
+          "If you use AI SDK 7, install @ai-sdk/otel and call registerTelemetry(new OpenTelemetry()) at startup."
+      );
+    }
+
     await this.client.flush();
   };
 
@@ -208,12 +239,13 @@ export class OpikExporter implements SpanExporter {
     if (aiSDKOtelSpans.length === 0) {
       logger.debug("No AI SDK spans found");
 
-      const code: ExportResultCode.SUCCESS = 0;
+      const code = 0;
       resultCallback({ code });
 
       return;
     }
 
+    this.receivedAISDKSpans = true;
     logger.debug("Exporting spans", aiSDKOtelSpans);
 
     const affectedTraceIds = new Set<string>();
@@ -243,13 +275,13 @@ export class OpikExporter implements SpanExporter {
     try {
       await this.client.flush();
 
-      const code: ExportResultCode.SUCCESS = 0;
+      const code = 0;
 
       resultCallback({ code });
     } catch (error) {
       logger.error("Error exporting spans", error);
 
-      const code: ExportResultCode.FAILED = 1;
+      const code = 1;
 
       resultCallback({
         code,
@@ -385,6 +417,14 @@ function getInstrumentationScopeName(span: ReadableSpan): string | undefined {
   );
 }
 
+// OTel v1 spans carry the parent's id in `parentSpanId`, OTel v2 spans in
+// `parentSpanContext`.
+function getParentSpanId(
+  span: ReadableSpan & { parentSpanId?: string }
+): string | undefined {
+  return span.parentSpanContext?.spanId ?? span.parentSpanId;
+}
+
 // Convert hrTime ([seconds, nanoseconds]) to milliseconds.
 function hrTimeToMilliseconds(hrTime: [number, number]): number {
   return hrTime[0] * 1e3 + hrTime[1] / 1e6;
@@ -510,7 +550,7 @@ function resolveParents(
 
   for (const otelSpan of otelSpans) {
     const spanId = otelSpan.spanContext().spanId;
-    const realParentId = otelSpan.parentSpanContext?.spanId;
+    const realParentId = getParentSpanId(otelSpan);
 
     parentOf.set(
       spanId,

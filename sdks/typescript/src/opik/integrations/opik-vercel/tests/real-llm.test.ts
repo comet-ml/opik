@@ -2,7 +2,7 @@ import { createAnthropic, type AnthropicProvider } from "@ai-sdk/anthropic";
 import { trace } from "@opentelemetry/api";
 import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
 import { NodeSDK } from "@opentelemetry/sdk-node";
-import { generateText, streamText } from "ai";
+import { generateText, streamText } from "ai-v6";
 import { Opik } from "opik";
 import { OpikExporter } from "../src/exporter";
 import { mockAPIFunction } from "./mockUtils";

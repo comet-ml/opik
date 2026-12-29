@@ -2,6 +2,7 @@ import React from "react";
 import { ExternalLink } from "lucide-react";
 import { Button } from "@/ui/button";
 import { buildDocsUrl } from "@/lib/utils";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import SpanCostBreakdown from "./SpanCostBreakdown";
 import ThreadCostBreakdown from "./ThreadCostBreakdown";
 import TraceCostBreakdown from "./TraceCostBreakdown";
@@ -48,6 +49,11 @@ const CostBreakdownContent: React.FC<CostBreakdownContentProps> = ({
           )}
           target="_blank"
           rel="noreferrer"
+          onClick={() =>
+            trackEvent(OpikEvent.COST_BREAKDOWN_DOCS_CLICKED, {
+              entity_type: target.kind,
+            })
+          }
         >
           How costs are computed
           <ExternalLink className="ml-0.5 size-3 shrink-0" />

@@ -35,7 +35,7 @@ import static org.awaitility.Awaitility.await;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class WorkspaceNameServiceTest {
 
-    private static final String NAME_PATH = "/workspaces/workspace-name";
+    private static final String NAME_PATH = "/internal/workspaces/workspace-name";
     private static final Duration LOOKUP_FAILURE_TTL = Duration.ofSeconds(2);
 
     private final RedisContainer redis = RedisContainerUtils.newRedisContainer();

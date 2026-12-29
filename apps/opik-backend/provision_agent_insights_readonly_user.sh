@@ -3,13 +3,18 @@ set -euo pipefail
 
 # Provision the read-only free-form SQL ClickHouse users, settings profiles, grants and row policies.
 #
-# Two deliberately separate accounts, each behind its own flag:
+# Three deliberately separate accounts, each behind its own flag:
 #   - Agent Insights (TOGGLE_OLLIE_ENABLED) - traces/spans/authored_feedback_scores, all bound to workspace AND project.
 #   - Extended free-form SQL (ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_USER_ENABLED, also requires
 #     TOGGLE_OLLIE_ENABLED) - the same three tables plus experiments, experiment_items, dataset_items, dataset_item_versions,
 #     feedback_scores and trace_threads.
 #     traces/spans keep a project bound but an optional one; everything else is workspace-bound only,
 #     authored_feedback_scores included.
+#   - Cost Intelligence SQL for skill reviews (ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER_ENABLED, also requires
+#     TOGGLE_OLLIE_ENABLED) - the cipx_* session and spend tables plus traces and spans, all bound to workspace AND project.
+#     cipx_trace_identities, traces and spans are granted by column, without the dedicated identity columns: names,
+#     emails and device ids, traces.metadata, which repeats them, and created_by / last_updated_by, an email on
+#     device-token rows. Prompts and replies (input, output) stay readable and can still name people.
 #
 # Isolation is the row policies. Each table read through a Distributed wrapper gets the same policy, and the grant, on
 # its local table as well (traces_local, spans_local): a distributed read evaluates the initial user's policies on the
@@ -50,6 +55,8 @@ ro_user="${ANALYTICS_DB_READ_ONLY_FREEFORM_SQL_USER:-comet_readonly_freeform_sql
 ro_pass="${ANALYTICS_DB_READ_ONLY_FREEFORM_SQL_PASS:-opik}"
 ro_extended_user="${ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_USER:-comet_readonly_freeform_extended_sql_user}"
 ro_extended_pass="${ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_PASS:-opik}"
+ro_ci_user="${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER:-comet_readonly_cost_intelligence_sql_user}"
+ro_ci_pass="${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_PASS:-opik}"
 ch_url="http://${ch_host}:${ch_port}/?user=${ch_admin_user}&password=${ch_admin_pass}"
 
 # Settings pinned CONST on the profile: each one can, on some version or configuration, stop row policies applying
@@ -73,8 +80,11 @@ statements=(
 
 # policy_statements USER SUFFIX PREDICATE TABLE...: one RESTRICTIVE policy per table, then its grant, plus the same
 # pair on the local table behind traces and spans. Each (user, table) pair is recorded for the checks below.
+# Prefix a call with columns='(a, b)' to grant only those columns, dropping a wider grant left by an earlier run.
 local_tables="traces spans"
 expected_user_table_pairs=()
+# The provisioned accounts as user<TAB>password, for the checks below.
+accounts=("${ro_user}"$'\t'"${ro_pass}")
 policy_statements() {
     local user=$1 suffix=$2 predicate=$3 table
     shift 3
@@ -86,7 +96,10 @@ policy_statements() {
         for name in ${names}; do
             statements+=(
                 "CREATE ROW POLICY IF NOT EXISTS ${name}_${suffix} ON ${ch_db}.${name} FOR SELECT USING ${predicate} AS RESTRICTIVE TO ${user}"
-                "GRANT SELECT ON ${ch_db}.${name} TO ${user}"
+            )
+            [ -z "${columns:-}" ] || statements+=("REVOKE SELECT ON ${ch_db}.${name} FROM ${user}")
+            statements+=(
+                "GRANT SELECT${columns:-} ON ${ch_db}.${name} TO ${user}"
             )
             expected_user_table_pairs+=("${user}"$'\t'"${name}")
         done
@@ -115,10 +128,30 @@ if is_true "${ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_USER_ENABLED:-false}"
         "CREATE USER IF NOT EXISTS ${ro_extended_user} IDENTIFIED BY '${ro_extended_pass}'"
         "ALTER USER ${ro_extended_user} SETTINGS PROFILE 'comet_llm_readonly_freeform_sql_profile'"
     )
+    accounts+=("${ro_extended_user}"$'\t'"${ro_extended_pass}")
     policy_statements "${ro_extended_user}" freeform_extended_sql_isolation "${workspace_optional_project}" \
         spans traces authored_feedback_scores feedback_scores trace_threads
     policy_statements "${ro_extended_user}" freeform_extended_sql_isolation "${workspace}" \
         experiments experiment_items dataset_items dataset_item_versions
+fi
+
+# Cost Intelligence account: every table carries project_id, so every one is bound to workspace AND project.
+if is_true "${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER_ENABLED:-false}"; then
+    echo "Provisioning Cost Intelligence read-only ClickHouse user '${ro_ci_user}'..."
+    statements+=(
+        "CREATE USER IF NOT EXISTS ${ro_ci_user} IDENTIFIED BY '${ro_ci_pass}'"
+        "ALTER USER ${ro_ci_user} SETTINGS PROFILE 'comet_llm_readonly_freeform_sql_profile'"
+    )
+    accounts+=("${ro_ci_user}"$'\t'"${ro_ci_pass}")
+    policy_statements "${ro_ci_user}" cost_intelligence_isolation "${workspace_project}" \
+        cipx_session_skill_flags cipx_session_skills cipx_session_tasks cipx_session_chapters \
+        cipx_session_analysis cipx_spends cipx_spend_blocks
+    columns='(workspace_id, project_id, trace_id, session_id, user_uuid, harness, start_time, last_updated_at)' \
+        policy_statements "${ro_ci_user}" cost_intelligence_isolation "${workspace_project}" cipx_trace_identities
+    columns='(workspace_id, project_id, id, name, start_time, end_time, thread_id, input, output, input_slim, output_slim, error_info, last_updated_at)' \
+        policy_statements "${ro_ci_user}" cost_intelligence_isolation "${workspace_project}" traces
+    columns='(workspace_id, project_id, id, trace_id, parent_span_id, name, type, start_time, end_time, input, output, input_slim, output_slim, metadata, error_info, last_updated_at)' \
+        policy_statements "${ro_ci_user}" cost_intelligence_isolation "${workspace_project}" spans
 fi
 
 for stmt in "${statements[@]}"; do
@@ -153,7 +186,8 @@ for pair in "${expected_user_table_pairs[@]}"; do
         exit 1
     fi
 done
-for user in ${ro_user} $(is_true "${ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_USER_ENABLED:-false}" && echo "${ro_extended_user}"); do
+for account in "${accounts[@]}"; do
+    user="${account%%$'\t'*}"
     unpoliced=$(query "$ch_url" "SELECT arrayStringConcat(groupArray(table), ', ') FROM system.grants WHERE user_name = '${user}' AND access_type = 'SELECT' AND database = '${ch_db}' AND table NOT IN (SELECT table FROM system.row_policies WHERE database = '${ch_db}' AND has(apply_to_list, '${user}'))")
     if [ -n "$unpoliced" ]; then
         echo "Read-only CH user check failed: '${user}' can SELECT ${unpoliced} with no row policy" >&2
@@ -165,16 +199,18 @@ done
 # a policy that exists but does not take effect fails here. Reads through the Distributed tables take the account's
 # own read path. An empty table passes trivially: it has nothing to expose.
 probe_scope="SQL_workspace_id = 'opik-scope-probe-no-workspace', SQL_project_id = 'opik-scope-probe-no-project'"
-for pair in "${expected_user_table_pairs[@]}"; do
-    user="${pair%%$'\t'*}" table="${pair#*$'\t'}"
-    [ "$(query "$ch_url" "EXISTS TABLE ${ch_db}.${table}")" = "1" ] || continue
-    pass="${ro_pass}"
-    [ "$user" = "${ro_extended_user}" ] && pass="${ro_extended_pass}"
-    visible=$(query "http://${ch_host}:${ch_port}/?user=${user}&password=${pass}" "SELECT count() FROM ${ch_db}.${table} SETTINGS ${probe_scope}")
-    if [ "$visible" != "0" ]; then
-        echo "Read-only CH user check failed: '${user}' sees ${visible} rows of ${ch_db}.${table} outside any workspace" >&2
-        exit 1
-    fi
+for account in "${accounts[@]}"; do
+    user="${account%%$'\t'*}" pass="${account#*$'\t'}"
+    for pair in "${expected_user_table_pairs[@]}"; do
+        [ "${pair%%$'\t'*}" = "$user" ] || continue
+        table="${pair#*$'\t'}"
+        [ "$(query "$ch_url" "EXISTS TABLE ${ch_db}.${table}")" = "1" ] || continue
+        visible=$(query "http://${ch_host}:${ch_port}/?user=${user}&password=${pass}" "SELECT count() FROM ${ch_db}.${table} SETTINGS ${probe_scope}")
+        if [ "$visible" != "0" ]; then
+            echo "Read-only CH user check failed: '${user}' sees ${visible} rows of ${ch_db}.${table} outside any workspace" >&2
+            exit 1
+        fi
+    done
 done
 
 echo "Read-only ClickHouse user(s) provisioned and checked."

@@ -4,6 +4,7 @@ import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.FeedbackScoreItem;
 import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 import com.comet.opik.api.LlmProvider;
+import com.comet.opik.api.LogItem;
 import com.comet.opik.api.LogItem.LogLevel;
 import com.comet.opik.api.PromptType;
 import com.comet.opik.api.ScoreSource;
@@ -23,6 +24,9 @@ import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchema;
 import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchemaType;
 import com.comet.opik.api.events.TracesCreated;
 import com.comet.opik.api.events.TracesUpdated;
+import com.comet.opik.api.filter.Operator;
+import com.comet.opik.api.filter.TraceField;
+import com.comet.opik.api.filter.TraceFilter;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
@@ -554,6 +558,60 @@ class OnlineScoringEngineTest {
 
             assertThat(scoresBySource).containsOnlyKeys(ScoreSource.ONLINE_SCORING);
             assertThat(scoresBySource.get(ScoreSource.ONLINE_SCORING)).hasSize(6);
+        });
+    }
+
+    Stream<Arguments> scoresOnlyTheTraceThatTheNameFilterSelects() {
+        var filterValue = RandomStringUtils.secure().nextAlphanumeric(16);
+        var startsWithValue = "%s-%s".formatted(filterValue, RandomStringUtils.secure().nextAlphanumeric(16));
+        var endsWithValue = "%s-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(16), filterValue);
+        return Stream.of(
+                arguments(Operator.STARTS_WITH, filterValue, startsWithValue, endsWithValue),
+                arguments(Operator.ENDS_WITH, filterValue, endsWithValue, startsWithValue));
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    void scoresOnlyTheTraceThatTheNameFilterSelects(Operator operator, String filterValue, String selectedName,
+            String skippedName, OnlineScoringSampler onlineScoringSampler) {
+        Mockito.reset(feedbackScoreService, aiProxyService, eventBus);
+
+        var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
+        var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+
+        var evaluator = createRule(projectId, JsonUtils.readValue(TEST_EVALUATOR, LlmAsJudgeCode.class)).toBuilder()
+                .filters(List.of(TraceFilter.builder()
+                        .field(TraceField.NAME)
+                        .operator(operator)
+                        .value(filterValue)
+                        .build()))
+                .build();
+        var evaluatorId = evaluatorsResourceClient.createEvaluator(evaluator, WORKSPACE_NAME, API_KEY);
+
+        var selectedTrace = createTrace(generator.generate(), projectId).toBuilder().name(selectedName).build();
+        var skippedTrace = createTrace(generator.generate(), projectId).toBuilder().name(skippedName).build();
+        var event = new TracesCreated(List.of(selectedTrace, skippedTrace), WORKSPACE_ID, USER_NAME);
+
+        var aiResponse = ChatResponse.builder().aiMessage(AiMessage.aiMessage(MOCK_AI_RESPONSE)).build();
+        Mockito.doReturn(Mono.empty()).when(feedbackScoreService).scoreBatchOfTraces(Mockito.any());
+        Mockito.doReturn(aiResponse).when(aiProxyService).scoreTrace(Mockito.any(), Mockito.any(), Mockito.any());
+
+        onlineScoringSampler.onTracesCreated(event);
+
+        var expectedSkipMessage = "The traceId '%s' was skipped for rule: '%s' as it does not match the configured filters"
+                .formatted(skippedTrace.id(), evaluator.getName());
+        Awaitility.await().untilAsserted(() -> {
+            ArgumentCaptor<List<FeedbackScoreBatchItem>> captor = ArgumentCaptor.forClass(List.class);
+            Mockito.verify(feedbackScoreService, Mockito.times(1)).scoreBatchOfTraces(captor.capture());
+            assertThat(captor.getValue()).hasSize(3)
+                    .allMatch(score -> score.id().equals(selectedTrace.id()));
+
+            var actualSkipMessages = evaluatorsResourceClient.getLogs(evaluatorId, WORKSPACE_NAME, API_KEY).content()
+                    .stream()
+                    .map(LogItem::message)
+                    .filter(message -> message.contains("was skipped"))
+                    .toList();
+            assertThat(actualSkipMessages).containsExactly(expectedSkipMessage);
         });
     }
 

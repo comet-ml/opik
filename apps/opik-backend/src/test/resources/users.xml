@@ -228,5 +228,72 @@
                 </opik>
             </databases>
         </comet_readonly_freeform_extended_sql_user>
+
+        <!--
+            Cost Intelligence account (skill reviews): the cipx_* session and spend tables plus traces and spans,
+            every one bound to workspace and project.
+        -->
+        <comet_readonly_cost_intelligence_sql_user>
+            <password>opik</password>
+            <networks>
+                <ip>::/0</ip>
+            </networks>
+            <profile>comet_llm_readonly_freeform_sql_profile</profile>
+            <quota>default</quota>
+            <grants>
+                <query>GRANT SELECT ON opik.cipx_session_skill_flags</query>
+                <query>GRANT SELECT ON opik.cipx_session_skills</query>
+                <query>GRANT SELECT ON opik.cipx_session_tasks</query>
+                <query>GRANT SELECT ON opik.cipx_session_chapters</query>
+                <query>GRANT SELECT ON opik.cipx_session_analysis</query>
+                <query>GRANT SELECT ON opik.cipx_spends</query>
+                <query>GRANT SELECT ON opik.cipx_spend_blocks</query>
+                <query>GRANT SELECT(workspace_id, project_id, trace_id, session_id, user_uuid, harness, start_time, last_updated_at) ON opik.cipx_trace_identities</query>
+                <query>GRANT SELECT(workspace_id, project_id, id, name, start_time, end_time, thread_id, input, output, input_slim, output_slim, error_info, last_updated_at) ON opik.traces</query>
+                <query>GRANT SELECT(workspace_id, project_id, id, trace_id, parent_span_id, name, type, start_time, end_time, input, output, input_slim, output_slim, metadata, error_info, last_updated_at) ON opik.spans</query>
+                <query>GRANT SELECT(workspace_id, project_id, id, name, start_time, end_time, thread_id, input, output, input_slim, output_slim, error_info, last_updated_at) ON opik.traces_local</query>
+                <query>GRANT SELECT(workspace_id, project_id, id, trace_id, parent_span_id, name, type, start_time, end_time, input, output, input_slim, output_slim, metadata, error_info, last_updated_at) ON opik.spans_local</query>
+            </grants>
+            <databases>
+                <opik>
+                    <cipx_session_skill_flags>
+                        <filter>workspace_id = getSetting('SQL_workspace_id') AND project_id = getSetting('SQL_project_id')</filter>
+                    </cipx_session_skill_flags>
+                    <cipx_session_skills>
+                        <filter>workspace_id = getSetting('SQL_workspace_id') AND project_id = getSetting('SQL_project_id')</filter>
+                    </cipx_session_skills>
+                    <cipx_session_tasks>
+                        <filter>workspace_id = getSetting('SQL_workspace_id') AND project_id = getSetting('SQL_project_id')</filter>
+                    </cipx_session_tasks>
+                    <cipx_session_chapters>
+                        <filter>workspace_id = getSetting('SQL_workspace_id') AND project_id = getSetting('SQL_project_id')</filter>
+                    </cipx_session_chapters>
+                    <cipx_session_analysis>
+                        <filter>workspace_id = getSetting('SQL_workspace_id') AND project_id = getSetting('SQL_project_id')</filter>
+                    </cipx_session_analysis>
+                    <cipx_spends>
+                        <filter>workspace_id = getSetting('SQL_workspace_id') AND project_id = getSetting('SQL_project_id')</filter>
+                    </cipx_spends>
+                    <cipx_spend_blocks>
+                        <filter>workspace_id = getSetting('SQL_workspace_id') AND project_id = getSetting('SQL_project_id')</filter>
+                    </cipx_spend_blocks>
+                    <cipx_trace_identities>
+                        <filter>workspace_id = getSetting('SQL_workspace_id') AND project_id = getSetting('SQL_project_id')</filter>
+                    </cipx_trace_identities>
+                    <traces>
+                        <filter>workspace_id = getSetting('SQL_workspace_id') AND project_id = getSetting('SQL_project_id')</filter>
+                    </traces>
+                    <spans>
+                        <filter>workspace_id = getSetting('SQL_workspace_id') AND project_id = getSetting('SQL_project_id')</filter>
+                    </spans>
+                    <traces_local>
+                        <filter>workspace_id = getSetting('SQL_workspace_id') AND project_id = getSetting('SQL_project_id')</filter>
+                    </traces_local>
+                    <spans_local>
+                        <filter>workspace_id = getSetting('SQL_workspace_id') AND project_id = getSetting('SQL_project_id')</filter>
+                    </spans_local>
+                </opik>
+            </databases>
+        </comet_readonly_cost_intelligence_sql_user>
     </users>
 </clickhouse>
