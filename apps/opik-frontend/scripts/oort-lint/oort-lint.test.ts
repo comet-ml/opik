@@ -49,6 +49,24 @@ describe("parseAddedLines", () => {
     expect([...added.keys()]).toEqual(["src/a.tsx"]);
     expect([...added.get("src/a.tsx")]).toEqual([4, 5, 12]);
   });
+
+  it("reads a path with a space, and code that looks like a file header", () => {
+    const diff = [
+      "+++ b/src/a b.tsx\t",
+      "@@ -1 +1,2 @@",
+      "--- total;",
+      "\\ No newline at end of file",
+      "+next",
+      "+++ total;",
+      "@@ -9,0 +11 @@",
+      "+last",
+    ].join("\n");
+
+    const added = parseAddedLines(diff);
+
+    expect([...added.keys()]).toEqual(["src/a b.tsx"]);
+    expect([...added.get("src/a b.tsx")]).toEqual([1, 2, 11]);
+  });
 });
 
 describe("keepAdded", () => {
@@ -441,6 +459,10 @@ describe("a developer's own git settings", () => {
     r.commit("base");
     r.write(`${PAGES}/Between.tsx`, `// new\n\n${OLD}\n// new\n`);
     r.write(`${PAGES}/Größe.tsx`, 'export const g = "text-light-slate";\n');
+    r.write(
+      `${PAGES}/With Space.tsx`,
+      'export const s = "text-light-slate";\n',
+    );
     r.git("mv", `${PAGES}/Moved.tsx`, `${PAGES}/Renamed.tsx`);
     r.git("add", "-A");
   });
@@ -451,6 +473,7 @@ describe("a developer's own git settings", () => {
     ["core.quotePath", "true"],
     ["diff.mnemonicPrefix", "true"],
     ["diff.noprefix", "true"],
+    ["diff.dstPrefix", "new/"],
     ["diff.renames", "false"],
     ["diff.interHunkContext", "50"],
     ["color.ui", "always"],
@@ -464,7 +487,22 @@ describe("a developer's own git settings", () => {
     const found = (JSON.parse(stdout) as Problem[]).map(
       (p) => `${path.basename(p.file).normalize()}:${p.line} ${p.check}`,
     );
-    expect(found).toEqual(["Größe.tsx:1 light-slate-text"]);
+    expect(found.sort()).toEqual([
+      "Größe.tsx:1 light-slate-text",
+      "With Space.tsx:1 light-slate-text",
+    ]);
+  });
+
+  it("stops when it can't match a path, instead of finding nothing", () => {
+    const odd = `${PAGES}/we"ird.tsx`;
+    r.write(odd, 'export const w = "text-light-slate";\n');
+    r.git("add", "-A");
+
+    const { status, stderr } = r.run(["--base", "HEAD"]);
+    r.git("rm", "-qf", odd);
+
+    expect(status).toBe(2);
+    expect(stderr).toContain("Cannot match a path");
   });
 });
 
