@@ -3,6 +3,7 @@ import { MockInstance } from "vitest";
 import { ConfigManager, Blueprint } from "@/agent-config";
 import { getGlobalBlueprintRegistry } from "@/agent-config/blueprintCache";
 import { OpikApiError, OpikApiTimeoutError } from "@/rest_api";
+import { ConfigNotFoundError } from "@/errors/agent-config/errors";
 import * as OpikApi from "@/rest_api/api";
 import { trackStorage } from "@/decorators/track";
 import { Prompt } from "@/prompt/Prompt";
@@ -941,6 +942,30 @@ describe("when the config can't be created", () => {
 
     expect(config.isFallback).toBe(true);
     expect(config.temperature).toBe(0.5);
+  });
+
+  it("getOrCreateConfig returns the config another caller created on 409", async () => {
+    vi.spyOn(client.api.agentConfigs, "createAgentConfig").mockRejectedValue(apiError(409));
+    vi.spyOn(client.api.agentConfigs, "getLatestBlueprint")
+      .mockRejectedValueOnce(apiError(404))
+      .mockImplementation(() =>
+        createMockHttpResponsePromise({
+          id: "bp-1",
+          type: "blueprint" as const,
+          values: [{ key: "temperature", type: "float" as const, value: "0.9" }],
+        })
+      );
+
+    const config = await getConfig("conflict-project");
+
+    expect(config.isFallback).toBe(false);
+    expect(config.temperature).toBe(0.9);
+  });
+
+  it("getOrCreateConfig throws ConfigNotFoundError on 409 when no config is found", async () => {
+    vi.spyOn(client.api.agentConfigs, "createAgentConfig").mockRejectedValue(apiError(409));
+
+    await expect(getConfig("conflict-missing-project")).rejects.toThrow(ConfigNotFoundError);
   });
 
   it("getOrCreateConfig still throws on 400", async () => {

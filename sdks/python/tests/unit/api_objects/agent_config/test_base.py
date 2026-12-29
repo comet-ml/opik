@@ -1239,6 +1239,49 @@ class TestGetOrCreateConfigFallbackOnError:
         assert "'test-project'" in warnings[0]
         assert "agent_config_update" not in warnings[0]
 
+    def test_empty_project__create_conflict__returns_config_created_by_other_caller(
+        self, mock_rest_client, mock_opik_client
+    ):
+        class MyConfig(Config):
+            temp: float
+
+        not_found = rest_api_core.ApiError(status_code=404, body="not found")
+        agent_configs = mock_rest_client.agent_configs
+        agent_configs.get_blueprint_by_env.side_effect = not_found
+        agent_configs.get_latest_blueprint.side_effect = [
+            not_found,
+            AgentBlueprintPublic(
+                id="bp-1",
+                type="blueprint",
+                values=[AgentConfigValuePublic(key="temp", type="float", value="0.9")],
+            ),
+        ]
+        agent_configs.create_agent_config.side_effect = rest_api_core.ApiError(
+            status_code=409, body="conflict"
+        )
+
+        result = mock_opik_client.get_or_create_config(fallback=MyConfig(temp=0.5))
+
+        assert result.temp == 0.9
+        assert result.is_fallback is False
+
+    def test_empty_project__create_conflict_but_no_config_found__raises_config_not_found(
+        self, mock_rest_client, mock_opik_client
+    ):
+        class MyConfig(Config):
+            temp: float
+
+        not_found = rest_api_core.ApiError(status_code=404, body="not found")
+        agent_configs = mock_rest_client.agent_configs
+        agent_configs.get_blueprint_by_env.side_effect = not_found
+        agent_configs.get_latest_blueprint.side_effect = not_found
+        agent_configs.create_agent_config.side_effect = rest_api_core.ApiError(
+            status_code=409, body="conflict"
+        )
+
+        with pytest.raises(ConfigNotFound):
+            mock_opik_client.get_or_create_config(fallback=MyConfig(temp=0.5))
+
     def test_empty_project__create_rejected_as_invalid__raises(
         self, mock_rest_client, mock_opik_client
     ):
