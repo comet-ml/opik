@@ -2673,7 +2673,7 @@ export class OpikClient {
         }
         blueprint = refetched;
       } else if (error instanceof OpikApiError && (error.statusCode === 401 || error.statusCode === 403)) {
-        const message = `The API key is not allowed to create a config in project "${projectName}". Using the fallback config.`;
+        const message = `The config was not created in project "${projectName}": the API key needs the "agent_config_update" permission. Using the fallback config.`;
         const workspace = await this.workspaceForCaches(manager.requestOptions);
         const key = JSON.stringify([this.cacheServerUrl, workspace, projectName]);
         if (refusedConfigProjects.has(key)) {

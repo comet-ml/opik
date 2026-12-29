@@ -907,6 +907,7 @@ describe("when the API key can't create the config", () => {
     expect(createSpy).toHaveBeenCalledTimes(2);
     expect(warnSpy).toHaveBeenCalledTimes(1);
     expect(warnSpy.mock.calls[0][0]).toContain(`"${projectName}"`);
+    expect(warnSpy.mock.calls[0][0]).toContain('"agent_config_update"');
   });
 
   it.each([401, 403])("createConfig still throws on %i", async (statusCode) => {

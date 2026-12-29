@@ -474,8 +474,9 @@ class Config:
             if e.status_code in (401, 403):
                 _logging.log_once_at_level(
                     logging.WARNING,
-                    "The API key is not allowed to create a config in project "
-                    f"{project_name!r}. Using the fallback config.",
+                    "The config was not created in project "
+                    f"{project_name!r}: the API key needs the "
+                    "'agent_config_update' permission. Using the fallback config.",
                     logger,
                 )
                 return fallback

@@ -1191,6 +1191,7 @@ class TestGetOrCreateConfigFallbackOnError:
         warnings = [r.getMessage() for r in caplog.records]
         assert len(warnings) == 1
         assert "'test-project'" in warnings[0]
+        assert "'agent_config_update'" in warnings[0]
 
 
 # ---------------------------------------------------------------------------
