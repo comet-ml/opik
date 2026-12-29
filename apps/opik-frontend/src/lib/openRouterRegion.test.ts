@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { DECISION_MODELS } from "@/constants/decisionModels";
 import {
   getDecisionModelUnavailableReason,
-  getJevUnavailableReason,
+  getOpenRouterDecisionModelsUnavailableReason,
   getOpenRouterRegionName,
   getOpenRouterUnavailableReason,
   isRegionalOpenRouterRegion,
@@ -124,38 +125,77 @@ describe("getOpenRouterUnavailableReason", () => {
   );
 });
 
-describe("getJevUnavailableReason", () => {
-  const jevUnavailableIn = (
+describe("getOpenRouterDecisionModelsUnavailableReason", () => {
+  const allUnavailableIn = (
     unservedRegion: "eu" | "us",
     region: OpenRouterRegion = unservedRegion,
   ): OpenRouterRegionInfo => ({
     region,
-    unavailable_decision_models: JEV_MODELS.map((model) => ({
+    unavailable_decision_models: DECISION_MODELS.map(({ value: model }) => ({
       model,
       region: unservedRegion,
     })),
   });
 
   it.each([
-    ["eu", "TypeSafe Jev is not available in OpenRouter's EU region"],
-    ["us", "TypeSafe Jev is not available in OpenRouter's US region"],
-  ] as const)(
-    "says Jev can't run when the server lists it in %s",
-    (region, reason) => {
-      expect(getJevUnavailableReason(jevUnavailableIn(region))).toBe(reason);
-    },
-  );
+    [
+      "eu",
+      "OpenRouter decision models are not available in OpenRouter's EU region",
+    ],
+    [
+      "us",
+      "OpenRouter decision models are not available in OpenRouter's US region",
+    ],
+  ] as const)("names the shared %s restriction", (region, reason) => {
+    expect(
+      getOpenRouterDecisionModelsUnavailableReason(allUnavailableIn(region)),
+    ).toBe(reason);
+  });
 
   it("names the server's decisions endpoint when the workspace is on global", () => {
-    expect(getJevUnavailableReason(jevUnavailableIn("eu", "global"))).toBe(
-      "TypeSafe Jev is not available: this server's OpenRouter Decisions endpoint is in the EU region",
+    expect(
+      getOpenRouterDecisionModelsUnavailableReason(
+        allUnavailableIn("eu", "global"),
+      ),
+    ).toBe(
+      "OpenRouter decision models are not available: this server's OpenRouter Decisions endpoint is in the EU region",
     );
   });
+
+  it("omits the region when the refusals differ", () => {
+    expect(
+      getOpenRouterDecisionModelsUnavailableReason({
+        region: "global",
+        unavailable_decision_models: DECISION_MODELS.map(
+          ({ value }, index) => ({
+            model: value,
+            region: index === 0 ? "eu" : "us",
+          }),
+        ),
+      }),
+    ).toBe("OpenRouter decision models are not available");
+  });
+
+  it.each(DECISION_MODELS)(
+    "stays silent when $value is available",
+    ({ value }) => {
+      expect(
+        getOpenRouterDecisionModelsUnavailableReason({
+          region: "eu",
+          unavailable_decision_models: DECISION_MODELS.filter(
+            (model) => model.value !== value,
+          ).map((model) => ({ model: model.value, region: "eu" })),
+        }),
+      ).toBeUndefined();
+    },
+  );
 
   it.each<OpenRouterRegionInfo | undefined>([
     { region: "global", unavailable_decision_models: [] },
     undefined,
   ])("says nothing when the server lists none (%j)", (regionInfo) => {
-    expect(getJevUnavailableReason(regionInfo)).toBeUndefined();
+    expect(
+      getOpenRouterDecisionModelsUnavailableReason(regionInfo),
+    ).toBeUndefined();
   });
 });

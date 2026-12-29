@@ -20,6 +20,7 @@ import dev.langchain4j.data.message.UserMessage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import reactor.core.publisher.Mono;
 
@@ -91,6 +92,18 @@ class DecisionScoringServiceTest {
                 DecisionScoringService.estimateTokens(atLimit, CHARS_PER_TOKEN))).isFalse();
         assertThat(DecisionScoringService.exceedsContext("m",
                 DecisionScoringService.estimateTokens(overLimit, CHARS_PER_TOKEN))).isTrue();
+    }
+
+    static List<DecisionModels.DecisionModel> decisionModels() {
+        return DecisionModels.ALL;
+    }
+
+    @ParameterizedTest
+    @MethodSource("decisionModels")
+    void checksContextBoundary(DecisionModels.DecisionModel model) {
+        int limit = model.maxContextTokens();
+        assertThat(DecisionScoringService.exceedsContext(model.name(), limit)).isFalse();
+        assertThat(DecisionScoringService.exceedsContext(model.name(), limit + 1)).isTrue();
     }
 
     @Test
@@ -166,16 +179,8 @@ class DecisionScoringServiceTest {
         assertThat(summary).isEqualTo("forged?INFO line=0.93, unanswered=null");
     }
 
-    @Test
-    void gpt6LunaHasItsOwnContextLength() {
-        assertThat(DecisionScoringService.exceedsContext("gpt-6-luna",
-                DecisionModels.JEV_MAX_CONTEXT_TOKENS + 1)).isFalse();
-        assertThat(DecisionScoringService.exceedsContext("gpt-6-luna",
-                DecisionModels.GPT_6_LUNA_MAX_CONTEXT_TOKENS + 1)).isTrue();
-    }
-
     @ParameterizedTest(name = "{0} → {1}")
-    @CsvSource({"~typesafe/jev-latest, OPEN_ROUTER", "gpt-6-luna, OPEN_AI"})
+    @CsvSource({"~typesafe/jev-latest, OPEN_ROUTER", "google/gemini-decision-1, OPEN_ROUTER", "gpt-6-luna, OPEN_AI"})
     void decideCallsTheClientOfTheModelsProvider(String model, LlmProvider provider) {
         var openRouterClient = client(OpenRouterDecisionsClient.class, LlmProvider.OPEN_ROUTER);
         var openAiClient = client(OpenAiDecisionsClient.class, LlmProvider.OPEN_AI);

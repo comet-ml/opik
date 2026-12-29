@@ -52,7 +52,11 @@ class LlmProviderApiKeyResourceOpenRouterRegionTest {
     private static final String USER = UUID.randomUUID().toString();
     private static final String SERVER_OPENROUTER_URL = "https://eu.openrouter.ai/api/v1";
     private static final String SERVER_OPENROUTER_DECISIONS_URL = "https://eu.openrouter.ai/api/alpha/decisions";
-    private static final List<OpenRouterRegionResponse.UnavailableDecisionModel> JEV_UNAVAILABLE_IN_EU = List.of(
+    private static final List<OpenRouterRegionResponse.UnavailableDecisionModel> UNAVAILABLE_IN_EU = List.of(
+            OpenRouterRegionResponse.UnavailableDecisionModel.builder()
+                    .model("google/gemini-decision-1")
+                    .region(OpenRouterRegion.EU)
+                    .build(),
             OpenRouterRegionResponse.UnavailableDecisionModel.builder()
                     .model("~typesafe/jev-latest")
                     .region(OpenRouterRegion.EU)
@@ -133,7 +137,7 @@ class LlmProviderApiKeyResourceOpenRouterRegionTest {
     private OpenRouterRegionResponse expectedResponse(OpenRouterRegion region) {
         return OpenRouterRegionResponse.builder()
                 .region(region)
-                .unavailableDecisionModels(JEV_UNAVAILABLE_IN_EU)
+                .unavailableDecisionModels(UNAVAILABLE_IN_EU)
                 .build();
     }
 
@@ -149,6 +153,7 @@ class LlmProviderApiKeyResourceOpenRouterRegionTest {
                             {
                               "region": "eu",
                               "unavailable_decision_models": [
+                                {"model": "google/gemini-decision-1", "region": "eu"},
                                 {"model": "~typesafe/jev-latest", "region": "eu"},
                                 {"model": "typesafe/jev-1.13", "region": "eu"}
                               ]
@@ -185,14 +190,14 @@ class LlmProviderApiKeyResourceOpenRouterRegionTest {
     }
 
     @Test
-    void listsJevAsUnavailableWhenOnlyTheDecisionsUrlIsRegional() {
+    void listsDecisionModelsAsUnavailableWhenOnlyTheDecisionsUrlIsRegional() {
         var workspace = newWorkspace();
         createOpenRouterKey(workspace, "https://openrouter.ai/api/v1");
 
         var actual = llmProviderApiKeyResourceClient.getOpenRouterRegion(workspace.apiKey(), workspace.name());
 
         assertThat(actual.region()).isEqualTo(OpenRouterRegion.GLOBAL);
-        assertThat(actual.unavailableDecisionModels()).isEqualTo(JEV_UNAVAILABLE_IN_EU);
+        assertThat(actual.unavailableDecisionModels()).isEqualTo(UNAVAILABLE_IN_EU);
     }
 
     @Test

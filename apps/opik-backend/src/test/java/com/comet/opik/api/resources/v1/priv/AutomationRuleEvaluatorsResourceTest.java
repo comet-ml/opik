@@ -72,6 +72,7 @@ import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.llm.LlmModule;
+import com.comet.opik.infrastructure.llm.openrouter.OpenRouterDecisionModel;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -922,13 +923,16 @@ class AutomationRuleEvaluatorsResourceTest {
                     .build();
         }
 
-        @Test
+        @ParameterizedTest
+        @EnumSource(OpenRouterDecisionModel.class)
         @DisplayName("create evaluator: when the model is a decisions model and the rule fits it, then create it")
-        void createEvaluator__whenDecisionModelRuleIsValid__thenCreated() {
+        void createEvaluator__whenDecisionModelRuleIsValid__thenCreated(OpenRouterDecisionModel model) {
             var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class);
-            var jevEvaluator = evaluator.toBuilder().code(jevCode(LlmAsJudgeOutputSchemaType.BOOLEAN)).build();
+            var decisionEvaluator = evaluator.toBuilder()
+                    .code(decisionCode(model.toString(), LlmAsJudgeOutputSchemaType.BOOLEAN))
+                    .build();
 
-            var id = evaluatorsResourceClient.createEvaluator(jevEvaluator, WORKSPACE_NAME, API_KEY);
+            var id = evaluatorsResourceClient.createEvaluator(decisionEvaluator, WORKSPACE_NAME, API_KEY);
 
             assertThat(id).isNotNull();
         }
@@ -1039,9 +1043,18 @@ class AutomationRuleEvaluatorsResourceTest {
             }
         }
 
-        @Test
-        @DisplayName("create and update evaluator: when the workspace's OpenRouter region doesn't serve Jev, then reject an enabled Jev rule")
-        void createAndUpdateEvaluator__whenOpenRouterRegionDoesNotServeJev__thenBadRequestUnlessDisabled() {
+        Stream<Arguments> openRouterDecisionModels() {
+            return Stream.of(
+                    arguments("~typesafe/jev-latest", "TypeSafe Jev"),
+                    arguments("typesafe/jev-1.13", "TypeSafe Jev"),
+                    arguments("google/gemini-decision-1", "Gemini Decision 1"));
+        }
+
+        @ParameterizedTest
+        @MethodSource("openRouterDecisionModels")
+        @DisplayName("create and update evaluator: reject enabled rules for models unavailable in the workspace's OpenRouter region")
+        void createAndUpdateEvaluator__whenOpenRouterRegionDoesNotServeModel__thenBadRequestUnlessDisabled(
+                String model, String displayName) {
             var apiKey = UUID.randomUUID().toString();
             var workspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(20);
             AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, UUID.randomUUID().toString(),
@@ -1051,34 +1064,40 @@ class AutomationRuleEvaluatorsResourceTest {
                     .apiKey(UUID.randomUUID().toString())
                     .baseUrl("https://eu.openrouter.ai/api/v1")
                     .build(), apiKey, workspaceName, HttpStatus.SC_CREATED);
-            var jevEvaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
-                    .code(jevCode(LlmAsJudgeOutputSchemaType.BOOLEAN))
+            var expectedError = new ErrorMessage(HttpStatus.SC_BAD_REQUEST, """
+                    %s is not available in OpenRouter's EU region (OpenRouter serves it only on openrouter.ai), \
+                    so this rule needs another model""".formatted(displayName));
+            var code = decisionCode(model, LlmAsJudgeOutputSchemaType.BOOLEAN);
+            var decisionEvaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
+                    .code(code)
                     .enabled(true)
                     .build();
 
             try (var actualResponse = evaluatorsResourceClient.createEvaluator(
-                    jevEvaluator, workspaceName, apiKey, HttpStatus.SC_BAD_REQUEST)) {
-                assertThat(actualResponse.readEntity(ErrorMessage.class).getMessage())
-                        .isEqualTo("TypeSafe Jev is not available in OpenRouter's EU region (OpenRouter serves it"
-                                + " only on openrouter.ai), so this rule needs another model");
+                    decisionEvaluator, workspaceName, apiKey, HttpStatus.SC_BAD_REQUEST)) {
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
             }
 
             var id = evaluatorsResourceClient.createEvaluator(
-                    jevEvaluator.toBuilder().enabled(false).build(), workspaceName, apiKey);
+                    decisionEvaluator.toBuilder().enabled(false).build(), workspaceName, apiKey);
             var enablingUpdate = factory.manufacturePojo(AutomationRuleEvaluatorUpdateLlmAsJudge.class).toBuilder()
-                    .code(jevCode(LlmAsJudgeOutputSchemaType.BOOLEAN))
+                    .code(code)
                     .enabled(true)
                     .build();
             try (var actualResponse = evaluatorsResourceClient.updateEvaluator(
                     id, workspaceName, enablingUpdate, apiKey, HttpStatus.SC_BAD_REQUEST)) {
-                assertThat(actualResponse.readEntity(ErrorMessage.class).getMessage())
-                        .contains("OpenRouter's EU region");
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
             }
         }
 
         private AutomationRuleEvaluatorLlmAsJudge.LlmAsJudgeCode jevCode(LlmAsJudgeOutputSchemaType scoreType) {
+            return decisionCode("~typesafe/jev-latest", scoreType);
+        }
+
+        private AutomationRuleEvaluatorLlmAsJudge.LlmAsJudgeCode decisionCode(String model,
+                LlmAsJudgeOutputSchemaType scoreType) {
             return AutomationRuleEvaluatorLlmAsJudge.LlmAsJudgeCode.builder()
-                    .model(LlmAsJudgeModelParameters.builder().name("~typesafe/jev-latest").build())
+                    .model(LlmAsJudgeModelParameters.builder().name(model).build())
                     .messages(List.of(LlmAsJudgeMessage.builder()
                             .role(ChatMessageType.USER)
                             .content("Question: {{question}}\nAnswer: {{answer}}")

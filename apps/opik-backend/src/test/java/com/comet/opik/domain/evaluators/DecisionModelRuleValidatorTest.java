@@ -39,6 +39,7 @@ class DecisionModelRuleValidatorTest {
 
     private static final String JEV_MODEL = "~typesafe/jev-latest";
     private static final String LUNA_MODEL = "gpt-6-luna";
+    private static final String GEMINI_MODEL = "google/gemini-decision-1";
     private static final String WORKSPACE_ID = "workspace-id";
 
     private static final LlmAsJudgeMessage USER_MESSAGE = LlmAsJudgeMessage.builder()
@@ -157,6 +158,7 @@ class DecisionModelRuleValidatorTest {
         return Stream.of(
                 Arguments.of(JEV_MODEL, null),
                 Arguments.of(JEV_MODEL, LlmAsJudgeModelApi.DECISIONS),
+                Arguments.of(GEMINI_MODEL, null),
                 Arguments.of(LUNA_MODEL, LlmAsJudgeModelApi.DECISIONS));
     }
 
@@ -198,32 +200,41 @@ class DecisionModelRuleValidatorTest {
                 .hasMessageContaining("Thread rules don't support decisions models");
     }
 
-    @Test
-    void rejectsEnabledRulesOnAJevTheRegionDoesNotServe() {
-        doesNotServeJevIn(OpenRouterRegion.EU);
-        var code = code(JEV_MODEL, List.of(USER_MESSAGE), VARIABLES, List.of(BOOLEAN_SCORE));
+    @ParameterizedTest(name = "{0}, region {1}")
+    @MethodSource
+    void rejectsEnabledRulesOnModelsTheRegionDoesNotServe(String modelName, OpenRouterRegion region,
+            String displayName) {
+        doesNotServeModelIn(modelName, region);
+        var code = code(modelName, List.of(USER_MESSAGE), VARIABLES, List.of(BOOLEAN_SCORE));
+        var expectedMessage = displayName + " is not available in OpenRouter's " + region.name()
+                + " region (OpenRouter serves it only on openrouter.ai), so this rule needs another model";
 
         assertThatThrownBy(() -> validator.validate(traceRule(code), WORKSPACE_ID))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("TypeSafe Jev is not available in OpenRouter's EU region (OpenRouter serves it only on"
-                        + " openrouter.ai), so this rule needs another model");
+                .hasMessage(expectedMessage);
         assertThatThrownBy(() -> validator.validate(AutomationRuleEvaluatorUpdateLlmAsJudge.builder()
                 .name("rule")
                 .code(code)
                 .build(), WORKSPACE_ID))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessageContaining("OpenRouter's EU region");
+                .hasMessage(expectedMessage);
         assertThatThrownBy(() -> validator.validate(AutomationRuleEvaluatorSpanLlmAsJudge.builder()
                 .name("rule")
                 .code(SpanLlmAsJudgeCode.builder()
-                        .model(model(JEV_MODEL))
+                        .model(model(modelName))
                         .messages(List.of(USER_MESSAGE))
                         .variables(VARIABLES)
                         .schema(List.of(BOOLEAN_SCORE))
                         .build())
                 .build(), WORKSPACE_ID))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessageContaining("OpenRouter's EU region");
+                .hasMessage(expectedMessage);
+    }
+
+    static Stream<Arguments> rejectsEnabledRulesOnModelsTheRegionDoesNotServe() {
+        return Stream.of(
+                Arguments.of(JEV_MODEL, OpenRouterRegion.EU, "TypeSafe Jev"),
+                Arguments.of(GEMINI_MODEL, OpenRouterRegion.US, "Gemini Decision 1"));
     }
 
     @Test
@@ -262,10 +273,14 @@ class DecisionModelRuleValidatorTest {
     }
 
     private void doesNotServeJevIn(OpenRouterRegion region) {
+        doesNotServeModelIn(JEV_MODEL, region);
+    }
+
+    private void doesNotServeModelIn(String model, OpenRouterRegion region) {
         when(llmProviderApiKeyService.getOpenRouterRegion(WORKSPACE_ID)).thenReturn(OpenRouterRegionResponse.builder()
                 .region(region)
                 .unavailableDecisionModels(List.of(OpenRouterRegionResponse.UnavailableDecisionModel.builder()
-                        .model(JEV_MODEL)
+                        .model(model)
                         .region(region)
                         .build()))
                 .build());
