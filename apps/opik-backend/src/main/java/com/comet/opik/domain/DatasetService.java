@@ -73,7 +73,8 @@ public interface DatasetService {
 
     Dataset findById(UUID id);
 
-    String findWorkspaceIdByDatasetId(UUID id);
+    /** The workspace of a dataset, among the given workspaces. */
+    String findWorkspaceIdByDatasetId(UUID id, Set<String> workspaceIds);
 
     Dataset findById(UUID id, String workspaceId, Visibility visibility);
 
@@ -280,11 +281,15 @@ class DatasetServiceImpl implements DatasetService {
     }
 
     @Override
-    public String findWorkspaceIdByDatasetId(@NonNull UUID id) {
-        log.info("Finding workspaceId by dataset id '{}'", id);
+    public String findWorkspaceIdByDatasetId(@NonNull UUID id, @NonNull Set<String> workspaceIds) {
+        log.info("Finding workspaceId by dataset id '{}' among '{}' workspaces", id, workspaceIds.size());
+        if (workspaceIds.isEmpty()) {
+            throw newNotFoundException();
+        }
         return template.inTransaction(READ_ONLY, handle -> {
             var dao = handle.attach(DatasetDAO.class);
-            var workspaceId = dao.findWorkspaceIdByDatasetId(id).orElseThrow(this::newNotFoundException);
+            var workspaceId = dao.findWorkspaceIdByDatasetId(id, workspaceIds)
+                    .orElseThrow(this::newNotFoundException);
             log.info("Found workspaceId by dataset id '{}'", id);
             return workspaceId;
         });

@@ -80,6 +80,7 @@ import java.util.function.Function;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
+import static com.comet.opik.api.resources.utils.AuthTestUtils.mockSessionWorkspaces;
 import static com.comet.opik.api.resources.utils.AuthTestUtils.mockTargetWorkspace;
 import static com.comet.opik.api.resources.utils.FilterTestUtils.threadIdFilter;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -145,6 +146,8 @@ class TracesReadPathWeekBoundTest {
     private static final String API_KEY = "apiKey-" + UUID.randomUUID();
     private static final String WORKSPACE_NAME = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
     private static final String WORKSPACE_ID = UUID.randomUUID().toString();
+    /** A browser session of a user in {@link #WORKSPACE_NAME}, which the project redirect needs. */
+    private static final String SESSION_TOKEN = UUID.randomUUID().toString();
     private static final String USER = "user-" + RandomStringUtils.secure().nextAlphanumeric(32);
 
     /**
@@ -271,6 +274,7 @@ class TracesReadPathWeekBoundTest {
         ClientSupportUtils.config(clientSupport);
         mockTargetWorkspace(wireMock.server(), API_KEY, WORKSPACE_NAME, WORKSPACE_ID, USER);
         mockTargetWorkspace(wireMock.server(), OTHER_API_KEY, OTHER_WORKSPACE_NAME, OTHER_WORKSPACE_ID, USER);
+        mockSessionWorkspaces(wireMock.server(), SESSION_TOKEN, Map.of(WORKSPACE_ID, WORKSPACE_NAME));
         this.traceResourceClient = new TraceResourceClient(clientSupport, baseUrl);
         this.datasetResourceClient = new DatasetResourceClient(clientSupport, baseUrl);
         this.projectResourceClient = new ProjectResourceClient(clientSupport, baseUrl, factory);
@@ -574,7 +578,7 @@ class TracesReadPathWeekBoundTest {
     }
 
     private String redirectToProject(UUID traceId) {
-        return redirectResourceClient.projectsRedirect(traceId, UUID.randomUUID().toString(), WORKSPACE_NAME,
+        return redirectResourceClient.projectsRedirect(traceId, SESSION_TOKEN, null,
                 redirectResourceClient.encodedBackendPath(frontendBaseUrl()), HttpStatus.SC_SEE_OTHER);
     }
 

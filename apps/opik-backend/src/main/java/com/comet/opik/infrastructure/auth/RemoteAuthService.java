@@ -202,27 +202,50 @@ class RemoteAuthService implements AuthService {
     @Override
     public List<WorkspaceInfo> listEligibleWorkspaces(Cookie sessionToken) {
         requireSession(sessionToken);
-        try (var response = client.target(URI.create(reactServiceUrl.url()))
-                .path("workspaces")
+        try (var response = getWorkspaces(sessionToken, "workspaces")) {
+            return readEligibleWorkspaces(response);
+        }
+    }
+
+    @Override
+    public List<WorkspaceInfo> listAccessibleWorkspaces(Cookie sessionToken) {
+        requireSession(sessionToken);
+        // The lite list adds the workspaces of the organizations the user administers, which an organization admin
+        // can open without joining them. Older react services don't have it (404, or 405 from DELETE /{workspaceId}),
+        // so fall back to the workspaces the user joined.
+        try (var response = getWorkspaces(sessionToken, "workspaces/lite")) {
+            if (response.getStatus() != Response.Status.NOT_FOUND.getStatusCode()
+                    && response.getStatus() != Response.Status.METHOD_NOT_ALLOWED.getStatusCode()) {
+                return readEligibleWorkspaces(response);
+            }
+        }
+        return listEligibleWorkspaces(sessionToken);
+    }
+
+    private Response getWorkspaces(Cookie sessionToken, String path) {
+        return client.target(URI.create(reactServiceUrl.url()))
+                .path(path)
                 .queryParam("withoutExtendedData", true)
                 .request()
                 .accept(MediaType.APPLICATION_JSON)
                 // avoids gzip double-decompression issue in case of huge workspaces list
                 .acceptEncoding("identity")
                 .cookie(sessionToken)
-                .get()) {
-            if (response.getStatusInfo().getFamily() != Response.Status.Family.SUCCESSFUL) {
-                throw toSessionAuthException(response);
-            }
-            return response.readEntity(WORKSPACE_LIST_TYPE).stream()
-                    .filter(workspace -> isEligibleWorkspace(workspace.workspaceName()))
-                    .map(workspace -> WorkspaceInfo.builder()
-                            .id(workspace.workspaceId())
-                            .name(workspace.workspaceName())
-                            .isDefault(workspace.isDefault())
-                            .build())
-                    .toList();
+                .get();
+    }
+
+    private List<WorkspaceInfo> readEligibleWorkspaces(Response response) {
+        if (response.getStatusInfo().getFamily() != Response.Status.Family.SUCCESSFUL) {
+            throw toSessionAuthException(response);
         }
+        return response.readEntity(WORKSPACE_LIST_TYPE).stream()
+                .filter(workspace -> isEligibleWorkspace(workspace.workspaceName()))
+                .map(workspace -> WorkspaceInfo.builder()
+                        .id(workspace.workspaceId())
+                        .name(workspace.workspaceName())
+                        .isDefault(workspace.isDefault())
+                        .build())
+                .toList();
     }
 
     @Override
