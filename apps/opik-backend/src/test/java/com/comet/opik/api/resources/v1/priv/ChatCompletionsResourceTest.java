@@ -444,10 +444,15 @@ class ChatCompletionsResourceTest {
         }
 
         @Test
-        void unlimitedOrganizationHasNoDailyLimit() {
+        void unlimitedOrganizationHasNoDailyNorSizeLimit() {
             var workspace = workspaceOf(UNLIMITED_ORGANIZATION, List.of(), false);
+            var large = ChatCompletionRequest.builder()
+                    .model(FreeModelConfig.FREE_MODEL)
+                    .addUserMessage(RandomStringUtils.secure().nextAlphanumeric(8_000))
+                    .stream(false)
+                    .build();
 
-            IntStream.range(0, 6).forEach(i -> create(workspace, request(), false, HttpStatus.SC_OK));
+            IntStream.range(0, 6).forEach(i -> create(workspace, large, false, HttpStatus.SC_OK));
 
             verifyProviderCalls(6);
         }
@@ -463,7 +468,7 @@ class ChatCompletionsResourceTest {
         @ParameterizedTest
         @MethodSource
         void requestOverTheSizeLimitIsRefused(ChatCompletionRequest.Builder request) {
-            var workspace = workspaceOf(UNLIMITED_ORGANIZATION, List.of(), false);
+            var workspace = workspaceOf(RandomStringUtils.secure().nextAlphanumeric(25), List.of(), false);
 
             assertThat(create(workspace, request.model(FreeModelConfig.FREE_MODEL).stream(false).build(), false,
                     HttpStatus.SC_BAD_REQUEST)).isEqualTo(TOO_LARGE);

@@ -93,7 +93,7 @@ public class FreeModelConfig {
     @JsonProperty
     @Min(0) @Max(10_000_000_000L) private long dailyTokensPaidPlan;
 
-    /** The ids of the organizations without a daily limit. {@link #maxTokensPerCall} still applies to them. */
+    /** The ids of the organizations without a daily limit nor {@link #maxTokensPerCall}. Their answers have a limit. */
     @NotNull @JsonProperty
     @JsonDeserialize(using = CommaSeparatedSetDeserializer.class)
     private Set<String> unlimitedOrganizations = Set.of();

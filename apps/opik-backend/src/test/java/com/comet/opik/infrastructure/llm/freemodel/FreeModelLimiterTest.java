@@ -22,6 +22,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -56,9 +57,14 @@ class FreeModelLimiterTest {
         config.setMaxTokensPerCall(101);
         check(FreeModelConfig.FREE_MODEL);
 
+        verifyNoInteractions(store);
+
+        when(store.organizationId(workspaceId, null)).thenReturn(Mono.just(organizationId));
         config.setMaxTokensPerCall(100);
         assertRefused(() -> check(FreeModelConfig.FREE_MODEL), Reason.FREE_MODEL_REQUEST_TOO_LARGE);
-        verifyNoInteractions(store);
+
+        config.setUnlimitedOrganizations(Set.of(organizationId));
+        check(FreeModelConfig.FREE_MODEL);
     }
 
     @ParameterizedTest

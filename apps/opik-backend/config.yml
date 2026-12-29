@@ -2706,7 +2706,8 @@ freeModel:
   # Description: The same limit for every other organization. 0 means no limit
   # Default: 0
   dailyTokensPaidPlan: ${OPIK_FREE_MODEL_DAILY_TOKENS_PAID_PLAN:-0}
-  # Description: Comma-separated ids of the organizations without a daily limit; maxTokensPerCall still applies to them
+  # Description: Comma-separated ids of the organizations without a daily limit nor maxTokensPerCall.
+  #   maxAnswerTokensPerCall still applies to them
   # Default: empty
   unlimitedOrganizations: "${OPIK_FREE_MODEL_UNLIMITED_ORGANIZATIONS:-}"
 

@@ -57,11 +57,11 @@ public class FreeModelLimiter {
             .build();
 
     /**
-     * Remembers the workspace's organization when a daily limit needs it, as the calls run without the caller's
+     * Remembers the workspace's organization when a limit needs it, as the calls run without the caller's
      * credentials. Reads the credentials from the reactive context.
      */
     public Mono<Void> remember(@NonNull String workspaceId) {
-        return config.hasDailyLimit() ? store.organizationId(workspaceId, null).then() : Mono.empty();
+        return config.hasLimits() ? store.organizationId(workspaceId, null).then() : Mono.empty();
     }
 
     /** Throws {@link ProviderRequestRefusedException} when a chat completion is over a limit. */
@@ -129,7 +129,8 @@ public class FreeModelLimiter {
 
     private void checkSize(String model, String workspaceId, LongSupplier length) {
         if (FreeModelConfig.FREE_MODEL.equals(model) && config.getMaxTokensPerCall() > 0
-                && length.getAsLong() / CHARS_PER_TOKEN >= config.getMaxTokensPerCall()) {
+                && length.getAsLong() / CHARS_PER_TOKEN >= config.getMaxTokensPerCall()
+                && !config.getUnlimitedOrganizations().contains(ownerOf(workspaceId, null))) {
             throw refused(Reason.FREE_MODEL_REQUEST_TOO_LARGE, workspaceId);
         }
     }
