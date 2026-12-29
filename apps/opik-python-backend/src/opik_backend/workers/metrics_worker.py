@@ -128,8 +128,19 @@ class MetricsWorker(Worker):
                 timeout, STOP_CHECK_INTERVAL_SECONDS
             )
             if result is not None:
+                if self._stop_requested:
+                    self._return_to_queue(*result)
+                    break
                 return result
         raise StopRequested()
+
+    def _return_to_queue(self, job: Job, queue: Queue) -> None:
+        """Put a job that was dequeued but not started back at the front of its queue."""
+        with self.connection.pipeline() as pipeline:
+            queue.push_job_id(job.id, pipeline=pipeline, at_front=True)
+            pipeline.lrem(queue.intermediate_queue_key, 1, job.id)
+            pipeline.execute()
+        logger.info(f"Returned job {job.id} to queue {queue.name}: stop requested")
 
     def handle_job_failure(self, job: Job, queue: Queue, started_job_registry=None, exc_string=''):
         """Handle job failure with custom failure TTL.

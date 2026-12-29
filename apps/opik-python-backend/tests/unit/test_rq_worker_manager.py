@@ -13,7 +13,8 @@ from opik_backend import create_app, rq_worker_manager
 from opik_backend.rq_worker import MetricsWorker
 from opik_backend.rq_worker_manager import RqWorkerManager, WorkerThread
 from opik_backend.utils import redis_utils
-from rq import Queue
+from rq import Queue, Worker
+from rq.exceptions import StopRequested
 from rq.serializers import JSONSerializer
 
 WAIT_SECONDS = 10
@@ -238,9 +239,10 @@ def running_manager(monkeypatch, redis_server):
     manager = RqWorkerManager()
     client = fakeredis.FakeRedis(server=redis_server)
     manager.start()
-    wait_until(lambda: client.hget(f"rq:worker:{socket.gethostname()}-{os.getpid()}-0", "state") == b"idle")
+    worker_thread = manager.worker_threads[0]
+    wait_until(lambda: worker_thread.worker is not None and worker_thread.worker.get_state() == "idle")
     yield manager, Queue("opik:optimizer-cloud", connection=client, serializer=JSONSerializer)
-    manager.should_stop.set()
+    manager.stop()
 
 
 def test_idle_worker_stops_promptly(running_manager):
@@ -286,6 +288,30 @@ def test_busy_worker_finishes_its_job_and_takes_no_other(running_manager, monkey
     assert not thread.is_alive()
     assert finished == [first.id]
     assert queue.job_ids == [second.id]
+
+
+def test_job_dequeued_after_a_stop_request_goes_back_to_the_front(monkeypatch, redis_server):
+    client = fakeredis.FakeRedis(server=redis_server)
+    queue = Queue("opik:optimizer-cloud", connection=client, serializer=JSONSerializer)
+    jobs = [queue.enqueue("builtins.print"), queue.enqueue("builtins.print")]
+    worker = MetricsWorker([queue], connection=client, serializer=JSONSerializer)
+    dequeue = Worker.dequeue_job_and_maintain_ttl
+    dequeued = []
+
+    def stop_while_dequeuing(self, *args):
+        result = dequeue(self, *args)
+        dequeued.append(result[0].id)
+        self.stop_after_current_job()
+        return result
+
+    monkeypatch.setattr(Worker, "dequeue_job_and_maintain_ttl", stop_while_dequeuing)
+
+    with pytest.raises(StopRequested):
+        worker.dequeue_job_and_maintain_ttl(10)
+
+    assert dequeued == [jobs[0].id]
+    assert queue.job_ids == [job.id for job in jobs]
+    assert queue.intermediate_queue.get_job_ids() == []
 
 
 def test_app_starts_workers_when_redis_is_down(monkeypatch):
