@@ -1,6 +1,7 @@
 package com.comet.opik.infrastructure;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import jakarta.validation.constraints.PositiveOrZero;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
@@ -67,6 +68,25 @@ public class FreeModelConfig {
     @JsonProperty
     @ToString.Exclude
     private String apiKey = "";
+
+    /**
+     * The most tokens one request can send, estimated from its text. 0 means no limit, also when an installation's own
+     * configuration file doesn't have the setting. The same goes for the daily limits.
+     */
+    @JsonProperty
+    @PositiveOrZero private long maxTokensPerCall;
+
+    /**
+     * The most tokens a workspace on a free plan can send in 24 hours, estimated from their text. 0 means no limit.
+     */
+    @JsonProperty
+    @PositiveOrZero private long dailyTokensFreePlan;
+
+    /**
+     * Like {@link #dailyTokensFreePlan}, for every other workspace. 0 means no limit.
+     */
+    @JsonProperty
+    @PositiveOrZero private long dailyTokensPaidPlan;
 
     /**
      * Returns true if the free model provider is enabled AND all required fields are configured.

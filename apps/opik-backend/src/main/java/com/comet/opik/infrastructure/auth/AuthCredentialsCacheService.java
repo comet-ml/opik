@@ -27,12 +27,15 @@ import java.util.function.Supplier;
  * <li>Permission entry: present when the permission was granted. Only used when requiredPermissions are
  * specified.</li>
  * </ol>
+ * It also marks the workspaces on a free plan, for the work done later without a credential.
  */
 @Slf4j
 @RequiredArgsConstructor
 class AuthCredentialsCacheService implements CacheService {
 
     private static final String GRANTED = "1";
+    private static final String FREE_PLAN_KEY = "workspace_free_plan:%s";
+    private static final Duration FREE_PLAN_TTL = Duration.ofHours(1);
 
     private final @NonNull RedissonReactiveClient redissonClient;
     private final int ttlInSeconds;
@@ -84,7 +87,21 @@ class AuthCredentialsCacheService implements CacheService {
         for (String permissionKey : keys.permissionKeys()) {
             batch.getBucket(permissionKey, StringCodec.INSTANCE).set(GRANTED, ttl);
         }
+        var freePlan = batch.getBucket(FREE_PLAN_KEY.formatted(credentials.workspaceId()), StringCodec.INSTANCE);
+        if (entry.quotas().isEmpty()) {
+            freePlan.delete();
+        } else {
+            freePlan.set(GRANTED, FREE_PLAN_TTL);
+        }
         withoutCommandDetails(() -> batch.execute().block());
+    }
+
+    @Override
+    public boolean isFreePlan(@NonNull String workspaceId) {
+        return Boolean.TRUE.equals(withoutCommandDetails(() -> redissonClient
+                .getBucket(FREE_PLAN_KEY.formatted(workspaceId), StringCodec.INSTANCE)
+                .isExists()
+                .block()));
     }
 
     /**

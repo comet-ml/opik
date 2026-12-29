@@ -38,6 +38,12 @@ public class ProviderRequestRefusedException extends NonRetriableException {
         JEV_NOT_IN_OPEN_ROUTER_US("""
                 TypeSafe Jev is not available in OpenRouter's US region (OpenRouter serves it only on openrouter.ai), \
                 so this rule needs another model"""),
+        FREE_MODEL_REQUEST_TOO_LARGE("""
+                the request is too large for the free model: send less data, or use a model with your own provider \
+                key"""),
+        FREE_MODEL_DAILY_LIMIT("""
+                this workspace reached the free model's daily limit: use a model with your own provider key, or try \
+                again later"""),
         ;
 
         @Getter

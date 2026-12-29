@@ -2689,6 +2689,18 @@ freeModel:
   # Description: API key for the endpoint (optional for auth-less endpoints)
   # Default: empty
   apiKey: ${OPIK_FREE_MODEL_API_KEY:-}
+  # Description: The most tokens one request can send to the free model, estimated from the length of its text (4
+  #              characters per token). A larger request is refused with a message for the user. 0 means no limit.
+  # Default: 0
+  maxTokensPerCall: ${OPIK_FREE_MODEL_MAX_TOKENS_PER_CALL:-0}
+  # Description: The most tokens a workspace on a free plan can send to the free model in 24 hours, estimated the same
+  #              way. Plans are known only with authentication on and apiKeyResolutionCacheTTLInSec above 0. 0 means
+  #              no limit.
+  # Default: 0
+  dailyTokensFreePlan: ${OPIK_FREE_MODEL_DAILY_TOKENS_FREE_PLAN:-0}
+  # Description: The same limit for every other workspace. 0 means no limit.
+  # Default: 0
+  dailyTokensPaidPlan: ${OPIK_FREE_MODEL_DAILY_TOKENS_PAID_PLAN:-0}
 
 # Dataset Versioning Migration configuration
 # Includes both lazy migration (on-demand) and items_total migration (startup)

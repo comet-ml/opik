@@ -4,6 +4,7 @@ import com.comet.opik.api.evaluators.LlmAsJudgeModelParameters;
 import com.comet.opik.infrastructure.LlmProviderClientConfig;
 import com.comet.opik.infrastructure.llm.customllm.AuthTokenException;
 import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException;
+import com.comet.opik.infrastructure.llm.freemodel.FreeModelLimiter;
 import com.comet.opik.infrastructure.llm.openrouter.OpenRouterDecisionModel;
 import com.comet.opik.infrastructure.llm.vertexai.LlmProviderVertexAI.CutOffBeforeAnsweringException;
 import com.comet.opik.infrastructure.net.DestinationGuardDns;
@@ -75,6 +76,7 @@ public class ChatCompletionService {
     private final LlmProviderFactory llmProviderFactory;
     private final ParamResolver paramResolver;
     private final ProviderErrorMessageValidator providerErrorMessageValidator;
+    private final FreeModelLimiter freeModelLimiter;
     private final RetryUtils.RetryPolicy retryPolicy;
 
     @Inject
@@ -82,11 +84,13 @@ public class ChatCompletionService {
             @NonNull @Config LlmProviderClientConfig llmProviderClientConfig,
             @NonNull LlmProviderFactory llmProviderFactory,
             @NonNull ParamResolver paramResolver,
-            @NonNull ProviderErrorMessageValidator providerErrorMessageValidator) {
+            @NonNull ProviderErrorMessageValidator providerErrorMessageValidator,
+            @NonNull FreeModelLimiter freeModelLimiter) {
         this.llmProviderClientConfig = llmProviderClientConfig;
         this.llmProviderFactory = llmProviderFactory;
         this.paramResolver = paramResolver;
         this.providerErrorMessageValidator = providerErrorMessageValidator;
+        this.freeModelLimiter = freeModelLimiter;
         this.retryPolicy = newRetryPolicy();
     }
 
@@ -101,6 +105,7 @@ public class ChatCompletionService {
 
         ChatCompletionResponse chatCompletionResponse;
         try {
+            freeModelLimiter.acquire(request, workspaceId);
             log.info("Creating chat completions, workspaceId '{}', model '{}'", workspaceId, request.model());
             chatCompletionResponse = withRetry(() -> llmProviderClient.generate(request, workspaceId));
         } catch (RuntimeException runtimeException) {
@@ -150,13 +155,14 @@ public class ChatCompletionService {
         var errorHandler = getErrorHandler(handlers, llmProviderClient);
 
         try {
+            freeModelLimiter.acquire(request, workspaceId);
             llmProviderClient.generateStream(
                     request,
                     workspaceId,
                     handlers::handleMessage,
                     handlers::handleClose,
                     errorHandler);
-        } catch (UnsupportedFeatureException unsupportedFeature) {
+        } catch (UnsupportedFeatureException | ProviderRequestRefusedException notServed) {
             // Streaming clients get one contract: HTTP 200 with the error delivered in-stream. VertexAI and Gemini
             // already guarantee that by catching everything inside their own boundedElastic task, but
             // OpenAiResponses, OpenAI, CustomLlm and Anthropic run inline, so an unsupported feature raised before
@@ -165,7 +171,7 @@ public class ChatCompletionService {
             // these arrive unwrapped, and everything else keeps propagating to the resource layer untouched.
             // BadRequestException is deliberately NOT caught: LlmProviderAnthropic.generateStream validates messages
             // inline and throws it, and that must stay a real HTTP 400.
-            errorHandler.accept(unsupportedFeature);
+            errorHandler.accept(notServed);
             return;
         }
 
@@ -182,6 +188,7 @@ public class ChatCompletionService {
 
         ChatResponse chatResponse;
         try {
+            freeModelLimiter.acquire(modelParameters.name(), chatRequest, workspaceId);
             log.info("Initiating chat with model '{}' expecting structured response, workspaceId '{}'",
                     modelParameters.name(), workspaceId);
             chatResponse = withRetry(() -> languageModelClient.chat(chatRequest));

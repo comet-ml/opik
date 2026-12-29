@@ -6,7 +6,7 @@ import lombok.Builder;
 import java.util.List;
 import java.util.Optional;
 
-interface CacheService {
+public interface CacheService {
 
     @Builder(toBuilder = true)
     record AuthCredentials(
@@ -27,6 +27,12 @@ interface CacheService {
 
     Optional<AuthCredentials> resolve(CredentialType credentialType, String credential, String workspaceName,
             List<String> requiredPermissions);
+
+    /**
+     * Whether the last credential validated for the workspace came with quotas, which only workspaces on a free plan
+     * have. False when that isn't known.
+     */
+    boolean isFreePlan(String workspaceId);
 }
 
 class NoopCacheService implements CacheService {
@@ -41,5 +47,10 @@ class NoopCacheService implements CacheService {
     public Optional<CacheService.AuthCredentials> resolve(CredentialType credentialType, String credential,
             String workspaceName, List<String> requiredPermissions) {
         return Optional.empty();
+    }
+
+    @Override
+    public boolean isFreePlan(String workspaceId) {
+        return false;
     }
 }
