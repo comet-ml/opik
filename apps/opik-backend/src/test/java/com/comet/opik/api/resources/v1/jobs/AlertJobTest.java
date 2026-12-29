@@ -4,6 +4,7 @@ import com.comet.opik.api.Alert;
 import com.comet.opik.api.AlertEventType;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.domain.AlertService;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.alerts.AlertBucketService;
 import com.comet.opik.domain.alerts.AlertWebhookSender;
 import com.comet.opik.infrastructure.WebhookConfig;
@@ -23,7 +24,7 @@ import org.redisson.codec.JsonJacksonCodec;
 import org.redisson.config.Config;
 import reactor.core.publisher.Mono;
 
-import java.util.ArrayList;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -31,6 +32,9 @@ import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -40,12 +44,16 @@ class AlertJobTest {
     private static final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private static final String INDEX_KEY = "opik:alert_events_index";
 
+    private static final String WORKSPACE_ID = "workspace-id";
+    private static final String WORKSPACE_NAME = "workspace-name";
+    private static final Duration WINDOW_SIZE = Duration.milliseconds(200);
+
     private record Sent(List<String> eventIds, String triggerKey) {
     }
 
     private static RedissonClient redisson;
 
-    private final UUID alertId = UUID.randomUUID();
+    private final UUID alertId = TestIdGeneratorFactory.create().generateId();
     private final List<Sent> sent = new CopyOnWriteArrayList<>();
     private AlertBucketService bucketService;
     private AlertJob alertJob;
@@ -71,19 +79,31 @@ class AlertJobTest {
         redisson.getKeys().flushall();
 
         var debouncing = new WebhookConfig.DebouncingConfig();
-        debouncing.setWindowSize(Duration.milliseconds(200));
+        debouncing.setWindowSize(WINDOW_SIZE);
         debouncing.setBucketTtl(Duration.minutes(1));
         var webhookConfig = new WebhookConfig();
         webhookConfig.setDebouncing(debouncing);
         bucketService = new AlertBucketService(redisson.reactive(), webhookConfig);
 
+        var alert = mock(Alert.class);
         var alertService = mock(AlertService.class);
-        when(alertService.getByIdAndWorkspace(any(), any())).thenReturn(mock(Alert.class));
+        when(alertService.getByIdAndWorkspace(alertId, WORKSPACE_ID)).thenReturn(alert);
         var sender = mock(AlertWebhookSender.class);
-        when(sender.createAndSendWebhook(any(), any(), any(), any(), any(), any(), any(), any(), any()))
+        // The events and the time differ per webhook, so the answer checks them
+        when(sender.createAndSendWebhook(eq(alert), eq(WORKSPACE_ID), eq(WORKSPACE_NAME),
+                eq(AlertEventType.TRACE_ERRORS), anyList(), anyList(), anyList(), anyString(), any(Instant.class)))
                 .thenAnswer(invocation -> {
-                    var webhook = new Sent(new ArrayList<>(invocation.<List<String>>getArgument(4)),
-                            invocation.getArgument(7));
+                    List<String> eventIds = List.copyOf(invocation.<List<String>>getArgument(4));
+                    Instant triggeredAt = invocation.getArgument(8);
+                    assertThat(invocation.<List<String>>getArgument(5))
+                            .isEqualTo(eventIds.stream().map("payload-%s"::formatted).toList());
+                    assertThat(invocation.<List<String>>getArgument(6))
+                            .isEqualTo(eventIds.stream().map("user-%s"::formatted).toList());
+                    assertThat(invocation.<String>getArgument(7)).isEqualTo("%s:%s:%d".formatted(alertId,
+                            AlertEventType.TRACE_ERRORS.getValue(),
+                            triggeredAt.toEpochMilli() - WINDOW_SIZE.toMilliseconds()));
+
+                    var webhook = new Sent(eventIds, invocation.getArgument(7));
                     return send.apply(webhook).then(Mono.fromRunnable(() -> sent.add(webhook)));
                 });
         alertJob = new AlertJob(bucketService, alertService, webhookConfig,
@@ -132,8 +152,8 @@ class AlertJobTest {
     }
 
     private Mono<Void> add(String eventId) {
-        return bucketService.addEventToBucket(alertId, "workspace-id", "workspace-name", AlertEventType.TRACE_ERRORS,
-                eventId, eventId, eventId);
+        return bucketService.addEventToBucket(alertId, WORKSPACE_ID, WORKSPACE_NAME, AlertEventType.TRACE_ERRORS,
+                eventId, "payload-" + eventId, "user-" + eventId);
     }
 
     private void runUntilIndexIsEmpty() {

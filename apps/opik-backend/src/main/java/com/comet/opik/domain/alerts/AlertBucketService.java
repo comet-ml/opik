@@ -52,8 +52,8 @@ public class AlertBucketService {
     private static final String LEGACY_USER_NAMES_KEY = "userNames";
 
     /*
-     * In both scripts, field names and values are JSON strings, as the Redis JSON codec stores them. The scripts touch
-     * only the bucket, not the index, because Redis in cluster mode rejects scripts that use keys from different slots.
+     * In these scripts, field names and values are JSON strings, as the Redis JSON codec stores them. Each script touches
+     * the bucket or the index, not both, because Redis in cluster mode rejects scripts that use keys from different slots.
      */
 
     /** Appends an event, and starts the window if it is the first one. Returns when the bucket is ready to process. */
@@ -92,6 +92,15 @@ public class AlertBucketService {
                 redis.call('PEXPIRE', KEYS[1], ARGV[5])
             end
             return cjson.decode(firstSeen) + cjson.decode(redis.call('HGET', KEYS[1], '"windowSize"'))
+            """;
+
+    /** Removes bucket ARGV[1] from the index, unless it is there for a later window than one ready at ARGV[2]. */
+    private static final String REMOVE_FROM_INDEX_SCRIPT = """
+            local readyTimestamp = redis.call('ZSCORE', KEYS[1], ARGV[1])
+            if readyTimestamp and tonumber(readyTimestamp) <= tonumber(ARGV[2]) then
+                return redis.call('ZREM', KEYS[1], ARGV[1])
+            end
+            return 0
             """;
 
     private final @NonNull RedissonReactiveClient redissonClient;
@@ -141,9 +150,9 @@ public class AlertBucketService {
                         eventId, bucketKey, error.getMessage(), error));
     }
 
-    private Mono<Long> runScript(String script, String bucketKey, Object... args) {
+    private Mono<Long> runScript(String script, String key, Object... args) {
         return Mono.defer(() -> redissonClient.getScript(StringCodec.INSTANCE)
-                .eval(RScript.Mode.READ_WRITE, script, RScript.ReturnType.LONG, List.of(bucketKey), args));
+                .eval(RScript.Mode.READ_WRITE, script, RScript.ReturnType.LONG, List.of(key), args));
     }
 
     private static String toStoredValue(Object value) {
@@ -166,7 +175,8 @@ public class AlertBucketService {
         var index = redissonClient.getScoredSortedSet(indexKey(bucketKey));
         long indexTtlMillis = webhookConfig.getDebouncing().getBucketTtl().toMilliseconds() * 2;
 
-        return index.add(readyTimestamp, bucketKey)
+        // Never moves a bucket to an earlier time: the timestamp is outdated if the bucket started a new window meanwhile
+        return index.addIfGreater(readyTimestamp, bucketKey)
                 .flatMap(added -> {
                     if (added) {
                         log.debug("Added bucket '{}' to index with ready timestamp '{}'", bucketKey, readyTimestamp);
@@ -183,22 +193,23 @@ public class AlertBucketService {
     }
 
     /**
-     * Removes a bucket key from the index.
+     * Removes a bucket key from the index, unless a new window started for it.
      * Also renews the TTL on the index to 2x the bucket TTL duration.
      *
      * @param bucketKey the bucket key to remove
+     * @param readyTimestamp when the removed window was ready; entries with a later timestamp are kept
      * @return Mono that completes when the bucket is removed from the index
      */
-    private Mono<Void> removeBucketFromIndex(String bucketKey) {
+    private Mono<Void> removeBucketFromIndex(String bucketKey, long readyTimestamp) {
         var index = redissonClient.getScoredSortedSet(indexKey(bucketKey));
         long indexTtlMillis = webhookConfig.getDebouncing().getBucketTtl().toMilliseconds() * 2;
 
-        return index.remove(bucketKey)
+        return runScript(REMOVE_FROM_INDEX_SCRIPT, indexKey(bucketKey), toStoredValue(bucketKey), readyTimestamp)
                 .flatMap(removed -> {
-                    if (removed) {
+                    if (removed == 1) {
                         log.debug("Removed bucket '{}' from index", bucketKey);
                     } else {
-                        log.debug("Bucket '{}' was not in index or already removed", bucketKey);
+                        log.debug("Bucket '{}' was not in index or has a new window", bucketKey);
                     }
                     // Renew TTL on the index to keep it alive as long as there's activity
                     return index.expire(java.time.Duration.ofMillis(indexTtlMillis));
@@ -310,15 +321,16 @@ public class AlertBucketService {
     }
 
     /**
-     * Deletes a processed bucket from Redis and removes it from the index.
+     * Removes the processed events from a bucket, and the bucket itself if no other events are left.
      * Events added after the bucket was read are kept, and start a new window.
      *
-     * @param bucketKey the bucket key to delete
+     * @param bucketKey the bucket key to remove the events from
      * @param processed the bucket data that was processed
-     * @return Mono that completes when the processed events are deleted
+     * @return Mono that completes when the processed events are removed
      */
-    public Mono<Void> deleteBucket(@NonNull String bucketKey, @NonNull BucketData processed) {
-        return removeEvents(bucketKey, processed.firstSeen(), processed.lastEvent());
+    public Mono<Void> removeProcessedEvents(@NonNull String bucketKey, @NonNull BucketData processed) {
+        return removeEvents(bucketKey, processed.firstSeen(), processed.lastEvent(),
+                processed.firstSeen() + processed.windowSize());
     }
 
     /**
@@ -329,29 +341,28 @@ public class AlertBucketService {
      */
     public Mono<Void> removeExpiredBucket(@NonNull String bucketKey) {
         // No bucket has this firstSeen, so one created in the meantime is left as it is
-        return removeEvents(bucketKey, 0, 0);
+        return removeEvents(bucketKey, 0, 0, Instant.now().toEpochMilli());
     }
 
-    private Mono<Void> removeEvents(String bucketKey, long firstSeen, long lastEvent) {
+    private Mono<Void> removeEvents(String bucketKey, long firstSeen, long lastEvent, long readyTimestamp) {
         var debouncing = webhookConfig.getDebouncing();
 
-        // The index goes first: an event added from here on puts the bucket back, so it can't be left out of the index
-        return removeBucketFromIndex(bucketKey)
-                .then(runScript(REMOVE_EVENTS_SCRIPT, bucketKey,
-                        toStoredValue(firstSeen),
-                        lastEvent,
-                        toStoredValue(Instant.now().toEpochMilli()),
-                        toStoredValue(debouncing.getWindowSize().toMilliseconds()),
-                        debouncing.getBucketTtl().toMilliseconds()))
-                .flatMap(readyTimestamp -> {
-                    if (readyTimestamp == 0) {
-                        log.info("Successfully deleted processed bucket: '{}'", bucketKey);
-                        return Mono.<Void>empty();
+        // The index goes last: if a step fails, the bucket is still in the index and the next job run retries it
+        return runScript(REMOVE_EVENTS_SCRIPT, bucketKey,
+                toStoredValue(firstSeen),
+                lastEvent,
+                toStoredValue(Instant.now().toEpochMilli()),
+                toStoredValue(debouncing.getWindowSize().toMilliseconds()),
+                debouncing.getBucketTtl().toMilliseconds())
+                .flatMap(newReadyTimestamp -> {
+                    if (newReadyTimestamp == 0) {
+                        log.info("Bucket '{}' has no events left, removing it from the index", bucketKey);
+                        return removeBucketFromIndex(bucketKey, readyTimestamp);
                     }
                     log.info("Bucket '{}' got new events while it was processed, keeping them", bucketKey);
-                    return addBucketToIndex(bucketKey, readyTimestamp);
+                    return addBucketToIndex(bucketKey, newReadyTimestamp);
                 })
-                .doOnError(error -> log.error("Failed to delete bucket '{}': {}",
+                .doOnError(error -> log.error("Failed to remove processed events from bucket '{}': {}",
                         bucketKey, error.getMessage(), error));
     }
 

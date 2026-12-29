@@ -22,7 +22,7 @@ This document describes the implementation of webhook alert debouncing in the Op
 │  • addEventToBucket()     - Adds event to Redis bucket                │
 │  • getBucketsReadyToProcess() - Returns buckets past debounce window  │
 │  • getBucketEventIds()    - Retrieves aggregated event IDs            │
-│  • deleteBucket()         - Removes processed bucket                   │
+│  • removeProcessedEvents() - Removes sent events, keeps newer ones    │
 └─────────────────────────────────┬──────────────────────────────────────┘
                                   │
                                   ↓
