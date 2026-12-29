@@ -61,12 +61,3 @@ jobs:
           OPIK_URL_OVERRIDE: ${{ vars.OORT_OPIK_URL }}
           OPIK_PROJECT_NAME: ${{ vars.OORT_OPIK_PROJECT }}
         run: node scripts/oort-lint/send-to-opik.mjs "$RUNNER_TEMP/oort-drift.json"
-
-      - name: Keep the report
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: oort-drift-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/oort-drift.json
-            ${{ runner.temp }}/oort-drift.md
-          retention-days: 90
