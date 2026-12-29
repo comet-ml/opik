@@ -45,6 +45,24 @@ def copy_model_kwargs(
     }
 
 
+def _settings_to_record(
+    used: dict[str, Any], defaults: dict[str, Any]
+) -> dict[str, Any]:
+    # Settings that only the prompt has are left out: they were not in the experiment config before.
+    # An overriding value that isn't a number shows as None, as it may be private. Every default
+    # keeps its key, or prepare_experiment_config would merge the unused default back in.
+    recorded: dict[str, Any] = {}
+    for key, default in defaults.items():
+        value = used.get(key)
+        if value == default or isinstance(value, (int, float)):
+            recorded[key] = value
+        elif isinstance(default, dict):
+            recorded[key] = _settings_to_record(_as_dict(value), default)
+        else:
+            recorded[key] = None
+    return recorded
+
+
 def build_optuna_objective(
     *,
     optimizer: ParameterOptimizer,
@@ -95,18 +113,11 @@ def build_optuna_objective(
         data, and returns the evaluation score.
     """
 
-    # Settings that only the prompt has are left out: they were not in the experiment config before.
-    # An overriding value that isn't a number shows as None (a dict: under each key), as it may be
-    # private. Without the key, prepare_experiment_config would merge the unused default back in.
     prompts_to_record = {name: prompt.copy() for name, prompt in base_prompts.items()}
     for prompt in prompts_to_record.values():
-        used = prompt.model_kwargs
-        prompt.model_kwargs = {
-            key: used[key]
-            if used[key] == default or isinstance(used[key], (int, float))
-            else (dict.fromkeys(default) if isinstance(default, dict) else None)
-            for key, default in base_model_kwargs.items()
-        }
+        prompt.model_kwargs = _settings_to_record(
+            prompt.model_kwargs or {}, base_model_kwargs
+        )
 
     def objective(trial: Trial) -> float:
         sampled_values = current_space_ref["space"].suggest(trial)

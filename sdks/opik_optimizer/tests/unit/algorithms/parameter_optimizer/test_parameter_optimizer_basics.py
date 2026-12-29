@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from opik_optimizer import ChatPrompt, ParameterOptimizer
+from opik_optimizer.utils import tool_helpers
 from tests.unit.algorithms.parameter_optimizer._test_builders import float_param, space
 from tests.unit.fixtures import assert_baseline_early_stop, make_baseline_prompt
 from tests.unit.test_helpers import (
@@ -205,12 +206,46 @@ class TestPromptSettings:
             assert 0.0 <= model_kwargs["sampling"]["top_p"] <= 1.0
             assert model_kwargs["sampling"]["top_k"] == 40
             assert model_kwargs["sampling"]["min_p"] == 0.1
-        # The prompt replaced the default sampling dict, so its top_k is not listed.
+        # The config shows the prompt's top_k, not the default, and leaves out its min_p.
         assert [c["optimizer_metadata"]["model_parameters"] for c in configs] == [
             {
                 "timeout": 10,
-                "sampling": {"top_k": None, "top_p": trial["p"]["sampling"]["top_p"]},
+                "sampling": {"top_k": 40, "top_p": trial["p"]["sampling"]["top_p"]},
             }
             for trial in trials
         ]
         assert result.initial_prompt.model_kwargs == prompt.model_kwargs
+
+    def test_experiment_config_does_not_show_unused_nested_defaults(
+        self,
+        mock_opik_client: Callable[..., MagicMock],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        mock_opik_client()
+        defaults = {
+            "extra_body": {
+                "reasoning": {"enabled": True, "effort": "high", "summary": "auto"}
+            }
+        }
+        own = {"extra_body": {"reasoning": {"enabled": False, "effort": "low"}}}
+
+        _, trials, configs = self._optimize(
+            monkeypatch,
+            prompt=ChatPrompt(name="p", system="Test", model_parameters=own),
+            parameter=float_param("budget", target="extra_body.reasoning.budget"),
+            model_parameters=defaults,
+        )
+
+        for trial, config in zip(trials, configs):
+            used = trial["p"]["extra_body"]["reasoning"]
+            # evaluate_prompt merges the config over the optimizer's defaults.
+            saved = tool_helpers.deep_merge_dicts(
+                defaults, config["optimizer_metadata"]["model_parameters"]
+            )
+            assert used["enabled"] is False
+            assert saved["extra_body"]["reasoning"] == {
+                "enabled": False,
+                "effort": None,
+                "summary": None,
+                "budget": used["budget"],
+            }
