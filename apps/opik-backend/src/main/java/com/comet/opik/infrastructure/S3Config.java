@@ -5,7 +5,9 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotNull;
+import lombok.AccessLevel;
 import lombok.Data;
+import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
 
 import java.net.URI;
@@ -25,16 +27,25 @@ public class S3Config {
     @Valid @JsonProperty
     private String s3Url;
 
-    // Deprecated: only read when objectStorageProvider and objectStorageTransferMode are unset
+    /**
+     * @deprecated only read when {@code objectStorageProvider} and {@code objectStorageTransferMode} are unset. Use
+     *             {@link #provider()} and {@link #transferMode()}, which resolve that fallback.
+     */
+    @Deprecated
     @Valid @JsonProperty
     private boolean isMinIO;
 
-    @Valid @JsonProperty
+    /** Null when unset. No getter, so callers go through {@link #provider()}. */
+    @Getter(AccessLevel.NONE)
+    @JsonProperty
     private ObjectStorageProvider objectStorageProvider;
 
-    @Valid @JsonProperty
+    /** Null when unset. No getter, so callers go through {@link #transferMode()}. */
+    @Getter(AccessLevel.NONE)
+    @JsonProperty
     private ObjectStorageTransferMode objectStorageTransferMode;
 
+    /** The object storage API to talk to: the explicit setting, or the one derived from the deprecated flag. */
     public ObjectStorageProvider provider() {
         if (objectStorageProvider != null) {
             return objectStorageProvider;
@@ -42,6 +53,7 @@ public class S3Config {
         return isMinIO ? ObjectStorageProvider.S3_COMPATIBLE : ObjectStorageProvider.AWS;
     }
 
+    /** How file bytes reach clients: the explicit setting, or the one derived from the deprecated flag. */
     public ObjectStorageTransferMode transferMode() {
         if (objectStorageTransferMode != null) {
             return objectStorageTransferMode;
@@ -49,11 +61,13 @@ public class S3Config {
         return isMinIO ? ObjectStorageTransferMode.PROXY : ObjectStorageTransferMode.DIRECT;
     }
 
+    /** True when the backend carries the bytes, false when clients use presigned URLs. */
     @JsonIgnore
     public boolean isProxyTransfer() {
         return transferMode() == ObjectStorageTransferMode.PROXY;
     }
 
+    /** True when neither setting is set, so the deprecated flag decides both. */
     @JsonIgnore
     public boolean isDerivedFromMinIOFlag() {
         return objectStorageProvider == null && objectStorageTransferMode == null;

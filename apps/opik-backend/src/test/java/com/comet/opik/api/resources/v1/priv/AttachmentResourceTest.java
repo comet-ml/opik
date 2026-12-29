@@ -139,8 +139,10 @@ class AttachmentResourceTest {
                         .isMinIO(false)
                         .minioUrl(minioUrl)
                         .customConfigs(List.of(
-                                new CustomConfig("s3Config.objectStorageProvider", "s3-compatible"),
-                                new CustomConfig("s3Config.objectStorageTransferMode", "direct")))
+                                CustomConfig.builder().key("s3Config.objectStorageProvider").value("s3-compatible")
+                                        .build(),
+                                CustomConfig.builder().key("s3Config.objectStorageTransferMode").value("direct")
+                                        .build()))
                         .build());
     }
 

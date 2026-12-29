@@ -2,21 +2,17 @@ package com.comet.opik.infrastructure;
 
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
-import org.junit.jupiter.api.DisplayName;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.util.stream.Stream;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.assertj.core.api.Assertions.tuple;
 
-@DisplayName("S3Config Test")
 class S3ConfigTest {
 
     private static final Validator VALIDATOR = Validation.buildDefaultValidatorFactory().getValidator();
@@ -24,8 +20,8 @@ class S3ConfigTest {
     private static S3Config config(boolean isMinIO, ObjectStorageProvider provider, ObjectStorageTransferMode mode,
             String s3Url) {
         var config = new S3Config();
-        config.setS3Region("us-east-1");
-        config.setS3BucketName("public");
+        config.setS3Region("region-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(10)));
+        config.setS3BucketName("bucket-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(10)));
         config.setMinIO(isMinIO);
         config.setObjectStorageProvider(provider);
         config.setObjectStorageTransferMode(mode);
@@ -33,35 +29,19 @@ class S3ConfigTest {
         return config;
     }
 
-    static Stream<Arguments> resolvedSettings() {
-        return Stream.of(
-                // Unset settings fall back to the deprecated flag
-                arguments(true, null, null, ObjectStorageProvider.S3_COMPATIBLE, ObjectStorageTransferMode.PROXY, true),
-                arguments(false, null, null, ObjectStorageProvider.AWS, ObjectStorageTransferMode.DIRECT, true),
-                // Explicit settings win over the flag
-                arguments(false, ObjectStorageProvider.S3_COMPATIBLE, ObjectStorageTransferMode.DIRECT,
-                        ObjectStorageProvider.S3_COMPATIBLE, ObjectStorageTransferMode.DIRECT, false),
-                arguments(true, ObjectStorageProvider.AWS, ObjectStorageTransferMode.DIRECT,
-                        ObjectStorageProvider.AWS, ObjectStorageTransferMode.DIRECT, false));
-    }
+    /** The black-box suites can't cover this one: it needs a real AWS endpoint. */
+    @Test
+    void flagOffAloneResolvesToAwsAndDirect() {
+        var config = config(false, null, null,
+                "http://host-%s:9000".formatted(RandomStringUtils.secure().nextAlphanumeric(10)));
 
-    @ParameterizedTest
-    @MethodSource
-    @DisplayName("Provider and transfer mode: explicit settings, or derived from isMinIO")
-    void resolvedSettings(boolean isMinIO, ObjectStorageProvider provider, ObjectStorageTransferMode mode,
-            ObjectStorageProvider expectedProvider, ObjectStorageTransferMode expectedMode, boolean expectedDerived) {
-        var config = config(isMinIO, provider, mode, "http://localhost:9001");
-
-        assertThat(config.provider()).isEqualTo(expectedProvider);
-        assertThat(config.transferMode()).isEqualTo(expectedMode);
-        assertThat(config.isProxyTransfer()).isEqualTo(expectedMode == ObjectStorageTransferMode.PROXY);
-        assertThat(config.isDerivedFromMinIOFlag()).isEqualTo(expectedDerived);
+        assertThat(config.provider()).isEqualTo(ObjectStorageProvider.AWS);
+        assertThat(config.transferMode()).isEqualTo(ObjectStorageTransferMode.DIRECT);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"http://minio:9000", "https://storage.googleapis.com", "HTTPS://storage.example.com:9000/",
             "http://opik_minio:9000"})
-    @DisplayName("s3-compatible accepts an absolute http or https URL")
     void s3CompatibleAcceptsAbsoluteUrl(String s3Url) {
         var config = config(false, ObjectStorageProvider.S3_COMPATIBLE, ObjectStorageTransferMode.DIRECT, s3Url);
 
@@ -72,65 +52,55 @@ class S3ConfigTest {
     @NullAndEmptySource
     @ValueSource(strings = {" ", "storage.googleapis.com", "minio:9000", "ftp://minio:9000", "http://",
             "http://bad host", "https://storage.example.com ", " http://minio:9000"})
-    @DisplayName("s3-compatible rejects a missing URL or one without an http(s) scheme")
     void s3CompatibleRejectsInvalidUrl(String s3Url) {
-        var config = config(false, ObjectStorageProvider.S3_COMPATIBLE, ObjectStorageTransferMode.DIRECT, s3Url);
-
-        assertThat(VALIDATOR.validate(config))
-                .singleElement()
-                .satisfies(violation -> assertThat(violation.getMessage()).contains("S3_URL"));
+        assertInvalidUrl(
+                config(false, ObjectStorageProvider.S3_COMPATIBLE, ObjectStorageTransferMode.DIRECT, s3Url));
     }
 
     @Test
-    @DisplayName("The URL check also applies when s3-compatible is derived from isMinIO")
     void derivedS3CompatibleRejectsInvalidUrl() {
-        var config = config(true, null, null, "storage.googleapis.com");
-
-        assertThat(VALIDATOR.validate(config)).hasSize(1);
+        assertInvalidUrl(config(true, null, null, "storage.googleapis.com"));
     }
 
-    static Stream<Arguments> incompleteSettings() {
-        return Stream.of(
-                arguments(ObjectStorageProvider.AWS, null),
-                arguments(null, ObjectStorageTransferMode.DIRECT));
+    private static void assertInvalidUrl(S3Config config) {
+        assertThat(VALIDATOR.validate(config))
+                .extracting(violation -> violation.getPropertyPath().toString(), violation -> violation.getMessage())
+                .containsExactly(tuple("s3UrlValidForProvider",
+                        "s3Url (S3_URL) must be an absolute http or https URL when the object storage provider is s3-compatible"));
     }
 
     @ParameterizedTest
-    @MethodSource
-    @DisplayName("Provider and transfer mode must be set together")
-    void incompleteSettings(ObjectStorageProvider provider, ObjectStorageTransferMode mode) {
-        var config = config(false, provider, mode, "http://localhost:9001");
-
-        assertThat(VALIDATOR.validate(config))
-                .singleElement()
-                .satisfies(violation -> assertThat(violation.getMessage()).contains("must be set together"));
+    @CsvSource(ignoreLeadingAndTrailingWhitespace = false, value = {"aws,AWS", "s3-compatible,S3_COMPATIBLE",
+            " S3-Compatible ,S3_COMPATIBLE"})
+    void providerFromValue(String value, ObjectStorageProvider expected) {
+        assertThat(ObjectStorageProvider.fromValue(value)).isEqualTo(expected);
     }
 
     @ParameterizedTest
     @NullAndEmptySource
-    @ValueSource(strings = {"storage.googleapis.com", "http://localhost:9001"})
-    @DisplayName("aws ignores s3Url")
-    void awsIgnoresUrl(String s3Url) {
-        var config = config(false, ObjectStorageProvider.AWS, ObjectStorageTransferMode.DIRECT, s3Url);
-
-        assertThat(VALIDATOR.validate(config)).isEmpty();
+    @ValueSource(strings = {" ", "minio"})
+    void providerFromUnknownValue(String value) {
+        assertThat(ObjectStorageProvider.findByValue(value)).isEmpty();
+        assertThatThrownBy(() -> ObjectStorageProvider.fromValue(value))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unknown object storage provider, expected one of 'aws', 's3-compatible', value '%s'"
+                        .formatted(value));
     }
 
-    @Test
-    @DisplayName("Setting values are parsed case-insensitively, blank means unset")
-    void parseValues() {
-        assertThat(ObjectStorageProvider.fromString("aws")).isEqualTo(ObjectStorageProvider.AWS);
-        assertThat(ObjectStorageProvider.fromString(" S3-Compatible ")).isEqualTo(ObjectStorageProvider.S3_COMPATIBLE);
-        assertThat(ObjectStorageProvider.fromString("")).isNull();
-        assertThat(ObjectStorageTransferMode.fromString("DIRECT")).isEqualTo(ObjectStorageTransferMode.DIRECT);
-        assertThat(ObjectStorageTransferMode.fromString("proxy")).isEqualTo(ObjectStorageTransferMode.PROXY);
-        assertThat(ObjectStorageTransferMode.fromString(null)).isNull();
+    @ParameterizedTest
+    @CsvSource(ignoreLeadingAndTrailingWhitespace = false, value = {"direct,DIRECT", "proxy,PROXY", " Proxy ,PROXY"})
+    void transferModeFromValue(String value, ObjectStorageTransferMode expected) {
+        assertThat(ObjectStorageTransferMode.fromValue(value)).isEqualTo(expected);
+    }
 
-        assertThatThrownBy(() -> ObjectStorageProvider.fromString("minio"))
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "presigned"})
+    void transferModeFromUnknownValue(String value) {
+        assertThat(ObjectStorageTransferMode.findByValue(value)).isEmpty();
+        assertThatThrownBy(() -> ObjectStorageTransferMode.fromValue(value))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("aws, s3-compatible");
-        assertThatThrownBy(() -> ObjectStorageTransferMode.fromString("presigned"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("direct, proxy");
+                .hasMessage("Unknown object storage transfer mode, expected one of 'direct', 'proxy', value '%s'"
+                        .formatted(value));
     }
 }

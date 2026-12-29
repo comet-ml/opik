@@ -58,16 +58,16 @@ public interface AttachmentService {
 
     /**
      * Internal method for backend async uploads - works in both transfer modes.
-     * Bypasses the frontend restriction that requires presigned URLs for S3.
+     * Bypasses the restriction that requires clients to use presigned URLs in direct transfer mode.
      */
     void uploadAttachmentInternal(AttachmentInfo attachmentInfo, byte[] data, String workspaceId, String userName);
 
     InputStream downloadAttachment(AttachmentInfo attachmentInfo, String workspaceId);
 
     /**
-     * Internal read for backend features - works for both MinIO and S3. Never reachable from an endpoint: on S3, clients
-     * download through presigned URLs. The caller owns the scoping: {@code attachmentInfo} must come from the stored
-     * attachments of an entity in {@code workspaceId}.
+     * Internal read for backend features - works in both transfer modes. Never reachable from an endpoint in direct
+     * transfer mode, where clients download through presigned URLs. The caller owns the scoping: {@code attachmentInfo}
+     * must come from the stored attachments of an entity in {@code workspaceId}.
      */
     InputStream downloadAttachmentInternal(AttachmentInfo attachmentInfo, String workspaceId);
 

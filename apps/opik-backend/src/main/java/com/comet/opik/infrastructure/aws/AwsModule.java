@@ -49,11 +49,11 @@ public class AwsModule extends DropwizardAwareModule<OpikConfiguration> {
         Region region = Region.of(config.getS3Region());
 
         if (config.isDerivedFromMinIOFlag()) {
-            log.info(
-                    "Object storage provider '{}', transfer mode '{}', derived from IS_MINIO, which is deprecated in favor of OBJECT_STORAGE_PROVIDER and OBJECT_STORAGE_TRANSFER_MODE",
+            log.warn(
+                    "Object storage settings derived from deprecated IS_MINIO, use OBJECT_STORAGE_PROVIDER and OBJECT_STORAGE_TRANSFER_MODE instead, provider '{}', transferMode '{}'",
                     config.provider().getValue(), config.transferMode().getValue());
         } else {
-            log.info("Object storage provider '{}', transfer mode '{}'", config.provider().getValue(),
+            log.info("Object storage settings, provider '{}', transferMode '{}'", config.provider().getValue(),
                     config.transferMode().getValue());
         }
 
