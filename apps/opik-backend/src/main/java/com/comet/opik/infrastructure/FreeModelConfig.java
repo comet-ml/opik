@@ -81,7 +81,11 @@ public class FreeModelConfig {
     @JsonProperty
     @Min(0) @Max(10_000_000) private long maxTokensPerCall;
 
-    /** The most tokens the workspaces of an organization on a free plan can send together in 24 hours. */
+    /** The most tokens of an answer, applied only while there is another limit. */
+    @JsonProperty
+    @Min(1) @Max(128_000) private int maxAnswerTokensPerCall = 8_192;
+
+    /** The most tokens, as the provider reports them, the workspaces of a free plan organization use in a UTC day. */
     @JsonProperty
     @Min(0) @Max(10_000_000_000L) private long dailyTokensFreePlan;
 
@@ -93,6 +97,10 @@ public class FreeModelConfig {
     @NotNull @JsonProperty
     @JsonDeserialize(using = CommaSeparatedSetDeserializer.class)
     private Set<String> unlimitedOrganizations = Set.of();
+
+    public boolean hasLimits() {
+        return maxTokensPerCall > 0 || hasDailyLimit();
+    }
 
     public boolean hasDailyLimit() {
         return dailyTokensFreePlan > 0 || dailyTokensPaidPlan > 0;

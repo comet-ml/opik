@@ -34,6 +34,8 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
+import dev.langchain4j.model.openai.internal.shared.Usage;
+import dev.langchain4j.model.output.TokenUsage;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -60,6 +62,8 @@ import java.nio.channels.ClosedChannelException;
 import java.nio.channels.UnresolvedAddressException;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -105,9 +109,10 @@ public class ChatCompletionService {
 
         ChatCompletionResponse chatCompletionResponse;
         try {
-            freeModelLimiter.acquire(request, workspaceId);
+            freeModelLimiter.check(request, workspaceId);
             log.info("Creating chat completions, workspaceId '{}', model '{}'", workspaceId, request.model());
             chatCompletionResponse = withRetry(() -> llmProviderClient.generate(request, workspaceId));
+            countTokens(request.model(), workspaceId, chatCompletionResponse.usage());
         } catch (RuntimeException runtimeException) {
             failIfUnsupportedFeature(runtimeException);
             failIfRequestRefused(runtimeException);
@@ -153,14 +158,24 @@ public class ChatCompletionService {
         var llmProviderClient = llmProviderFactory.getService(workspaceId, normalized.model());
         var request = resolve(normalized, llmProviderClient);
         var errorHandler = getErrorHandler(handlers, llmProviderClient);
+        // Counted once, at the end, as some providers send the running total in every chunk
+        var usage = new AtomicReference<Usage>();
 
         try {
-            freeModelLimiter.acquire(request, workspaceId);
+            freeModelLimiter.check(request, workspaceId);
             llmProviderClient.generateStream(
                     request,
                     workspaceId,
-                    handlers::handleMessage,
-                    handlers::handleClose,
+                    chunk -> {
+                        Optional.ofNullable(chunk.usage()).ifPresent(usage::set);
+                        if (!freeModelLimiter.isUnrequestedUsage(request, chunk)) {
+                            handlers.handleMessage(chunk);
+                        }
+                    },
+                    () -> {
+                        countTokens(request.model(), workspaceId, usage.get());
+                        handlers.handleClose();
+                    },
                     errorHandler);
         } catch (UnsupportedFeatureException | ProviderRequestRefusedException notServed) {
             // Streaming clients get one contract: HTTP 200 with the error delivered in-stream. VertexAI and Gemini
@@ -188,12 +203,14 @@ public class ChatCompletionService {
 
         ChatResponse chatResponse;
         try {
-            freeModelLimiter.acquire(modelParameters.name(), chatRequest, workspaceId);
+            freeModelLimiter.checkSize(modelParameters.name(), chatRequest, workspaceId);
             log.info("Initiating chat with model '{}' expecting structured response, workspaceId '{}'",
                     modelParameters.name(), workspaceId);
             chatResponse = withRetry(() -> languageModelClient.chat(chatRequest));
             log.info("Completed chat with model '{}' expecting structured response, workspaceId '{}'",
                     modelParameters.name(), workspaceId);
+            freeModelLimiter.count(modelParameters.name(), workspaceId,
+                    Optional.ofNullable(chatResponse.tokenUsage()).map(TokenUsage::totalTokenCount).orElse(null));
             return chatResponse;
         } catch (RuntimeException runtimeException) {
             failIfUnsupportedFeature(runtimeException);
@@ -225,6 +242,25 @@ public class ChatCompletionService {
             }
             throw new ServerErrorException(detail, status, cause);
         }
+    }
+
+    /**
+     * Refuses a free model judge when its organization is over the daily limit, before it does any work.
+     *
+     * @param organizationId the workspace's organization, when it's known
+     * @param report         runs with the reason, for the first refusal of the rule in a day
+     */
+    public void checkFreeModelDailyLimit(@NonNull String workspaceId, String organizationId, @NonNull UUID ruleId,
+            @NonNull Runnable report) {
+        try {
+            freeModelLimiter.checkDailyLimit(workspaceId, organizationId, ruleId, report);
+        } catch (ProviderRequestRefusedException requestRefused) {
+            failIfRequestRefused(requestRefused);
+        }
+    }
+
+    private void countTokens(String model, String workspaceId, Usage usage) {
+        freeModelLimiter.count(model, workspaceId, usage == null ? null : usage.totalTokens());
     }
 
     // The wrap-up call of a tool loop sends no tool specs but replays the tool calls, so it has to reach the model the

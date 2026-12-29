@@ -1,8 +1,12 @@
 package com.comet.opik.api.resources.v1.priv;
 
 import com.comet.opik.api.LlmProvider;
+import com.comet.opik.api.LogItem;
 import com.comet.opik.api.ProviderApiKey;
 import com.comet.opik.api.ProviderApiKeyUpdate;
+import com.comet.opik.api.Trace;
+import com.comet.opik.api.evaluators.AutomationRuleEvaluatorLlmAsJudge;
+import com.comet.opik.api.evaluators.AutomationRuleEvaluatorLlmAsJudge.LlmAsJudgeCode;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
@@ -15,8 +19,13 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppCon
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
+import com.comet.opik.api.resources.utils.resources.AutomationRuleEvaluatorResourceClient;
 import com.comet.opik.api.resources.utils.resources.ChatCompletionsClient;
 import com.comet.opik.api.resources.utils.resources.LlmProviderApiKeyResourceClient;
+import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
+import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
+import com.comet.opik.domain.IdGenerator;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.MessageContentNormalizer;
 import com.comet.opik.domain.llm.langchain4j.AudioUrl;
@@ -94,10 +103,12 @@ import java.net.Socket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -113,6 +124,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.any;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.head;
 import static com.github.tomakehurst.wiremock.client.WireMock.headRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
@@ -123,6 +135,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assumptions.assumeThat;
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -182,11 +195,15 @@ class ChatCompletionsResourceTest {
                 .build());
     }
 
+    private final IdGenerator idGenerator = TestIdGeneratorFactory.create();
     private final PodamFactory podamFactory = PodamFactoryUtils.newPodamFactory();
 
     private ChatCompletionsClient chatCompletionsClient;
     private LlmProviderApiKeyResourceClient llmProviderApiKeyResourceClient;
     private ClientSupport clientSupport;
+    private ProjectResourceClient projectResourceClient;
+    private TraceResourceClient traceResourceClient;
+    private AutomationRuleEvaluatorResourceClient evaluatorsResourceClient;
     private LlmProviderClientConfig llmProviderClientConfig;
 
     @BeforeAll
@@ -198,6 +215,10 @@ class ChatCompletionsResourceTest {
         this.chatCompletionsClient = new ChatCompletionsClient(clientSupport);
         this.llmProviderApiKeyResourceClient = new LlmProviderApiKeyResourceClient(clientSupport);
         this.clientSupport = clientSupport;
+        var baseUrl = TestUtils.getBaseUrl(clientSupport);
+        this.projectResourceClient = new ProjectResourceClient(clientSupport, baseUrl, podamFactory);
+        this.traceResourceClient = new TraceResourceClient(clientSupport, baseUrl);
+        this.evaluatorsResourceClient = new AutomationRuleEvaluatorResourceClient(clientSupport, baseUrl);
         this.llmProviderClientConfig = injector.getInstance(OpikConfiguration.class).getLlmProviderClient();
     }
 
@@ -219,7 +240,10 @@ class ChatCompletionsResourceTest {
                 .formatted(privateKey, tokenUri);
     }
 
-    /** Each request is about 1,000 tokens, so an organization on a free plan can send 2 a day, and any other 4. */
+    /**
+     * Each call uses 1,000 tokens, as the provider reports, and counts when it ends. So an organization on a free plan
+     * can make 3 calls before it's over its 2,500 tokens, and any other 5 before it's over its 4,500.
+     */
     @Nested
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class FreeModelLimits {
@@ -230,7 +254,18 @@ class ChatCompletionsResourceTest {
         private static final String COMPLETION = """
                 {"id": "chatcmpl-1", "object": "chat.completion", "created": 0, "model": "gpt-6-luna",
                  "choices": [{"index": 0, "message": {"role": "assistant", "content": "Hi"}, "finish_reason": "stop"}],
-                 "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}
+                 "usage": {"prompt_tokens": 10, "completion_tokens": 990, "total_tokens": 1000}}
+                """;
+        private static final String STREAMED_COMPLETION = """
+                data: {"id": "1", "object": "chat.completion.chunk", "created": 0, "model": "gpt-6-luna", \
+                "choices": [{"index": 0, "delta": {"content": "Hi"}, "finish_reason": "stop"}], \
+                "usage": {"prompt_tokens": 10, "completion_tokens": 500, "total_tokens": 510}}
+
+                data: {"id": "1", "object": "chat.completion.chunk", "created": 0, "model": "gpt-6-luna", \
+                "choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 990, "total_tokens": 1000}}
+
+                data: [DONE]
+
                 """;
         private static final ErrorMessage DAILY_LIMIT = new ErrorMessage(HttpStatus.SC_BAD_REQUEST, """
                 your organization reached the free model's daily limit: use a model with your own provider key, or \
@@ -238,6 +273,13 @@ class ChatCompletionsResourceTest {
         private static final ErrorMessage TOO_LARGE = new ErrorMessage(HttpStatus.SC_BAD_REQUEST, """
                 the request is too large for the free model: send less data, or use a model with your own provider \
                 key""");
+        private static final String JUDGE_STREAM = "stream_scoring_llm_as_judge";
+        private static final String JUDGE_CODE = """
+                {"model": {"name": "opik-free-model", "temperature": 0.0},
+                 "messages": [{"role": "USER", "content": "Score the answer: {{answer}}"}],
+                 "variables": {"answer": "output.answer"},
+                 "schema": [{"name": "Relevance", "type": "INTEGER", "description": "Relevance of the answer"}]}
+                """;
         private static final List<Quota> FREE_PLAN = List.of(Quota.builder()
                 .type(Quota.QuotaType.OPIK_SPAN_COUNT).limit(25_000).used(1).build());
 
@@ -254,16 +296,19 @@ class ChatCompletionsResourceTest {
         @BeforeEach
         void stubProvider() {
             WIRE_MOCK.server().resetRequests();
-            WIRE_MOCK.server().stubFor(post(urlPathEqualTo(PROVIDER_PATH + "/chat/completions"))
-                    .willReturn(okJson(COMPLETION)));
+            stubProvider(okJson(COMPLETION));
+        }
+
+        private void stubProvider(ResponseDefinitionBuilder answer) {
+            WIRE_MOCK.server().stubFor(post(urlPathEqualTo(PROVIDER_PATH + "/chat/completions")).willReturn(answer));
         }
 
         Stream<Arguments> dailyLimitIsSharedByTheOrganization() {
             return Stream.of(
-                    arguments(named("free plan, API key", FREE_PLAN), false, 2),
-                    arguments(named("free plan, session", FREE_PLAN), true, 2),
-                    arguments(named("paid plan, API key", List.of()), false, 4),
-                    arguments(named("paid plan, session", null), true, 4));
+                    arguments(named("free plan, API key", FREE_PLAN), false, 3),
+                    arguments(named("free plan, session", FREE_PLAN), true, 3),
+                    arguments(named("paid plan, API key", List.of()), false, 5),
+                    arguments(named("paid plan, session", null), true, 5));
         }
 
         @ParameterizedTest
@@ -280,32 +325,102 @@ class ChatCompletionsResourceTest {
                 assertThat(create(workspace, request(), session, HttpStatus.SC_BAD_REQUEST)).isEqualTo(DAILY_LIMIT);
             }
             verifyProviderCalls(expectedAccepted);
+            var counters = redisClient.getKeys().getKeysByPattern("opik:free-model:tokens:*:" + organizationId)
+                    .collectList().block();
+            assertThat(counters).hasSize(1);
+            assertThat(redisClient.getBucket(counters.getFirst()).remainTimeToLive().block()).isPositive();
         }
 
         @Test
-        void dailyLimitIsReportedInTheStream() {
+        void dailyLimitCountsStreamedCallsAndIsReportedInTheStream() {
+            stubProvider(aResponse().withHeader("Content-Type", "text/event-stream").withBody(STREAMED_COMPLETION));
             var workspace = workspaceOf(RandomStringUtils.secure().nextAlphanumeric(25), FREE_PLAN, false);
-            create(workspace, request(), false, HttpStatus.SC_OK);
-            create(workspace, request(), false, HttpStatus.SC_OK);
+            var request = ChatCompletionRequest.builder().from(request()).stream(true).build();
+            IntStream.range(0, 3).forEach(i -> assertThat(chatCompletionsClient.createAndStream(workspace.credential(),
+                    workspace.name(), request)).allSatisfy(chunk -> assertThat(chunk.choices()).isNotEmpty()));
 
             var errors = chatCompletionsClient.createAndGetStreamedError(workspace.credential(), workspace.name(),
-                    ChatCompletionRequest.builder().from(request()).stream(true).build());
+                    request);
 
             assertThat(errors).containsExactly(DAILY_LIMIT);
-            verifyProviderCalls(2);
+            WIRE_MOCK.server().verify(3, postRequestedFor(urlPathEqualTo(PROVIDER_PATH + "/chat/completions"))
+                    .withRequestBody(matchingJsonPath("$.stream_options[?(@.include_usage == true)]")));
         }
 
         @Test
-        void dailyLimitChangesWithThePlan() {
+        void dailyLimitDoesNotCountFailedCalls() {
+            stubProvider(aResponse().withStatus(HttpStatus.SC_BAD_REQUEST));
             var workspace = workspaceOf(RandomStringUtils.secure().nextAlphanumeric(25), FREE_PLAN, false);
-            create(workspace, request(), false, HttpStatus.SC_OK);
-            create(workspace, request(), false, HttpStatus.SC_OK);
-            create(workspace, request(), false, HttpStatus.SC_BAD_REQUEST);
+            IntStream.range(0, 4).forEach(i -> create(workspace, request(), false, HttpStatus.SC_BAD_REQUEST));
 
-            AuthTestUtils.mockTargetWorkspace(WIRE_MOCK.server(), workspace.credential(), workspace.name(),
-                    workspace.id(), USER, List.of());
+            stubProvider(okJson(COMPLETION));
 
             create(workspace, request(), false, HttpStatus.SC_OK);
+        }
+
+        /** The tokens of an organization are the same ones, whatever the plan each of its workspaces looks to be on. */
+        @Test
+        void dailyLimitChangesWithThePlanButKeepsTheTokensUsed() {
+            var organizationId = RandomStringUtils.secure().nextAlphanumeric(25);
+            var free = workspaceOf(organizationId, FREE_PLAN, false);
+            var paid = workspaceOf(organizationId, List.of(), false);
+            IntStream.range(0, 3).forEach(i -> create(free, request(), false, HttpStatus.SC_OK));
+            create(free, request(), false, HttpStatus.SC_BAD_REQUEST);
+
+            IntStream.range(0, 2).forEach(i -> create(paid, request(), false, HttpStatus.SC_OK));
+
+            assertThat(create(paid, request(), false, HttpStatus.SC_BAD_REQUEST)).isEqualTo(DAILY_LIMIT);
+            verifyProviderCalls(5);
+        }
+
+        @Test
+        void callerDoesNotChooseWhatTheFreeModelCosts() {
+            var workspace = workspaceOf(UNLIMITED_ORGANIZATION, List.of(), false);
+            var body = JsonUtils.getJsonNodeFromString("""
+                    {"model": "opik-free-model", "messages": [{"role": "user", "content": "Hi"}], "n": 5,
+                     "max_completion_tokens": 100000,
+                     "custom_parameters": {"model": "another-model", "n": 5, "service_tier": "priority"}}
+                    """);
+
+            try (var response = clientSupport.target(TestUtils.getBaseUrl(clientSupport))
+                    .path("/v1/private/chat/completions")
+                    .request()
+                    .header(HttpHeaders.AUTHORIZATION, workspace.credential())
+                    .header(RequestContext.WORKSPACE_HEADER, workspace.name())
+                    .post(Entity.json(body))) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
+            }
+
+            WIRE_MOCK.server().verify(postRequestedFor(urlPathEqualTo(PROVIDER_PATH + "/chat/completions"))
+                    .withRequestBody(equalToJson("""
+                            {"model": "gpt-6-luna", "messages": [{"role": "user", "content": "Hi"}], "stream": false,
+                             "max_completion_tokens": 8192, "reasoning_effort": "none"}
+                            """)));
+        }
+
+        @Test
+        void judgesCountForTheDailyLimit() {
+            var workspace = workspaceOf(RandomStringUtils.secure().nextAlphanumeric(25), FREE_PLAN, false);
+            createJudgeAndTraces(workspace, 3);
+            await().untilAsserted(() -> verifyProviderCalls(3));
+            awaitNoJudgeMessages();
+            WIRE_MOCK.server().verify(3, postRequestedFor(urlPathEqualTo(PROVIDER_PATH + "/chat/completions"))
+                    .withRequestBody(matchingJsonPath("$.max_completion_tokens", equalTo("8192"))));
+
+            assertThat(create(workspace, request(), false, HttpStatus.SC_BAD_REQUEST)).isEqualTo(DAILY_LIMIT);
+        }
+
+        @Test
+        void judgesOverTheDailyLimitAreRetiredAndReportedOnce() {
+            var workspace = workspaceOf(RandomStringUtils.secure().nextAlphanumeric(25), FREE_PLAN, false);
+            IntStream.range(0, 3).forEach(i -> create(workspace, request(), false, HttpStatus.SC_OK));
+
+            var ruleId = createJudgeAndTraces(workspace, 2);
+
+            await().untilAsserted(() -> assertThat(logsOf(ruleId, workspace)).isNotEmpty());
+            awaitNoJudgeMessages();
+            assertThat(logsOf(ruleId, workspace)).containsExactly(
+                    "Scoring requests refused, reason '%s'".formatted(DAILY_LIMIT.getMessage()));
             verifyProviderCalls(3);
         }
 
@@ -316,6 +431,7 @@ class ChatCompletionsResourceTest {
             var workspaces = List.of(workspaceOf(organizationId, FREE_PLAN, false),
                     workspaceOf(organizationId, FREE_PLAN, false));
             workspaces.forEach(workspace -> create(workspace, request(), false, HttpStatus.SC_OK));
+            create(workspaces.getFirst(), request(), false, HttpStatus.SC_OK);
 
             for (var workspace : workspaces) {
                 stubOrganization(workspace, aResponse().withStatus(HttpStatus.SC_SERVICE_UNAVAILABLE));
@@ -323,7 +439,7 @@ class ChatCompletionsResourceTest {
                         .isEqualTo(1);
                 assertThat(create(workspace, request(), false, HttpStatus.SC_BAD_REQUEST)).isEqualTo(DAILY_LIMIT);
             }
-            verifyProviderCalls(2);
+            verifyProviderCalls(3);
         }
 
         @Test
@@ -351,6 +467,44 @@ class ChatCompletionsResourceTest {
             assertThat(create(workspace, request.model(FreeModelConfig.FREE_MODEL).stream(false).build(), false,
                     HttpStatus.SC_BAD_REQUEST)).isEqualTo(TOO_LARGE);
             verifyProviderCalls(0);
+        }
+
+        private UUID createJudgeAndTraces(Workspace workspace, int traces) {
+            var projectName = RandomStringUtils.secure().nextAlphanumeric(20);
+            var projectId = projectResourceClient.createProject(projectName, workspace.credential(), workspace.name());
+            var ruleId = evaluatorsResourceClient.createEvaluator(AutomationRuleEvaluatorLlmAsJudge.builder()
+                    .projectIds(Set.of(projectId))
+                    .filters(List.of())
+                    .name("judge-" + RandomStringUtils.secure().nextAlphanumeric(10))
+                    .samplingRate(1f)
+                    .enabled(true)
+                    .code(JsonUtils.readValue(JUDGE_CODE, LlmAsJudgeCode.class))
+                    .build(), workspace.name(), workspace.credential());
+            traceResourceClient.batchCreateTraces(IntStream.range(0, traces)
+                    .mapToObj(i -> Trace.builder()
+                            .id(idGenerator.generateId())
+                            .projectName(projectName)
+                            .name("trace")
+                            .startTime(Instant.now())
+                            .endTime(Instant.now())
+                            .input(JsonUtils.getJsonNodeFromString("""
+                                    {"question": "2 + 2"}"""))
+                            .output(JsonUtils.getJsonNodeFromString("""
+                                    {"answer": "4"}"""))
+                            .build())
+                    .toList(), workspace.credential(), workspace.name());
+            return ruleId;
+        }
+
+        private void awaitNoJudgeMessages() {
+            await().untilAsserted(() -> assertThat(redisClient.getStream(JUDGE_STREAM).size().block()).isZero());
+        }
+
+        private List<String> logsOf(UUID ruleId, Workspace workspace) {
+            return evaluatorsResourceClient.getLogs(ruleId, workspace.name(), workspace.credential()).content().stream()
+                    .filter(log -> log.level() == LogItem.LogLevel.ERROR)
+                    .map(LogItem::message)
+                    .toList();
         }
 
         private ChatCompletionRequest request() {

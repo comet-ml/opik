@@ -1,11 +1,8 @@
 package com.comet.opik.infrastructure.llm.freemodel;
 
 import com.comet.opik.infrastructure.FreeModelConfig;
-import com.comet.opik.infrastructure.RateLimitConfig.LimitConfig;
-import com.comet.opik.infrastructure.auth.FreeModelWorkspaces;
 import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException;
 import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException.Reason;
-import com.comet.opik.infrastructure.ratelimit.RateLimitService;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ImageContent;
@@ -25,128 +22,93 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
-import java.util.Set;
+import java.util.UUID;
 
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-/** What a judge's request counts. {@code ChatCompletionsResourceTest} covers the limits through the endpoint. */
+/** What {@code ChatCompletionsResourceTest} doesn't reach through the endpoints. */
 @ExtendWith(MockitoExtension.class)
 class FreeModelLimiterTest {
 
+    /** Four messages of 100 characters: 100 tokens. */
     private static final String TEXT = RandomStringUtils.secure().nextAlphanumeric(100);
-    /** Four messages of 100 characters, 4 characters per token, rounded up. */
-    private static final long REQUEST_TOKENS = 101;
 
     private final String workspaceId = RandomStringUtils.secure().nextAlphanumeric(32);
     private final String organizationId = RandomStringUtils.secure().nextAlphanumeric(32);
     private final FreeModelConfig config = new FreeModelConfig();
 
     @Mock
-    private FreeModelWorkspaces workspaces;
-    @Mock
-    private RateLimitService rateLimitService;
+    private FreeModelStore store;
 
     private FreeModelLimiter limiter;
 
     @BeforeEach
     void setUp() {
-        limiter = new FreeModelLimiter(config, workspaces, rateLimitService);
-    }
-
-    @ParameterizedTest
-    @CsvSource({"101, false", "100, true"})
-    void acquireChecksTheSizeOfOneCall(long maxTokensPerCall, boolean refused) {
-        config.setMaxTokensPerCall(maxTokensPerCall);
-
-        assertAcquire(refused ? Reason.FREE_MODEL_REQUEST_TOO_LARGE : null);
-        verifyNoInteractions(workspaces, rateLimitService);
-    }
-
-    @ParameterizedTest
-    @CsvSource({"true, 500, false", "true, 500, true", "false, 1000, false", "false, 1000, true"})
-    void acquireCountsAgainstTheOrganizationsPlan(boolean freePlan, long expectedLimit, boolean exceeded) {
-        config.setDailyTokensFreePlan(500);
-        config.setDailyTokensPaidPlan(1_000);
-        when(workspaces.isFreePlan(workspaceId)).thenReturn(freePlan);
-        when(workspaces.organizationId(workspaceId)).thenReturn(Mono.just(organizationId));
-        limiterAnswers(expectedLimit, organizationId, exceeded);
-
-        assertAcquire(exceeded ? Reason.FREE_MODEL_DAILY_LIMIT : null);
+        limiter = new FreeModelLimiter(config, store);
     }
 
     @Test
-    void acquireCountsAWorkspaceWithoutAKnownOrganizationOnItsOwn() {
-        config.setDailyTokensPaidPlan(1_000);
-        when(workspaces.organizationId(workspaceId)).thenReturn(Mono.empty());
-        limiterAnswers(1_000, workspaceId, true);
+    void checkRefusesARequestOverTheSizeLimit() {
+        config.setMaxTokensPerCall(101);
+        check(FreeModelConfig.FREE_MODEL);
 
-        assertAcquire(Reason.FREE_MODEL_DAILY_LIMIT);
-    }
-
-    /** The rate limiter would let such a call through. */
-    @Test
-    void acquireRefusesACallOverTheWholeDailyLimitWithoutAskingTheRateLimiter() {
-        config.setDailyTokensPaidPlan(REQUEST_TOKENS - 1);
-        when(workspaces.organizationId(workspaceId)).thenReturn(Mono.just(organizationId));
-
-        assertAcquire(Reason.FREE_MODEL_DAILY_LIMIT);
-        verifyNoInteractions(rateLimitService);
+        config.setMaxTokensPerCall(100);
+        assertRefused(() -> check(FreeModelConfig.FREE_MODEL), Reason.FREE_MODEL_REQUEST_TOO_LARGE);
+        verifyNoInteractions(store);
     }
 
     @ParameterizedTest
     @CsvSource({"true, 0, 1", "false, 1, 0"})
-    void acquireDoesNotLimitAPlanWithoutALimit(boolean freePlan, long freePlanTokens, long paidPlanTokens) {
+    void checkDailyLimitSkipsAPlanWithoutALimit(boolean freePlan, long freePlanTokens, long paidPlanTokens) {
         config.setDailyTokensFreePlan(freePlanTokens);
         config.setDailyTokensPaidPlan(paidPlanTokens);
-        when(workspaces.isFreePlan(workspaceId)).thenReturn(freePlan);
-        when(workspaces.organizationId(workspaceId)).thenReturn(Mono.just(organizationId));
+        when(store.isFreePlan(workspaceId)).thenReturn(freePlan);
+        when(store.organizationId(workspaceId, null)).thenReturn(Mono.just(organizationId));
 
-        assertAcquire(null);
-        verifyNoInteractions(rateLimitService);
-    }
+        limiter.checkDailyLimit(workspaceId, null, UUID.randomUUID(), () -> {
+        });
 
-    @ParameterizedTest
-    @CsvSource({"101, false", "100, true"})
-    void acquireChecksOnlyTheSizeForAnUnlimitedOrganization(long maxTokensPerCall, boolean refused) {
-        config.setMaxTokensPerCall(maxTokensPerCall);
-        config.setDailyTokensPaidPlan(1);
-        config.setUnlimitedOrganizations(Set.of(organizationId));
-        if (!refused) {
-            when(workspaces.organizationId(workspaceId)).thenReturn(Mono.just(organizationId));
-        }
-
-        assertAcquire(refused ? Reason.FREE_MODEL_REQUEST_TOO_LARGE : null);
-        verifyNoInteractions(rateLimitService);
+        verify(store, never()).tokensOf(organizationId);
     }
 
     @Test
-    void acquireIgnoresOtherModels() {
+    void countAddsToTheOrganizationOrToAWorkspaceWithoutAKnownOne() {
+        config.setDailyTokensPaidPlan(1);
+        when(store.organizationId(workspaceId, null)).thenReturn(Mono.just(organizationId), Mono.empty());
+
+        limiter.count(FreeModelConfig.FREE_MODEL, workspaceId, 42);
+        limiter.count(FreeModelConfig.FREE_MODEL, workspaceId, 7);
+        limiter.count(FreeModelConfig.FREE_MODEL, workspaceId, null);
+
+        verify(store).addTokens(organizationId, 42);
+        verify(store).addTokens(workspaceId, 7);
+    }
+
+    @Test
+    void otherModelsAreNotLimited() {
         config.setMaxTokensPerCall(1);
         config.setDailyTokensPaidPlan(1);
 
-        assertThatCode(() -> limiter.acquire(RandomStringUtils.secure().nextAlphanumeric(10), request(), workspaceId))
-                .doesNotThrowAnyException();
-        verifyNoInteractions(workspaces, rateLimitService);
+        var model = RandomStringUtils.secure().nextAlphanumeric(10);
+
+        limiter.checkSize(model, request(), workspaceId);
+        limiter.count(model, workspaceId, 1);
+
+        verifyNoInteractions(store);
     }
 
-    private void limiterAnswers(long expectedLimit, String owner, boolean exceeded) {
-        var bucket = "free_model_daily_tokens:%s:%s".formatted(expectedLimit, owner);
-        when(rateLimitService.isLimitExceeded(REQUEST_TOKENS, bucket,
-                new LimitConfig(bucket, bucket, expectedLimit, 86_400, null))).thenReturn(Mono.just(exceeded));
+    private void check(String model) {
+        limiter.checkSize(model, request(), workspaceId);
     }
 
-    private void assertAcquire(Reason refusal) {
-        if (refusal == null) {
-            assertThatCode(() -> limiter.acquire(FreeModelConfig.FREE_MODEL, request(), workspaceId))
-                    .doesNotThrowAnyException();
-        } else {
-            assertThatThrownBy(() -> limiter.acquire(FreeModelConfig.FREE_MODEL, request(), workspaceId))
-                    .isExactlyInstanceOf(ProviderRequestRefusedException.class)
-                    .hasMessage(refusal.getMessage());
-        }
+    private void assertRefused(Runnable check, Reason reason) {
+        assertThatThrownBy(check::run)
+                .isExactlyInstanceOf(ProviderRequestRefusedException.class)
+                .hasMessage(reason.getMessage());
     }
 
     private ChatRequest request() {

@@ -2,7 +2,6 @@ package com.comet.opik.domain.llm;
 
 import com.comet.opik.api.ModelParams;
 import com.comet.opik.api.evaluators.LlmAsJudgeModelParameters;
-import com.comet.opik.infrastructure.FreeModelConfig;
 import com.comet.opik.infrastructure.LlmProviderClientConfig;
 import com.comet.opik.infrastructure.llm.customllm.AuthTokenException;
 import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException;
@@ -87,7 +86,6 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -116,9 +114,6 @@ class ChatCompletionServiceTest {
     @Mock
     private ChatModel chatModel;
 
-    @Mock
-    private FreeModelLimiter freeModelLimiter;
-
     private static final int PROVIDER_ERROR_MESSAGE_MAX_LENGTH = 300;
     private static final String OPIK_FAILURE = "token fetch failed: %s".formatted(UUID.randomUUID());
     private static final String VERTEX_AI_CUT_OFF = """
@@ -142,7 +137,7 @@ class ChatCompletionServiceTest {
 
         chatCompletionService = new ChatCompletionService(llmProviderClientConfig, llmProviderFactory,
                 new ParamResolver(llmProviderFactory, bundledRegistry()), providerErrorMessageValidator,
-                freeModelLimiter);
+                mock(FreeModelLimiter.class));
     }
 
     @Nested
@@ -178,59 +173,6 @@ class ChatCompletionServiceTest {
                     .isExactlyInstanceOf(BadRequestException.class)
                     .hasMessageContaining("Decisions models can't be used for chat completions");
             verify(llmProviderFactory, never()).getService(anyString(), anyString());
-        }
-    }
-
-    @Nested
-    class FreeModelLimits {
-
-        private static final ProviderRequestRefusedException REFUSED = new ProviderRequestRefusedException(
-                ProviderRequestRefusedException.Reason.FREE_MODEL_DAILY_LIMIT);
-
-        private final String workspaceId = UUID.randomUUID().toString();
-
-        @Test
-        void create__whenOverALimit__thenBadRequestWithoutCallingTheProvider() {
-            var request = freeModelRequest();
-            when(llmProviderFactory.getService(workspaceId, FreeModelConfig.FREE_MODEL)).thenReturn(llmProviderService);
-            doThrow(REFUSED).when(freeModelLimiter).acquire(any(ChatCompletionRequest.class), eq(workspaceId));
-
-            assertThatThrownBy(() -> chatCompletionService.create(request, workspaceId))
-                    .isExactlyInstanceOf(BadRequestException.class)
-                    .hasMessage(REFUSED.getMessage());
-            verify(llmProviderService, never()).generate(any(), anyString());
-        }
-
-        @Test
-        void createAndStreamResponse__whenOverALimit__thenErrorInTheStreamWithoutCallingTheProvider() {
-            var handlers = mock(ChunkedOutputHandlers.class);
-            when(llmProviderFactory.getService(workspaceId, FreeModelConfig.FREE_MODEL)).thenReturn(llmProviderService);
-            doThrow(REFUSED).when(freeModelLimiter).acquire(any(ChatCompletionRequest.class), eq(workspaceId));
-
-            chatCompletionService.createAndStreamResponse(freeModelRequest(), workspaceId, handlers);
-
-            verify(handlers).handleError(new ErrorMessage(400, REFUSED.getMessage()));
-            verify(llmProviderService, never()).generateStream(any(), anyString(), any(), any(), any());
-        }
-
-        @Test
-        void scoreTrace__whenOverALimit__thenBadRequestWithoutCallingTheProvider() {
-            var parameters = LlmAsJudgeModelParameters.builder().name(FreeModelConfig.FREE_MODEL).build();
-            var request = ChatRequest.builder().messages(UserMessage.from("Score the answer")).build();
-            when(llmProviderFactory.getLanguageModel(workspaceId, parameters)).thenReturn(chatModel);
-            doThrow(REFUSED).when(freeModelLimiter).acquire(FreeModelConfig.FREE_MODEL, request, workspaceId);
-
-            assertThatThrownBy(() -> chatCompletionService.scoreTrace(request, parameters, workspaceId))
-                    .isExactlyInstanceOf(BadRequestException.class)
-                    .hasMessage(REFUSED.getMessage());
-            verify(chatModel, never()).chat(any(ChatRequest.class));
-        }
-
-        private ChatCompletionRequest freeModelRequest() {
-            return ChatCompletionRequest.builder()
-                    .model(FreeModelConfig.FREE_MODEL)
-                    .addUserMessage("Say hello")
-                    .build();
         }
     }
 

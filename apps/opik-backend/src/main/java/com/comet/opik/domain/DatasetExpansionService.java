@@ -83,7 +83,7 @@ public class DatasetExpansionService {
                 ? request.customPrompt().trim()
                 : buildGenerationPrompt(existingItems.content(), request);
         if (FreeModelConfig.FREE_MODEL.equals(request.model())) {
-            freeModelLimiter.resolveOrganization(request.model(), workspaceId)
+            freeModelLimiter.remember(workspaceId)
                     .contextWrite(ctx -> AsyncUtils.setRequestContext(ctx, requestContext))
                     .block();
         }

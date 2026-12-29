@@ -125,12 +125,12 @@ class DatasetExpansionServiceTest {
         }
 
         @Test
-        void freeModelOrganizationIsResolvedWithTheRequestBeforeTheCall() {
+        void freeModelRemembersTheCallerBeforeTheCall() {
             setupMocksForExpansion(DatasetType.DATASET);
             setupLlmResponse();
             when(requestContext.getUserName()).thenReturn("user");
             var userOfTheLookup = new AtomicReference<String>();
-            when(freeModelLimiter.resolveOrganization(FreeModelConfig.FREE_MODEL, WORKSPACE_ID))
+            when(freeModelLimiter.remember(WORKSPACE_ID))
                     .thenReturn(Mono.deferContextual(ctx -> {
                         verifyNoInteractions(chatCompletionService);
                         userOfTheLookup.set(ctx.get(RequestContext.USER_NAME));

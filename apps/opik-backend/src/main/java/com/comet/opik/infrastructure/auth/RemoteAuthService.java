@@ -7,6 +7,7 @@ import com.comet.opik.domain.WorkspacePermissionsService;
 import com.comet.opik.domain.mcpoauth.ValidatedToken;
 import com.comet.opik.infrastructure.AuthenticationConfig;
 import com.comet.opik.infrastructure.RetriableHttpClient;
+import com.comet.opik.infrastructure.llm.freemodel.FreeModelStore;
 import com.comet.opik.infrastructure.usagelimit.Quota;
 import com.comet.opik.utils.RetryUtils;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -70,7 +71,7 @@ class RemoteAuthService implements AuthService {
     private final @NonNull AuthenticationConfig.UrlConfig reactServiceUrl;
     private final @NonNull Provider<RequestContext> requestContext;
     private final @NonNull CacheService cacheService;
-    private final @NonNull FreeModelWorkspaces freeModelWorkspaces;
+    private final @NonNull FreeModelStore freeModelStore;
     private final Duration requestTimeout;
 
     /**
@@ -96,7 +97,7 @@ class RemoteAuthService implements AuthService {
             @NonNull AuthenticationConfig.UrlConfig reactServiceUrl,
             @NonNull Provider<RequestContext> requestContext,
             @NonNull CacheService cacheService,
-            @NonNull FreeModelWorkspaces freeModelWorkspaces,
+            @NonNull FreeModelStore freeModelStore,
             Duration requestTimeout,
             int requestMaxRetries,
             @NonNull Duration requestRetryMinBackoff,
@@ -108,7 +109,7 @@ class RemoteAuthService implements AuthService {
         this.reactServiceUrl = reactServiceUrl;
         this.requestContext = requestContext;
         this.cacheService = cacheService;
-        this.freeModelWorkspaces = freeModelWorkspaces;
+        this.freeModelStore = freeModelStore;
         this.requestTimeout = requestTimeout;
         this.workspacePermissionsService = workspacePermissionsService;
         this.resolvePermissions = resolvePermissions;
@@ -553,14 +554,11 @@ class RemoteAuthService implements AuthService {
         log.debug(
                 "setting credentials into context, userName: '{}', workspaceId: '{}', workspaceName: '{}', quotas: '{}'",
                 credentials.userName(), credentials.workspaceId(), workspaceName, credentials.quotas());
-        // Only an answer from Comet is cached, so a cache hit costs no write here.
-        if (credentials.shouldCache() && StringUtils.isNotBlank(credentials.workspaceId())) {
-            freeModelWorkspaces.rememberPlan(credentials.workspaceId(), credentials.quotas());
-        }
         requestContext.get().setUserName(credentials.userName());
         requestContext.get().setWorkspaceId(credentials.workspaceId());
         requestContext.get().setWorkspaceName(workspaceName);
         requestContext.get().setQuotas(credentials.quotas());
+        freeModelStore.rememberPlan(credentials.workspaceId(), credentials.quotas());
         requestContext.get().setApiKey(apiKey);
         requestContext.get().setCometCredentials(cometCredentials);
         requestContext.get().setPermissions(credentials.permissions() == null

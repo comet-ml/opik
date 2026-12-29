@@ -11,6 +11,7 @@ import com.comet.opik.domain.mcpoauth.ValidatedToken;
 import com.comet.opik.infrastructure.AuthenticationConfig;
 import com.comet.opik.infrastructure.RetriableHttpClient;
 import com.comet.opik.infrastructure.http.HttpModule;
+import com.comet.opik.infrastructure.llm.freemodel.FreeModelStore;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -113,7 +114,7 @@ class RemoteAuthServiceTest {
         remoteAuthService = new RemoteAuthService(client, new RetriableHttpClient(client),
                 new AuthenticationConfig.UrlConfig(WIRE_MOCK.server().url("")),
                 () -> requestContext,
-                new NoopCacheService(), mock(FreeModelWorkspaces.class),
+                new NoopCacheService(), mock(FreeModelStore.class),
                 TEST_AUTH_TIMEOUT, TEST_AUTH_MAX_RETRIES, TEST_AUTH_MIN_BACKOFF, TEST_AUTH_MAX_BACKOFF,
                 new RemoteWorkspacePermissionsService(client,
                         new AuthenticationConfig.UrlConfig(WIRE_MOCK.server().url(""))),
@@ -216,7 +217,7 @@ class RemoteAuthServiceTest {
                 new RetriableHttpClient(TestHttpClientUtils.client()),
                 new AuthenticationConfig.UrlConfig(WIRE_MOCK.server().url("")),
                 () -> requestContext,
-                mockCache, mock(FreeModelWorkspaces.class),
+                mockCache, mock(FreeModelStore.class),
                 TEST_AUTH_TIMEOUT, TEST_AUTH_MAX_RETRIES, TEST_AUTH_MIN_BACKOFF, TEST_AUTH_MAX_BACKOFF,
                 new RemoteWorkspacePermissionsService(TestHttpClientUtils.client(),
                         new AuthenticationConfig.UrlConfig(WIRE_MOCK.server().url(""))),
@@ -326,7 +327,7 @@ class RemoteAuthServiceTest {
                 new RetriableHttpClient(newGzipEnabledClient()),
                 new AuthenticationConfig.UrlConfig(WIRE_MOCK.server().url("")),
                 () -> requestContext,
-                new NoopCacheService(), mock(FreeModelWorkspaces.class),
+                new NoopCacheService(), mock(FreeModelStore.class),
                 TEST_AUTH_TIMEOUT, TEST_AUTH_MAX_RETRIES, TEST_AUTH_MIN_BACKOFF, TEST_AUTH_MAX_BACKOFF,
                 new RemoteWorkspacePermissionsService(TestHttpClientUtils.client(),
                         new AuthenticationConfig.UrlConfig(WIRE_MOCK.server().url(""))),
@@ -836,7 +837,7 @@ class RemoteAuthServiceTest {
                 new RetriableHttpClient(TestHttpClientUtils.client()),
                 new AuthenticationConfig.UrlConfig(WIRE_MOCK.server().url("")),
                 () -> requestContext,
-                new NoopCacheService(), mock(FreeModelWorkspaces.class),
+                new NoopCacheService(), mock(FreeModelStore.class),
                 timeout, maxRetries, Duration.ofMillis(10), Duration.ofMillis(50),
                 new RemoteWorkspacePermissionsService(TestHttpClientUtils.client(),
                         new AuthenticationConfig.UrlConfig(WIRE_MOCK.server().url(""))),
@@ -1155,7 +1156,7 @@ class RemoteAuthServiceTest {
                 new RetriableHttpClient(TestHttpClientUtils.client()),
                 new AuthenticationConfig.UrlConfig(WIRE_MOCK.server().url("")),
                 () -> requestContext,
-                new NoopCacheService(), mock(FreeModelWorkspaces.class),
+                new NoopCacheService(), mock(FreeModelStore.class),
                 TEST_AUTH_TIMEOUT, TEST_AUTH_MAX_RETRIES, TEST_AUTH_MIN_BACKOFF, TEST_AUTH_MAX_BACKOFF,
                 new RemoteWorkspacePermissionsService(TestHttpClientUtils.client(),
                         new AuthenticationConfig.UrlConfig(WIRE_MOCK.server().url(""))),

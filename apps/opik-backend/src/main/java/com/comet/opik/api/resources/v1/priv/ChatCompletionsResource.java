@@ -84,7 +84,7 @@ public class ChatCompletionsResource {
         var resolvedModelInfo = llmProviderFactory.getResolvedModelInfo(request.model());
 
         if (FreeModelConfig.FREE_MODEL.equals(request.model())) {
-            freeModelLimiter.resolveOrganization(request.model(), workspaceId)
+            freeModelLimiter.remember(workspaceId)
                     .transform(Offload::subscribeOnOriginal)
                     .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                     .block();

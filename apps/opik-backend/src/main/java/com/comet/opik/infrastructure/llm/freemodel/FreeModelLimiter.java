@@ -1,11 +1,9 @@
 package com.comet.opik.infrastructure.llm.freemodel;
 
 import com.comet.opik.infrastructure.FreeModelConfig;
-import com.comet.opik.infrastructure.RateLimitConfig.LimitConfig;
-import com.comet.opik.infrastructure.auth.FreeModelWorkspaces;
 import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException;
 import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException.Reason;
-import com.comet.opik.infrastructure.ratelimit.RateLimitService;
+import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
 import com.comet.opik.utils.JsonUtils;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -15,21 +13,29 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
+import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.api.metrics.LongCounter;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
-import java.time.Duration;
+import java.util.UUID;
+import java.util.function.LongSupplier;
 
 /**
- * Limits the tokens an organization can send to the free model, as every organization shares its provider key. Tokens
- * are estimated from the length of the request, without the images of a judge's, and counted once per call: a call that
- * fails still counts, and so does each delivery of a judge's message.
+ * Limits the size of a request to the free model, estimated from its length without the images of a judge's, and the
+ * tokens an organization uses in a day, as the provider reports them for the calls that worked. Every organization
+ * shares the free model's provider key. Calls that run at the same time can together go over the daily limit, as each
+ * one counts when it ends.
  */
 @Slf4j
 @Singleton
@@ -37,71 +43,110 @@ import java.time.Duration;
 public class FreeModelLimiter {
 
     private static final int CHARS_PER_TOKEN = 4;
-    /**
-     * Carries the limit, because a bucket keeps the limit it was created with for as long as it's used: a new limit,
-     * from the configuration or from another plan, starts a new bucket.
-     */
-    private static final String DAILY_BUCKET = "free_model_daily_tokens:%s:%s";
+    private static final AttributeKey<String> REASON_KEY = AttributeKey.stringKey("reason");
 
     private final @NonNull @Config("freeModel") FreeModelConfig config;
-    private final @NonNull FreeModelWorkspaces workspaces;
-    private final @NonNull RateLimitService rateLimitService;
+    private final @NonNull FreeModelStore store;
+    private final LongCounter tokensUsed = GlobalOpenTelemetry.getMeter("free_model")
+            .counterBuilder("free_model_tokens_total")
+            .setDescription("Tokens used on the free model, by workspace, while a daily limit is set")
+            .build();
+    private final LongCounter refusals = GlobalOpenTelemetry.getMeter("free_model")
+            .counterBuilder("free_model_refusals_total")
+            .setDescription("Requests to the free model refused by its limits, by workspace and reason")
+            .build();
 
     /**
-     * Finds out the organization with the credentials in the context, when a daily limit needs it. Counting happens
-     * where there are none, and reads what this remembered.
+     * Remembers the workspace's organization when a daily limit needs it, as the calls run without the caller's
+     * credentials. Reads the credentials from the reactive context.
      */
-    public Mono<Void> resolveOrganization(@NonNull String model, @NonNull String workspaceId) {
-        return FreeModelConfig.FREE_MODEL.equals(model) && config.hasDailyLimit()
-                ? workspaces.organizationId(workspaceId).then()
-                : Mono.empty();
+    public Mono<Void> remember(@NonNull String workspaceId) {
+        return config.hasDailyLimit() ? store.organizationId(workspaceId, null).then() : Mono.empty();
     }
 
-    /** Counts a judge's request, or throws {@link ProviderRequestRefusedException} when it's over a limit. */
-    public void acquire(@NonNull String model, @NonNull ChatRequest request, @NonNull String workspaceId) {
-        if (isLimited(model)) {
-            acquire(request.messages().stream().mapToLong(this::textLength).sum(), workspaceId);
+    /** Throws {@link ProviderRequestRefusedException} when a chat completion is over a limit. */
+    public void check(@NonNull ChatCompletionRequest request, @NonNull String workspaceId) {
+        // The whole request, since its tools and response format reach the model too.
+        checkSize(request.model(), workspaceId,
+                () -> JsonUtils.getSerializedLength(JsonUtils.valueToTree(request)));
+        if (FreeModelConfig.FREE_MODEL.equals(request.model()) && config.hasDailyLimit()) {
+            checkDailyLimit(workspaceId, null);
         }
     }
 
-    /** Counts a chat completion, or throws {@link ProviderRequestRefusedException} when it's over a limit. */
-    public void acquire(@NonNull ChatCompletionRequest request, @NonNull String workspaceId) {
-        if (isLimited(request.model())) {
-            // The whole request, since its tools and response format reach the model too.
-            acquire(JsonUtils.getSerializedLength(JsonUtils.valueToTree(request)), workspaceId);
+    /** Checks only the size of a judge's request, as {@link #checkDailyLimit} runs before the judge does any work. */
+    public void checkSize(@NonNull String model, @NonNull ChatRequest request, @NonNull String workspaceId) {
+        checkSize(model, workspaceId, () -> request.messages().stream().mapToLong(this::textLength).sum());
+    }
+
+    /**
+     * Whether a chunk is the usage that the limits asked the provider for and the client didn't. It has no choices, which
+     * the client may not expect.
+     */
+    public boolean isUnrequestedUsage(@NonNull ChatCompletionRequest request, @NonNull ChatCompletionResponse chunk) {
+        return FreeModelConfig.FREE_MODEL.equals(request.model()) && config.hasLimits()
+                && chunk.usage() != null && CollectionUtils.isEmpty(chunk.choices())
+                && (request.streamOptions() == null || !Boolean.TRUE.equals(request.streamOptions().includeUsage()));
+    }
+
+    /** Counts the tokens of a call that worked, as the provider reported them. */
+    public void count(@NonNull String model, @NonNull String workspaceId, Integer tokens) {
+        if (!FreeModelConfig.FREE_MODEL.equals(model) || !config.hasDailyLimit()) {
+            return;
+        }
+        if (tokens == null) {
+            log.warn("The daily limit missed a free model call: the provider sent no usage, workspaceId '{}'",
+                    workspaceId);
+            return;
+        }
+        tokensUsed.add(tokens, Attributes.of(ErrorMetricsResolver.WORKSPACE_ID_KEY, workspaceId));
+        store.addTokens(ownerOf(workspaceId, null), tokens);
+    }
+
+    /**
+     * Checks only the daily limit, before a judge does any work.
+     *
+     * @param organizationId the workspace's organization, when the caller knows it
+     * @param report         runs for the first refusal of the rule in a day
+     */
+    public void checkDailyLimit(@NonNull String workspaceId, String organizationId, @NonNull UUID ruleId,
+            @NonNull Runnable report) {
+        if (!config.hasDailyLimit()) {
+            return;
+        }
+        try {
+            checkDailyLimit(workspaceId, organizationId);
+        } catch (ProviderRequestRefusedException refused) {
+            if (store.isFirstReport(ruleId)) {
+                report.run();
+            }
+            throw refused;
         }
     }
 
-    private boolean isLimited(String model) {
-        return FreeModelConfig.FREE_MODEL.equals(model) && (config.getMaxTokensPerCall() > 0 || config.hasDailyLimit());
-    }
-
-    private void acquire(long length, String workspaceId) {
-        long tokens = length / CHARS_PER_TOKEN + 1;
-        if (config.getMaxTokensPerCall() > 0 && tokens > config.getMaxTokensPerCall()) {
-            throw refused(Reason.FREE_MODEL_REQUEST_TOO_LARGE, tokens, workspaceId);
-        }
-        if (config.hasDailyLimit() && isDailyLimitExceeded(tokens, workspaceId)) {
-            throw refused(Reason.FREE_MODEL_DAILY_LIMIT, tokens, workspaceId);
+    private void checkSize(String model, String workspaceId, LongSupplier length) {
+        if (FreeModelConfig.FREE_MODEL.equals(model) && config.getMaxTokensPerCall() > 0
+                && length.getAsLong() / CHARS_PER_TOKEN >= config.getMaxTokensPerCall()) {
+            throw refused(Reason.FREE_MODEL_REQUEST_TOO_LARGE, workspaceId);
         }
     }
 
-    private boolean isDailyLimitExceeded(long tokens, String workspaceId) {
-        var owner = workspaces.organizationId(workspaceId).defaultIfEmpty(workspaceId).block();
+    private void checkDailyLimit(String workspaceId, String organizationId) {
+        var owner = ownerOf(workspaceId, organizationId);
         if (config.getUnlimitedOrganizations().contains(owner)) {
-            return false;
+            return;
         }
-        long dailyTokens = workspaces.isFreePlan(workspaceId)
+        // The plan only sets the limit: the tokens are counted once, whatever the plan of each workspace is.
+        long dailyTokens = store.isFreePlan(workspaceId)
                 ? config.getDailyTokensFreePlan()
                 : config.getDailyTokensPaidPlan();
-        if (dailyTokens == 0) {
-            return false;
+        if (dailyTokens > 0 && store.tokensOf(owner) >= dailyTokens) {
+            throw refused(Reason.FREE_MODEL_DAILY_LIMIT, workspaceId);
         }
-        var bucket = DAILY_BUCKET.formatted(dailyTokens, owner);
-        var limit = new LimitConfig(bucket, bucket, dailyTokens, Duration.ofDays(1).toSeconds(), null);
-        // The rate limiter fails, and so lets the request through, when asked for more than its limit.
-        return tokens > dailyTokens
-                || Boolean.TRUE.equals(rateLimitService.isLimitExceeded(tokens, bucket, limit).block());
+    }
+
+    private String ownerOf(String workspaceId, String organizationId) {
+        return store.organizationId(workspaceId, organizationId).defaultIfEmpty(workspaceId).block();
     }
 
     private long textLength(ChatMessage message) {
@@ -117,9 +162,9 @@ public class FreeModelLimiter {
         };
     }
 
-    private ProviderRequestRefusedException refused(Reason reason, long tokens, String workspaceId) {
-        log.debug("Refused a free model request, reason '{}', estimated tokens '{}', workspaceId '{}'", reason, tokens,
-                workspaceId);
+    private ProviderRequestRefusedException refused(Reason reason, String workspaceId) {
+        refusals.add(1, Attributes.of(ErrorMetricsResolver.WORKSPACE_ID_KEY, workspaceId,
+                REASON_KEY, reason.name().toLowerCase()));
         return new ProviderRequestRefusedException(reason);
     }
 }
