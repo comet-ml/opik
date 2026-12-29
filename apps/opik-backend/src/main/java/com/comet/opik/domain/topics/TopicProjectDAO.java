@@ -35,8 +35,8 @@ import java.util.UUID;
  * {@code failed}; every run statement is a compare-and-set on the project, the run id and the status it expects, so
  * one writer wins and a run that lost its row writes nothing. {@code failed_runs} counts
  * the failed discovery runs and nightly updates, and the discovery runs that found no topic, since the last save with
- * topics, and {@code last_failed_at} is when the last of them failed: a labelling pass, a cancel that is not the run's
- * fault and a stopped pod's requeue do not count. A row without {@code backfill_started_at} has no backfill yet; ClickHouse stays the only source of
+ * topics. {@code last_failed_at} is when the last failed one ended; a run that found no topic does not change it. A
+ * labelling pass, a cancel that is not the run's fault and a stopped pod's requeue change neither. A row without {@code backfill_started_at} has no backfill yet; ClickHouse stays the only source of
  * which traces have no vector.
  */
 @RegisterArgumentFactory(UUIDArgumentFactory.class)

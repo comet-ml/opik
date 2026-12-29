@@ -531,7 +531,7 @@ class TopicsDiscoveryJobTest {
 
     @Test
     @DisplayName("a first build that names no topic leaves the project without a list: the next fire waits the retry "
-            + "delay, then a new build saves the topics")
+            + "delay, a second such build counts again, then a new build saves the topics")
     void buildWithoutTopicsIsTriedAgain() {
         var discovery = opikConfig.getTopics().getDiscovery();
         var workspaceId = support.enabledWorkspace();
@@ -549,8 +549,6 @@ class TopicsDiscoveryJobTest {
         support.assertProject(projectId, empty);
         assertThat(data.topicProject(projectId).lastSuccessAt()).isNotNull();
 
-        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer(),
-                0)));
         planAt(Instant.now());
 
         support.assertProject(projectId, empty);
@@ -560,7 +558,19 @@ class TopicsDiscoveryJobTest {
         overrides.set(() -> configured, discovery::setRetryDelays, "1ms");
         planAt(Instant.now());
 
-        assertThat(support.awaitSaved(projectId)).isNotEqualTo(emptyRun);
+        Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId))
+                .satisfies(project -> assertThat(project.runId()).isNotEqualTo(emptyRun))
+                .satisfies(project -> assertThat(project.runStatus()).isEqualTo(TopicProject.RunStatus.SAVED)));
+        var secondEmptyRun = data.topicProject(projectId).runId();
+        support.assertProject(projectId,
+                empty.toBuilder().savedRuns(2).runId(secondEmptyRun).failedRuns(2).build());
+        assertThat(data.topics(projectId)).isEmpty();
+
+        wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer(),
+                0)));
+        planAt(Instant.now());
+
+        assertThat(support.awaitSaved(projectId)).isNotIn(emptyRun, secondEmptyRun);
         assertThat(data.topics(projectId)).isNotEmpty();
         assertThat(data.topicProject(projectId).failedRuns()).isZero();
     }
