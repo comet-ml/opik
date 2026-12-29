@@ -119,8 +119,8 @@ public class RedirectResource {
                 .build();
     }
 
-    /** The workspaces of the signed-in user, which the link's id is resolved in. */
+    /** The workspaces the signed-in user can open, which the link's id is resolved in. */
     private List<WorkspaceInfo> workspaces(Cookie sessionToken) {
-        return authService.listEligibleWorkspaces(sessionToken);
+        return authService.listAccessibleWorkspaces(sessionToken);
     }
 }

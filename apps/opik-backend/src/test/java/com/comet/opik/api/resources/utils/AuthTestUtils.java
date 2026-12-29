@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 import static com.comet.opik.infrastructure.auth.RequestContext.SESSION_COOKIE;
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.forbidden;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
@@ -130,14 +131,42 @@ public class AuthTestUtils {
                                 quotas))));
     }
 
-    /** Makes the react service list the given workspaces, by id and name, for the given session. */
+    /**
+     * Makes the react service list the given workspaces, by id and name and in the map's iteration order, for the given
+     * session, as both the workspaces the user joined and the ones they can open.
+     */
     public static void mockSessionWorkspaces(WireMockServer server, String sessionToken,
+            Map<String, String> workspaceNamesById) {
+        mockSessionWorkspaces(server, sessionToken, workspaceNamesById, workspaceNamesById);
+    }
+
+    /**
+     * Makes the react service list, for the given session, the workspaces the user joined and, separately, all the ones
+     * they can open: the latter adds those of the organizations they administer.
+     */
+    public static void mockSessionWorkspaces(WireMockServer server, String sessionToken,
+            Map<String, String> joinedWorkspaceNamesById, Map<String, String> accessibleWorkspaceNamesById) {
+        stubSessionWorkspaceList(server, "/workspaces", sessionToken, joinedWorkspaceNamesById);
+        stubSessionWorkspaceList(server, "/workspaces/lite", sessionToken, accessibleWorkspaceNamesById);
+    }
+
+    /** Like an older react service: lists the workspaces the user joined, and answers the lite list with the status. */
+    public static void mockSessionWorkspacesWithoutLiteList(WireMockServer server, String sessionToken,
+            Map<String, String> joinedWorkspaceNamesById, int liteListStatus) {
+        stubSessionWorkspaceList(server, "/workspaces", sessionToken, joinedWorkspaceNamesById);
+        server.stubFor(get(urlPathEqualTo("/workspaces/lite"))
+                .atPriority(1)
+                .withCookie(SESSION_COOKIE, equalTo(sessionToken))
+                .willReturn(aResponse().withStatus(liteListStatus)));
+    }
+
+    private static void stubSessionWorkspaceList(WireMockServer server, String path, String sessionToken,
             Map<String, String> workspaceNamesById) {
         var workspaces = workspaceNamesById.entrySet().stream()
                 .map(entry -> Map.of("workspaceId", entry.getKey(), "workspaceName", entry.getValue(),
                         "default", false))
                 .toList();
-        server.stubFor(get(urlPathEqualTo("/workspaces"))
+        server.stubFor(get(urlPathEqualTo(path))
                 .atPriority(1)
                 .withCookie(SESSION_COOKIE, equalTo(sessionToken))
                 .willReturn(okJson(JsonUtils.writeValueAsString(workspaces))));
