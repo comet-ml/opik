@@ -6,7 +6,6 @@ import com.comet.opik.infrastructure.usagelimit.Quota;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.google.common.base.Throwables;
 import com.redis.testcontainers.RedisContainer;
-import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.assertj.core.api.ThrowingConsumer;
@@ -103,23 +102,6 @@ public class AuthCredentialsCacheServiceTest {
         assertThat(credentials.get().workspaceId()).isEqualTo(workspaceId);
         assertThat(credentials.get().workspaceName()).isEqualTo(resolvedWorkspaceName);
         assertThat(credentials.get().quotas()).isEqualTo(ListUtils.emptyIfNull(quotas));
-        assertThat(cacheService.isFreePlan(workspaceId)).isEqualTo(CollectionUtils.isNotEmpty(quotas));
-    }
-
-    @Test
-    void isFreePlan__whenTheWorkspaceNoLongerHasQuotas__thenFalse() {
-        var credentials = CacheService.AuthCredentials.builder()
-                .userName(getRandomId())
-                .workspaceId(getRandomId())
-                .quotas(List.of(podamFactory.manufacturePojo(Quota.class)))
-                .build();
-        cacheService.cache(API_KEY, getRandomId(), getRandomId(), List.of(), credentials);
-        assertThat(cacheService.isFreePlan(credentials.workspaceId())).isTrue();
-
-        cacheService.cache(API_KEY, getRandomId(), getRandomId(), List.of(),
-                credentials.toBuilder().quotas(List.of()).build());
-
-        assertThat(cacheService.isFreePlan(credentials.workspaceId())).isFalse();
     }
 
     Stream<Arguments> testCacheAndRetrieveQuotas() {

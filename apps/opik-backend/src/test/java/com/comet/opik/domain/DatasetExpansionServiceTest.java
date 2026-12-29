@@ -9,7 +9,9 @@ import com.comet.opik.api.LlmProvider;
 import com.comet.opik.api.Visibility;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
+import com.comet.opik.infrastructure.FreeModelConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.llm.freemodel.FreeModelLimiter;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.model.openai.internal.chat.AssistantMessage;
@@ -39,6 +41,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -46,6 +49,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -56,6 +60,8 @@ class DatasetExpansionServiceTest {
     private ChatCompletionService chatCompletionService;
     @Mock
     private LlmProviderFactory llmProviderFactory;
+    @Mock
+    private FreeModelLimiter freeModelLimiter;
     @Mock
     private DatasetItemService datasetItemService;
     @Mock
@@ -77,7 +83,7 @@ class DatasetExpansionServiceTest {
     @BeforeEach
     void setUp() {
         service = new DatasetExpansionService(
-                chatCompletionService, llmProviderFactory, datasetItemService,
+                chatCompletionService, llmProviderFactory, freeModelLimiter, datasetItemService,
                 datasetService, requestContextProvider, objectMapper, idGenerator);
     }
 
@@ -116,6 +122,25 @@ class DatasetExpansionServiceTest {
                     Arguments.of(8000, LlmProvider.ANTHROPIC),
                     Arguments.of(8000, LlmProvider.OPEN_AI),
                     Arguments.of(2000, LlmProvider.GEMINI));
+        }
+
+        @Test
+        void freeModelOrganizationIsResolvedWithTheRequestBeforeTheCall() {
+            setupMocksForExpansion(DatasetType.DATASET);
+            setupLlmResponse();
+            when(requestContext.getUserName()).thenReturn("user");
+            var userOfTheLookup = new AtomicReference<String>();
+            when(freeModelLimiter.resolveOrganization(FreeModelConfig.FREE_MODEL, WORKSPACE_ID))
+                    .thenReturn(Mono.deferContextual(ctx -> {
+                        verifyNoInteractions(chatCompletionService);
+                        userOfTheLookup.set(ctx.get(RequestContext.USER_NAME));
+                        return Mono.empty();
+                    }));
+
+            service.expandDataset(DATASET_ID,
+                    DatasetExpansion.builder().model(FreeModelConfig.FREE_MODEL).sampleCount(1).build());
+
+            assertThat(userOfTheLookup).hasValue("user");
         }
 
         @Test

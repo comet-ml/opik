@@ -42,8 +42,8 @@ public class ProviderRequestRefusedException extends NonRetriableException {
                 the request is too large for the free model: send less data, or use a model with your own provider \
                 key"""),
         FREE_MODEL_DAILY_LIMIT("""
-                this workspace reached the free model's daily limit: use a model with your own provider key, or try \
-                again later"""),
+                your organization reached the free model's daily limit: use a model with your own provider key, or \
+                try again later"""),
         ;
 
         @Getter

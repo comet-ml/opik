@@ -35,7 +35,8 @@ public class AuthModule extends DropwizardAwareModule<OpikConfiguration> {
             @NonNull RetriableHttpClient retriableHttpClient,
             @NonNull RedactionService redactionService,
             @NonNull WorkspacePermissionsService workspacePermissionsService,
-            @NonNull CacheService cacheService) {
+            @NonNull CacheService cacheService,
+            @NonNull FreeModelWorkspaces freeModelWorkspaces) {
 
         if (!config.isEnabled()) {
             if (redactionService.isEnabled()) {
@@ -61,7 +62,7 @@ public class AuthModule extends DropwizardAwareModule<OpikConfiguration> {
         // answer cannot disagree: a deployment with the flag on but no rules redacts nothing, and must not pay
         // for permissions it will not use.
         return new RemoteAuthService(client, retriableHttpClient, config.getReactService(),
-                requestContext, cacheService,
+                requestContext, cacheService, freeModelWorkspaces,
                 config.getRequestTimeout().toJavaDuration(), config.getRequestMaxRetries(),
                 config.getRequestRetryMinBackoff().toJavaDuration(),
                 config.getRequestRetryMaxBackoff().toJavaDuration(),

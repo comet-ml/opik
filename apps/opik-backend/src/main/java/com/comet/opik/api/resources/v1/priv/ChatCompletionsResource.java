@@ -3,8 +3,11 @@ package com.comet.opik.api.resources.v1.priv;
 import com.codahale.metrics.annotation.Timed;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
+import com.comet.opik.infrastructure.FreeModelConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.llm.freemodel.FreeModelLimiter;
 import com.comet.opik.utils.ChunkedOutputHandlers;
+import com.comet.opik.utils.Offload;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
 import io.dropwizard.jersey.errors.ErrorMessage;
@@ -36,6 +39,7 @@ import org.glassfish.jersey.server.ChunkedOutput;
 
 import static com.comet.opik.infrastructure.http.CorsFactory.OPIK_ACTUAL_MODEL_HEADER;
 import static com.comet.opik.infrastructure.http.CorsFactory.OPIK_PROVIDER_HEADER;
+import static com.comet.opik.utils.AsyncUtils.setRequestContext;
 
 @Path("/v1/private/chat/completions")
 @Produces(MediaType.APPLICATION_JSON)
@@ -49,6 +53,7 @@ public class ChatCompletionsResource {
     private final @NonNull Provider<RequestContext> requestContextProvider;
     private final @NonNull ChatCompletionService chatCompletionService;
     private final @NonNull LlmProviderFactory llmProviderFactory;
+    private final @NonNull FreeModelLimiter freeModelLimiter;
 
     @POST
     @Produces({MediaType.SERVER_SENT_EVENTS, MediaType.APPLICATION_JSON})
@@ -66,7 +71,8 @@ public class ChatCompletionsResource {
             // returned, that close could land between Jersey's isClosed check and its suspend, and the request then
             // never finished (https://github.com/eclipse-ee4j/jersey/issues/6150).
             @Suspended AsyncResponse asyncResponse) {
-        var workspaceId = requestContextProvider.get().getWorkspaceId();
+        var requestContext = requestContextProvider.get();
+        var workspaceId = requestContext.getWorkspaceId();
         String type;
         Object entity;
 
@@ -76,6 +82,13 @@ public class ChatCompletionsResource {
 
         // Get the resolved model info for span tracking
         var resolvedModelInfo = llmProviderFactory.getResolvedModelInfo(request.model());
+
+        if (FreeModelConfig.FREE_MODEL.equals(request.model())) {
+            freeModelLimiter.resolveOrganization(request.model(), workspaceId)
+                    .transform(Offload::subscribeOnOriginal)
+                    .contextWrite(ctx -> setRequestContext(ctx, requestContext))
+                    .block();
+        }
 
         if (Boolean.TRUE.equals(request.stream())) {
             log.info("Creating and streaming chat completions, workspaceId '{}', model '{}', actualModel '{}'",

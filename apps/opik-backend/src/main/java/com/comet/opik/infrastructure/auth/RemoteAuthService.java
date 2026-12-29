@@ -70,6 +70,7 @@ class RemoteAuthService implements AuthService {
     private final @NonNull AuthenticationConfig.UrlConfig reactServiceUrl;
     private final @NonNull Provider<RequestContext> requestContext;
     private final @NonNull CacheService cacheService;
+    private final @NonNull FreeModelWorkspaces freeModelWorkspaces;
     private final Duration requestTimeout;
 
     /**
@@ -95,6 +96,7 @@ class RemoteAuthService implements AuthService {
             @NonNull AuthenticationConfig.UrlConfig reactServiceUrl,
             @NonNull Provider<RequestContext> requestContext,
             @NonNull CacheService cacheService,
+            @NonNull FreeModelWorkspaces freeModelWorkspaces,
             Duration requestTimeout,
             int requestMaxRetries,
             @NonNull Duration requestRetryMinBackoff,
@@ -106,6 +108,7 @@ class RemoteAuthService implements AuthService {
         this.reactServiceUrl = reactServiceUrl;
         this.requestContext = requestContext;
         this.cacheService = cacheService;
+        this.freeModelWorkspaces = freeModelWorkspaces;
         this.requestTimeout = requestTimeout;
         this.workspacePermissionsService = workspacePermissionsService;
         this.resolvePermissions = resolvePermissions;
@@ -550,6 +553,10 @@ class RemoteAuthService implements AuthService {
         log.debug(
                 "setting credentials into context, userName: '{}', workspaceId: '{}', workspaceName: '{}', quotas: '{}'",
                 credentials.userName(), credentials.workspaceId(), workspaceName, credentials.quotas());
+        // Only an answer from Comet is cached, so a cache hit costs no write here.
+        if (credentials.shouldCache() && StringUtils.isNotBlank(credentials.workspaceId())) {
+            freeModelWorkspaces.rememberPlan(credentials.workspaceId(), credentials.quotas());
+        }
         requestContext.get().setUserName(credentials.userName());
         requestContext.get().setWorkspaceId(credentials.workspaceId());
         requestContext.get().setWorkspaceName(workspaceName);

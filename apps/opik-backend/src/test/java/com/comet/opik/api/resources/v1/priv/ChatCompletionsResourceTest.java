@@ -11,6 +11,8 @@ import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
+import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppContextConfig;
+import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.ChatCompletionsClient;
@@ -24,6 +26,7 @@ import com.comet.opik.domain.llm.langchain4j.OpikUserMessage;
 import com.comet.opik.domain.llm.langchain4j.VideoUrl;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.FreeModelConfig;
 import com.comet.opik.infrastructure.LlmProviderClientConfig;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -32,6 +35,7 @@ import com.comet.opik.infrastructure.llm.gemini.GeminiModelName;
 import com.comet.opik.infrastructure.llm.openai.OpenaiModelName;
 import com.comet.opik.infrastructure.llm.openrouter.OpenRouterModelName;
 import com.comet.opik.infrastructure.llm.vertexai.VertexAIModelName;
+import com.comet.opik.infrastructure.usagelimit.Quota;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -45,9 +49,11 @@ import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
 import dev.langchain4j.model.openai.internal.chat.Content;
 import dev.langchain4j.model.openai.internal.chat.ContentType;
+import dev.langchain4j.model.openai.internal.chat.Function;
 import dev.langchain4j.model.openai.internal.chat.ImageUrl;
 import dev.langchain4j.model.openai.internal.chat.Message;
 import dev.langchain4j.model.openai.internal.chat.Role;
+import dev.langchain4j.model.openai.internal.chat.Tool;
 import dev.langchain4j.model.openai.internal.chat.UserMessage;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import jakarta.ws.rs.client.Entity;
@@ -68,6 +74,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.redisson.api.RedissonReactiveClient;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -108,6 +115,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.head;
 import static com.github.tomakehurst.wiremock.client.WireMock.headRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -156,11 +164,22 @@ class ChatCompletionsResourceTest {
         MigrationUtils.runMysqlDbMigration(MY_SQL_CONTAINER);
         MigrationUtils.runClickhouseDbMigration(CLICK_HOUSE_CONTAINER);
 
-        APP = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
-                MY_SQL_CONTAINER.getJdbcUrl(),
-                databaseAnalyticsFactory,
-                WIRE_MOCK.runtimeInfo(),
-                REDIS_CONTAINER.getRedisURI());
+        APP = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(AppContextConfig.builder()
+                .jdbcUrl(MY_SQL_CONTAINER.getJdbcUrl())
+                .databaseAnalyticsFactory(databaseAnalyticsFactory)
+                .runtimeInfo(WIRE_MOCK.runtimeInfo())
+                .redisUrl(REDIS_CONTAINER.getRedisURI())
+                .customConfigs(List.of(
+                        new CustomConfig("freeModel.enabled", "true"),
+                        new CustomConfig("freeModel.actualModel", "gpt-6-luna"),
+                        new CustomConfig("freeModel.spanProvider", "openai"),
+                        new CustomConfig("freeModel.baseUrl",
+                                WIRE_MOCK.runtimeInfo().getHttpBaseUrl() + FreeModelLimits.PROVIDER_PATH),
+                        new CustomConfig("freeModel.maxTokensPerCall", "2000"),
+                        new CustomConfig("freeModel.dailyTokensFreePlan", "2500"),
+                        new CustomConfig("freeModel.dailyTokensPaidPlan", "4500"),
+                        new CustomConfig("freeModel.unlimitedOrganizations", FreeModelLimits.UNLIMITED_ORGANIZATION)))
+                .build());
     }
 
     private final PodamFactory podamFactory = PodamFactoryUtils.newPodamFactory();
@@ -198,6 +217,186 @@ class ChatCompletionsResourceTest {
                 "client_email": "test@test-project.iam.gserviceaccount.com", "client_id": "1234567890",
                 "token_uri": "%s"}"""
                 .formatted(privateKey, tokenUri);
+    }
+
+    /** Each request is about 1,000 tokens, so an organization on a free plan can send 2 a day, and any other 4. */
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class FreeModelLimits {
+
+        static final String PROVIDER_PATH = "/free-model-provider";
+        static final String UNLIMITED_ORGANIZATION = RandomStringUtils.secure().nextAlphanumeric(25);
+
+        private static final String COMPLETION = """
+                {"id": "chatcmpl-1", "object": "chat.completion", "created": 0, "model": "gpt-6-luna",
+                 "choices": [{"index": 0, "message": {"role": "assistant", "content": "Hi"}, "finish_reason": "stop"}],
+                 "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}
+                """;
+        private static final ErrorMessage DAILY_LIMIT = new ErrorMessage(HttpStatus.SC_BAD_REQUEST, """
+                your organization reached the free model's daily limit: use a model with your own provider key, or \
+                try again later""");
+        private static final ErrorMessage TOO_LARGE = new ErrorMessage(HttpStatus.SC_BAD_REQUEST, """
+                the request is too large for the free model: send less data, or use a model with your own provider \
+                key""");
+        private static final List<Quota> FREE_PLAN = List.of(Quota.builder()
+                .type(Quota.QuotaType.OPIK_SPAN_COUNT).limit(25_000).used(1).build());
+
+        private record Workspace(String credential, String name, String id) {
+        }
+
+        private RedissonReactiveClient redisClient;
+
+        @BeforeAll
+        void setUpAll(Injector injector) {
+            redisClient = injector.getInstance(RedissonReactiveClient.class);
+        }
+
+        @BeforeEach
+        void stubProvider() {
+            WIRE_MOCK.server().resetRequests();
+            WIRE_MOCK.server().stubFor(post(urlPathEqualTo(PROVIDER_PATH + "/chat/completions"))
+                    .willReturn(okJson(COMPLETION)));
+        }
+
+        Stream<Arguments> dailyLimitIsSharedByTheOrganization() {
+            return Stream.of(
+                    arguments(named("free plan, API key", FREE_PLAN), false, 2),
+                    arguments(named("free plan, session", FREE_PLAN), true, 2),
+                    arguments(named("paid plan, API key", List.of()), false, 4),
+                    arguments(named("paid plan, session", null), true, 4));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void dailyLimitIsSharedByTheOrganization(List<Quota> quotas, boolean session, int expectedAccepted) {
+            var organizationId = RandomStringUtils.secure().nextAlphanumeric(25);
+            var workspaces = List.of(workspaceOf(organizationId, quotas, session),
+                    workspaceOf(organizationId, quotas, session));
+
+            IntStream.range(0, expectedAccepted)
+                    .forEach(i -> create(workspaces.get(i % 2), request(), session, HttpStatus.SC_OK));
+
+            for (var workspace : workspaces) {
+                assertThat(create(workspace, request(), session, HttpStatus.SC_BAD_REQUEST)).isEqualTo(DAILY_LIMIT);
+            }
+            verifyProviderCalls(expectedAccepted);
+        }
+
+        @Test
+        void dailyLimitIsReportedInTheStream() {
+            var workspace = workspaceOf(RandomStringUtils.secure().nextAlphanumeric(25), FREE_PLAN, false);
+            create(workspace, request(), false, HttpStatus.SC_OK);
+            create(workspace, request(), false, HttpStatus.SC_OK);
+
+            var errors = chatCompletionsClient.createAndGetStreamedError(workspace.credential(), workspace.name(),
+                    ChatCompletionRequest.builder().from(request()).stream(true).build());
+
+            assertThat(errors).containsExactly(DAILY_LIMIT);
+            verifyProviderCalls(2);
+        }
+
+        @Test
+        void dailyLimitChangesWithThePlan() {
+            var workspace = workspaceOf(RandomStringUtils.secure().nextAlphanumeric(25), FREE_PLAN, false);
+            create(workspace, request(), false, HttpStatus.SC_OK);
+            create(workspace, request(), false, HttpStatus.SC_OK);
+            create(workspace, request(), false, HttpStatus.SC_BAD_REQUEST);
+
+            AuthTestUtils.mockTargetWorkspace(WIRE_MOCK.server(), workspace.credential(), workspace.name(),
+                    workspace.id(), USER, List.of());
+
+            create(workspace, request(), false, HttpStatus.SC_OK);
+            verifyProviderCalls(3);
+        }
+
+        /** As when a judge runs long after the last request: the organization's own cache entry has expired. */
+        @Test
+        void dailyLimitIsSharedWhenTheOrganizationCanNoLongerBeAsked() {
+            var organizationId = RandomStringUtils.secure().nextAlphanumeric(25);
+            var workspaces = List.of(workspaceOf(organizationId, FREE_PLAN, false),
+                    workspaceOf(organizationId, FREE_PLAN, false));
+            workspaces.forEach(workspace -> create(workspace, request(), false, HttpStatus.SC_OK));
+
+            for (var workspace : workspaces) {
+                stubOrganization(workspace, aResponse().withStatus(HttpStatus.SC_SERVICE_UNAVAILABLE));
+                assertThat(redisClient.getKeys().delete("opik:workspace-organization:" + workspace.id()).block())
+                        .isEqualTo(1);
+                assertThat(create(workspace, request(), false, HttpStatus.SC_BAD_REQUEST)).isEqualTo(DAILY_LIMIT);
+            }
+            verifyProviderCalls(2);
+        }
+
+        @Test
+        void unlimitedOrganizationHasNoDailyLimit() {
+            var workspace = workspaceOf(UNLIMITED_ORGANIZATION, List.of(), false);
+
+            IntStream.range(0, 6).forEach(i -> create(workspace, request(), false, HttpStatus.SC_OK));
+
+            verifyProviderCalls(6);
+        }
+
+        Stream<Arguments> requestOverTheSizeLimitIsRefused() {
+            var text = RandomStringUtils.secure().nextAlphanumeric(8_000);
+            return Stream.of(
+                    arguments(named("message", ChatCompletionRequest.builder().addUserMessage(text))),
+                    arguments(named("tool", ChatCompletionRequest.builder().addUserMessage("Hi")
+                            .tools(Tool.from(Function.builder().name("search").description(text).build())))));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void requestOverTheSizeLimitIsRefused(ChatCompletionRequest.Builder request) {
+            var workspace = workspaceOf(UNLIMITED_ORGANIZATION, List.of(), false);
+
+            assertThat(create(workspace, request.model(FreeModelConfig.FREE_MODEL).stream(false).build(), false,
+                    HttpStatus.SC_BAD_REQUEST)).isEqualTo(TOO_LARGE);
+            verifyProviderCalls(0);
+        }
+
+        private ChatCompletionRequest request() {
+            return ChatCompletionRequest.builder()
+                    .model(FreeModelConfig.FREE_MODEL)
+                    .addUserMessage(RandomStringUtils.secure().nextAlphanumeric(4_000))
+                    .stream(false)
+                    .build();
+        }
+
+        private ErrorMessage create(Workspace workspace, ChatCompletionRequest request, boolean session,
+                int expectedStatus) {
+            return session
+                    ? chatCompletionsClient.createWithSession(workspace.credential(), workspace.name(), request,
+                            expectedStatus)
+                    : chatCompletionsClient.create(workspace.credential(), workspace.name(), request, expectedStatus);
+        }
+
+        private Workspace workspaceOf(String organizationId, List<Quota> quotas, boolean session) {
+            var workspace = new Workspace(RandomStringUtils.secure().nextAlphanumeric(25),
+                    RandomStringUtils.secure().nextAlphanumeric(20), UUID.randomUUID().toString());
+            if (session) {
+                // The shared session stub answers with no workspace name, which the organization lookup needs.
+                WIRE_MOCK.server().stubFor(post(urlPathEqualTo("/opik/auth-session"))
+                        .withCookie(RequestContext.SESSION_COOKIE, equalTo(workspace.credential()))
+                        .willReturn(
+                                okJson(AuthTestUtils.newWorkspaceAuthResponse(USER, workspace.id(), workspace.name(),
+                                        quotas))));
+            } else {
+                AuthTestUtils.mockTargetWorkspace(WIRE_MOCK.server(), workspace.credential(), workspace.name(),
+                        workspace.id(), USER, quotas);
+            }
+            stubOrganization(workspace, okJson("""
+                    {"organizationId": "%s"}""".formatted(organizationId)));
+            return workspace;
+        }
+
+        private void stubOrganization(Workspace workspace, ResponseDefinitionBuilder answer) {
+            WIRE_MOCK.server().stubFor(post(urlPathMatching("/opik/workspace-organization.*"))
+                    .withRequestBody(matchingJsonPath("$.workspaceName", equalTo(workspace.name())))
+                    .willReturn(answer));
+        }
+
+        private void verifyProviderCalls(int count) {
+            WIRE_MOCK.server().verify(count, postRequestedFor(urlPathEqualTo(PROVIDER_PATH + "/chat/completions")));
+        }
     }
 
     @Nested

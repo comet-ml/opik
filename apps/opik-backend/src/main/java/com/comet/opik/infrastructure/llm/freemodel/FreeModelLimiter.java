@@ -2,7 +2,7 @@ package com.comet.opik.infrastructure.llm.freemodel;
 
 import com.comet.opik.infrastructure.FreeModelConfig;
 import com.comet.opik.infrastructure.RateLimitConfig.LimitConfig;
-import com.comet.opik.infrastructure.auth.CacheService;
+import com.comet.opik.infrastructure.auth.FreeModelWorkspaces;
 import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException;
 import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException.Reason;
 import com.comet.opik.infrastructure.ratelimit.RateLimitService;
@@ -21,14 +21,15 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.time.Duration;
-import java.util.stream.Stream;
 
 /**
- * Limits the tokens a workspace can send to the free model, as every workspace shares its provider key. Tokens are
- * estimated from the length of the text, before the call. Media isn't counted.
+ * Limits the tokens an organization can send to the free model, as every organization shares its provider key. Tokens
+ * are estimated from the length of the request, without the images of a judge's, and counted once per call: a call that
+ * fails still counts, and so does each delivery of a judge's message.
  */
 @Slf4j
 @Singleton
@@ -43,49 +44,64 @@ public class FreeModelLimiter {
     private static final String DAILY_BUCKET = "free_model_daily_tokens:%s:%s";
 
     private final @NonNull @Config("freeModel") FreeModelConfig config;
-    private final @NonNull CacheService cacheService;
+    private final @NonNull FreeModelWorkspaces workspaces;
     private final @NonNull RateLimitService rateLimitService;
+
+    /**
+     * Finds out the organization with the credentials in the context, when a daily limit needs it. Counting happens
+     * where there are none, and reads what this remembered.
+     */
+    public Mono<Void> resolveOrganization(@NonNull String model, @NonNull String workspaceId) {
+        return FreeModelConfig.FREE_MODEL.equals(model) && config.hasDailyLimit()
+                ? workspaces.organizationId(workspaceId).then()
+                : Mono.empty();
+    }
 
     /** Counts a judge's request, or throws {@link ProviderRequestRefusedException} when it's over a limit. */
     public void acquire(@NonNull String model, @NonNull ChatRequest request, @NonNull String workspaceId) {
-        if (FreeModelConfig.FREE_MODEL.equals(model)) {
+        if (isLimited(model)) {
             acquire(request.messages().stream().mapToLong(this::textLength).sum(), workspaceId);
         }
     }
 
     /** Counts a chat completion, or throws {@link ProviderRequestRefusedException} when it's over a limit. */
     public void acquire(@NonNull ChatCompletionRequest request, @NonNull String workspaceId) {
-        if (FreeModelConfig.FREE_MODEL.equals(request.model())) {
-            // A message's content is a string, or a list of parts whose text is under "text".
-            var messages = JsonUtils.valueToTree(request.messages());
-            acquire(Stream.of("content", "text")
-                    .flatMap(field -> messages.findValuesAsText(field).stream())
-                    .mapToLong(String::length)
-                    .sum(), workspaceId);
+        if (isLimited(request.model())) {
+            // The whole request, since its tools and response format reach the model too.
+            acquire(JsonUtils.getSerializedLength(JsonUtils.valueToTree(request)), workspaceId);
         }
     }
 
-    private void acquire(long textLength, String workspaceId) {
-        long tokens = textLength / CHARS_PER_TOKEN + 1;
+    private boolean isLimited(String model) {
+        return FreeModelConfig.FREE_MODEL.equals(model) && (config.getMaxTokensPerCall() > 0 || config.hasDailyLimit());
+    }
+
+    private void acquire(long length, String workspaceId) {
+        long tokens = length / CHARS_PER_TOKEN + 1;
         if (config.getMaxTokensPerCall() > 0 && tokens > config.getMaxTokensPerCall()) {
             throw refused(Reason.FREE_MODEL_REQUEST_TOO_LARGE, tokens, workspaceId);
         }
-        if (config.getDailyTokensFreePlan() <= 0 && config.getDailyTokensPaidPlan() <= 0) {
-            return;
-        }
-        long dailyTokens = cacheService.isFreePlan(workspaceId)
-                ? config.getDailyTokensFreePlan()
-                : config.getDailyTokensPaidPlan();
-        // The limiter fails, and so lets the request through, when asked for more than its limit.
-        if (dailyTokens > 0 && (tokens > dailyTokens || isDailyLimitExceeded(tokens, dailyTokens, workspaceId))) {
+        if (config.hasDailyLimit() && isDailyLimitExceeded(tokens, workspaceId)) {
             throw refused(Reason.FREE_MODEL_DAILY_LIMIT, tokens, workspaceId);
         }
     }
 
-    private boolean isDailyLimitExceeded(long tokens, long dailyTokens, String workspaceId) {
-        var bucket = DAILY_BUCKET.formatted(dailyTokens, workspaceId);
+    private boolean isDailyLimitExceeded(long tokens, String workspaceId) {
+        var owner = workspaces.organizationId(workspaceId).defaultIfEmpty(workspaceId).block();
+        if (config.getUnlimitedOrganizations().contains(owner)) {
+            return false;
+        }
+        long dailyTokens = workspaces.isFreePlan(workspaceId)
+                ? config.getDailyTokensFreePlan()
+                : config.getDailyTokensPaidPlan();
+        if (dailyTokens == 0) {
+            return false;
+        }
+        var bucket = DAILY_BUCKET.formatted(dailyTokens, owner);
         var limit = new LimitConfig(bucket, bucket, dailyTokens, Duration.ofDays(1).toSeconds(), null);
-        return Boolean.TRUE.equals(rateLimitService.isLimitExceeded(tokens, bucket, limit).block());
+        // The rate limiter fails, and so lets the request through, when asked for more than its limit.
+        return tokens > dailyTokens
+                || Boolean.TRUE.equals(rateLimitService.isLimitExceeded(tokens, bucket, limit).block());
     }
 
     private long textLength(ChatMessage message) {
