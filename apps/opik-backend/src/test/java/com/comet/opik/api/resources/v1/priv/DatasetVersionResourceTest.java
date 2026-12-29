@@ -1020,8 +1020,9 @@ class DatasetVersionResourceTest {
             assertThat(v2Items).hasSize(3); // 2 original + 1 new
 
             // 2. Items carried over from v1 to v2 have stable IDs (not regenerated per version)
-            assertThat(v2ItemIds).containsAll(v1ItemIds)
-                    .as("Version 2 should contain all item IDs from version 1 (stable across versions)");
+            assertThat(v2ItemIds)
+                    .as("Version 2 should contain all item IDs from version 1 (stable across versions)")
+                    .containsAll(v1ItemIds);
         }
     }
 

@@ -267,7 +267,7 @@ class RateLimitE2ETest {
 
         assertThat(responseMap.get(HttpStatus.SC_NO_CONTENT)).isEqualTo(LIMIT);
 
-        SingleDelay.timer(LIMIT_DURATION_IN_SECONDS, TimeUnit.SECONDS).blockingGet();
+        SingleDelay.timer(LIMIT_DURATION_IN_SECONDS, TimeUnit.SECONDS).ignoreElement().blockingAwait();
 
         responseMap = triggerBatchCallsWithApiKey(LIMIT, projectName, apiKey, workspaceName);
 
@@ -329,7 +329,7 @@ class RateLimitE2ETest {
         assertThat(triggerBatchCallsWithApiKey(1, projectName, apiKey, workspaceName))
                 .isEqualTo(Map.of(HttpStatus.SC_NO_CONTENT, 1L));
 
-        SingleDelay.timer(LIMIT_DURATION_IN_SECONDS * 2, TimeUnit.SECONDS).blockingGet();
+        SingleDelay.timer(LIMIT_DURATION_IN_SECONDS * 2, TimeUnit.SECONDS).ignoreElement().blockingAwait();
 
         assertThat(triggerBatchCallsWithApiKey(LIMIT * 2, projectName, apiKey, workspaceName))
                 .isEqualTo(Map.of(HttpStatus.SC_NO_CONTENT, LIMIT, HttpStatus.SC_TOO_MANY_REQUESTS, LIMIT));
@@ -390,7 +390,7 @@ class RateLimitE2ETest {
 
         assertThat(responseMap.get(HttpStatus.SC_NO_CONTENT)).isEqualTo(LIMIT);
 
-        SingleDelay.timer(LIMIT_DURATION_IN_SECONDS, TimeUnit.SECONDS).blockingGet();
+        SingleDelay.timer(LIMIT_DURATION_IN_SECONDS, TimeUnit.SECONDS).ignoreElement().blockingAwait();
 
         responseMap = triggerBatchCallsWithCookie(LIMIT, projectName, sessionToken, workspaceName);
 

@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.function.Supplier;
 
 public class GuardrailCheckTypeManufacturer extends AbstractTypeManufacturer<Guardrail> {
     public static final Random RANDOM = new Random();
@@ -47,25 +48,13 @@ public class GuardrailCheckTypeManufacturer extends AbstractTypeManufacturer<Gua
     private JsonNode generateDetails(GuardrailType name) {
         return switch (name) {
             case TOPIC -> JsonUtils.getJsonNodeFromString(JsonUtils.writeValueAsString(GuardrailTopicDetails.builder()
-                    .scores(new HashMap<>() {
-                        {
-                            for (var i = 0; i < 5; i++) {
-                                put(RandomStringUtils.randomAlphanumeric(10), RANDOM.nextFloat());
-                            }
-                        }
-                    })
+                    .scores(randomKeys(() -> RANDOM.nextFloat()))
                     .build()));
             case PII -> JsonUtils.getJsonNodeFromString(JsonUtils.writeValueAsString(GuardrailPiiDetails.builder()
-                    .detectedEntities(new HashMap<>() {
-                        {
-                            for (var i = 0; i < 5; i++) {
-                                put(RandomStringUtils.randomAlphanumeric(10), List.of(
-                                        GuardrailPiiDetails.Item.builder()
-                                                .score(RANDOM.nextFloat())
-                                                .build()));
-                            }
-                        }
-                    })
+                    .detectedEntities(randomKeys(() -> List.of(
+                            GuardrailPiiDetails.Item.builder()
+                                    .score(RANDOM.nextFloat())
+                                    .build())))
                     .build()));
             case PROMPT_INJECTION -> JsonUtils.getJsonNodeFromString(JsonUtils.writeValueAsString(Map.of(
                     "injection_score", RANDOM.nextFloat())));
@@ -77,5 +66,13 @@ public class GuardrailCheckTypeManufacturer extends AbstractTypeManufacturer<Gua
                     "passed", RANDOM.nextBoolean(),
                     "reason", RandomStringUtils.randomAlphanumeric(20))));
         };
+    }
+
+    private static <V> Map<String, V> randomKeys(Supplier<V> value) {
+        Map<String, V> map = new HashMap<>();
+        for (var i = 0; i < 5; i++) {
+            map.put(RandomStringUtils.randomAlphanumeric(10), value.get());
+        }
+        return map;
     }
 }

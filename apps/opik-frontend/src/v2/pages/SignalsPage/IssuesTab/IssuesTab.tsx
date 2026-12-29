@@ -111,13 +111,15 @@ const DetailColumn: React.FC<{
   issue?: AgentInsightsIssue;
   projectId: string;
   canCloseAsNotUseful: boolean;
-}> = ({ issue, projectId, canCloseAsNotUseful }) => (
+  canChangeStatus: boolean;
+}> = ({ issue, projectId, canCloseAsNotUseful, canChangeStatus }) => (
   <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border bg-background">
     {issue ? (
       <IssueDetail
         issue={issue}
         projectId={projectId}
         canCloseAsNotUseful={canCloseAsNotUseful}
+        canChangeStatus={canChangeStatus}
       />
     ) : (
       <DetailPlaceholder />
@@ -307,6 +309,7 @@ type IssuesTabProps = {
   staleTraceCount?: number;
   staleDays?: number;
   canCloseAsNotUseful?: boolean;
+  canChangeStatus?: boolean;
   closedCount?: number;
   onRunDiagnostic?: () => void;
   onShowOpenIssues?: () => void;
@@ -326,6 +329,7 @@ const IssuesTab: React.FC<IssuesTabProps> = ({
   staleTraceCount = 0,
   staleDays = 0,
   canCloseAsNotUseful = false,
+  canChangeStatus = false,
   closedCount = 0,
   onRunDiagnostic,
   onShowOpenIssues,
@@ -585,6 +589,7 @@ const IssuesTab: React.FC<IssuesTabProps> = ({
       issue={activeIssue}
       projectId={projectId}
       canCloseAsNotUseful={canCloseAsNotUseful}
+      canChangeStatus={canChangeStatus}
     />
   );
 

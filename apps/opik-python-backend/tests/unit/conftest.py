@@ -1,7 +1,11 @@
+import os
+
 import pytest
 
 from opik_backend import create_app
 from opik_backend.executor_process import PROCESS_NETWORK_ISOLATION_ENV_VAR
+
+os.environ["RQ_WORKER_ENABLED"] = "false"
 
 
 @pytest.fixture(autouse=True)

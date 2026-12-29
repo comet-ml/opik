@@ -784,6 +784,8 @@ installBrowserBackGuard();
 export const router = createRouter({
   basepath: import.meta.env.VITE_BASE_URL || "/",
   routeTree,
+  // The router keeps a pending screen for 500 ms by default, even when the page is ready.
+  defaultPendingMinMs: 0,
   defaultErrorComponent: RouteErrorFallback,
   defaultOnCatch: (error, errorInfo) => {
     // chunk-load-recovery reports chunk errors itself

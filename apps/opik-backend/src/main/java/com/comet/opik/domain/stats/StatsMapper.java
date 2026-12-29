@@ -223,6 +223,9 @@ public class StatsMapper {
                 .orElse(null);
     }
 
+    // The percentage below truncates (integer division) and its formula disagrees with the tests: a user-visible fix,
+    // tracked in OPIK-10057, which removes this suppression.
+    @SuppressWarnings("MathRoundIntLong")
     public static ErrorCountWithDeviation getStatsErrorCount(Map<String, Object> projectStats) {
         if (projectStats == null) {
             return null;
