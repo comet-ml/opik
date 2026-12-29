@@ -47,7 +47,7 @@ setup(
         #   required only on some platforms.
         # - Removing a library: remove its cap too. A cap on its own still
         #   installs the library.
-        # - Compatibility caps (litellm's `<1.106`) go inside the requirement,
+        # - Compatibility caps (litellm's `<1.97` on Python 3.10) go inside the requirement,
         #   never as a separate `name<=X` line: Renovate would move it.
         # - To ship a release that is less than 3 days old (e.g. a security fix),
         #   set the cap to it by hand. Renovate does this itself for a release
@@ -151,9 +151,10 @@ setup(
             # - Exclude 1.92.*: core completion() eagerly imports litellm.proxy modules that require
             #   fastapi/orjson (proxy-only extras), so any completion crashes without litellm[proxy].
             #   Reverted in 1.93. See litellm/main.py -> responses.mcp.litellm_proxy_mcp_handler.
-            # - Cap at <1.106: completion() with tools imports litellm.proxy MCP modules that need the
-            #   `mcp` package (a proxy-only extra), so any tool call fails with "No module named 'mcp'".
-            #   Still broken in 1.107.0rc1. Lift once https://github.com/BerriAI/litellm/issues/46045 is fixed.
+            # - Exclude 1.106.*, 1.107.* and 1.108.0-1.108.3: completion() with tools imports litellm.proxy MCP
+            #   modules that need the `mcp` package (a proxy-only extra), so any tool call fails with
+            #   "No module named 'mcp'" (https://github.com/BerriAI/litellm/issues/46045). Fixed in 1.109.0 and
+            #   backported to 1.108.4 (https://github.com/BerriAI/litellm/pull/45961); 1.106.* never got the fix.
             # - Cap Python 3.10 at <1.97: litellm declares requires-python >=3.10 but ships 3.11+
             #   typing, and every recent break has been 3.10-only with a distinct root cause:
             #     1.97.*     Message model unconstructible -- the nested forward reference
@@ -167,7 +168,7 @@ setup(
             #   The cap is the standing guard; 3.11+ deliberately doesn't get it. Lift it once
             #   upstream actually tests 3.10 (or once we drop 3.10 -- see OPIK_7955).
             "litellm>=1.79.2,!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,<1.97; python_version < '3.11'",
-            "litellm>=1.79.2,!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,<1.106; python_version >= '3.11'",
+            "litellm>=1.79.2,!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,!=1.106.*,!=1.107.*,!=1.108.0,!=1.108.1,!=1.108.2,!=1.108.3; python_version >= '3.11'",
             "litellm<=1.115.1",
         ],
     },
