@@ -20,7 +20,7 @@ from ..api_objects.types import MetricFunction
 from ..constants import DEFAULT_SCORING_FAILURE_THRESHOLD
 from ..core.results import OptimizationResult, OptimizationRound
 from ..core.state import AlgorithmResult, OptimizationContext
-from ..utils.logging import debug_log, is_secret_key
+from ..utils.logging import debug_log
 from ..utils.scoring import improves_over
 from .exceptions import ScoringFailedError
 
@@ -580,6 +580,26 @@ def build_early_stop_result(
     )
 
 
+_MODEL_SETTINGS_KEYS = {
+    "baseline_parameters",
+    "model_kwargs",
+    "model_parameters",
+    "optimized_model_kwargs",
+}
+
+
+def _redact_model_settings(value: Any) -> Any:
+    # A credential can sit under any name (api_key, extra_headers), so only values that
+    # cannot hold one are shown.
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, dict):
+        return {str(key): _redact_model_settings(val) for key, val in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_redact_model_settings(item) for item in value]
+    return "<REDACTED>"
+
+
 def log_final_state(*, optimizer: BaseOptimizer, result: OptimizationResult) -> None:
     debug_logger = logging.getLogger("opik_optimizer.debug")
     if not debug_logger.isEnabledFor(logging.DEBUG):
@@ -591,10 +611,9 @@ def log_final_state(*, optimizer: BaseOptimizer, result: OptimizationResult) -> 
             if hasattr(value, "get_messages"):
                 return display_format.redact_prompt_payload(value)
             if isinstance(value, dict):
-                # Only text can be a credential, so numbers such as max_tokens stay.
                 return {
-                    key: "<REDACTED>"
-                    if isinstance(val, str) and is_secret_key(key)
+                    key: _redact_model_settings(val)
+                    if key in _MODEL_SETTINGS_KEYS
                     else _redact_payload(val)
                     for key, val in value.items()
                 }
@@ -612,12 +631,9 @@ def log_final_state(*, optimizer: BaseOptimizer, result: OptimizationResult) -> 
         )
         debug_logger.debug("final_state details=\n%s", details_text)
         debug_logger.debug("final_state history=\n%s", history_text)
-    except Exception:
-        debug_logger.debug(
-            "final_state details=%r history=%r",
-            result.details,
-            optimizer._history_builder.get_entries(),
-        )
+    except Exception as exc:
+        # Neither the payload nor the message of the error: both can hold credentials.
+        debug_logger.debug("final_state not logged: %s", type(exc).__name__)
 
 
 def validate_inputs(

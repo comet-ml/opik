@@ -117,26 +117,50 @@ def test_candidate_first_aliases_use_history_builder(
     assert calls[2][0] == "end_round"
 
 
-def test_log_final_state_redacts_credentials(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
+def _final_state_log(
+    caplog: pytest.LogCaptureFixture, details: dict[str, Any]
+) -> tuple[str, results.OptimizationResult]:
     result = results.OptimizationResult(
         optimizer="dummy",
         prompt=ChatPrompt(system="sys", user="{question}"),
         score=1.0,
         metric_name="metric",
-        details={
-            "optimized_model_kwargs": {
-                "p": {"api_key": "sk-private", "max_tokens": 50, "top_p": 0.3}
-            }
+        details=details,
+    )
+    with caplog.at_level(logging.DEBUG, logger="opik_optimizer.debug"):
+        runtime.log_final_state(optimizer=_DummyOptimizer(), result=result)
+    return caplog.text, result
+
+
+def test_log_final_state_shows_only_numbers_of_model_settings(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    settings = {
+        "api_key": "sk-private",
+        "extra_headers": {"Authorization": "Bearer sk-private"},
+        "stop": ["sk-private"],
+        "logit_bias": {1: 0, "2": 0},
+        "max_tokens": 50,
+    }
+    log, result = _final_state_log(
+        caplog,
+        {
+            "optimized_model_kwargs": {"p": settings},
+            "trials": [{"candidate": {"p": {"model_kwargs": settings}}}],
         },
     )
 
-    with caplog.at_level(logging.DEBUG, logger="opik_optimizer.debug"):
-        runtime.log_final_state(optimizer=_DummyOptimizer(), result=result)
-
-    assert "sk-private" not in caplog.text
-    assert '"api_key": "<REDACTED>"' in caplog.text
-    assert '"max_tokens": 50' in caplog.text
+    assert "sk-private" not in log
+    assert log.count('"Authorization": "<REDACTED>"') == 2
+    assert log.count('"max_tokens": 50') == 2
     # Only the log is redacted, the caller still gets usable settings.
-    assert result.get_optimized_model_kwargs()["p"]["api_key"] == "sk-private"
+    assert result.get_optimized_model_kwargs()["p"] == settings
+
+
+def test_log_final_state_failure_does_not_log_the_details(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    log, _ = _final_state_log(caplog, {"mixed_keys": {1: "sk-private", "2": 0}})
+
+    assert "sk-private" not in log
+    assert "final_state not logged: TypeError" in log

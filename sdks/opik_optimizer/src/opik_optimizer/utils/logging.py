@@ -191,17 +191,13 @@ _SECRET_KEY_MARKERS = {
 }
 
 
-def is_secret_key(key: Any) -> bool:
-    key_lower = str(key).lower()
-    return any(marker in key_lower for marker in _SECRET_KEY_MARKERS)
-
-
 def _sanitize_debug_value(value: Any) -> Any:
     """Return a redacted version of the value for debug logs."""
     if isinstance(value, dict):
         sanitized: dict[str, Any] = {}
         for key, val in value.items():
-            if is_secret_key(key):
+            key_lower = str(key).lower()
+            if any(marker in key_lower for marker in _SECRET_KEY_MARKERS):
                 sanitized[key] = "<REDACTED>"
             else:
                 sanitized[key] = _sanitize_debug_value(val)
