@@ -13,7 +13,7 @@ import java.util.UUID;
 @RegisterArgumentFactory(UUIDArgumentFactory.class)
 interface AutomationRuleEvaluatorVersionDAO {
 
-    /** Copies the judge's stored config under its current version. An existing copy keeps who saved it and when. */
+    /** Copies the judge's stored config under its current version. An existing copy is left as it is. */
     @SqlUpdate("""
             INSERT INTO automation_rule_evaluator_versions (workspace_id, rule_id, version, code, created_at, created_by)
             SELECT rule.workspace_id, evaluator.id, evaluator.version, evaluator.code,
@@ -21,7 +21,7 @@ interface AutomationRuleEvaluatorVersionDAO {
             FROM automation_rule_evaluators evaluator
             JOIN automation_rules rule ON rule.id = evaluator.id
             WHERE evaluator.id = :ruleId AND rule.workspace_id = :workspaceId
-            ON DUPLICATE KEY UPDATE code = evaluator.code
+            ON DUPLICATE KEY UPDATE rule_id = automation_rule_evaluator_versions.rule_id
             """)
     void saveCurrentVersion(@Bind("ruleId") UUID ruleId, @Bind("workspaceId") String workspaceId);
 

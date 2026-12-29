@@ -226,7 +226,7 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
 
                 evaluatorsDAO.saveBaseRule(evaluator, workspaceId);
                 evaluatorsDAO.saveEvaluator(evaluator);
-                if (hasVersions(evaluator.type(), workspaceId)) {
+                if (isVersioned(evaluator.type(), workspaceId)) {
                     handle.attach(AutomationRuleEvaluatorVersionDAO.class).saveCurrentVersion(id, workspaceId);
                 }
 
@@ -364,7 +364,7 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
                     }
                 };
 
-                boolean isNewVersion = hasVersions(modelUpdate.type(), workspaceId)
+                boolean isNewVersion = isVersioned(modelUpdate.type(), workspaceId)
                         && isCodeChanged(dao, dao.lockCode(id).orElseThrow(this::newNotFoundException),
                                 modelUpdate.code());
                 if (isNewVersion) {
@@ -510,7 +510,7 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
     }
 
     /** Only judge alignment uses the versions, so without it a judge stays at version 1 and has no copies. */
-    private boolean hasVersions(AutomationRuleEvaluatorType type, String workspaceId) {
+    private boolean isVersioned(AutomationRuleEvaluatorType type, String workspaceId) {
         return LLM_JUDGE_TYPES.contains(type) && opikConfiguration.getJudgeAlignment().isEnabled(workspaceId);
     }
 

@@ -340,6 +340,23 @@ class AutomationRuleEvaluatorVersionsTest {
     }
 
     @Test
+    void aSavedVersionKeepsItsConfigWhenTheJudgeIsEditedWithoutJudgeAlignment() {
+        var judge = traceJudge();
+        var id = create(judge.evaluator());
+        var firstVersion = versions(id).getFirst();
+        judgeAlignment.setEnabledWorkspaces(Set.of());
+        try {
+            update(id, newConfig(judge), OTHER_API_KEY);
+        } finally {
+            judgeAlignment.setEnabledWorkspaces(Set.of(WORKSPACE_ID));
+        }
+
+        update(id, newConfig(judge), OTHER_API_KEY);
+
+        assertThat(versions(id)).containsExactly(firstVersion, new Version(2, storedCode(id), OTHER_USER));
+    }
+
+    @Test
     void deletingAJudgeDeletesOnlyItsVersions() {
         var judge = traceJudge();
         var id = create(judge.evaluator());
