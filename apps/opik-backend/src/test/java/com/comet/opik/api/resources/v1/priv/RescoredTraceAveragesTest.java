@@ -159,6 +159,44 @@ class RescoredTraceAveragesTest {
         scoreTrace(project, trace);
         var expectedAverage = scoreTrace(project, trace);
 
+        assertDatasetItemStats(experiment, expectedAverage);
+    }
+
+    @Test
+    void datasetItemStatsCountTheLatestScoreOfEachQueue() {
+        var project = createProject();
+        var trace = createTrace(project);
+        var experiment = createExperiment(trace);
+        var expectedAverage = scoreTraceFromTwoQueues(project, trace);
+
+        assertDatasetItemStats(experiment, expectedAverage);
+    }
+
+    @Test
+    void experimentAggregatesUseTheLatestScores() throws SQLException {
+        var project = createProject();
+        var trace = createTrace(project);
+        createSpan(project, trace);
+        var experiment = createExperiment(trace);
+        scoreTrace(project, trace);
+        var expectedAverage = scoreTrace(project, trace);
+
+        assertExperimentAggregates(experiment, expectedAverage);
+    }
+
+    @Test
+    void experimentAggregatesCountTheLatestScoreOfEachQueue() throws SQLException {
+        var project = createProject();
+        var trace = createTrace(project);
+        createSpan(project, trace);
+        var experiment = createExperiment(trace);
+        var expectedAverage = scoreTraceFromTwoQueues(project, trace);
+
+        assertExperimentAggregates(experiment, expectedAverage);
+    }
+
+    /** The experiment has one trace, so its percentiles are that trace's average. */
+    private void assertDatasetItemStats(Experiment experiment, BigDecimal expectedAverage) {
         var actualStats = datasetClient.getDatasetExperimentItemsStats(experiment.datasetId(),
                 List.of(experiment.id()), API_KEY, WORKSPACE_NAME, null);
 
@@ -171,15 +209,8 @@ class RescoredTraceAveragesTest {
                                 new PercentageValues(expectedAverage, expectedAverage, expectedAverage)));
     }
 
-    @Test
-    void experimentAggregatesUseTheLatestScores() {
-        var project = createProject();
-        var trace = createTrace(project);
-        createSpan(project, trace);
-        var experiment = createExperiment(trace);
-        scoreTrace(project, trace);
-        var expectedAverage = scoreTrace(project, trace);
-
+    /** The experiment has one trace, so its percentiles are that trace's average. */
+    private void assertExperimentAggregates(Experiment experiment, BigDecimal expectedAverage) throws SQLException {
         inWorkspace(experimentAggregatesService.populateAggregations(experiment.id()));
         var actualExperiment = inWorkspace(experimentAggregatesService.getExperimentFromAggregates(experiment.id()));
 
@@ -188,6 +219,29 @@ class RescoredTraceAveragesTest {
                         .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
                         .build())
                 .containsExactly(new FeedbackScoreAverage(scoreName, expectedAverage));
+        assertThat(savedPercentiles(experiment)).containsExactly(expectedAverage.doubleValue(),
+                expectedAverage.doubleValue(), expectedAverage.doubleValue());
+    }
+
+    /** Read from the table because no endpoint returns the saved percentiles: the items stats calculate their own. */
+    private List<Double> savedPercentiles(Experiment experiment) throws SQLException {
+        try (var connection = clickHouse.createConnection("");
+                var statement = connection.prepareStatement("""
+                        SELECT percentiles['p50'], percentiles['p90'], percentiles['p99']
+                        FROM (
+                            SELECT feedback_scores_percentiles[?] AS percentiles
+                            FROM %s.experiment_aggregates FINAL
+                            WHERE workspace_id = ? AND id = ?
+                        )
+                        """.formatted(DATABASE_NAME))) {
+            statement.setString(1, scoreName);
+            statement.setString(2, WORKSPACE_ID);
+            statement.setString(3, experiment.id().toString());
+            try (var result = statement.executeQuery()) {
+                assertThat(result.next()).isTrue();
+                return List.of(result.getDouble(1), result.getDouble(2), result.getDouble(3));
+            }
+        }
     }
 
     private Project createProject() {
@@ -249,6 +303,22 @@ class RescoredTraceAveragesTest {
         traceClient.feedbackScores(List.of(score), API_KEY, WORKSPACE_NAME);
         traceClient.feedbackScores(List.of(otherScore), OTHER_API_KEY, WORKSPACE_NAME);
         return average(score, otherScore);
+    }
+
+    /**
+     * Scores the trace from two annotation queues as one author, then again from the first. Both queues count, so it
+     * returns the average of the first one's new value and the second one's.
+     */
+    private BigDecimal scoreTraceFromTwoQueues(Project project, Trace trace) {
+        var replacedScore = score(project, trace.id()).toBuilder().sourceQueueId(factory.manufacturePojo(UUID.class))
+                .build();
+        var otherQueueScore = score(project, trace.id()).toBuilder()
+                .sourceQueueId(factory.manufacturePojo(UUID.class))
+                .build();
+        var latestScore = score(project, trace.id()).toBuilder().sourceQueueId(replacedScore.sourceQueueId()).build();
+        List.of(replacedScore, otherQueueScore, latestScore)
+                .forEach(score -> traceClient.feedbackScores(List.of(score), API_KEY, WORKSPACE_NAME));
+        return average(latestScore, otherQueueScore);
     }
 
     private FeedbackScoreBatchItem score(Project project, UUID entityId) {
