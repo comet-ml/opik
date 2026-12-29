@@ -17,6 +17,25 @@ const COPIES = [
   { kind: /(Badge|Tag|Chip|Pill)$/i, severity: "error" },
   { kind: /(Card|Button|Dialog)$/i, severity: "warning" },
 ];
+const STYLE_CHECKS = [
+  {
+    pattern: HEX,
+    check: "hex-color",
+    message: (value) =>
+      `Hand-written color ${value}. Use a token from tokens.md.`,
+  },
+  {
+    pattern: ARBITRARY,
+    check: "arbitrary-value",
+    message: (value) =>
+      `One-off Tailwind value ${value}. Use a token or a value from the scale, see tokens.md.`,
+  },
+  {
+    pattern: LIGHT_SLATE,
+    check: "light-slate-text",
+    message: () => "Low-contrast text. Use text-muted-slate.",
+  },
+];
 const IMPORT_SOURCE = /\bfrom\s+["']([^"']+)["']/g;
 const IGNORE = /oort-ignore ([\w-]+):\s*(?!\*\/)\S/g;
 const DEFAULT_BASES = ["origin/main", "upstream/main"];
@@ -26,7 +45,6 @@ const OXLINT_BATCH = 400;
 // and a path that doesn't match hides every problem in that file.
 const GIT_OUTPUT = [
   "core.quotePath=false",
-  "diff.mnemonicPrefix=false",
   "diff.renames=true",
   "diff.interHunkContext=0",
 ].flatMap((setting) => ["-c", setting]);
@@ -59,18 +77,28 @@ export function inScope(file) {
 export function parseAddedLines(diff) {
   const added = new Map();
   let lines = null;
+  let unread = 0;
   for (const line of diff.split("\n")) {
+    // Added code can start with "++ ", which git prints as "+++ ", the same as
+    // a file header. Only the counts in "@@" tell the two apart.
+    if (unread > 0) {
+      if (!line.startsWith("\\")) unread--;
+      continue;
+    }
     if (line.startsWith("+++ ")) {
-      const target = line.slice(4);
+      // Git ends a path that has a space in it with a tab.
+      const target = line.slice(4).replace(/\t$/, "");
       lines = target === "/dev/null" ? null : new Set();
       if (lines) added.set(target.replace(/^b\//, ""), lines);
       continue;
     }
-    const hunk = lines && /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(line);
+    const hunk = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
     if (!hunk) continue;
-    const start = Number(hunk[1]);
-    const count = hunk[2] === undefined ? 1 : Number(hunk[2]);
-    for (let n = start; n < start + count; n++) lines.add(n);
+    const removed = Number(hunk[1] ?? 1);
+    const start = Number(hunk[2]);
+    const count = Number(hunk[3] ?? 1);
+    unread = removed + count;
+    for (let n = start; lines && n < start + count; n++) lines.add(n);
   }
   return added;
 }
@@ -91,39 +119,19 @@ export function duplicateSeverity(file, text) {
 }
 
 export function styleProblems(file, text) {
-  const problems = [];
-  text.split("\n").forEach((raw, index) => {
-    if (CUSTOM_PROPERTY.test(raw)) return;
+  return text.split("\n").flatMap((raw, index) => {
+    if (CUSTOM_PROPERTY.test(raw)) return [];
     const line = raw.replace(/\/\*.*?\*\//g, "").replace(/(^|\s)\/\/.*$/, "");
-    for (const match of line.matchAll(HEX)) {
-      problems.push({
+    return STYLE_CHECKS.flatMap(({ pattern, check, message }) =>
+      Array.from(line.matchAll(pattern), (match) => ({
         file,
         line: index + 1,
         column: match.index + 1,
-        check: "hex-color",
-        message: `Hand-written color ${match[0]}. Use a token from tokens.md.`,
-      });
-    }
-    for (const match of line.matchAll(ARBITRARY)) {
-      problems.push({
-        file,
-        line: index + 1,
-        column: match.index + 1,
-        check: "arbitrary-value",
-        message: `One-off Tailwind value ${match[0]}. Use a token or a value from the scale, see tokens.md.`,
-      });
-    }
-    for (const match of line.matchAll(LIGHT_SLATE)) {
-      problems.push({
-        file,
-        line: index + 1,
-        column: match.index + 1,
-        check: "light-slate-text",
-        message: "Low-contrast text. Use text-muted-slate.",
-      });
-    }
+        check,
+        message: message(match[0]),
+      })),
+    );
   });
-  return problems;
 }
 
 export function keepAdded(problems, addedLines) {
@@ -174,6 +182,20 @@ function git(args) {
 
 function lines(output) {
   return output ? output.split("\n").filter(Boolean) : [];
+}
+
+function diffFrom(base, filter, ...format) {
+  const output = git([
+    "diff",
+    `--diff-filter=${filter}`,
+    ...format,
+    "--relative",
+    base,
+    "--",
+    "src",
+  ]);
+  if (output === null) throw new Error(`git diff from ${base} failed.`);
+  return output;
 }
 
 function isCommit(ref) {
@@ -334,20 +356,8 @@ function collect(options, repoRoot) {
   const untracked = lines(
     git(["ls-files", "--others", "--exclude-standard", "src"]),
   );
-  const changed = [
-    ...lines(
-      git([
-        "diff",
-        "--name-only",
-        "--diff-filter=ACMR",
-        "--relative",
-        base,
-        "--",
-        "src",
-      ]),
-    ),
-    ...untracked,
-  ];
+  const edited = lines(diffFrom(base, "ACMR", "--name-only"));
+  const changed = [...edited, ...untracked];
   const wanted = options.files.length ? new Set(given) : null;
   const files = changed.filter(
     (file) => inScope(file) && (!wanted || wanted.has(file)),
@@ -355,17 +365,19 @@ function collect(options, repoRoot) {
   if (!files.length) return { base, problems: [] };
 
   const addedLines = parseAddedLines(
-    git([
-      "diff",
+    diffFrom(
+      base,
+      "ACMR",
       "-U0",
       "--no-color",
       "--no-ext-diff",
-      "--relative",
-      base,
-      "--",
-      "src",
-    ]) ?? "",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
+    ),
   );
+  const unknown = [...addedLines.keys()].find((file) => !edited.includes(file));
+  if (unknown)
+    throw new Error(`Cannot match a path in git's diff to a file: ${unknown}`);
   for (const file of untracked) {
     if (!files.includes(file)) continue;
     const count = readSource(file).split("\n").length;
@@ -374,20 +386,7 @@ function collect(options, repoRoot) {
       new Set(Array.from({ length: count }, (_, i) => i + 1)),
     );
   }
-  const newFiles = [
-    ...lines(
-      git([
-        "diff",
-        "--name-only",
-        "--diff-filter=A",
-        "--relative",
-        base,
-        "--",
-        "src",
-      ]),
-    ),
-    ...untracked,
-  ];
+  const newFiles = [...lines(diffFrom(base, "A", "--name-only")), ...untracked];
   return {
     base,
     ...splitIgnored([
