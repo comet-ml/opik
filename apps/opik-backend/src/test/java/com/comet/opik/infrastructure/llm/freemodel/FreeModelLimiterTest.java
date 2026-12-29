@@ -82,6 +82,17 @@ class FreeModelLimiterTest {
     }
 
     @Test
+    void checkDailyLimitSavesTheOrganizationForTheSizeLimit() {
+        config.setMaxTokensPerCall(1);
+        when(store.organizationId(workspaceId, organizationId)).thenReturn(Mono.just(organizationId));
+
+        limiter.checkDailyLimit(workspaceId, organizationId, UUID.randomUUID(), () -> {
+        });
+
+        verify(store).organizationId(workspaceId, organizationId);
+    }
+
+    @Test
     void countAddsToTheOrganizationOrToAWorkspaceWithoutAKnownOne() {
         config.setDailyTokensPaidPlan(1);
         when(store.organizationId(workspaceId, null)).thenReturn(Mono.just(organizationId), Mono.empty());

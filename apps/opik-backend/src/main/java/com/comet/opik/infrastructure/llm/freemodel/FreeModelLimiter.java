@@ -114,7 +114,8 @@ public class FreeModelLimiter {
      */
     public void checkDailyLimit(@NonNull String workspaceId, String organizationId, @NonNull UUID ruleId,
             @NonNull Runnable report) {
-        if (!config.hasDailyLimit()) {
+        // Without a daily limit it still saves the organization, which checkSize needs and doesn't get.
+        if (!config.hasLimits()) {
             return;
         }
         try {
