@@ -52,6 +52,7 @@ import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MinIOContainerUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PayloadCases;
+import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.SlimPayloadStorageCheck;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -192,6 +193,7 @@ import static com.comet.opik.api.validation.InRangeValidator.MIN_ANALYTICS_DB;
 import static com.comet.opik.domain.ProjectService.DEFAULT_PROJECT;
 import static com.comet.opik.infrastructure.auth.RequestContext.SESSION_COOKIE;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.PROJECT_DATA_VIEW;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
@@ -449,6 +451,32 @@ class TracesResourceTest {
     @Nested
     @DisplayName("Required permissions")
     class RequiredPermissionsTest {
+
+        static Stream<ProtectedEndpoint> protectedEndpoints() {
+            return Stream.of(
+                    ProtectedEndpoint.post("/v1/private/traces/search", PROJECT_DATA_VIEW),
+                    ProtectedEndpoint.post("/v1/private/traces/threads/search", PROJECT_DATA_VIEW),
+                    ProtectedEndpoint.post("/v1/private/traces/threads/retrieve", PROJECT_DATA_VIEW));
+        }
+
+        static Stream<Arguments> permissionDenials() {
+            return ProtectedEndpoint.permissionDenials(protectedEndpoints());
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("protectedEndpoints")
+        @DisplayName("Endpoint passes exactly its required permissions to the auth endpoint")
+        void endpointPassesExactlyItsRequiredPermissions(ProtectedEndpoint endpoint) {
+            endpoint.assertSendsRequiredPermissions(wireMock.server(), client, baseURI);
+        }
+
+        @ParameterizedTest(name = "{0} without {1}")
+        @MethodSource("permissionDenials")
+        @DisplayName("Endpoint returns 403 when a required permission is denied")
+        void endpointReturnsForbiddenWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
+                WorkspaceUserPermission deniedPermission) {
+            endpoint.assertForbiddenWhenDenied(wireMock.server(), client, baseURI, deniedPermission);
+        }
 
         @Test
         @DisplayName("Delete trace threads returns 403 when TRACE_DELETE permission is denied")

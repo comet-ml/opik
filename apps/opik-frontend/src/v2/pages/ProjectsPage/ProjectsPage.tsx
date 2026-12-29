@@ -123,7 +123,7 @@ const ProjectsPage: React.FunctionComponent = () => {
   );
 
   const {
-    permissions: { canDeleteProjects, canCreateProjects },
+    permissions: { canDeleteProjects, canCreateProjects, canEditProjects },
   } = usePermissions();
 
   const columnsDef: ColumnData<ProjectWithStatistic>[] = useMemo(() => {
@@ -393,7 +393,7 @@ const ProjectsPage: React.FunctionComponent = () => {
           selectedColumns,
         },
       ),
-      ...(canDeleteProjects || canCreateProjects
+      ...(canDeleteProjects || canEditProjects
         ? [
             generateActionsColumDef({
               cell: ProjectRowActionsCell,
@@ -406,7 +406,7 @@ const ProjectsPage: React.FunctionComponent = () => {
     columnsOrder,
     columnsDef,
     canDeleteProjects,
-    canCreateProjects,
+    canEditProjects,
   ]);
 
   const resizeConfig = useMemo(

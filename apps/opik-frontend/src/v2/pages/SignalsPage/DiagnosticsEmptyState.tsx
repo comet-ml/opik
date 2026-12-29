@@ -14,7 +14,7 @@ type DiagnosticsEmptyStateProps = {
   awaitsAutoFirstRun: boolean;
   traceCount: number;
   isOutOfCredits: boolean;
-  canConfigure: boolean;
+  canRunDiagnostics: boolean;
   onRun: () => void;
   isRunPending: boolean;
 };
@@ -23,7 +23,7 @@ const DiagnosticsEmptyState: React.FC<DiagnosticsEmptyStateProps> = ({
   awaitsAutoFirstRun,
   traceCount,
   isOutOfCredits,
-  canConfigure,
+  canRunDiagnostics,
   onRun,
   isRunPending,
 }) => {
@@ -52,7 +52,7 @@ const DiagnosticsEmptyState: React.FC<DiagnosticsEmptyStateProps> = ({
         <Eye className="mt-0.5 size-4 shrink-0 text-muted-slate" />
         <p className="comet-body-xs text-muted-slate">
           You have limited access to this project. Running a diagnostic needs
-          manage access — findings will appear here once someone runs one.
+          write access — findings will appear here once someone runs one.
         </p>
       </div>
       <a
@@ -144,7 +144,7 @@ const DiagnosticsEmptyState: React.FC<DiagnosticsEmptyStateProps> = ({
 
             {docsButton}
           </>
-        ) : !canConfigure ? (
+        ) : !canRunDiagnostics ? (
           limitedAccessPanel
         ) : isOutOfCredits ? (
           outOfCreditsPanel

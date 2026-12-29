@@ -9,6 +9,7 @@ import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppContextConfig;
@@ -40,6 +41,7 @@ import com.comet.opik.api.runner.RunnerType;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.OpikConfiguration;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -56,6 +58,9 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -75,8 +80,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.AGENT_PLAYGROUND_USE;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
@@ -1959,6 +1966,59 @@ class LocalRunnersResourceTest {
             Awaitility.await().during(2, TimeUnit.SECONDS).atMost(5, TimeUnit.SECONDS).untilAsserted(
                     () -> wireMock.server().verify(0, postRequestedFor(urlPathEqualTo("/v1/notify/event"))
                             .withRequestBody(matchingJsonPath("$.event_type", equalTo(DISCONNECTED)))));
+        }
+    }
+
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    @DisplayName("Required permissions")
+    class RequiredPermissionsTest {
+
+        private String baseURI;
+        private ClientSupport client;
+
+        @BeforeAll
+        void setUpAll(ClientSupport client) {
+            this.baseURI = TestUtils.getBaseUrl(client);
+            this.client = client;
+        }
+
+        static Stream<ProtectedEndpoint> protectedEndpoints() {
+            var base = "/v1/private/local-runners";
+            var id = UUID.randomUUID();
+            var runner = base + "/" + id;
+            return Stream.of(
+                    ProtectedEndpoint.delete(runner, AGENT_PLAYGROUND_USE),
+                    ProtectedEndpoint.put(runner + "/agents", AGENT_PLAYGROUND_USE),
+                    ProtectedEndpoint.patch(runner + "/checklist", AGENT_PLAYGROUND_USE),
+                    ProtectedEndpoint.post(runner + "/heartbeats", AGENT_PLAYGROUND_USE),
+                    ProtectedEndpoint.post(base + "/jobs", AGENT_PLAYGROUND_USE),
+                    ProtectedEndpoint.post(runner + "/jobs/next", AGENT_PLAYGROUND_USE),
+                    ProtectedEndpoint.post(base + "/jobs/" + id + "/logs", AGENT_PLAYGROUND_USE),
+                    ProtectedEndpoint.post(base + "/jobs/" + id + "/results", AGENT_PLAYGROUND_USE),
+                    ProtectedEndpoint.post(base + "/jobs/" + id + "/cancel", AGENT_PLAYGROUND_USE),
+                    ProtectedEndpoint.post(runner + "/bridge/commands", AGENT_PLAYGROUND_USE),
+                    ProtectedEndpoint.post(runner + "/bridge/commands/next", AGENT_PLAYGROUND_USE),
+                    ProtectedEndpoint.post(runner + "/bridge/commands/" + id + "/results", AGENT_PLAYGROUND_USE));
+        }
+
+        static Stream<Arguments> permissionDenials() {
+            return ProtectedEndpoint.permissionDenials(protectedEndpoints());
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("protectedEndpoints")
+        @DisplayName("Endpoint passes exactly its required permissions to the auth endpoint")
+        void endpointPassesExactlyItsRequiredPermissions(ProtectedEndpoint endpoint) {
+            endpoint.assertSendsRequiredPermissions(wireMock.server(), client, baseURI);
+        }
+
+        @ParameterizedTest(name = "{0} without {1}")
+        @MethodSource("permissionDenials")
+        @DisplayName("Endpoint returns 403 when a required permission is denied")
+        void endpointReturnsForbiddenWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
+                WorkspaceUserPermission deniedPermission) {
+            endpoint.assertForbiddenWhenDenied(wireMock.server(), client, baseURI, deniedPermission);
         }
     }
 }

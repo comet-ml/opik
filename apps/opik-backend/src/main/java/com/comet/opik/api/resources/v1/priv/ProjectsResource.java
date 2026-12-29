@@ -175,7 +175,7 @@ public class ProjectsResource {
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RateLimited
-    @RequiredPermissions(WorkspaceUserPermission.PROJECT_CREATE)
+    @RequiredPermissions(WorkspaceUserPermission.PROJECT_EDIT)
     public Response update(@PathParam("id") UUID id,
             @RequestBody(content = @Content(schema = @Schema(implementation = ProjectUpdate.class))) @Valid ProjectUpdate project) {
 
