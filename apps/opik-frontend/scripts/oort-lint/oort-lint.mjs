@@ -22,6 +22,14 @@ const IGNORE = /oort-ignore ([\w-]+):\s*(?!\*\/)\S/g;
 const DEFAULT_BASES = ["origin/main", "upstream/main"];
 const CUSTOM_PROPERTY = /^\s*--[\w-]+\s*:/;
 const OXLINT_BATCH = 400;
+// A developer's own git settings can change how git prints paths and hunks,
+// and a path that doesn't match hides every problem in that file.
+const GIT_OUTPUT = [
+  "core.quotePath=false",
+  "diff.mnemonicPrefix=false",
+  "diff.renames=true",
+  "diff.interHunkContext=0",
+].flatMap((setting) => ["-c", setting]);
 
 const USAGE = `Usage: npm run lint:oort -- [--base <ref>] [--all-lines] [--json] [paths...]
 
@@ -124,13 +132,19 @@ export function keepAdded(problems, addedLines) {
   );
 }
 
+function isOnlyComment(line) {
+  return !line
+    .replace(/\{?\/\*.*?\*\/\}?/g, "")
+    .replace(/\/\/.*$/, "")
+    .trim();
+}
+
 export function isIgnored({ line, check }, text) {
-  return text
-    .split("\n")
-    .slice(Math.max(0, line - 2), line)
-    .some((near) =>
-      Array.from(near.matchAll(IGNORE)).some(([, name]) => name === check),
-    );
+  const all = text.split("\n");
+  const above = all[line - 2] ?? "";
+  return [all[line - 1], isOnlyComment(above) ? above : ""].some((near) =>
+    Array.from(near.matchAll(IGNORE)).some(([, name]) => name === check),
+  );
 }
 
 function readSource(file) {
@@ -154,7 +168,7 @@ function run(command, args, options = {}) {
 }
 
 function git(args) {
-  const result = run("git", args);
+  const result = run("git", [...GIT_OUTPUT, ...args]);
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
