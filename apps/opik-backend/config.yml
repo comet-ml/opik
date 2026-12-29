@@ -2694,7 +2694,8 @@ freeModel:
   #   judge aren't counted. A larger request is refused with a message for the user. 0 means no limit
   # Default: 0
   maxTokensPerCall: ${OPIK_FREE_MODEL_MAX_TOKENS_PER_CALL:-0}
-  # Description: The most tokens of one answer, applied only while there is another limit. A longer answer is cut
+  # Description: The most tokens of one answer, applied only while there is another limit. A longer answer is cut.
+  #   0 means no limit
   # Default: 8192
   maxAnswerTokensPerCall: ${OPIK_FREE_MODEL_MAX_ANSWER_TOKENS_PER_CALL:-8192}
   # Description: The most tokens the workspaces of an organization on a free plan can use together in a UTC day, as the

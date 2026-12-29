@@ -1601,7 +1601,8 @@ freeModel:
   #   judge aren't counted. A larger request is refused with a message for the user. 0 means no limit
   # Default: 0
   maxTokensPerCall: 0
-  # Description: The most tokens of one answer, applied only while there is another limit. A longer answer is cut
+  # Description: The most tokens of one answer, applied only while there is another limit. A longer answer is cut.
+  #   0 means no limit
   # Default: 8192
   maxAnswerTokensPerCall: 8192
   # Description: The most tokens the workspaces of an organization on a free plan can use together in a UTC day, as the

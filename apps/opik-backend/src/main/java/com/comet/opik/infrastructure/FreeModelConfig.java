@@ -83,7 +83,7 @@ public class FreeModelConfig {
 
     /** The most tokens of an answer, applied only while there is another limit. */
     @JsonProperty
-    @Min(1) @Max(128_000) private int maxAnswerTokensPerCall = 8_192;
+    @Min(0) @Max(128_000) private int maxAnswerTokensPerCall;
 
     /** The most tokens, as the provider reports them, the workspaces of a free plan organization use in a UTC day. */
     @JsonProperty
@@ -97,6 +97,16 @@ public class FreeModelConfig {
     @NotNull @JsonProperty
     @JsonDeserialize(using = CommaSeparatedSetDeserializer.class)
     private Set<String> unlimitedOrganizations = Set.of();
+
+    /** The most tokens of the answer to a request that asks for some, or null when nothing limits it. */
+    public Integer capAnswerTokens(Integer requested) {
+        if (!hasLimits() || maxAnswerTokensPerCall == 0) {
+            return requested;
+        }
+        return requested == null || requested <= 0
+                ? maxAnswerTokensPerCall
+                : Integer.valueOf(Math.min(requested, maxAnswerTokensPerCall));
+    }
 
     public boolean hasLimits() {
         return maxTokensPerCall > 0 || hasDailyLimit();

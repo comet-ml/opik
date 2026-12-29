@@ -373,14 +373,15 @@ class ChatCompletionsResourceTest {
             verifyProviderCalls(5);
         }
 
-        @Test
-        void callerDoesNotChooseWhatTheFreeModelCosts() {
+        @ParameterizedTest
+        @ValueSource(ints = {100_000, 0})
+        void callerDoesNotChooseWhatTheFreeModelCosts(int maxCompletionTokens) {
             var workspace = workspaceOf(UNLIMITED_ORGANIZATION, List.of(), false);
             var body = JsonUtils.getJsonNodeFromString("""
                     {"model": "opik-free-model", "messages": [{"role": "user", "content": "Hi"}], "n": 5,
-                     "max_completion_tokens": 100000,
+                     "max_completion_tokens": %d,
                      "custom_parameters": {"model": "another-model", "n": 5, "service_tier": "priority"}}
-                    """);
+                    """.formatted(maxCompletionTokens));
 
             try (var response = clientSupport.target(TestUtils.getBaseUrl(clientSupport))
                     .path("/v1/private/chat/completions")

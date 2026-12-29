@@ -115,9 +115,7 @@ public class FreeModelServiceProvider implements LlmServiceProvider {
                         : Optional.empty())
                 .ifPresent(builder::reasoningEffort);
 
-        if (freeModelConfig.hasLimits()) {
-            builder.maxCompletionTokens(freeModelConfig.getMaxAnswerTokensPerCall());
-        }
+        Optional.ofNullable(freeModelConfig.capAnswerTokens(null)).ifPresent(builder::maxCompletionTokens);
 
         return builder.build();
     }

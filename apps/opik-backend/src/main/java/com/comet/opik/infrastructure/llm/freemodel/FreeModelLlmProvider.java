@@ -114,12 +114,9 @@ public class FreeModelLlmProvider implements LlmProviderService {
                 .customParameters(request.customParameters());
         if (config.hasLimits()) {
             // The installation pays, so the caller doesn't choose how much a call can cost
-            int maxTokens = config.getMaxAnswerTokensPerCall();
             transformed.n(null)
                     .customParameters(null)
-                    .maxCompletionTokens(request.maxCompletionTokens() == null
-                            ? maxTokens
-                            : Math.min(request.maxCompletionTokens(), maxTokens));
+                    .maxCompletionTokens(config.capAnswerTokens(request.maxCompletionTokens()));
         }
         return transformed.build();
     }

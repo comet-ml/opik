@@ -106,9 +106,11 @@ public class FreeModelStore {
         bestEffort(counter.addAndGet(tokens).then(counter.expire(DAY))).block();
     }
 
-    /** True once a day for each rule. */
+    /** True once a UTC day for each rule. */
     boolean isFirstReport(@NonNull UUID ruleId) {
-        return !Boolean.FALSE.equals(bestEffort(bucket("limit-reported", ruleId).setIfAbsent("1", DAY)).block());
+        return !Boolean.FALSE.equals(
+                bestEffort(bucket("limit-reported:" + LocalDate.now(ZoneOffset.UTC), ruleId).setIfAbsent("1", DAY))
+                        .block());
     }
 
     private <T> Mono<T> bestEffort(Mono<T> redisCall) {

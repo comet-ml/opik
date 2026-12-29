@@ -74,7 +74,10 @@ public class FreeModelLimiter {
         }
     }
 
-    /** Checks only the size of a judge's request, as {@link #checkDailyLimit} runs before the judge does any work. */
+    /**
+     * Checks only the size of a judge's request. {@link #checkDailyLimit} runs before the judge does any work, and a
+     * judge that started finishes, also when its own calls go over the daily limit.
+     */
     public void checkSize(@NonNull String model, @NonNull ChatRequest request, @NonNull String workspaceId) {
         checkSize(model, workspaceId, () -> request.messages().stream().mapToLong(this::textLength).sum());
     }
