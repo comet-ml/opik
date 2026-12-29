@@ -10,6 +10,9 @@ import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.SpanType;
 import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.TraceService;
+import com.comet.opik.domain.cost.CustomModelPrice;
+import com.comet.opik.domain.cost.ModelPriceService;
+import com.comet.opik.domain.cost.PriceLayers;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.LlmProviderFactory.ResolvedModelInfo;
 import com.comet.opik.domain.llm.ProviderFailures;
@@ -28,6 +31,7 @@ import dev.langchain4j.model.googleai.GoogleAiGeminiTokenUsage;
 import dev.langchain4j.model.openai.OpenAiTokenUsage;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -68,16 +72,21 @@ class OnlineEvaluationRecorderTest {
     private final TraceService traceService = mock(TraceService.class);
     private final SpanService spanService = mock(SpanService.class);
     private final LlmProviderFactory llmProviderFactory = mock(LlmProviderFactory.class);
+    private final ModelPriceService modelPriceService = mock(ModelPriceService.class);
     private final IdGenerator idGenerator = TestIdGeneratorFactory.create();
     private final ResponseFormattingConfig responseFormattingConfig = new ResponseFormattingConfig();
     private final OnlineEvaluationRecorder onlineEvaluationRecorder = new OnlineEvaluationRecorder(
-            new ObservabilityTraceRecorder(traceService, spanService), llmProviderFactory, idGenerator,
-            new EvaluationEntityFactory(idGenerator, responseFormattingConfig));
+            new ObservabilityTraceRecorder(traceService, spanService), llmProviderFactory, modelPriceService,
+            idGenerator, new EvaluationEntityFactory(idGenerator, responseFormattingConfig));
 
     @BeforeEach
     void setUp() {
-        when(llmProviderFactory.getResolvedModelInfo(anyString()))
-                .thenReturn(new ResolvedModelInfo(ACTUAL_MODEL, PROVIDER));
+        stubRequestedModel(ACTUAL_MODEL, PROVIDER);
+        when(modelPriceService.layersFor()).thenReturn(Mono.just(PriceLayers.BUILT_IN_ONLY));
+    }
+
+    private void stubRequestedModel(String model, String provider) {
+        when(llmProviderFactory.getResolvedModelInfo(anyString())).thenReturn(new ResolvedModelInfo(model, provider));
     }
 
     private EvaluationRecorder recorder() {
@@ -170,26 +179,59 @@ class OnlineEvaluationRecorderTest {
                 "prompt_tokens", 10, "completion_tokens", 5, "total_tokens", 15));
     }
 
+    private static CustomModelPrice organizationPrice(String model, String provider) {
+        return CustomModelPrice.builder()
+                .modelName(model)
+                .provider(provider)
+                .kind(CustomModelPrice.Kind.FIXED)
+                .inputPerMillion(new BigDecimal("2.22"))
+                .outputPerMillion(new BigDecimal("22.2"))
+                .build();
+    }
+
+    private static PriceLayers organizationPricing(CustomModelPrice... rows) {
+        return PriceLayers.of(RandomStringUtils.secure().nextAlphanumeric(10), 1, List.of(rows));
+    }
+
     private static Stream<Arguments> recordsLlmSpanModel() {
         var reportedModel = ACTUAL_MODEL + "-" + RandomStringUtils.secure().nextNumeric(8);
         return Stream.of(
-                Arguments.of(reportedModel, reportedModel),
-                Arguments.of(null, ACTUAL_MODEL),
-                Arguments.of("", ACTUAL_MODEL),
-                Arguments.of("   ", ACTUAL_MODEL));
+                Arguments.of("both have a built-in price", "gemini-3.5-flash", "gemini", "gemini-3.6-flash",
+                        PriceLayers.BUILT_IN_ONLY, "gemini-3.5-flash"),
+                Arguments.of("the organization prices the requested model", "gemini-3.5-flash", "gemini",
+                        "gemini-3.6-flash", organizationPricing(organizationPrice("gemini-3.5-flash", "gemini")),
+                        "gemini-3.5-flash"),
+                Arguments.of("only the organization prices the requested model", ACTUAL_MODEL, "openai",
+                        "gpt-4o-2024-08-06", organizationPricing(organizationPrice(ACTUAL_MODEL, "openai")),
+                        ACTUAL_MODEL),
+                Arguments.of("only the reported model has a price", "openrouter/auto", "openrouter",
+                        "openai/gpt-4o-mini", PriceLayers.BUILT_IN_ONLY, "openai/gpt-4o-mini"),
+                Arguments.of("neither has a price", ACTUAL_MODEL, PROVIDER, reportedModel, PriceLayers.BUILT_IN_ONLY,
+                        ACTUAL_MODEL),
+                Arguments.of("the provider answers under the requested name", ACTUAL_MODEL, PROVIDER, ACTUAL_MODEL,
+                        PriceLayers.BUILT_IN_ONLY, ACTUAL_MODEL),
+                Arguments.of("no reported name", ACTUAL_MODEL, PROVIDER, null, PriceLayers.BUILT_IN_ONLY,
+                        ACTUAL_MODEL),
+                Arguments.of("empty reported name", ACTUAL_MODEL, PROVIDER, "", PriceLayers.BUILT_IN_ONLY,
+                        ACTUAL_MODEL),
+                Arguments.of("blank reported name", ACTUAL_MODEL, PROVIDER, "   ", PriceLayers.BUILT_IN_ONLY,
+                        ACTUAL_MODEL));
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "{0}")
     @MethodSource
-    void recordsLlmSpanModel(String responseModel, String expectedModel) {
+    void recordsLlmSpanModel(String description, String requestedModel, String provider, String reportedModel,
+            PriceLayers priceLayers, String expectedModel) {
         stubSpanWrites();
+        stubRequestedModel(requestedModel, provider);
+        when(modelPriceService.layersFor()).thenReturn(Mono.just(priceLayers));
         var prompt = RandomStringUtils.secure().nextAlphanumeric(32);
         var answer = RandomStringUtils.secure().nextAlphanumeric(32);
         var inputTokens = RandomUtils.secure().randomInt(1, 1_000);
         var outputTokens = RandomUtils.secure().randomInt(1, 1_000);
         var request = ChatRequest.builder().messages(UserMessage.from(prompt)).build();
         var response = ChatResponse.builder().aiMessage(AiMessage.from(answer))
-                .modelName(responseModel)
+                .modelName(reportedModel)
                 .tokenUsage(AnthropicTokenUsage.builder()
                         .inputTokenCount(inputTokens).outputTokenCount(outputTokens).build())
                 .build();
@@ -203,8 +245,11 @@ class OnlineEvaluationRecorderTest {
                 .input(JsonUtils.valueToTree(
                         Map.of("messages", List.of(Map.of("role", "user", "content", prompt)))))
                 .output(JsonUtils.valueToTree(Map.of("output", answer)))
+                .metadata(StringUtils.isBlank(reportedModel)
+                        ? null
+                        : JsonUtils.valueToTree(Map.of("reported_model", reportedModel)))
                 .model(expectedModel)
-                .provider(PROVIDER)
+                .provider(provider)
                 .usage(Map.of("prompt_tokens", inputTokens, "completion_tokens", outputTokens,
                         "total_tokens", inputTokens + outputTokens))
                 .source(Source.EVALUATOR)
@@ -236,8 +281,10 @@ class OnlineEvaluationRecorderTest {
         assertThat(result).isSameAs(response);
         var span = capturedSpan();
         assertThat(span.type()).isEqualTo(SpanType.llm);
-        // The dated slug that answered wins over the configured alias.
+        // OpenRouter reported the cost of the dated slug that answered, so the span is named after it.
         assertThat(span.model()).isEqualTo("typesafe/jev-1.13-20260917");
+        assertThat(span.metadata()).isEqualTo(
+                JsonUtils.valueToTree(Map.of("reported_model", "typesafe/jev-1.13-20260917")));
         assertThat(span.totalEstimatedCost()).isEqualByComparingTo("0.00001428");
         assertThat(span.usage()).isEqualTo(Map.of(
                 "prompt_tokens", 340, "completion_tokens", 40, "total_tokens", 380));
@@ -248,6 +295,7 @@ class OnlineEvaluationRecorderTest {
     @Test
     void recordsOpenAiDecisionCallWithCachedTokensAndNoReportedCost() {
         stubSpanWrites();
+        stubRequestedModel("gpt-6-luna", "openai");
         var request = DecisionsRequest.builder()
                 .model("gpt-6-luna")
                 .state("Question: q\nAnswer: a")
@@ -265,6 +313,8 @@ class OnlineEvaluationRecorderTest {
         var span = capturedSpan();
         // OpenAI reports no cost: left empty, the span is priced from the price table when stored.
         assertThat(span.totalEstimatedCost()).isNull();
+        assertThat(span.model()).isEqualTo("gpt-6-luna");
+        assertThat(span.metadata()).isEqualTo(JsonUtils.valueToTree(Map.of("reported_model", "gpt-6-luna-2026-09-22")));
         assertThat(span.usage()).isEqualTo(Map.of(
                 "prompt_tokens", 2_000, "completion_tokens", 0, "total_tokens", 2_000,
                 "cache_read_input_tokens", 1_024));

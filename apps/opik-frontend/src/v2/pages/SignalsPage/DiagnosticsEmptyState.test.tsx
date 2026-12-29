@@ -22,7 +22,7 @@ const props = {
   awaitsAutoFirstRun: false,
   traceCount: 0,
   isOutOfCredits: false,
-  canConfigure: true,
+  canRunDiagnostics: true,
   onRun: vi.fn(),
   isRunPending: false,
 };
@@ -134,10 +134,10 @@ describe("DiagnosticsEmptyState", () => {
     });
 
     it("explains the missing permission instead of showing nothing at all", () => {
-      render(<DiagnosticsEmptyState {...props} canConfigure={false} />);
+      render(<DiagnosticsEmptyState {...props} canRunDiagnostics={false} />);
 
       expect(
-        screen.getByText(/Running a diagnostic needs manage access/),
+        screen.getByText(/Running a diagnostic needs write access/),
       ).toBeInTheDocument();
       expect(
         screen.getByRole("link", { name: /View docs/ }),
