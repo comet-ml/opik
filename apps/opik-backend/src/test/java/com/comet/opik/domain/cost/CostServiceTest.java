@@ -1240,7 +1240,9 @@ class CostServiceTest {
      * which enumerates {@code perplexity/*} under OpenRouter and therefore returns
      * {@code provider="openrouter"}) still get the correct pricing row that lives under the
      * model's actual origin provider. Same rate math as the direct {@code perplexity} call —
-     * only the routing changes.
+     * only the routing changes. The cases use {@code custom-llm}, which files no prices: a gateway
+     * that files the model at a price of its own is billed by it, and those change with every
+     * price sync.
      */
     @ParameterizedTest(name = "{0} via provider={1}")
     @MethodSource("provideAggregatorRoutedPerplexityCases")
@@ -1255,12 +1257,34 @@ class CostServiceTest {
 
     private static Stream<Arguments> provideAggregatorRoutedPerplexityCases() {
         return Stream.of(
-                // aggregator that we don't register as a canonical provider (openrouter): prefix
-                // fallback kicks in and the perplexity row is found.
-                Arguments.of("perplexity/sonar", "openrouter", "0.0012"),
-                Arguments.of("perplexity/sonar-pro", "openrouter", "0.006"),
-                // custom-llm and empty-adjacent providers hit the same fallback path.
-                Arguments.of("perplexity/sonar", "custom-llm", "0.0012"));
+                Arguments.of("perplexity/sonar", "custom-llm", "0.0012"),
+                Arguments.of("perplexity/sonar-pro", "custom-llm", "0.006"));
+    }
+
+    @ParameterizedTest(name = "{0} via provider={1}")
+    @CsvSource({
+            // groq/openai/gpt-oss-120b: input 3.3e-7, output 7.1e-7 -> 1000 * 3.3e-7 + 200 * 7.1e-7
+            "openai/gpt-oss-120b, groq, 0.000472",
+            // groq/openai/gpt-oss-20b: input 1.7e-7, output 3.6e-7 -> 1000 * 1.7e-7 + 200 * 3.6e-7
+            "openai/gpt-oss-20b, groq, 0.000242"})
+    void calculateCostPricesAGatewaysModelAtTheGatewaysOwnPrice(String model, String provider, String expectedCost) {
+        Map<String, Integer> usage = Map.of("prompt_tokens", 1000, "completion_tokens", 200);
+        ObjectNode metadata = OBJECT_MAPPER.createObjectNode();
+        metadata.putObject("cost").put("currency", "USD").put("total_cost", 0.42);
+
+        assertThat(CostService.calculateCost(model, provider, usage, null)).isEqualByComparingTo(expectedCost);
+        assertThat(CostService.calculateCost(model, provider, usage, metadata)).isEqualByComparingTo(expectedCost);
+    }
+
+    @Test
+    void calculateCostKeepsTheMetadataCostOverAGatewaysPriceWhenTheVendorsIsFree() {
+        Map<String, Integer> usage = Map.of("prompt_tokens", 1000, "completion_tokens", 200);
+        ObjectNode metadata = OBJECT_MAPPER.createObjectNode();
+        metadata.putObject("cost").put("currency", "USD").put("total_cost", 0.42);
+
+        assertThat(CostService.calculateCost("z-ai/glm-4.7-flash", "openrouter", usage, metadata))
+                .isEqualByComparingTo("0.42");
+        assertThat(CostService.calculateCost("z-ai/glm-4.7-flash", "openrouter", usage, null)).isPositive();
     }
 
     @ParameterizedTest(name = "{0} via provider={1}")
@@ -1306,10 +1330,8 @@ class CostServiceTest {
         return Stream.of(
                 // OpenRouter-style routing: model carries the moonshotai/ prefix and caller
                 // passes provider="openrouter" (or any non-canonical). Alias makes the lookup
-                // find the underlying moonshot/ price row.
-                Arguments.of("moonshotai/kimi-k2.5", "openrouter", "0.0012"),
+                // find the underlying moonshot/ price row, as OpenRouter files no moonshot-v1-8k.
                 Arguments.of("moonshotai/moonshot-v1-8k", "openrouter", "0.0006"),
-                // custom-llm and other pass-through providers hit the same fallback.
                 Arguments.of("moonshotai/kimi-k2.5", "custom-llm", "0.0012"));
     }
 
@@ -1397,16 +1419,14 @@ class CostServiceTest {
         // inception/mercury-2:    input 2.5e-7,  output 7.5e-7  -> 1000*2.5e-7  + 200*7.5e-7  = 0.0004
         // meta/muse-spark-1.1:    input 1.25e-6, output 4.25e-6 -> 1000*1.25e-6 + 200*4.25e-6 = 0.0021
         return Stream.of(
-                Arguments.of("ai21/jamba-large-1.7", "openrouter", "0.0036"),
-                Arguments.of("ai21/jamba-mini-1.7", "openrouter", "0.00028"),
+                Arguments.of("ai21/jamba-large-1.7", "custom-llm", "0.0036"),
+                Arguments.of("ai21/jamba-mini-1.7", "custom-llm", "0.00028"),
                 // OpenRouter namespaces Z.ai as z-ai/, the price file as zai/.
-                Arguments.of("z-ai/glm-4.5", "openrouter", "0.00104"),
-                Arguments.of("z-ai/glm-5", "openrouter", "0.00164"),
-                Arguments.of("morph/morph-v3-fast", "openrouter", "0.00104"),
-                Arguments.of("morph/morph-v3-large", "openrouter", "0.00128"),
-                Arguments.of("inception/mercury-2", "openrouter", "0.0004"),
-                Arguments.of("meta/muse-spark-1.1", "openrouter", "0.0021"),
-                // custom-llm hits the same fallback, as it does for perplexity and moonshot.
+                Arguments.of("z-ai/glm-5", "custom-llm", "0.00164"),
+                Arguments.of("morph/morph-v3-fast", "custom-llm", "0.00104"),
+                Arguments.of("morph/morph-v3-large", "custom-llm", "0.00128"),
+                Arguments.of("inception/mercury-2", "custom-llm", "0.0004"),
+                Arguments.of("meta/muse-spark-1.1", "custom-llm", "0.0021"),
                 Arguments.of("z-ai/glm-4.5", "custom-llm", "0.00104"));
     }
 
@@ -1705,7 +1725,7 @@ class CostServiceTest {
         Map<String, Integer> usage = Map.of("prompt_tokens", 1000, "completion_tokens", 1000);
 
         // perplexity/sonar-pro: input 3e-6, output 1.5e-5 -> 1000 * 3e-6 + 1000 * 1.5e-5 = 0.018
-        assertThat(CostService.calculateCost("perplexity/sonar-pro-2025-06-01", "openrouter", usage, null))
+        assertThat(CostService.calculateCost("perplexity/sonar-pro-2025-06-01", "custom-llm", usage, null))
                 .isEqualByComparingTo("0.018");
     }
 }

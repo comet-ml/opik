@@ -677,6 +677,30 @@ class ModelPricesResourceTest {
     }
 
     @Test
+    void resolveOfAGatewaysModelUsesTheGatewaysOwnBuiltInPrice() {
+        long version = replace(List.of()).version();
+
+        // 1000*3.3e-7 + 500*7.1e-7
+        var resolution = resolve("openai/gpt-oss-120b", "groq",
+                Map.of("prompt_tokens", 1000, "completion_tokens", 500));
+
+        assertThat(resolution).isEqualTo(CustomModelPriceResolution.builder()
+                .model("openai/gpt-oss-120b")
+                .provider("groq")
+                .cost("0.000685")
+                .costSource(CostSource.BUILT_IN)
+                .listVersion(version)
+                .costVersion(BuiltInPricesVersion.VERSION)
+                .match(CustomModelPriceMatch.builder().provider("groq").nameForm("exact").build())
+                .lines(List.of(
+                        line("input", "0.33", CostSource.BUILT_IN),
+                        line("output", "0.71", CostSource.BUILT_IN),
+                        line("cache_read", "0.165", CostSource.BUILT_IN),
+                        line("cache_write", "0", CostSource.NONE)))
+                .build());
+    }
+
+    @Test
     void replaceWarnsOnAPriceFarFromTheSavedOneOnDryRunAndSave() {
         String model = randomModel();
         replace(List.of(fixed(model, "openai", "0.12", "0.48")));

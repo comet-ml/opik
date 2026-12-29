@@ -14,6 +14,7 @@ import type {
 import { CACHE_FIELDS, PRICE_FIELDS } from "./types";
 import {
   canonicalPrice,
+  canonicalProviderOf,
   identityOf,
   inheritedPrice,
   priceKeyOf,
@@ -116,6 +117,21 @@ export const soleProviderOf = (
   return providers.size === 1 ? [...providers][0] : undefined;
 };
 
+// As the backend's replacesVendorPrice: a gateway's row with the vendor's input
+// and output rates can lack its other rates, and token rates would bill nothing
+// on a model billed per second or per character.
+const replacesVendorPrice = (gateway: BuiltInPrice, vendor: BuiltInPrice) => {
+  const fields: PriceField[] = ["input_price", "output_price"];
+  return (
+    fields.some((field) => Number(gateway[field]) > 0) &&
+    fields.some(
+      (field) =>
+        canonicalPrice(gateway[field]) !== canonicalPrice(vendor[field]),
+    ) &&
+    !unitBilledPer(vendor.mode, vendor)
+  );
+};
+
 export const builtInLookup = (builtIns: BuiltInPrice[]): BuiltInOf => {
   const byIdentity = new Map<string, BuiltInPrice>();
   const byPriceKey = new Map<string, BuiltInPrice>();
@@ -126,12 +142,19 @@ export const builtInLookup = (builtIns: BuiltInPrice[]): BuiltInOf => {
     const key = priceKeyOf(price);
     if (!byPriceKey.has(key)) byPriceKey.set(key, price);
   });
-  return (row) => {
+  return ({ model, provider }) => {
+    const row = { model, provider: canonicalProviderOf(provider) };
     const vendorKey = vendorPriceKeyOf(row);
+    const vendorPrice = vendorKey ? byPriceKey.get(vendorKey) : undefined;
+    const gatewayPrice = byPriceKey.get(identityOf(row));
     return (
       byIdentity.get(identityOf(row)) ??
       byPriceKey.get(priceKeyOf(row)) ??
-      (vendorKey ? byPriceKey.get(vendorKey) : undefined)
+      (vendorPrice &&
+      gatewayPrice &&
+      replacesVendorPrice(gatewayPrice, vendorPrice)
+        ? gatewayPrice
+        : vendorPrice)
     );
   };
 };
@@ -169,20 +192,23 @@ const BILLED_PER_MODE: Record<string, PricedFieldUnit> = {
   audio_speech: "character",
 };
 
-const billedPerOf = (
-  entry: ModelPriceCatalogEntry,
+const unitBilledPer = (
+  mode: string | null | undefined,
+  rates: Partial<Record<PriceField, string | null>>,
 ): PricedFieldUnit | undefined => {
   const unit =
-    entry.mode &&
-    Object.prototype.hasOwnProperty.call(BILLED_PER_MODE, entry.mode)
-      ? BILLED_PER_MODE[entry.mode]
+    mode && Object.prototype.hasOwnProperty.call(BILLED_PER_MODE, mode)
+      ? BILLED_PER_MODE[mode]
       : undefined;
-  const builtIn = entry.built_in;
-  if (!unit || !builtIn) return undefined;
-  return PRICE_FIELDS.some((field) => Number(builtIn[field]) > 0)
+  return PRICE_FIELDS.some((field) => Number(rates[field]) > 0)
     ? undefined
     : unit;
 };
+
+const billedPerOf = (
+  entry: ModelPriceCatalogEntry,
+): PricedFieldUnit | undefined =>
+  entry.built_in ? unitBilledPer(entry.mode, entry.built_in) : undefined;
 
 export const builtInsOf = (entries: CatalogEntry[]): BuiltInPrice[] =>
   entries.flatMap((entry) => (entry.builtIn ? [entry.builtIn] : []));

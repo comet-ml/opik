@@ -36,7 +36,7 @@ public final class BatchPricer {
 
     /**
      * A pricer that leaves a span without a cost when only the full {@code <vendor>/<model>} name has a price
-     * ({@link ModelPriceResolver.PriceMatch#foundByFullName}), for a caller that can't tell yet whether the client
+     * ({@link ModelPriceResolver.PriceMatch#pricedOnlyByFullName}), for a caller that can't tell yet whether the client
      * sends a cost of its own.
      */
     public BatchPricer withoutFullNamePrices() {
