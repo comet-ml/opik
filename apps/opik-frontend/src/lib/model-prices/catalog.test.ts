@@ -1222,13 +1222,48 @@ describe("builtInLookup", () => {
       output_price: "0.5",
     };
 
-    it("finds the vendor's built-in price, as the backend prices its spans", () => {
+    it("finds the vendor's built-in price when the aggregator's rates are the same", () => {
       expect(findBuiltIn(aggregatorBuiltIns, row.model, row.provider)).toBe(
         aggregatorBuiltIns[0],
       );
       expect(builtInLookup(aggregatorBuiltIns)(row)).toBe(
         aggregatorBuiltIns[0],
       );
+    });
+
+    it.each([
+      ["input", { input_price: "0.33" }],
+      ["output", { output_price: "0.71" }],
+    ])(
+      "finds the aggregator's own built-in price when its %s rate differs",
+      (_, rates) => {
+        const [vendor, aggregator] = aggregatorBuiltIns;
+        const own = { ...aggregator, ...rates };
+
+        expect(findBuiltIn([vendor, own], row.model, row.provider)).toBe(own);
+      },
+    );
+
+    it("keeps the vendor's built-in price when the aggregator's has no rate", () => {
+      const [vendor, aggregator] = aggregatorBuiltIns;
+      const unpriced = { ...aggregator, input_price: "0", output_price: "0" };
+
+      expect(findBuiltIn([vendor, unpriced], row.model, row.provider)).toBe(
+        vendor,
+      );
+    });
+
+    it("replaces a free vendor price, but not one billed per character", () => {
+      const [vendor, aggregator] = aggregatorBuiltIns;
+      const free = { ...vendor, input_price: "0", output_price: "0" };
+      const perCharacter = { ...free, mode: "audio_speech" };
+
+      expect(findBuiltIn([free, aggregator], row.model, row.provider)).toBe(
+        aggregator,
+      );
+      expect(
+        findBuiltIn([perCharacter, aggregator], row.model, row.provider),
+      ).toBe(perCharacter);
     });
 
     it("looks under the vendor only for a row with a provider", () => {

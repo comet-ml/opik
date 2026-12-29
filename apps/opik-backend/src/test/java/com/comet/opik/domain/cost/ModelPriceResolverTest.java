@@ -150,6 +150,82 @@ class ModelPriceResolverTest {
         assertThat(match.price().outputPrice()).isEqualByComparingTo("0");
     }
 
+    @ParameterizedTest(name = "{0} on {1}")
+    @CsvSource({
+            "openai/gpt-oss-120b, groq, openai/gpt-oss-120b, EXACT",
+            "OpenAI/GPT-OSS-120B, groq, openai/gpt-oss-120b, LOWER_CASED",
+            "openai/gpt-oss-120b-2025-08-05, groq, openai/gpt-oss-120b, DATE_STRIPPED",
+            // Only the input rate differs from the vendor's, then only the output rate.
+            "openai/gpt-4o-mini-transcribe, replicate, openai/gpt-4o-mini-transcribe, EXACT",
+            "openai/gpt-oss-20b, wandb, openai/gpt-oss-20b, EXACT"})
+    void resolvePricesAGatewaysModelAtTheGatewaysOwnPriceOverItsVendors(String modelName, String provider,
+            String rowName, NameForm nameForm) {
+        var builtIn = ModelPriceTable.get(rowName, provider);
+        var expected = ModelPriceResolver.PriceMatch.builder()
+                .price(builtIn.price())
+                .provider(provider)
+                .nameForm(nameForm)
+                .builtIn(builtIn)
+                .build();
+
+        assertThat(ModelPriceResolver.resolve(modelName, provider)).contains(expected);
+        assertThat(resolveSpan(modelName, provider, PriceLayers.BUILT_IN_ONLY)).contains(expected);
+    }
+
+    private static Stream<Arguments> gatewayModelsPricedByTheirVendor() {
+        return Stream.of(
+                Arguments.of("the gateway files no price", "openai/gpt-4o", "custom-llm", "gpt-4o", "openai"),
+                Arguments.of("the gateway's row repeats the rates without the cache one", "openai/gpt-4o", "gmi",
+                        "gpt-4o", "openai"),
+                Arguments.of("only the vendor prices the dated name", "openai/gpt-4o-2024-05-13", "replicate",
+                        "gpt-4o-2024-05-13", "openai"),
+                Arguments.of("the vendor bills per character", "minimax/speech-02-hd", "replicate", "speech-02-hd",
+                        "minimax"));
+    }
+
+    @ParameterizedTest(name = "{0}: {1} on {2}")
+    @MethodSource("gatewayModelsPricedByTheirVendor")
+    void resolveKeepsTheVendorsPriceOfAGatewaysModel(String reason, String modelName, String provider,
+            String rowName, String rowProvider) {
+        var match = ModelPriceResolver.resolve(modelName, provider);
+
+        assertThat(match).map(ModelPriceResolver.PriceMatch::builtIn)
+                .contains(ModelPriceTable.get(rowName, rowProvider));
+    }
+
+    @Test
+    void resolveForProviderMarksAGatewaysPriceThatReplacesAVendorsFreeOneAsFoundByFullName() {
+        var match = resolveSpan("z-ai/glm-4.7-flash", "openrouter", PriceLayers.BUILT_IN_ONLY).orElseThrow();
+
+        assertThat(match.builtIn()).isEqualTo(ModelPriceTable.get("z-ai/glm-4.7-flash", "openrouter"));
+        assertThat(match.foundByFullName()).isTrue();
+    }
+
+    @Test
+    void resolveForProviderNeverMarksAnAliasAsFoundByFullName() {
+        String model = "aide-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(16).toLowerCase(Locale.ROOT));
+        var row = alias(model, "openrouter", "z-ai/glm-4.7-flash", "openrouter");
+
+        var match = resolveSpan(model, "openrouter", layers(row)).orElseThrow();
+
+        assertThat(match.customRow()).isEqualTo(row);
+        assertThat(match.builtIn()).isEqualTo(ModelPriceTable.get("z-ai/glm-4.7-flash", "openrouter"));
+        assertThat(match.foundByFullName()).isFalse();
+    }
+
+    @Test
+    void resolveTakesTheRatesAnOrganizationRowLeavesBlankFromTheGatewaysOwnPrice() {
+        var row = fixed("openai/gpt-oss-120b", "groq", "0.50");
+        var gatewayEntry = ModelPriceTable.get("openai/gpt-oss-120b", "groq");
+
+        var match = ModelPriceResolver.resolve("openai/gpt-oss-120b", "groq", layers(row)).orElseThrow();
+
+        assertThat(match.customRow()).isEqualTo(row);
+        assertThat(match.builtIn()).isEqualTo(gatewayEntry);
+        assertThat(match.price().inputPrice()).isEqualByComparingTo("0.0000005");
+        assertThat(match.price().outputPrice()).isEqualByComparingTo(gatewayEntry.price().outputPrice());
+    }
+
     private static final String GATEWAY_HOST = "llm-gateway.example.com";
 
     private static CustomModelPrice fixed(String modelName, String provider, String inputPerMillion) {
