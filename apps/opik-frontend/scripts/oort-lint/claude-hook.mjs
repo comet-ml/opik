@@ -14,6 +14,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { isLintable } from "./oort-lint.mjs";
 
 const FRONTEND_DIR = path.resolve(
@@ -144,7 +145,9 @@ export function lint(files) {
   try {
     return { problems: JSON.parse(result.stdout) };
   } catch {
-    const reason = result.stderr.trim() || `exit code ${result.status}`;
+    const reason =
+      stripVTControlCharacters(result.stderr).trim() ||
+      `exit code ${result.status}`;
     return { problems: [], failure: reason.slice(0, MAX_FAILURE_LENGTH) };
   }
 }

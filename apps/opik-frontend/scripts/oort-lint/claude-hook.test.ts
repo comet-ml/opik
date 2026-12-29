@@ -411,10 +411,13 @@ describe("claude-hook.mjs on a git repository", { timeout: 30_000 }, () => {
     write("apps/opik-frontend/.oxlintrc.oort.json", "{ broken");
     const file = write("apps/opik-frontend/src/pages/A.tsx", "let a = 1;\n");
 
+    vi.stubEnv("FORCE_COLOR", "1");
     const { status, output } = hook("after-edit", edit(session, file));
+    vi.unstubAllEnvs();
 
     expect(status).toBe(0);
     expect(output.decision).toBeUndefined();
+    expect(output.systemMessage).not.toContain("\u001b");
     expect(output.systemMessage).toContain("was not checked");
     expect(output.systemMessage).toContain("oxlint failed");
     expect(hook("after-edit", edit(session, file)).output).toBeNull();
