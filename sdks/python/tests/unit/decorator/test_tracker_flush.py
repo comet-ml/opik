@@ -12,6 +12,7 @@ it was flushed, not because of a background trigger.
 """
 
 import asyncio
+import gc
 from unittest import mock
 
 import pytest
@@ -145,3 +146,78 @@ def test_track__generator__flush_matches_the_flag(fake_backend):
             pass
 
         assert flush_mock.call_count == 1, "flush must not be called without flush=True"
+
+
+def test_track__flush_true__generator_dropped__span_logged_without_flush(
+    fake_backend,
+):
+    """A finalizer can run inside the SDK's own locks, where a flush never ends."""
+
+    @tracker.track(flush=True)
+    def f(x):
+        yield "yielded-1"
+        yield " yielded-2"
+
+    client = opik_client.get_global_client()
+
+    with mock.patch.object(client, "flush", wraps=client.flush) as flush_mock:
+        generator = f("generator-input")
+        next(generator)
+        del generator
+        gc.collect()
+
+        flush_mock.assert_not_called()
+
+    tracker.flush_tracker()
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_generator_trace(output={"output": "yielded-1"}),
+        fake_backend.trace_trees[0],
+    )
+
+
+def test_track__flush_true__async_generator_dropped_without_running_loop__span_logged_without_flush(
+    fake_backend,
+):
+    @tracker.track(flush=True)
+    async def f(x):
+        yield "yielded-1"
+        yield " yielded-2"
+
+    client = opik_client.get_global_client()
+    loop = asyncio.new_event_loop()
+
+    with mock.patch.object(client, "flush", wraps=client.flush) as flush_mock:
+        generator = f("generator-input")
+        loop.run_until_complete(generator.__anext__())
+        loop.close()
+        del generator
+        gc.collect()
+
+        flush_mock.assert_not_called()
+
+    tracker.flush_tracker()
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_generator_trace(output={"output": "yielded-1"}),
+        fake_backend.trace_trees[0],
+    )
+
+
+def test_track__flush_true__generator_closed_early__logged_data_sent_without_explicit_flush(
+    fake_backend,
+):
+    @tracker.track(flush=True)
+    def f(x):
+        yield "yielded-1"
+        yield " yielded-2"
+
+    generator = f("generator-input")
+    next(generator)
+    generator.close()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_generator_trace(output={"output": "yielded-1"}),
+        fake_backend.trace_trees[0],
+    )

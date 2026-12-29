@@ -43,10 +43,10 @@ class Streamer:
         fallback_replay_manager: replay_manager.ReplayManager,
         data_loss_tracker: data_loss.DataLossTracker,
     ) -> None:
-        # Not reentrant on purpose: a `put` that interrupts the holder must not
-        # change batches the holder is working on.
-        self._lock = threading.Lock()
-        self._lock_owner: Optional[int] = None
+        # An RLock because it records its owner in the same step that takes it.
+        # Nothing re-enters it on purpose: a call that interrupts the holder must
+        # not change batches the holder is working on.
+        self._lock = threading.RLock()
         self._pending_messages: Deque[messages.BaseMessage] = collections.deque()
         self._message_queue = queue
         self._queue_consumers = queue_consumers
@@ -79,29 +79,28 @@ class Streamer:
             self._acquire_and_process_pending(PUT_LOCK_TIMEOUT_SECONDS)
 
     def _lock_held_by_current_thread(self) -> bool:
-        return self._lock_owner == threading.get_ident()
+        return self._lock._is_owned()  # type: ignore[attr-defined]
 
     @contextlib.contextmanager
     def _locked(self) -> Iterator[None]:
         with self._lock:
-            self._lock_owner = threading.get_ident()
-            try:
-                self._process_pending()
-                yield
-            finally:
-                self._lock_owner = None
+            self._process_pending()
+            yield
         self._acquire_and_process_pending(timeout=0)
 
     def _acquire_and_process_pending(self, timeout: float) -> None:
         # The check repeats after every release, so a message added while the lock
         # was held is never left behind.
-        while self._pending_messages and self._lock.acquire(timeout=timeout):
-            self._lock_owner = threading.get_ident()
+        while self._pending_messages:
+            # `acquire` is inside the `try`, so the lock is released even if a
+            # KeyboardInterrupt lands right after it.
             try:
+                if not self._lock.acquire(timeout=timeout):
+                    return
                 self._process_pending()
             finally:
-                self._lock_owner = None
-                self._lock.release()
+                if self._lock_held_by_current_thread():
+                    self._lock.release()
 
     def _process_pending(self) -> None:
         # Caller holds the lock. A message leaves the deque only after it has
@@ -157,6 +156,11 @@ class Streamer:
             torn down; ``False`` on ``flush=False`` (pending data is deliberately
             dropped).
         """
+        if self._lock_held_by_current_thread():
+            # Same as in `flush`: the work left is this thread's own.
+            LOGGER.debug("Streamer.close() called while this thread holds the lock")
+            return False
+
         with self._locked():
             if self._drain:
                 # Already closed — make the call idempotent so atexit can fire
@@ -241,9 +245,9 @@ class Streamer:
         end_time = time.time() + timeout if timeout is not None else None
 
         if self._lock_held_by_current_thread():
-            # Re-entered by a finalizer on the thread that holds the lock, e.g. a
-            # dropped @track(flush=True) generator. The work left is this thread's
-            # own, so waiting for it would never end; the outer holder finishes it.
+            # Re-entered on the thread that holds the lock, by a finalizer or a
+            # signal handler. The work left is this thread's own, so waiting for it
+            # would never end; the outer holder finishes it.
             LOGGER.debug("Streamer.flush() called while this thread holds the lock")
             return False
 
@@ -329,10 +333,12 @@ class Streamer:
         # `message_processor.process(...)` returned or raised a non-rate-limit
         # error). This closes the race where a message was popped off the
         # queue but not yet processed.
+        # The checks go in the order a message moves, so a message that moves on
+        # between two of them is seen by the later one.
         return (
-            self._message_queue.all_tasks_done()
-            and not self._pending_messages
+            not self._pending_messages
             and self._batch_preprocessor.is_empty()
+            and self._message_queue.all_tasks_done()
         )
 
     def __internal_api__failed_uploads__(self, timeout: Optional[float]) -> int:

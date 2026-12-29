@@ -82,6 +82,31 @@ def batching_streamer(
         _run_in_threads(lambda: tested.close(flush=False))
 
 
+class _LockWithHook:
+    """Runs ``after_acquire`` once, before the caller of ``acquire`` gets control back."""
+
+    def __init__(self, lock, after_acquire: Callable[[], object]) -> None:
+        self._lock = lock
+        self._after_acquire = after_acquire
+        self._fired = False
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._lock, name)
+
+    def acquire(self, *args, **kwargs) -> bool:
+        acquired = self._lock.acquire(*args, **kwargs)
+        if acquired and not self._fired:
+            self._fired = True
+            self._after_acquire()
+        return acquired
+
+    def __enter__(self) -> bool:
+        return self.acquire()
+
+    def __exit__(self, *args) -> None:
+        self._lock.release()
+
+
 def _run_in_threads(*targets: Callable[[], object]) -> bool:
     threads = [threading.Thread(target=target, daemon=True) for target in targets]
     for thread in threads:
@@ -202,7 +227,7 @@ def test_flush__gc_finalizer_flushes_on_lock_holding_thread__no_deadlock(
         original_flush(self)
 
     def end_span_and_flush() -> None:
-        # What a dropped @track(flush=True) generator does when it is collected.
+        # What a finalizer in user code can do.
         tested.put(_trace_message("finalizer"))
         tested.flush(FLUSH_TIMEOUT_SECONDS)
 
@@ -216,6 +241,99 @@ def test_flush__gc_finalizer_flushes_on_lock_holding_thread__no_deadlock(
     assert collected.is_set()
     assert tested.flush(FLUSH_TIMEOUT_SECONDS)
     assert sorted(processor.trace_ids) == ["finalizer", "main"]
+
+
+@pytest.mark.parametrize("operation", ["put", "flush"])
+def test_flush__gc_finalizer_flushes_right_after_lock_is_taken__no_deadlock(
+    batching_streamer, operation
+):
+    tested, processor = batching_streamer
+    run = {
+        "put": lambda: tested.put(_trace_message("main")),
+        "flush": lambda: tested.flush(FLUSH_TIMEOUT_SECONDS),
+    }[operation]
+
+    def end_span_and_flush() -> None:
+        tested.put(_trace_message("finalizer"))
+        tested.flush(FLUSH_TIMEOUT_SECONDS)
+
+    # Its own flushes would fire the hook on the wrong thread.
+    tested._batch_preprocessor._batch_manager._flushing_thread.close()
+    tested._batch_preprocessor._batch_manager._flushing_thread.join()
+    _DroppedStream(end_span_and_flush)
+
+    with mock.patch.object(tested, "_lock", _LockWithHook(tested._lock, gc.collect)):
+        finished = _run_in_threads(run)
+
+    assert finished, "a flush from a GC finalizer deadlocked the streamer"
+    assert tested.flush(FLUSH_TIMEOUT_SECONDS)
+    assert "finalizer" in processor.trace_ids
+
+
+def test_close__called_on_lock_holding_thread__no_deadlock_and_nothing_lost(
+    batching_streamer,
+):
+    """A SIGTERM handler that ends the client can interrupt a put."""
+    tested, processor = batching_streamer
+    original_preprocess = tested._batch_preprocessor.preprocess
+    close_results: List[bool] = []
+
+    def preprocess(message: messages.BaseMessage):
+        close_results.append(tested.close(FLUSH_TIMEOUT_SECONDS))
+        return original_preprocess(message)
+
+    with mock.patch.object(tested._batch_preprocessor, "preprocess", preprocess):
+        finished = _run_in_threads(lambda: tested.put(_trace_message("main")))
+
+    assert finished, "closing from inside a put deadlocked the streamer"
+    assert close_results == [False]
+    assert tested.flush(FLUSH_TIMEOUT_SECONDS)
+    assert processor.trace_ids == ["main"]
+
+
+def test_put__interrupted_right_after_lock_is_taken__lock_is_released(
+    batching_streamer,
+):
+    tested, processor = batching_streamer
+    tested._batch_preprocessor._batch_manager._flushing_thread.close()
+    tested._batch_preprocessor._batch_manager._flushing_thread.join()
+
+    lock = _LockWithHook(tested._lock, mock.Mock(side_effect=KeyboardInterrupt))
+    with mock.patch.object(tested, "_lock", lock):
+        with pytest.raises(KeyboardInterrupt):
+            tested.put(_trace_message("main"))
+
+    assert _run_in_threads(lambda: tested.flush(FLUSH_TIMEOUT_SECONDS))
+    assert processor.trace_ids == ["main"]
+
+
+def test_flush__message_reaches_queue_while_checking_if_all_done__not_reported_as_done(
+    batching_streamer,
+):
+    tested, _ = batching_streamer
+    tested._batch_preprocessor._batch_manager._flushing_thread.close()
+    tested._batch_preprocessor._batch_manager._flushing_thread.join()
+    delivery_allowed = threading.Event()
+    tested._queue_consumers[0]._message_processor.process = (
+        lambda message: delivery_allowed.wait(THREAD_TIMEOUT_SECONDS)
+    )
+    all_tasks_done = tested._message_queue.all_tasks_done
+
+    def all_tasks_done_then_move_message_to_queue() -> bool:
+        result = all_tasks_done()
+        tested._flush_batches()
+        return result
+
+    tested._pending_messages.append(_trace_message("main"))
+    try:
+        with mock.patch.object(
+            tested._message_queue,
+            "all_tasks_done",
+            all_tasks_done_then_move_message_to_queue,
+        ):
+            assert not tested._all_done()
+    finally:
+        delivery_allowed.set()
 
 
 def test_put__many_threads__every_message_is_delivered_once_and_in_order(

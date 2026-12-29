@@ -91,6 +91,8 @@ class BaseTrackDecorator(abc.ABC):
                 during the call is kept as is, and the return value is not logged there.
             generations_aggregator: Function to aggregate generation results.
             flush: Whether to flush the client after logging.
+                A generator that is dropped before it finishes is sent in the
+                background instead; call its `close()` to flush right away.
             project_name: The name of the project to log data.
             create_duplicate_root_span: Whether to create a root span duplicating the root trace data.
             source: The source of the trace.
