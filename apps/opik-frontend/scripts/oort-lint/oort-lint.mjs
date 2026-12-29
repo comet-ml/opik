@@ -81,22 +81,22 @@ export function inScope(file) {
 export function parseDiff(diff) {
   const added = new Map();
   const removed = [];
-  let lines = null;
+  let file = null;
   let unread = 0;
   for (const line of diff.split("\n")) {
     // Added code can start with "++ ", which git prints as "+++ ", the same as
     // a file header. Only the counts in "@@" tell the two apart.
     if (unread > 0) {
       if (line.startsWith("\\")) continue;
-      if (line.startsWith("-")) removed.at(-1).push(line.slice(1).trim());
+      if (line.startsWith("-")) removed.at(-1).lines.push(line.slice(1).trim());
       unread--;
       continue;
     }
     if (line.startsWith("+++ ")) {
       // Git ends a path that has a space in it with a tab.
       const target = line.slice(4).replace(/\t$/, "");
-      lines = target === "/dev/null" ? null : new Set();
-      if (lines) added.set(target.replace(/^b\//, ""), lines);
+      file = target === "/dev/null" ? null : target.replace(/^b\//, "");
+      if (file) added.set(file, new Set());
       continue;
     }
     const hunk = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
@@ -104,8 +104,8 @@ export function parseDiff(diff) {
     const start = Number(hunk[2]);
     const count = Number(hunk[3] ?? 1);
     unread = Number(hunk[1] ?? 1) + count;
-    removed.push([]);
-    for (let n = start; lines && n < start + count; n++) lines.add(n);
+    removed.push({ file, lines: [] });
+    for (let n = start; file && n < start + count; n++) added.get(file).add(n);
   }
   return { added, removed };
 }
@@ -125,10 +125,29 @@ export function duplicateSeverity(file, text) {
     : copy.severity;
 }
 
-// A component cut out of a page into its own file is a new file, but not a new
-// component.
 export function definesComponent(text, name) {
   return new RegExp(`\\b(const|function|class) ${name}\\b`).test(text);
+}
+
+export function importsFile(from, text, file) {
+  return Array.from(text.matchAll(IMPORT_SOURCE), ([, source]) =>
+    source.startsWith("@/")
+      ? `src/${source.slice(2)}`
+      : path.posix.join(path.posix.dirname(from), source),
+  ).includes(file.replace(/\.tsx$/, ""));
+}
+
+// A component cut out of a page into its own file is not a new component. It is
+// often rewritten on the way, so its code can't prove that. The page can: it
+// lost the component and now imports it.
+export function wasCutOut(file, removed, read) {
+  const name = path.basename(file, ".tsx");
+  return removed.some(
+    ({ file: from, lines: gone }) =>
+      from &&
+      definesComponent(gone.join("\n"), name) &&
+      importsFile(from, read(from), file),
+  );
 }
 
 export function styleProblems(file, text) {
@@ -171,7 +190,7 @@ function movedChars(block, at, text, index, isAdded) {
 // Each deleted line excuses one added line, so pasting it twice is still new.
 export function dropMoved(problems, { added, removed }, read) {
   const places = new Map();
-  removed.forEach((block, b) =>
+  removed.forEach(({ lines: block }, b) =>
     block.forEach((line, at) => {
       if (!places.has(line)) places.set(line, []);
       places.get(line).push({ block, at, key: `${b}:${at}` });
@@ -351,11 +370,10 @@ export function lintFiles(files) {
 }
 
 function duplicateProblems(newFiles, removed) {
-  const removedCode = removed.flat().join("\n");
   return newFiles.flatMap((file) => {
     const severity = duplicateSeverity(file, readSource(file));
+    if (!severity || wasCutOut(file, removed, readSource)) return [];
     const name = path.basename(file, ".tsx");
-    if (!severity || definesComponent(removedCode, name)) return [];
     return [
       {
         file,

@@ -16,10 +16,12 @@ import {
   dropMoved,
   inScope,
   duplicateSeverity,
+  importsFile,
   isIgnored,
   keepAdded,
   parseDiff,
   styleProblems,
+  wasCutOut,
 } from "./oort-lint.mjs";
 
 const FRONTEND_DIR = path.resolve(import.meta.dirname, "../..");
@@ -50,7 +52,12 @@ describe("parseDiff", () => {
 
     expect([...added.keys()]).toEqual(["src/a.tsx"]);
     expect([...added.get("src/a.tsx")]).toEqual([4, 5, 12]);
-    expect(removed).toEqual([[], ["old"], ["gone", "gone"], ["deleted"]]);
+    expect(removed).toEqual([
+      { file: "src/a.tsx", lines: [] },
+      { file: "src/a.tsx", lines: ["old"] },
+      { file: "src/a.tsx", lines: ["gone", "gone"] },
+      { file: null, lines: ["deleted"] },
+    ]);
   });
 
   it("reads a path with a space, and code that looks like a file header", () => {
@@ -69,7 +76,10 @@ describe("parseDiff", () => {
 
     expect([...added.keys()]).toEqual(["src/a b.tsx"]);
     expect([...added.get("src/a b.tsx")]).toEqual([1, 2, 11]);
-    expect(removed).toEqual([["-- total;"], []]);
+    expect(removed.map((r: { lines: string[] }) => r.lines)).toEqual([
+      ["-- total;"],
+      [],
+    ]);
   });
 });
 
@@ -103,7 +113,7 @@ describe("dropMoved", () => {
         added: new Map([
           ["a", new Set(addedLines ?? text.map((_, i) => i + 1))],
         ]),
-        removed,
+        removed: removed.map((lines) => ({ file: "b", lines })),
       },
       () => text.join("\n"),
     ).map(({ line }: { line: number }) => line);
@@ -150,7 +160,10 @@ describe("dropMoved", () => {
     expect(
       dropMoved(
         problems,
-        { added: new Map([["a", new Set([1])]]), removed: [[line]] },
+        {
+          added: new Map([["a", new Set([1])]]),
+          removed: [{ file: "b", lines: [line] }],
+        },
         () => line,
       ),
     ).toEqual([]);
@@ -167,6 +180,43 @@ describe("definesComponent", () => {
     ["const OldRunBadge = () => {", false],
   ])("%s defines RunBadge: %s", (text, want) => {
     expect(definesComponent(text, "RunBadge")).toBe(want);
+  });
+});
+
+describe("wasCutOut", () => {
+  const PAGE = "src/v2/pages/Runs/RunsPage.tsx";
+  const CHIP = "src/v2/pages/Runs/Chip.tsx";
+  const GONE = [{ file: PAGE, lines: ["const Chip = ({ a }) => <b>{a}</b>;"] }];
+  const cutOut = (page: string, removed: object[] = GONE) =>
+    wasCutOut(CHIP, removed, () => page);
+
+  it.each([
+    ["now imports it", 'import Chip from "./Chip";', true],
+    ["imports it by alias", 'import Chip from "@/v2/pages/Runs/Chip";', true],
+    ["doesn't import it", 'import { Tag } from "@/ui/tag";', false],
+    ["imports another Chip", 'import Chip from "@/shared/Chip/Chip";', false],
+  ])("a page that lost its own Chip and %s: %s", (_, page, want) => {
+    expect(cutOut(page)).toBe(want);
+  });
+
+  it("is false when the page never had the component, or is deleted", () => {
+    const page = 'import Chip from "./Chip";';
+
+    expect(cutOut(page, [{ file: PAGE, lines: ["<Tag />"] }])).toBe(false);
+    expect(cutOut(page, [{ ...GONE[0], file: null }])).toBe(false);
+  });
+
+  it("follows a relative import out of the page's folder", () => {
+    expect(importsFile(PAGE, 'import C from "../Home/Chip";', CHIP)).toBe(
+      false,
+    );
+    expect(
+      importsFile(
+        PAGE,
+        'import C from "../Home/Chip";',
+        "src/v2/pages/Home/Chip.tsx",
+      ),
+    ).toBe(true);
   });
 });
 
@@ -584,6 +634,15 @@ describe("code that was only moved", () => {
     r.git("add", "-A");
 
     expect(r.problems(["--base", "HEAD"])).toEqual({ status: 0, found: [] });
+  });
+
+  it("reports a new component that only shares its name with a deleted one", () => {
+    const file = `${PAGES}/other/RunBadge.tsx`;
+    r.write(file, "export const RunBadge = () => <b>new</b>;\n");
+
+    expect(r.problems(["--base", "HEAD", file]).found).toEqual([
+      "src/pages/other/RunBadge.tsx:1 duplicate-component",
+    ]);
   });
 
   it("still reports what is new in a file with moved code", () => {
