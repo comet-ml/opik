@@ -127,6 +127,13 @@ describe("isIgnored", () => {
     ["without a reason", "// oort-ignore hex-color:\nx", false],
     ["without a reason in JSX", "{/* oort-ignore hex-color: */}\nx", false],
     ["on the line below", "a\nx\n// oort-ignore hex-color: logo", false],
+    ["after code on the line above", "a // oort-ignore hex-color: b\nx", false],
+    [
+      "in JSX before code above",
+      "{/* oort-ignore hex-color: b */} a\nx",
+      false,
+    ],
+    ["indented above", "  /* oort-ignore hex-color: logo */\n  x", true],
   ])("a comment %s: %s", (_, text, want) => {
     expect(isIgnored(problem, text)).toBe(want);
   });
@@ -419,6 +426,45 @@ describe("oort-lint.mjs on a git repository", () => {
     expect(result.stdout).toContain(
       "::error file=apps/opik-frontend/src/pages/Old.tsx,line=2,col=",
     );
+  });
+});
+
+describe("a developer's own git settings", () => {
+  const PAGES = "apps/opik-frontend/src/pages";
+  const OLD = 'export const old = "text-light-slate";\n';
+  let r: ReturnType<typeof createRepo>;
+
+  beforeAll(() => {
+    r = createRepo();
+    r.write(`${PAGES}/Between.tsx`, `\n${OLD}\n`);
+    r.write(`${PAGES}/Moved.tsx`, OLD);
+    r.commit("base");
+    r.write(`${PAGES}/Between.tsx`, `// new\n\n${OLD}\n// new\n`);
+    r.write(`${PAGES}/Größe.tsx`, 'export const g = "text-light-slate";\n');
+    r.git("mv", `${PAGES}/Moved.tsx`, `${PAGES}/Renamed.tsx`);
+    r.git("add", "-A");
+  });
+
+  afterAll(() => r.cleanup());
+
+  it.each([
+    ["core.quotePath", "true"],
+    ["diff.mnemonicPrefix", "true"],
+    ["diff.noprefix", "true"],
+    ["diff.renames", "false"],
+    ["diff.interHunkContext", "50"],
+    ["color.ui", "always"],
+  ])("%s=%s changes nothing", (key, value) => {
+    const { stdout } = r.run(["--base", "HEAD", "--json"], {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: key,
+      GIT_CONFIG_VALUE_0: value,
+    });
+
+    const found = (JSON.parse(stdout) as Problem[]).map(
+      (p) => `${path.basename(p.file).normalize()}:${p.line} ${p.check}`,
+    );
+    expect(found).toEqual(["Größe.tsx:1 light-slate-text"]);
   });
 });
 
