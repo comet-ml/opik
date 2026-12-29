@@ -126,6 +126,13 @@ public class ServiceTogglesConfig {
     @Getter(AccessLevel.NONE)
     boolean topicsEnabled;
 
+    // Set per request by the toggles endpoint, never from config, like customChartsEnabledForWorkspace: the caller's
+    // workspace is in judgeAlignment.enabledWorkspaces.
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @With
+    @Getter(AccessLevel.NONE)
+    boolean judgeAlignmentEnabled;
+
     /**
      * The one check for every Python evaluator, trace, thread and span alike: they are on, and either no users are
      * listed in {@link #pythonEvaluatorUsers} or the user is one of them. Creating or editing a rule checks the caller;

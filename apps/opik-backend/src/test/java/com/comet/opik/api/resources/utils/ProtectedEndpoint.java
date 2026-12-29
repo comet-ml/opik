@@ -45,6 +45,10 @@ public record ProtectedEndpoint(
         return withJsonBody("PUT", path, permissions);
     }
 
+    public static ProtectedEndpoint put(String path, Entity<?> entity, WorkspaceUserPermission... permissions) {
+        return new ProtectedEndpoint("PUT", path, entity, List.of(permissions));
+    }
+
     public static ProtectedEndpoint patch(String path, WorkspaceUserPermission... permissions) {
         return withJsonBody("PATCH", path, permissions);
     }

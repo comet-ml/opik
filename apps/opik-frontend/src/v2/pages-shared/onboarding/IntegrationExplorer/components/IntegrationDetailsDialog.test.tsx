@@ -162,17 +162,80 @@ describe("IntegrationDetailsDialog", () => {
     expect(queryRunButton()).not.toBeInTheDocument();
   });
 
-  it("copies the code, set to log to the user's project", () => {
-    const { title } = renderDialog("openai");
-    const step = screen.getByText(
-      `2. Run the following code to get started with ${title}`,
-    ).parentElement!.parentElement!;
+  it.each(["test-api-key", ""])(
+    "copies code that logs to the user's project and never holds the API key (%j)",
+    (apiKey) => {
+      useAppStore.setState({
+        user: { ...useAppStore.getState().user, apiKey },
+      });
+      for (const { id } of INTEGRATIONS.filter(({ code }) => code)) {
+        vi.mocked(copy).mockClear();
+        const { unmount } = renderDialog(id);
 
-    fireEvent.click(within(step).getAllByRole("button").at(-1)!);
+        fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
 
-    expect(copy).toHaveBeenCalledWith(
-      expect.stringContaining('configure(project_name="test-project")'),
+        const copied = vi.mocked(copy).mock.calls[0][0];
+        expect(copied).toContain('configure(project_name="test-project")');
+        expect(copied).not.toContain("test-api-key");
+        expect(trackEvent).toHaveBeenLastCalledWith(
+          "opik_onboarding_code_copied",
+          expect.objectContaining({ integration: id }),
+        );
+        unmount();
+      }
+    },
+  );
+
+  it("copies the API key next to the code and tracks where", () => {
+    renderDialog("gemini");
+    fireEvent.click(screen.getByRole("button", { name: "Copy API key" }));
+
+    expect(copy).toHaveBeenCalledExactlyOnceWith("test-api-key");
+    expect(trackEvent).toHaveBeenCalledExactlyOnceWith(
+      "opik_onboarding_api_key_copied",
+      expect.objectContaining({
+        location: "integration-dialog",
+        integration: "gemini",
+      }),
     );
+  });
+
+  it("doesn't mention an API key when the user has none", () => {
+    useAppStore.setState({
+      user: { ...useAppStore.getState().user, apiKey: "" },
+    });
+    renderDialog("gemini");
+    expect(screen.queryByText(/API key/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Copy API key" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers the coding agent prompt, except for OpenClaw", () => {
+    const { unmount } = renderDialog("gemini");
+    const pageUrl = window.location.href;
+
+    fireEvent.click(screen.getByRole("button", { name: "Open in Claude" }));
+    window.location.href = pageUrl;
+
+    expect(copy).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(
+        /OPIK_API_KEY=test-api-key\n.*\nOPIK_PROJECT_NAME=test-project/,
+      ),
+    );
+    expect(trackEvent).toHaveBeenCalledExactlyOnceWith(
+      "opik_onboarding_prompt_action",
+      expect.objectContaining({
+        action: "open_claude_desktop",
+        integration: "gemini",
+      }),
+    );
+    unmount();
+
+    renderDialog("openclaw");
+    expect(
+      screen.queryByRole("button", { name: "Open in Claude" }),
+    ).not.toBeInTheDocument();
   });
 
   it.each([EXAMPLE_RUNS.openai, EXAMPLE_RUNS.anthropic])(

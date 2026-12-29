@@ -163,11 +163,10 @@ class RetentionRuleServiceImpl implements RetentionRuleService {
 
             if (result == 0) {
                 // Could be not found or already deactivated — check existence
-                dao.findById(id, workspaceId)
-                        .orElseThrow(() -> {
-                            log.warn("Retention rule '{}' not found in workspace '{}'", id, workspaceId);
-                            return new NotFoundException(RULE_NOT_FOUND);
-                        });
+                if (dao.findById(id, workspaceId).isEmpty()) {
+                    log.warn("Retention rule '{}' not found in workspace '{}'", id, workspaceId);
+                    throw new NotFoundException(RULE_NOT_FOUND);
+                }
                 log.info("Retention rule '{}' was already deactivated in workspace '{}'", id, workspaceId);
             } else {
                 log.info("Deactivated retention rule '{}' in workspace '{}'", id, workspaceId);

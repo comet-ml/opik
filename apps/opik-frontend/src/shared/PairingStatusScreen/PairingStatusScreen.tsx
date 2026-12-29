@@ -10,6 +10,7 @@ export type PairingErrorKind =
   | "invalid_link"
   | "tampered_link"
   | "expired_link"
+  | "not_allowed"
   | "unreachable"
   | "insecure_context"
   | "v1_workspace";
@@ -66,6 +67,12 @@ function getCopy(props: PairingStatusScreenProps): {
       return {
         headline: "This pairing link has expired",
         subtitle: "Run the CLI command again to generate a fresh link.",
+      };
+    case "not_allowed":
+      return {
+        headline: "You can't pair in this workspace",
+        subtitle:
+          "Sign in again, or ask a workspace admin for permission to connect agents. Then run the CLI command again.",
       };
     case "unreachable":
       return {

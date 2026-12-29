@@ -185,6 +185,21 @@ class BudgetGuardTest {
     }
 
     @Test
+    void chargesTheRequestedModelsPriceWhenTheProviderAnswersAsAnother() {
+        var guard = BudgetGuard.create(new BigDecimal("999"), "gpt-4o", factoryFor("gpt-4o", "openai"),
+                organizationPricingGpt4oAt1And10());
+        var response = ChatResponse.builder()
+                .aiMessage(AiMessage.from("ok"))
+                .modelName("gpt-4o-mini")
+                .tokenUsage(responseWith(1_000_000, 100_000).tokenUsage())
+                .build();
+
+        guard.track(Mono.just(response)).block();
+
+        assertThat(guard.spentUsd()).isEqualByComparingTo("2");
+    }
+
+    @Test
     void loadWithoutALimitLooksUpNoPrices() {
         var modelPriceService = mock(ModelPriceService.class);
 

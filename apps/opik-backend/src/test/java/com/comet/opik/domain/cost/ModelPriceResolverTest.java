@@ -5,6 +5,7 @@ import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -12,6 +13,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -61,6 +63,91 @@ class ModelPriceResolverTest {
     @MethodSource("unmatchedNames")
     void resolveWhenNothingMatchesReturnsEmpty(String modelName, String provider) {
         assertThat(ModelPriceResolver.resolve(modelName, provider)).isEmpty();
+    }
+
+    private static Optional<ModelPriceResolver.PriceMatch> resolveSpan(String modelName, String provider,
+            PriceLayers layers) {
+        return ModelPriceResolver.resolveForProvider(modelName, ProviderRegistry.resolve(provider, modelName), layers);
+    }
+
+    private static Stream<Arguments> namesOnlyTheirProviderFilesInFull() {
+        return Stream.of(
+                Arguments.of("meta-llama/llama-3.3-70b-instruct", "openrouter", "meta-llama/llama-3.3-70b-instruct",
+                        "openrouter", NameForm.EXACT),
+                Arguments.of("google/gemini-3.8-flash", "openrouter", "google/gemini-3.8-flash", "openrouter",
+                        NameForm.EXACT),
+                Arguments.of("deepseek/deepseek-v4.1-flash-1214", "openrouter", "deepseek/deepseek-v4.1-flash-1214",
+                        "openrouter", NameForm.EXACT),
+                Arguments.of("deepseek/deepseek-v4.1-flash-20261214", "openrouter", "deepseek/deepseek-v4.1-flash",
+                        "openrouter", NameForm.DATE_STRIPPED),
+                Arguments.of("qwen/qwen3.8-27b", "groq", "qwen/qwen3.8-27b", "groq", NameForm.EXACT),
+                Arguments.of("Qwen/Qwen3.8-27B", "groq", "qwen/qwen3.8-27b", "groq", NameForm.LOWER_CASED),
+                Arguments.of("accounts/fireworks/models/gpt-oss-120b", "fireworks_ai",
+                        "accounts/fireworks/models/gpt-oss-120b", "fireworks_ai", NameForm.EXACT),
+                Arguments.of("meta-llama/Llama-3.3-70B-Instruct-Turbo", "together",
+                        "meta-llama/Llama-3.3-70B-Instruct-Turbo", "together_ai", NameForm.EXACT),
+                Arguments.of("perplexity/glm-5.3", "perplexity", "perplexity/glm-5.3", "perplexity", NameForm.EXACT));
+    }
+
+    @ParameterizedTest(name = "{0} on {1}")
+    @MethodSource("namesOnlyTheirProviderFilesInFull")
+    void resolveForProviderPricesASpanNothingElsePricesFromItsProvidersRowForTheFullName(String modelName,
+            String provider, String rowName, String rowProvider, NameForm nameForm) {
+        var builtIn = ModelPriceTable.get(rowName, rowProvider);
+        var expected = ModelPriceResolver.PriceMatch.builder()
+                .price(builtIn.price())
+                .provider(rowProvider)
+                .nameForm(nameForm)
+                .builtIn(builtIn)
+                .foundByFullName(true)
+                .build();
+
+        assertThat(resolveSpan(modelName, provider, PriceLayers.BUILT_IN_ONLY)).contains(expected);
+        assertThat(ModelPriceResolver.resolve(modelName, provider)).isEmpty();
+    }
+
+    @Test
+    void resolveForProviderOnlyFillsTheVendorPrefixedNamesTheOtherLookupsLeaveWithoutAPrice() {
+        var vendorPrefixed = ModelPriceTable.builtInPrices().stream()
+                .filter(builtIn -> ModelPriceTable.parseModelName(builtIn.modelName()).contains("/"))
+                .toList();
+
+        assertThat(vendorPrefixed).extracting(BuiltInModelPrice::provider)
+                .contains("openrouter", "groq", "fireworks_ai", "together_ai");
+        assertThat(vendorPrefixed).allSatisfy(builtIn -> {
+            String name = ModelPriceTable.parseModelName(builtIn.modelName());
+            var fullNameRow = ModelPriceTable.get(name, builtIn.provider());
+            var priced = ModelPriceResolver.resolve(name, builtIn.provider());
+            var span = resolveSpan(name, builtIn.provider(), PriceLayers.BUILT_IN_ONLY);
+            if (priced.isPresent()) {
+                assertThat(span).isEqualTo(priced);
+            } else if (fullNameRow.price().hasTokenPrices() || fullNameRow.price().isPricedPerUnit()) {
+                assertThat(span).map(ModelPriceResolver.PriceMatch::builtIn).contains(fullNameRow);
+            } else {
+                assertThat(span).isEmpty();
+            }
+        });
+    }
+
+    @ParameterizedTest(name = "{0} on {1}")
+    @CsvSource({
+            "meta-llama/llama-3.3-70b-instruct, groq",
+            "meta-llama/llama-3.3-70b-instruct:free, openrouter",
+            "meta-llama/llama-3.3-70b-instruct, llm-gateway.example.com"})
+    void resolveForProviderIsEmptyWhenTheSpansProviderDoesNotListTheModel(String modelName, String provider) {
+        assertThat(resolveSpan(modelName, provider, PriceLayers.BUILT_IN_ONLY)).isEmpty();
+    }
+
+    @Test
+    void resolveForProviderKeepsAnOrganizationRowAsItIsOverTheRowForTheFullName() {
+        var row = fixed("qwen/qwen3.8-27b", "groq", "1.00");
+
+        var match = resolveSpan("qwen/qwen3.8-27b", "groq", layers(row)).orElseThrow();
+
+        assertThat(match.customRow()).isEqualTo(row);
+        assertThat(match.builtIn()).isNull();
+        assertThat(match.price().inputPrice()).isEqualByComparingTo("0.000001");
+        assertThat(match.price().outputPrice()).isEqualByComparingTo("0");
     }
 
     private static final String GATEWAY_HOST = "llm-gateway.example.com";
