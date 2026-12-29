@@ -13,11 +13,16 @@ import com.comet.opik.domain.FeedbackScoreService;
 import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.TraceSearchCriteria;
 import com.comet.opik.domain.TraceService;
+import com.comet.opik.domain.evaluators.UserLog;
+import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.ProviderFailures;
+import com.comet.opik.infrastructure.FreeModelConfig;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.OnlineScoringStreamConfigurationAdapter;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException;
 import com.comet.opik.utils.AsyncUtils;
+import com.comet.opik.utils.Offload;
 import jakarta.validation.constraints.NotNull;
 import lombok.NonNull;
 import org.apache.commons.lang3.StringUtils;
@@ -163,6 +168,31 @@ public abstract class OnlineScoringBaseScorer<M extends RedisSubscriberMessage> 
                         idName, id, ruleName, reason),
                 () -> userFacingLogger.error("Unexpected error while scoring {} '{}' with rule '{}', error type '{}'",
                         idName, id, ruleName, ProviderFailures.rootType(error)));
+    }
+
+    /**
+     * Runs a judge unless it uses the free model and its organization is over the daily limit. The rule's logs say so
+     * once a day, instead of once for each trace.
+     */
+    protected Mono<Void> withinFreeModelLimit(@NonNull ChatCompletionService chatCompletionService, String model,
+            @NonNull String workspaceId, @NonNull UUID ruleId, @NonNull Logger userFacingLogger,
+            @NonNull Mono<Void> judge) {
+        if (!FreeModelConfig.FREE_MODEL.equals(model)) {
+            return judge;
+        }
+        var mdc = Map.of(
+                UserLog.MARKER, UserLog.AUTOMATION_RULE_EVALUATOR.name(),
+                UserLog.WORKSPACE_ID, workspaceId,
+                UserLog.RULE_ID, ruleId.toString());
+        Runnable report = () -> {
+            try (var _ = wrapWithMdc(mdc)) {
+                userFacingLogger.error("Scoring requests refused, reason '{}'",
+                        ProviderRequestRefusedException.Reason.FREE_MODEL_DAILY_LIMIT.getMessage());
+            }
+        };
+        return Mono.deferContextual(ctx -> Offload.blocking(() -> chatCompletionService.checkFreeModelDailyLimit(
+                workspaceId, ctx.getOrDefault(RequestContext.ORGANIZATION_ID, null), ruleId, report)))
+                .then(judge);
     }
 
     /**

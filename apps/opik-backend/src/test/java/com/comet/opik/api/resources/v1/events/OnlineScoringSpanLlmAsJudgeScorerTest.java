@@ -22,6 +22,7 @@ import com.comet.opik.domain.evaluation.OnlineEvaluationRecorder;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.structuredoutput.ToolCallingStrategy;
+import com.comet.opik.infrastructure.FreeModelConfig;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.llm.LlmModelRegistryTestUtils;
@@ -40,6 +41,7 @@ import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import io.dropwizard.util.Duration;
+import jakarta.ws.rs.BadRequestException;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
 import org.junit.jupiter.api.AfterEach;
@@ -65,8 +67,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -217,6 +221,20 @@ class OnlineScoringSpanLlmAsJudgeScorerTest {
         if (mockedFactory != null) {
             mockedFactory.close();
         }
+    }
+
+    @Test
+    void freeModelJudgeOverTheDailyLimitDoesNoWork() {
+        var code = JsonUtils.readValue(EVALUATOR_JSON_INLINE.replace("gpt-test", FreeModelConfig.FREE_MODEL),
+                SpanLlmAsJudgeCode.class);
+        var message = buildMessage(createSpan(), code);
+        doThrow(new BadRequestException()).when(aiProxyService)
+                .checkFreeModelDailyLimit(eq(message.workspaceId()), any(), eq(message.ruleId()), any());
+
+        assertThatThrownBy(() -> scorer.score(message).block()).isInstanceOf(BadRequestException.class);
+
+        verify(aiProxyService, never()).scoreTrace(any(), any(), any());
+        verifyNoInteractions(llmProviderFactory, feedbackScoreService);
     }
 
     @Test

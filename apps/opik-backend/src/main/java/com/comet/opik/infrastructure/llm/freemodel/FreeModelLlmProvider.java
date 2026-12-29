@@ -6,6 +6,7 @@ import com.comet.opik.infrastructure.llm.LlmProviderLangChainMapper;
 import dev.langchain4j.model.openai.internal.OpenAiClient;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
+import dev.langchain4j.model.openai.internal.shared.StreamOptions;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +26,7 @@ public class FreeModelLlmProvider implements LlmProviderService {
     private final @NonNull String actualModel;
     private final boolean isReasoningModel;
     private final @NonNull String reasoningEffort;
+    private final @NonNull FreeModelConfig config;
 
     @Override
     public ChatCompletionResponse generate(@NonNull ChatCompletionRequest request, @NonNull String workspaceId) {
@@ -46,6 +48,13 @@ public class FreeModelLlmProvider implements LlmProviderService {
         var transformedRequest = transformRequest(request);
         log.debug("Transformed model from '{}' to '{}' for Free Model provider (streaming)",
                 request.model(), transformedRequest.model());
+        if (config.hasLimits()) {
+            // The usage is what the daily limit counts
+            transformedRequest = ChatCompletionRequest.builder()
+                    .from(transformedRequest)
+                    .streamOptions(StreamOptions.builder().includeUsage(true).build())
+                    .build();
+        }
         openAiClient.chatCompletion(transformedRequest)
                 .onPartialResponse(handleMessage)
                 .onComplete(handleClose)
@@ -82,7 +91,7 @@ public class FreeModelLlmProvider implements LlmProviderService {
             temperature = FreeModelConfig.OPENAI_REASONING_MODEL_MIN_TEMPERATURE;
         }
 
-        return ChatCompletionRequest.builder()
+        var transformed = ChatCompletionRequest.builder()
                 .model(actualModel)
                 .messages(request.messages())
                 .temperature(temperature)
@@ -102,7 +111,13 @@ public class FreeModelLlmProvider implements LlmProviderService {
                 .toolChoice(request.toolChoice())
                 .parallelToolCalls(request.parallelToolCalls())
                 .reasoningEffort(reasoningEffort)
-                .customParameters(request.customParameters())
-                .build();
+                .customParameters(request.customParameters());
+        if (config.hasLimits()) {
+            // The installation pays, so the caller doesn't choose how much a call can cost
+            transformed.n(null)
+                    .customParameters(null)
+                    .maxCompletionTokens(config.capAnswerTokens(request.maxCompletionTokens()));
+        }
+        return transformed.build();
     }
 }

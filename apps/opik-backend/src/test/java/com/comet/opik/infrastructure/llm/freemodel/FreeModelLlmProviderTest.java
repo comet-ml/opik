@@ -42,7 +42,7 @@ class FreeModelLlmProviderTest {
 
         String actualModel = "gpt-5-nano";
         FreeModelLlmProvider provider = new FreeModelLlmProvider(mockClient, actualModel, isReasoningModel,
-                REASONING_EFFORT);
+                REASONING_EFFORT, new FreeModelConfig());
 
         ChatCompletionRequest request = ChatCompletionRequest.builder()
                 .model(FreeModelConfig.FREE_MODEL)
@@ -82,7 +82,7 @@ class FreeModelLlmProviderTest {
 
         String actualModel = "gpt-5-nano";
         FreeModelLlmProvider provider = new FreeModelLlmProvider(mockClient, actualModel, isReasoningModel,
-                REASONING_EFFORT);
+                REASONING_EFFORT, new FreeModelConfig());
 
         ChatCompletionRequest request = ChatCompletionRequest.builder()
                 .model(FreeModelConfig.FREE_MODEL)
@@ -123,7 +123,7 @@ class FreeModelLlmProviderTest {
         when(mockClient.chatCompletion(any())).thenAnswer(invocation -> mock(Object.class));
 
         FreeModelLlmProvider provider = new FreeModelLlmProvider(mockClient, "gpt-5-nano", false,
-                REASONING_EFFORT);
+                REASONING_EFFORT, new FreeModelConfig());
 
         ChatCompletionRequest request = ChatCompletionRequest.builder()
                 .model(FreeModelConfig.FREE_MODEL)
