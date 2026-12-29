@@ -65,12 +65,12 @@ class ModelPriceResolver {
      * The price to bill, and the row the span matched: the organization's {@code customRow}, else a built-in one. For
      * an alias, {@code targetRow} is the organization's row it led to, if it led to one. {@code builtIn} is the
      * built-in row under the price: the one matched, or the base an organization row's rates replace.
-     * {@code foundByFullName} is set when the full {@code <vendor>/<model>} name is the only one with a price.
+     * {@code pricedOnlyByFullName} is set when the full {@code <vendor>/<model>} name is the only one with a price.
      */
     @Builder(toBuilder = true)
     record PriceMatch(@NonNull ModelPrice price, @NonNull String provider, @NonNull NameForm nameForm,
             @Nullable CustomModelPrice customRow, @Nullable CustomModelPrice targetRow,
-            @Nullable BuiltInModelPrice builtIn, boolean foundByFullName) {
+            @Nullable BuiltInModelPrice builtIn, boolean pricedOnlyByFullName) {
 
         /** The organization's fixed row whose rates the price carries: the matched row, or the one an alias led to. */
         @Nullable CustomModelPrice fixedRow() {
@@ -111,7 +111,7 @@ class ModelPriceResolver {
                 .or(() -> resolvedProvider
                         .flatMap(provider -> findUnderFullName(modelName, ProviderRegistry.priceLookupOrder(provider),
                                 spellings(ModelPriceTable.parseModelName(modelName))))
-                        .map(found -> found.toBuilder().foundByFullName(true).build()));
+                        .map(found -> found.toBuilder().pricedOnlyByFullName(true).build()));
         if (log.isDebugEnabled()) {
             match.ifPresentOrElse(
                     found -> log.debug("Found model price, model '{}', provider '{}', name form '{}'", modelName,
@@ -220,7 +220,7 @@ class ModelPriceResolver {
                             .nameForm(alias.nameForm())
                             .customRow(alias.row())
                             .targetRow(match.customRow())
-                            .foundByFullName(false)
+                            .pricedOnlyByFullName(false)
                             .build())
                     .or(() -> findBuiltIn(modelName, resolvedProvider, lookupOrder, spellings));
         }
@@ -282,7 +282,7 @@ class ModelPriceResolver {
                         .map(vendorMatch -> findUnderFullName(modelName, lookupOrder, spellings)
                                 .filter(ownMatch -> replacesVendorPrice(ownMatch, vendorMatch))
                                 .map(ownMatch -> ownMatch.toBuilder()
-                                        .foundByFullName(!hasRate(vendorMatch))
+                                        .pricedOnlyByFullName(!hasRate(vendorMatch))
                                         .build())
                                 .orElse(vendorMatch)));
     }

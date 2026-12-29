@@ -99,7 +99,7 @@ class ModelPriceResolverTest {
                 .provider(rowProvider)
                 .nameForm(nameForm)
                 .builtIn(builtIn)
-                .foundByFullName(true)
+                .pricedOnlyByFullName(true)
                 .build();
 
         assertThat(resolveSpan(modelName, provider, PriceLayers.BUILT_IN_ONLY)).contains(expected);
@@ -194,15 +194,15 @@ class ModelPriceResolverTest {
     }
 
     @Test
-    void resolveForProviderMarksAGatewaysPriceThatReplacesAVendorsFreeOneAsFoundByFullName() {
+    void resolveForProviderMarksAGatewaysPriceThatReplacesAVendorsFreeOneAsPricedOnlyByFullName() {
         var match = resolveSpan("z-ai/glm-4.7-flash", "openrouter", PriceLayers.BUILT_IN_ONLY).orElseThrow();
 
         assertThat(match.builtIn()).isEqualTo(ModelPriceTable.get("z-ai/glm-4.7-flash", "openrouter"));
-        assertThat(match.foundByFullName()).isTrue();
+        assertThat(match.pricedOnlyByFullName()).isTrue();
     }
 
     @Test
-    void resolveForProviderNeverMarksAnAliasAsFoundByFullName() {
+    void resolveForProviderNeverMarksAnAliasAsPricedOnlyByFullName() {
         String model = "aide-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(16).toLowerCase(Locale.ROOT));
         var row = alias(model, "openrouter", "z-ai/glm-4.7-flash", "openrouter");
 
@@ -210,7 +210,7 @@ class ModelPriceResolverTest {
 
         assertThat(match.customRow()).isEqualTo(row);
         assertThat(match.builtIn()).isEqualTo(ModelPriceTable.get("z-ai/glm-4.7-flash", "openrouter"));
-        assertThat(match.foundByFullName()).isFalse();
+        assertThat(match.pricedOnlyByFullName()).isFalse();
     }
 
     @Test
@@ -223,7 +223,7 @@ class ModelPriceResolverTest {
         assertThat(match.customRow()).isEqualTo(row);
         assertThat(match.builtIn()).isEqualTo(gatewayEntry);
         assertThat(match.price().inputPrice()).isEqualByComparingTo("0.0000005");
-        assertThat(match.price().outputPrice()).isEqualByComparingTo(gatewayEntry.price().outputPrice());
+        assertThat(match.price().outputPrice()).isEqualByComparingTo("7.1E-7");
     }
 
     private static final String GATEWAY_HOST = "llm-gateway.example.com";

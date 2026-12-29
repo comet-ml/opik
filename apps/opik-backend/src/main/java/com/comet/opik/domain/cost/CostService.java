@@ -37,7 +37,7 @@ public class CostService {
     public static final Set<String> PRICING_METADATA_KEYS = Set.of(METADATA_MODEL_KEY, METADATA_COST_KEY);
 
     @Builder(toBuilder = true)
-    private record Estimate(@NonNull BigDecimal cost, boolean fromOrganization, boolean foundByFullName) {
+    private record Estimate(@NonNull BigDecimal cost, boolean fromOrganization, boolean pricedOnlyByFullName) {
     }
 
     /** Prices the usage as its provider's format reads it; the usage itself isn't changed. */
@@ -69,8 +69,8 @@ public class CostService {
             return PricedCost.builder().cost(estimate.cost()).source(CostSource.ORGANIZATION).build();
         }
         BigDecimal metadataCost = getCostFromMetadata(metadata);
-        // A price found by the full name only fills an empty cost, so the cost the client sent in the metadata stays.
-        boolean metadataCostStays = estimate.foundByFullName() && metadataCost.signum() != 0;
+        // A price that only the full name has just fills an empty cost, so the cost the client sent in the metadata stays.
+        boolean metadataCostStays = estimate.pricedOnlyByFullName() && metadataCost.signum() != 0;
         if (estimate.cost().compareTo(BigDecimal.ZERO) > 0 && !metadataCostStays) {
             return PricedCost.builder().cost(estimate.cost()).source(CostSource.BUILT_IN).build();
         }
@@ -91,7 +91,7 @@ public class CostService {
             Optional<String> resolvedProvider = pricer.resolveProvider(provider, modelName);
             Optional<ModelPriceResolver.PriceMatch> match = PRICE_LOOKUPS.resolveForProvider(modelName,
                     resolvedProvider, pricer.layers(), pricer.caller(), pricer.matches())
-                    .filter(found -> pricer.allowsFullNamePrices() || !found.foundByFullName());
+                    .filter(found -> pricer.allowsFullNamePrices() || !found.pricedOnlyByFullName());
             ModelPrice modelPrice = match.map(ModelPriceResolver.PriceMatch::price).orElse(DEFAULT_COST);
             SpanUsage spanUsage = SpanUsageFactory.create(resolvedProvider.orElse(null), usage);
             spanUsage.warnings().forEach(warning -> USAGE_WARNINGS.add(1,
@@ -101,7 +101,7 @@ public class CostService {
                     .cost(modelPrice.calculator().apply(modelPrice, spanUsage)
                             .add(SpanCostCalculator.unitRatesCost(modelPrice, spanUsage)))
                     .fromOrganization(fromOrganization)
-                    .foundByFullName(match.map(ModelPriceResolver.PriceMatch::foundByFullName).orElse(false))
+                    .pricedOnlyByFullName(match.map(ModelPriceResolver.PriceMatch::pricedOnlyByFullName).orElse(false))
                     .build();
         } catch (RuntimeException exception) {
             log.warn("Failed to estimate the cost of model '{}', provider '{}'", modelName, provider, exception);

@@ -1244,6 +1244,18 @@ describe("builtInLookup", () => {
       },
     );
 
+    it("finds the aggregator's own built-in price under a provider alias", () => {
+      const [vendor, aggregator] = aggregatorBuiltIns;
+      const own = {
+        ...aggregator,
+        model: "together_ai/openai/gpt-4o-mini",
+        provider: "together_ai",
+        input_price: "0.33",
+      };
+
+      expect(findBuiltIn([vendor, own], row.model, "Together")).toBe(own);
+    });
+
     it("keeps the vendor's built-in price when the aggregator's has no rate", () => {
       const [vendor, aggregator] = aggregatorBuiltIns;
       const unpriced = { ...aggregator, input_price: "0", output_price: "0" };

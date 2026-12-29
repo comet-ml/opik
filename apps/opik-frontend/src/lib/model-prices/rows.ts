@@ -170,6 +170,11 @@ const PROVIDER_ALIASES: Record<string, string> = {
   together: "together_ai",
 };
 
+export const canonicalProviderOf = (provider?: string | null) => {
+  const name = text(provider).toLowerCase();
+  return PROVIDER_ALIASES[name] ?? name;
+};
+
 // When a row's own provider files no price under the name without its vendor,
 // the backend looks under the vendor its name starts with: openai/gpt-4o-mini on
 // openrouter is priced over OpenAI's gpt-4o-mini. A row for any provider has no
@@ -182,7 +187,7 @@ export const vendorPriceKeyOf = (
   const slash = name.indexOf("/");
   if (!provider || slash <= 0) return undefined;
   const prefix = name.slice(0, slash).trim();
-  const vendor = PROVIDER_ALIASES[prefix] ?? prefix;
+  const vendor = canonicalProviderOf(prefix);
   return vendor === provider ? undefined : `${lookupKeyOf(name)}|${vendor}`;
 };
 

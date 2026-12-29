@@ -14,6 +14,7 @@ import type {
 import { CACHE_FIELDS, PRICE_FIELDS } from "./types";
 import {
   canonicalPrice,
+  canonicalProviderOf,
   identityOf,
   inheritedPrice,
   priceKeyOf,
@@ -141,7 +142,8 @@ export const builtInLookup = (builtIns: BuiltInPrice[]): BuiltInOf => {
     const key = priceKeyOf(price);
     if (!byPriceKey.has(key)) byPriceKey.set(key, price);
   });
-  return (row) => {
+  return ({ model, provider }) => {
+    const row = { model, provider: canonicalProviderOf(provider) };
     const vendorKey = vendorPriceKeyOf(row);
     const vendorPrice = vendorKey ? byPriceKey.get(vendorKey) : undefined;
     const gatewayPrice = byPriceKey.get(identityOf(row));
