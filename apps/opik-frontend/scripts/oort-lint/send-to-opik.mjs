@@ -57,7 +57,8 @@ export function buildScores(report, { id, projectName }) {
   }));
 }
 
-// Retrying is safe: the trace keeps its id and the scores are a PUT.
+// The first try can be saved even when its answer gets lost. The retry then
+// creates the same trace id again and gets a 409, which means it is there.
 export async function send(
   config,
   route,
@@ -77,7 +78,9 @@ export async function send(
     } catch (error) {
       if (last) throw error;
     }
-    if (response?.ok) return;
+    const alreadySaved =
+      attempt > 1 && request.method === "POST" && response?.status === 409;
+    if (response?.ok || alreadySaved) return;
     if (response && (response.status < 500 || last)) {
       throw new Error(
         `${request.method} ${route} failed with ${response.status}: ${await response.text()}`,

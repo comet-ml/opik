@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildScores,
   buildTrace,
@@ -96,24 +96,72 @@ describe("buildScores", () => {
 });
 
 describe("main", () => {
+  let dir: string;
+  let file: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "oort-send-"));
+    file = path.join(dir, "report.json");
+    writeFileSync(file, JSON.stringify(report));
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("sends the trace first, then its scores, to the given workspace", async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetch);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const code = await main([file], {
+      OPIK_API_KEY: "key",
+      OPIK_WORKSPACE: "ws",
+      OPIK_URL_OVERRIDE: "https://opik.test/api",
+      OPIK_PROJECT_NAME: "drift",
+    });
+
+    expect(code).toBe(0);
+    const calls = fetch.mock.calls as unknown as [
+      string,
+      { method: string; body: string; headers: Record<string, string> },
+    ][];
+    expect(calls.map(([url, { method }]) => `${method} ${url}`)).toEqual([
+      "POST https://opik.test/api/v1/private/traces",
+      "PUT https://opik.test/api/v1/private/traces/feedback-scores",
+    ]);
+    for (const [, { headers }] of calls)
+      expect(headers).toMatchObject({
+        authorization: "key",
+        "Comet-Workspace": "ws",
+      });
+    const trace = JSON.parse(calls[0][1].body);
+    const { scores } = JSON.parse(calls[1][1].body);
+    expect(trace.project_name).toBe("drift");
+    expect(scores).toEqual(
+      buildScores(report, { id: trace.id, projectName: "drift" }),
+    );
+  });
+
+  it("fails when Opik refuses the report", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("bad key", { status: 401 })),
+    );
+
+    await expect(
+      main([file], { OPIK_API_KEY: "key", OPIK_WORKSPACE: "ws" }),
+    ).rejects.toThrow("failed with 401: bad key");
   });
 
   it("skips without sending when the key is set but the workspace is not", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "oort-send-"));
-    const file = path.join(dir, "report.json");
-    writeFileSync(file, JSON.stringify(report));
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
 
-    try {
-      expect(await main([file], { OPIK_API_KEY: "key" })).toBe(0);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    expect(await main([file], { OPIK_API_KEY: "key" })).toBe(0);
 
     expect(fetch).not.toHaveBeenCalled();
     expect(log.mock.calls.join("\n")).toContain("OPIK_WORKSPACE is not set");
@@ -143,6 +191,23 @@ describe("send", () => {
     await send(config, "/v1/private/traces", request, 0);
 
     expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it("takes a 409 as saved only when a retry creates the trace again", async () => {
+    const answers = (...statuses: number[]) => {
+      const fetch = vi.fn();
+      for (const status of statuses)
+        fetch.mockResolvedValueOnce(new Response("conflict", { status }));
+      vi.stubGlobal("fetch", fetch);
+    };
+    const create = { method: "POST", body: "{}" };
+
+    answers(503, 409);
+    await expect(send(config, "/r", create, 0)).resolves.toBeUndefined();
+    answers(409);
+    await expect(send(config, "/r", create, 0)).rejects.toThrow("409");
+    answers(503, 409);
+    await expect(send(config, "/r", request, 0)).rejects.toThrow("409");
   });
 
   it("fails after the retry, and never retries a client error", async () => {
