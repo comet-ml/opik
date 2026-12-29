@@ -2,6 +2,7 @@ import dataclasses
 import logging
 import typing
 
+from opik import _logging
 from opik.exceptions import ConfigMismatch, ConfigNotFound
 from opik.rest_api import core as rest_api_core
 from .. import type_helpers
@@ -470,6 +471,14 @@ class Config:
                 field_types=field_types,
             )
         except rest_api_core.ApiError as e:
+            if e.status_code in (401, 403):
+                _logging.log_once_at_level(
+                    logging.WARNING,
+                    f"The API key is not allowed to create a config in project {project_name!r}. "
+                    "Using the fallback config.",
+                    logger,
+                )
+                return fallback
             if e.status_code != 409:
                 raise
             # Parallel caller created it first — fetch the current latest.

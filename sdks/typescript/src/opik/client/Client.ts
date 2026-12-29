@@ -123,6 +123,8 @@ export class OpikClient {
   // Process-wide prompt and config caches key their entries by server and workspace.
   private readonly cacheServerUrl: string;
   private cacheWorkspace: { apiKey: string; name: Promise<string> } | undefined;
+  /** Projects already warned about, so an agent that asks on every request logs one warning. */
+  private readonly refusedConfigProjects = new Set<string>();
 
   constructor(explicitConfig?: Partial<ConstructorOpikConfig>) {
     logger.debug("Initializing OpikClient with config:", explicitConfig);
@@ -2381,7 +2383,7 @@ export class OpikClient {
    *
    * With `fallback`:
    * - Backend errors return the fallback with `isFallback: true`
-   * - Empty project auto-creates from fallback values
+   * - Empty project auto-creates from fallback values, or returns the fallback if the API key can't create configs
    * - T is inferred from the fallback type
    *
    * Without `fallback`:
@@ -2589,7 +2591,7 @@ export class OpikClient {
    * - Explicit selector (named version / env / runner context) → throws ConfigNotFoundError.
    * - Default path: probes project-wide to distinguish "no prod tag" from "empty project".
    *   When version="latest" the initial fetch was already project-wide — skips the probe.
-   * - Empty project + fallback → auto-creates and returns the new blueprint.
+   * - Empty project + fallback → auto-creates and returns the new blueprint, or the fallback if the create is refused.
    * - Empty project + no fallback → throws ConfigNotFoundError.
    */
   private async _resolveNullBlueprint<T extends Record<string, unknown>>(
@@ -2669,6 +2671,15 @@ export class OpikClient {
           throw new ConfigNotFoundError(`Failed to create or fetch config in project "${projectName}".`);
         }
         blueprint = refetched;
+      } else if (error instanceof OpikApiError && (error.statusCode === 401 || error.statusCode === 403)) {
+        const message = `The API key is not allowed to create a config in project "${projectName}". Using the fallback config.`;
+        if (this.refusedConfigProjects.has(projectName)) {
+          logger.debug(message);
+        } else {
+          this.refusedConfigProjects.add(projectName);
+          logger.warn(message);
+        }
+        return this._makeFallbackConfig(fallback, maskId);
       } else {
         throw error;
       }
@@ -2769,7 +2780,7 @@ export class OpikClient {
         isExplicitBlueprintFromContext, isLatest, fallback,
       });
 
-      // _resolveNullBlueprint may return a ready-made fallback Config on network error
+      // _resolveNullBlueprint may return a ready-made fallback Config on network error or a refused create
       if (!(resolved instanceof Blueprint)) {
         return resolved as Config<T>;
       }

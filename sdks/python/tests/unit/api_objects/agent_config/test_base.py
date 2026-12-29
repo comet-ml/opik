@@ -1,10 +1,11 @@
 import dataclasses
+import logging
 import typing
 from unittest import mock
 
 import pytest
 
-from opik import context_storage
+from opik import _logging, context_storage
 from opik.api_objects import type_helpers
 from opik.api_objects.agent_config.base import Config, _infer_python_type
 from opik.api_objects.agent_config.blueprint import Blueprint
@@ -1163,6 +1164,34 @@ class TestGetOrCreateConfigFallbackOnError:
         assert result.temp == 0.5
         assert result.is_fallback is True
 
+    @pytest.mark.parametrize("status_code", [401, 403])
+    def test_empty_project__create_refused__returns_fallback_and_warns_once(
+        self, mock_rest_client, mock_opik_client, monkeypatch, caplog, status_code
+    ):
+        monkeypatch.setattr(_logging, "LOG_ONCE_CACHE", set())
+
+        class MyConfig(Config):
+            temp: float
+
+        fallback = MyConfig(temp=0.5)
+        mock_rest_client.agent_configs.create_agent_config.side_effect = (
+            rest_api_core.ApiError(status_code=status_code, body="refused")
+        )
+
+        with caplog.at_level(logging.WARNING, logger="opik"):
+            results = [
+                mock_opik_client.get_or_create_config(fallback=fallback)
+                for _ in range(2)
+            ]
+
+        assert mock_rest_client.agent_configs.create_agent_config.call_count == 2
+        for result in results:
+            assert result.temp == 0.5
+            assert result.is_fallback is True
+        warnings = [r.getMessage() for r in caplog.records]
+        assert len(warnings) == 1
+        assert "'test-project'" in warnings[0]
+
 
 # ---------------------------------------------------------------------------
 # get_or_create_config without fallback — returns generic Config
@@ -1437,6 +1466,22 @@ class TestCreateConfig:
 
         mock_rest_client.agent_configs.update_agent_config.assert_called_once()
         assert result == "v2"
+
+    @pytest.mark.parametrize("status_code", [401, 403])
+    def test_create_config__create_refused__raises(
+        self, mock_rest_client, mock_opik_client, status_code
+    ):
+        class MyConfig(Config):
+            temp: float
+
+        mock_rest_client.agent_configs.create_agent_config.side_effect = (
+            rest_api_core.ApiError(status_code=status_code, body="refused")
+        )
+
+        with pytest.raises(rest_api_core.ApiError) as exc_info:
+            mock_opik_client.create_config(MyConfig(temp=0.7))
+
+        assert exc_info.value.status_code == status_code
 
     def test_non_config__raises_type_error(self, mock_opik_client):
         with pytest.raises(TypeError, match="Config subclass"):

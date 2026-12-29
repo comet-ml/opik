@@ -9,6 +9,7 @@ import { Prompt } from "@/prompt/Prompt";
 import { ChatPrompt } from "@/prompt/ChatPrompt";
 import { ConfigMismatchError } from "@/errors/agent-config/errors";
 import { PromptType } from "@/prompt/types";
+import { logger } from "@/utils/logger";
 import {
   mockAPIFunction,
   createMockHttpResponsePromise,
@@ -865,5 +866,51 @@ describe("getOrCreateConfig — prompt readiness before auto-create", () => {
     expect(createSpy).not.toHaveBeenCalled();
     expect(config.isFallback).toBe(true);
     expect(config.system_prompt).toBe(prompt);
+  });
+});
+
+describe("when the API key can't create the config", () => {
+  const apiError = (statusCode: number) =>
+    new OpikApiError({ message: "error", statusCode, rawResponse: {} as Response, body: undefined });
+  let client: Opik;
+
+  beforeEach(() => {
+    client = new Opik({ projectName: "test-project" });
+    vi.spyOn(client.api.projects, "retrieveProject").mockImplementation(() =>
+      createMockHttpResponsePromise({ id: "project-id", name: "test-project" })
+    );
+    // Empty project: both env and latest return 404
+    vi.spyOn(client.api.agentConfigs, "getBlueprintByEnv").mockRejectedValue(apiError(404));
+    vi.spyOn(client.api.agentConfigs, "getLatestBlueprint").mockRejectedValue(apiError(404));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    getGlobalBlueprintRegistry().clear();
+  });
+
+  it.each([401, 403])("getOrCreateConfig returns the fallback and warns once on %i", async (statusCode) => {
+    const createSpy = vi.spyOn(client.api.agentConfigs, "createAgentConfig").mockRejectedValue(apiError(statusCode));
+    const warnSpy = vi.spyOn(logger, "warn");
+
+    const getConfig = () =>
+      trackStorage.run(
+        { span: { update: vi.fn() }, trace: { update: vi.fn() } } as unknown as Parameters<typeof trackStorage.run>[0],
+        () => client.getOrCreateConfig({ fallback: { temperature: 0.5 } })
+      );
+
+    for (const config of [await getConfig(), await getConfig()]) {
+      expect(config.isFallback).toBe(true);
+      expect(config.temperature).toBe(0.5);
+    }
+    expect(createSpy).toHaveBeenCalledTimes(2);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls[0][0]).toContain('"test-project"');
+  });
+
+  it.each([401, 403])("createConfig still throws on %i", async (statusCode) => {
+    vi.spyOn(client.api.agentConfigs, "createAgentConfig").mockRejectedValue(apiError(statusCode));
+
+    await expect(client.createConfig({ temperature: 0.5 })).rejects.toMatchObject({ statusCode });
   });
 });
