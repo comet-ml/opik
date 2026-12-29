@@ -212,7 +212,7 @@ describe("DS 2.0 classes", () => {
     const compiled: Record<string, string> = {};
     root.walkRules((rule) => {
       const [, className] = rule.selector.match(/^\.([\w\\/-]+)/) ?? [];
-      if (className) compiled[className.replace("\\", "")] = rule.toString();
+      if (className) compiled[className.replaceAll("\\", "")] = rule.toString();
     });
     return compiled;
   };
