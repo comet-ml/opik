@@ -12,6 +12,7 @@ export const OpikEvent = {
   ONBOARDING_BACK_CLICKED: "opik_onboarding_back_clicked",
   ONBOARDING_EXPLORE_CLICKED: "opik_onboarding_explore_clicked",
   ONBOARDING_DEMO_PROJECT_CLICKED: "opik_onboarding_demo_project_clicked",
+  ONBOARDING_EXAMPLE_RUN: "opik_onboarding_example_run",
   MOBILE_ONBOARDING_ABANDONED: "opik_mobile_onboarding_abandoned",
   MOBILE_ONBOARDING_EMAIL_SENT: "opik_mobile_onboarding_email_sent",
   EVAL_SUITE_UI_CONFIGURED: "opik_eval_suite_ui_configured",

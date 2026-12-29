@@ -58,7 +58,7 @@ class TraceCostAlerts {
         var webhookPath = "/alert-webhook-" + RandomStringUtils.secure().nextAlphanumeric(32);
         wireMock.stubFor(post(urlEqualTo(webhookPath)).willReturn(aResponse().withStatus(200)));
         // The webhook sender names the workspace in the payload.
-        wireMock.stubFor(get(urlPathEqualTo("/workspaces/workspace-name"))
+        wireMock.stubFor(get(urlPathEqualTo("/internal/workspaces/workspace-name"))
                 .withQueryParam("id", equalTo(workspaceId))
                 .willReturn(aResponse().withStatus(200).withBody(workspaceName)));
         var alert = podamFactory.manufacturePojo(Alert.class);

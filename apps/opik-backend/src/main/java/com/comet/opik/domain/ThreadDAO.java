@@ -1514,6 +1514,8 @@ class ThreadDAOImpl implements ThreadDAO {
      * 1. First level: Uses the same thread aggregation as SELECT_TRACES_THREADS_BY_PROJECT_IDS (reusing the exact CTEs and aggregation logic)
      * 2. Second level: Wraps the thread results and calculates stats across all threads (AVG, SUM, quantiles)
      ***/
+    // join_algorithm='hash': the default parallel_hash preallocates a hash table per thread, which costs a small project
+    // most of its time and memory.
     // query_plan_join_swap_table=false: spans_agg is 1:1 in rows with traces but orders of magnitude smaller in
     // bytes, so 'auto' ranks them as a tie and can pick the traces payload as the hash build side (OPIK-8511).
     // Dedupe before <filters> so source/environment read each trace's latest row, as FINAL does in the chart and KPI.
@@ -1913,7 +1915,7 @@ class ThreadDAOImpl implements ThreadDAO {
                 <if(annotation_queue_filters_match_unqueued)> AND tt.thread_model_id NOT IN (SELECT thread_model_id FROM annotation_queue_memberships AS ttaqi WHERE NOT (<annotation_queue_filters>)) <endif>
             ) AS threads
             GROUP BY threads.workspace_id, threads.project_id
-            SETTINGS query_plan_join_swap_table = false, log_comment = '<log_comment>'
+            SETTINGS join_algorithm = 'hash', query_plan_join_swap_table = false, log_comment = '<log_comment>'
             ;
             """;
 
