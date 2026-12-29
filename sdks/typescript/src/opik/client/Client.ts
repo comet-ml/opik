@@ -108,8 +108,27 @@ const AGENT_CONFIG_PROMPT_READY_TIMEOUT_MS = PROMPT_SYNC_TIMEOUT_MS + 500;
 
 let unresolvedWorkspaces = 0;
 
-/** Projects already warned about, so an agent that asks on every request logs one warning. */
-const refusedConfigProjects = new Set<string>();
+/** Warnings already logged, so an agent that asks on every request logs each one once. */
+const loggedConfigWarnings = new Set<string>();
+
+/** Why a failed create returns the fallback. Undefined when the error must be thrown. */
+const configFallbackReason = (error: unknown): string | undefined => {
+  if (error instanceof OpikApiTimeoutError) {
+    return "the request timed out";
+  }
+  if (!(error instanceof OpikApiError)) {
+    return undefined;
+  }
+  const { statusCode } = error;
+  if (statusCode === undefined) {
+    return "the request failed";
+  }
+  if (statusCode === 401 || statusCode === 403) {
+    return 'the API key needs the "agent_config_update" permission';
+  }
+  return statusCode >= 500 ? `the server returned a ${statusCode} error` : undefined;
+};
+
 const WORKSPACE_LOOKUP_TIMEOUT_SECONDS = 5;
 
 export class OpikClient {
@@ -2592,7 +2611,7 @@ export class OpikClient {
    * - Explicit selector (named version / env / runner context) → throws ConfigNotFoundError.
    * - Default path: probes project-wide to distinguish "no prod tag" from "empty project".
    *   When version="latest" the initial fetch was already project-wide — skips the probe.
-   * - Empty project + fallback → auto-creates and returns the new blueprint, or the fallback if the create is refused.
+   * - Empty project + fallback → auto-creates and returns the new blueprint, or the fallback if the create is refused or the backend fails.
    * - Empty project + no fallback → throws ConfigNotFoundError.
    */
   private async _resolveNullBlueprint<T extends Record<string, unknown>>(
@@ -2660,32 +2679,34 @@ export class OpikClient {
     }
 
     // Auto-create from fallback (handle 409 race: another caller created it concurrently)
-    let blueprint: Blueprint;
+    let blueprint: Blueprint | null;
     try {
-      blueprint = await manager.createBlueprint({
-        values: serializeValuesRecord(fallback as Record<string, unknown>),
-      });
+      blueprint = await manager
+        .createBlueprint({ values: serializeValuesRecord(fallback as Record<string, unknown>) })
+        .catch((error: unknown) => {
+          if (error instanceof OpikApiError && error.statusCode === 409) {
+            return manager.getBlueprint({ maskId: undefined });
+          }
+          throw error;
+        });
     } catch (error) {
-      if (error instanceof OpikApiError && error.statusCode === 409) {
-        const refetched = await manager.getBlueprint({ maskId: undefined });
-        if (!refetched) {
-          throw new ConfigNotFoundError(`Failed to create or fetch config in project "${projectName}".`);
-        }
-        blueprint = refetched;
-      } else if (error instanceof OpikApiError && (error.statusCode === 401 || error.statusCode === 403)) {
-        const message = `The config was not created in project "${projectName}": the API key needs the "agent_config_update" permission. Using the fallback config.`;
-        const workspace = await this.workspaceForCaches(manager.requestOptions);
-        const key = JSON.stringify([this.cacheServerUrl, workspace, projectName]);
-        if (refusedConfigProjects.has(key)) {
-          logger.debug(message);
-        } else {
-          refusedConfigProjects.add(key);
-          logger.warn(message);
-        }
-        return this._makeFallbackConfig(fallback, maskId);
-      } else {
+      const reason = configFallbackReason(error);
+      if (reason === undefined) {
         throw error;
       }
+      const message = `Failed to create or fetch config in project "${projectName}": ${reason}. Using the fallback config.`;
+      const workspace = await this.workspaceForCaches(manager.requestOptions);
+      const key = JSON.stringify([this.cacheServerUrl, workspace, message]);
+      if (loggedConfigWarnings.has(key)) {
+        logger.debug(message);
+      } else {
+        loggedConfigWarnings.add(key);
+        logger.warn(message);
+      }
+      return this._makeFallbackConfig(fallback, maskId);
+    }
+    if (!blueprint) {
+      throw new ConfigNotFoundError(`Failed to create or fetch config in project "${projectName}".`);
     }
 
     const cacheWorkspace = await this.workspaceForCaches(manager.requestOptions);

@@ -3,6 +3,7 @@ import logging
 import typing
 from unittest import mock
 
+import httpx
 import pytest
 
 from opik import _logging, context_storage
@@ -1192,6 +1193,66 @@ class TestGetOrCreateConfigFallbackOnError:
         assert len(warnings) == 1
         assert "'test-project'" in warnings[0]
         assert "'agent_config_update'" in warnings[0]
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            rest_api_core.ApiError(status_code=500, body="error"),
+            rest_api_core.ApiError(status_code=503, body="error"),
+            httpx.ConnectError("refused"),
+            httpx.ReadTimeout("timed out"),
+        ],
+        ids=["500", "503", "connection", "timeout"],
+    )
+    @pytest.mark.parametrize("fails_on", ["create", "fetch_after_conflict"])
+    def test_empty_project__create_fails_on_backend_error__returns_fallback_and_warns(
+        self,
+        mock_rest_client,
+        mock_opik_client,
+        monkeypatch,
+        caplog,
+        error,
+        fails_on,
+    ):
+        monkeypatch.setattr(_logging, "LOG_ONCE_CACHE", set())
+
+        class MyConfig(Config):
+            temp: float
+
+        not_found = rest_api_core.ApiError(status_code=404, body="not found")
+        conflict = rest_api_core.ApiError(status_code=409, body="conflict")
+        agent_configs = mock_rest_client.agent_configs
+        agent_configs.get_blueprint_by_env.side_effect = not_found
+        agent_configs.get_latest_blueprint.side_effect = [not_found, error]
+        agent_configs.create_agent_config.side_effect = (
+            error if fails_on == "create" else conflict
+        )
+
+        with caplog.at_level(logging.WARNING, logger="opik"):
+            result = mock_opik_client.get_or_create_config(fallback=MyConfig(temp=0.5))
+
+        agent_configs.create_agent_config.assert_called_once()
+        assert result.temp == 0.5
+        assert result.is_fallback is True
+        warnings = [r.getMessage() for r in caplog.records]
+        assert len(warnings) == 1
+        assert "'test-project'" in warnings[0]
+        assert "agent_config_update" not in warnings[0]
+
+    def test_empty_project__create_rejected_as_invalid__raises(
+        self, mock_rest_client, mock_opik_client
+    ):
+        class MyConfig(Config):
+            temp: float
+
+        mock_rest_client.agent_configs.create_agent_config.side_effect = (
+            rest_api_core.ApiError(status_code=400, body="invalid")
+        )
+
+        with pytest.raises(rest_api_core.ApiError) as exc_info:
+            mock_opik_client.get_or_create_config(fallback=MyConfig(temp=0.5))
+
+        assert exc_info.value.status_code == 400
 
 
 # ---------------------------------------------------------------------------
