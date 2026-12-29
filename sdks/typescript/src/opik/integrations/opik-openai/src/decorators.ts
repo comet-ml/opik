@@ -58,9 +58,17 @@ const wrapMethod = <T extends GenericMethod>(
 ): Promise<ReturnType<T>> | ReturnType<T> | AsyncIterable<unknown> => {
   const { tags = [], ...configMetadata } = config?.traceMetadata ?? {};
 
-  const { model, input, modelParameters } = parseInputArgs(
-    args[0] as unknown as Record<string, unknown>
-  );
+  // Methods like models.list() (no first argument) and responses.retrieve("id")
+  // (a string id) are not model calls. Coerce a non-object first argument to {}
+  // so parseInputArgs never reads .model off undefined or runs `"prompt" in <string>`.
+  const firstArg = args[0];
+  const parsedArg =
+    firstArg !== null &&
+    typeof firstArg === "object" &&
+    !Array.isArray(firstArg)
+      ? (firstArg as Record<string, unknown>)
+      : {};
+  const { model, input, modelParameters } = parseInputArgs(parsedArg);
 
   const finalMetadata = {
     ...configMetadata,

@@ -825,3 +825,30 @@ describe("trackOpenAI web searches", () => {
     expect(parent.span.mock.calls[0][0].usage).toEqual(usageWithOneSearch);
   });
 });
+
+describe("trackOpenAI non-model-call methods", () => {
+  // Regression for methods whose first argument is absent (models.list()) or a
+  // string id (responses.retrieve("id")): tracing must not make them throw.
+  const makeTracked = () => {
+    const parent = { span: vi.fn(), update: vi.fn(), end: vi.fn() };
+    const client = { flush: vi.fn(), trace: vi.fn() } as unknown as Opik;
+    const sdk = {
+      models: { list: async () => ({ data: [] }) },
+      responses: { retrieve: async (id: string) => ({ id }) },
+    };
+    const tracked = trackOpenAI(sdk, { parent: parent as never, client });
+    return { tracked, parent };
+  };
+
+  it("resolves a no-argument call such as models.list() without throwing", async () => {
+    const { tracked } = makeTracked();
+    await expect(tracked.models.list()).resolves.toEqual({ data: [] });
+  });
+
+  it("resolves a string-id call such as responses.retrieve(id) without throwing", async () => {
+    const { tracked } = makeTracked();
+    await expect(tracked.responses.retrieve("resp_1")).resolves.toEqual({
+      id: "resp_1",
+    });
+  });
+});

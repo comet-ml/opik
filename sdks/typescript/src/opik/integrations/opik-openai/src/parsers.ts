@@ -64,6 +64,11 @@ interface ModelMetadataResult {
 export const parseInputArgs = (
   args: Record<string, unknown>
 ): ParsedOpenAIArguments => {
+  // Defense in depth: a call with no first argument or a string id (e.g.
+  // models.list(), responses.retrieve("id")) has no input to parse.
+  if (args === null || typeof args !== "object" || Array.isArray(args)) {
+    return { model: undefined, input: {}, modelParameters: {} };
+  }
   return {
     model: args.model as string | undefined,
     input: parseInputFormat(args),

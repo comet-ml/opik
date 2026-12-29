@@ -20,6 +20,12 @@ export const parseInputArgs = (
   input: Record<string, unknown>;
   modelParameters: Record<string, unknown>;
 } => {
+  // Defense in depth: a call with no first argument or a string id has no input
+  // to parse, so bail out before reading named keys off a non-object.
+  if (args === null || typeof args !== "object" || Array.isArray(args)) {
+    return { model: undefined, input: {}, modelParameters: {} };
+  }
+
   // Extract model name
   let model = args.model as string | undefined;
   if (model) {

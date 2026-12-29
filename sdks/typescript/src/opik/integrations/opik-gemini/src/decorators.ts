@@ -26,9 +26,17 @@ export const withTracing = <T extends GenericMethod>(
 ): ((...args: Parameters<T>) => ReturnType<T>) => {
   return (...args: Parameters<T>): ReturnType<T> => {
     // 1. Parse input arguments
-    const { model, input, modelParameters } = parseInputArgs(
-      args[0] as Record<string, unknown>
-    );
+    // Methods whose first argument is absent (e.g. models.list()) or a string id
+    // are not model calls. Coerce a non-object first argument to {} so
+    // parseInputArgs never reads .model off undefined or runs `"contents" in <string>`.
+    const firstArg = args[0];
+    const parsedArg =
+      firstArg !== null &&
+      typeof firstArg === "object" &&
+      !Array.isArray(firstArg)
+        ? (firstArg as Record<string, unknown>)
+        : {};
+    const { model, input, modelParameters } = parseInputArgs(parsedArg);
 
     // 2. Build initial observation data (use dynamic provider from config)
     const { tags = [], ...configMetadata } = config?.traceMetadata ?? {};
