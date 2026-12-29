@@ -919,6 +919,9 @@ navigation:
               - page: Groq
                 path: ./docs-v2/integrations/groq.mdx
                 slug: groq
+              - page: Kimi
+                path: ./docs-v2/integrations/kimi.mdx
+                slug: kimi
               - page: TypeSafe AI
                 path: ./docs-v2/integrations/typesafe.mdx
                 slug: typesafe
@@ -940,6 +943,9 @@ navigation:
               - page: Qianfan
                 path: ./docs-v2/integrations/qianfan.mdx
                 slug: qianfan
+              - page: Qwen
+                path: ./docs-v2/integrations/qwen.mdx
+                slug: qwen
               - page: Predibase
                 path: ./docs-v2/integrations/predibase.mdx
                 slug: predibase

@@ -1,0 +1,75 @@
+---
+description: Track Qwen model calls with Opik through Alibaba Cloud Model
+  Studio's OpenAI-compatible DashScope API.
+headline: Qwen
+og:description: Configure Opik tracing for Qwen models across the Alibaba Cloud
+  Model Studio (DashScope) international and China API endpoints.
+og:site_name: Opik Documentation
+og:title: Integrate Qwen with Opik
+title: Observability for Qwen with Opik
+---
+
+[Qwen](https://www.alibabacloud.com/help/en/model-studio/) is a family of language models from Alibaba Cloud. Alibaba Cloud Model Studio (DashScope) provides an OpenAI-compatible API, so Opik can trace Qwen calls by wrapping the OpenAI Python SDK client.
+
+## Install the dependencies
+
+Install Opik and the OpenAI SDK:
+
+```bash wordWrap
+pip install opik openai
+```
+
+Configure Opik for your deployment:
+
+```bash wordWrap
+opik configure
+```
+
+Set your DashScope API key:
+
+```bash wordWrap
+export DASHSCOPE_API_KEY="<DASHSCOPE_API_KEY>"
+```
+
+You can obtain an API key from [Alibaba Cloud Model Studio](https://www.alibabacloud.com/help/en/model-studio/get-api-key).
+
+## Choose an endpoint
+
+Use the base URL for your account region:
+
+| Region | Base URL |
+| --- | --- |
+| Singapore (international) | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` |
+| Beijing (China) | `https://dashscope.aliyuncs.com/compatible-mode/v1` |
+
+## Track Qwen calls
+
+Wrap the OpenAI client with `track_openai` and pass the DashScope compatible-mode base URL:
+
+```python wordWrap
+import os
+
+from openai import OpenAI
+from opik.integrations.openai import track_openai
+
+client = OpenAI(
+    api_key=os.environ["DASHSCOPE_API_KEY"],
+    base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+)
+client = track_openai(client, project_name="qwen-demo")
+
+response = client.chat.completions.create(
+    model="qwen-plus",
+    messages=[{"role": "user", "content": "Explain observability in one sentence."}],
+)
+
+print(response.choices[0].message.content)
+```
+
+For a Beijing account, change `base_url` to `https://dashscope.aliyuncs.com/compatible-mode/v1`.
+
+## Model identifiers
+
+Use a model identifier available to your account, for example `qwen-plus`, `qwen-max`, `qwen-turbo`, or `qwen3-coder-plus`. See the [Qwen API documentation](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-dashscope) for the current model list and API details.
+
+The wrapped client preserves the normal OpenAI SDK response objects while Opik records the request, response, token usage, and model metadata.
