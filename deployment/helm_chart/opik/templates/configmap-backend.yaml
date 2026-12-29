@@ -14,16 +14,9 @@ data:
   AWS_ACCESS_KEY_ID: {{ $.Values.minio.auth.rootUser | quote }}
   AWS_SECRET_ACCESS_KEY: {{ $.Values.minio.auth.rootPassword | quote }}
   S3_URL: "http://opik-minio:9000"
-  {{- /* The bundled MinIO is only reachable inside the cluster, so the backend carries the bytes.
-         Skipped when env sets IS_MINIO, so an existing override keeps its meaning. */}}
-  {{- if not (hasKey $value.env "IS_MINIO") }}
-  {{- if not (hasKey $value.env "OBJECT_STORAGE_PROVIDER") }}
-  OBJECT_STORAGE_PROVIDER: "s3-compatible"
-  {{- end }}
-  {{- if not (hasKey $value.env "OBJECT_STORAGE_TRANSFER_MODE") }}
-  OBJECT_STORAGE_TRANSFER_MODE: "proxy"
-  {{- end }}
-  {{- end }}
+  {{- /* OBJECT_STORAGE_PROVIDER and OBJECT_STORAGE_TRANSFER_MODE are left unset: the backend already defaults to
+         s3-compatible + proxy, and explicit values would win over an IS_MINIO that comes from secretRefs or
+         envFrom, which this template can't see. */}}
   {{- else }}
   AWS_ACCESS_KEY_ID: ""
   AWS_SECRET_ACCESS_KEY: ""
