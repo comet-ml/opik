@@ -107,6 +107,12 @@ class _LockWithHook:
         self._lock.release()
 
 
+def _stop_background_flushing(tested: streamer.Streamer) -> None:
+    flushing_thread = tested._batch_preprocessor._batch_manager._flushing_thread
+    flushing_thread.close()
+    flushing_thread.join()
+
+
 def _run_in_threads(*targets: Callable[[], object]) -> bool:
     threads = [threading.Thread(target=target, daemon=True) for target in targets]
     for thread in threads:
@@ -258,8 +264,7 @@ def test_flush__gc_finalizer_flushes_right_after_lock_is_taken__no_deadlock(
         tested.flush(FLUSH_TIMEOUT_SECONDS)
 
     # Its own flushes would fire the hook on the wrong thread.
-    tested._batch_preprocessor._batch_manager._flushing_thread.close()
-    tested._batch_preprocessor._batch_manager._flushing_thread.join()
+    _stop_background_flushing(tested)
     _DroppedStream(end_span_and_flush)
 
     with mock.patch.object(tested, "_lock", _LockWithHook(tested._lock, gc.collect)):
@@ -295,8 +300,7 @@ def test_put__interrupted_right_after_lock_is_taken__lock_is_released(
     batching_streamer,
 ):
     tested, processor = batching_streamer
-    tested._batch_preprocessor._batch_manager._flushing_thread.close()
-    tested._batch_preprocessor._batch_manager._flushing_thread.join()
+    _stop_background_flushing(tested)
 
     lock = _LockWithHook(tested._lock, mock.Mock(side_effect=KeyboardInterrupt))
     with mock.patch.object(tested, "_lock", lock):
@@ -311,8 +315,7 @@ def test_flush__message_reaches_queue_while_checking_if_all_done__not_reported_a
     batching_streamer,
 ):
     tested, _ = batching_streamer
-    tested._batch_preprocessor._batch_manager._flushing_thread.close()
-    tested._batch_preprocessor._batch_manager._flushing_thread.join()
+    _stop_background_flushing(tested)
     delivery_allowed = threading.Event()
     tested._queue_consumers[0]._message_processor.process = (
         lambda message: delivery_allowed.wait(THREAD_TIMEOUT_SECONDS)

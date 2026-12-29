@@ -79,6 +79,9 @@ class Streamer:
             self._acquire_and_process_pending(PUT_LOCK_TIMEOUT_SECONDS)
 
     def _lock_held_by_current_thread(self) -> bool:
+        # `_is_owned` is private, but there is no public way to ask, and
+        # `threading.Condition` relies on the same method. An owner kept next to the
+        # lock would be wrong for a moment after every acquire and release.
         return self._lock._is_owned()  # type: ignore[attr-defined]
 
     @contextlib.contextmanager
@@ -154,7 +157,8 @@ class Streamer:
             ``flush=True`` close: ``False`` if the internal ``flush(timeout)``
             timed out or messages were still parked for replay when the store was
             torn down; ``False`` on ``flush=False`` (pending data is deliberately
-            dropped).
+            dropped). Also ``False``, with nothing closed, when a finalizer or a
+            signal handler calls it on a thread that is inside the streamer.
         """
         if self._lock_held_by_current_thread():
             # Same as in `flush`: the work left is this thread's own.

@@ -232,7 +232,8 @@ class BaseTrackedGenerator(Generic[YieldType]):
     def _disable_flush_in_finalizer(self) -> None:
         # The garbage collector can run `__del__` on a thread that holds one of the
         # SDK's locks or is sending a message, and a flush there would wait for that
-        # same thread forever. The background thread sends the span instead.
+        # same thread forever. A flush in a close scheduled on an event loop would
+        # block that loop. The background thread sends the span instead.
         self._flush_when_ended = False
 
     def _handle_stop_iteration_before_raising(self) -> None:
@@ -478,6 +479,7 @@ class AsyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
         try:
             if self._span_finished or not self._has_tracking_data():
                 return
+            self._disable_flush_in_finalizer()
             loop = self._loop
             if loop is not None and loop.is_running():
                 future = asyncio.run_coroutine_threadsafe(self._aclose_quietly(), loop)
@@ -485,7 +487,6 @@ class AsyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
                 # close may never run; end the span in that case too.
                 future.add_done_callback(lambda _: self._finalize_if_unfinished())
                 return
-            self._disable_flush_in_finalizer()
             self._finalize_if_unfinished()
         except Exception:
             LOGGER.debug("Failed to close dropped tracked generator", exc_info=True)

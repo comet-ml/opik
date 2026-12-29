@@ -204,6 +204,41 @@ def test_track__flush_true__async_generator_dropped_without_running_loop__span_l
     )
 
 
+@pytest.mark.asyncio
+async def test_track__flush_true__async_generator_dropped_with_running_loop__span_logged_without_flush(
+    fake_backend,
+):
+    """The scheduled close runs on the event loop, which a flush would block."""
+    cleaned_up = asyncio.Event()
+
+    @tracker.track(flush=True)
+    async def f(x):
+        try:
+            yield "yielded-1"
+            yield " yielded-2"
+        finally:
+            cleaned_up.set()
+
+    client = opik_client.get_global_client()
+
+    with mock.patch.object(client, "flush", wraps=client.flush) as flush_mock:
+        generator = f("generator-input")
+        await generator.__anext__()
+        del generator
+        gc.collect()
+        await asyncio.wait_for(cleaned_up.wait(), timeout=5)
+        await asyncio.sleep(0)
+
+        flush_mock.assert_not_called()
+
+    tracker.flush_tracker()
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_generator_trace(output={"output": "yielded-1"}),
+        fake_backend.trace_trees[0],
+    )
+
+
 def test_track__flush_true__generator_closed_early__logged_data_sent_without_explicit_flush(
     fake_backend,
 ):
