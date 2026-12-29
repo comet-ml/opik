@@ -11,7 +11,7 @@ What a reviewer, person or agent, checks in a change to Opik's UI. `/oort-review
 
 ## Automatic checks
 
-`npm run lint:oort` in `apps/opik-frontend` runs these on the lines your branch adds, new and uncommitted files included. It also runs in pre-commit and on every PR. It leaves out `src/ui/`, tests, stories and the lines that define a color (`--name: #...`). Each one is a Must, and the lint rule has the check's own name.
+`npm run lint:oort` in `apps/opik-frontend` runs these on the lines your branch adds, new and uncommitted files included. Lines you only moved or indented don't count. It also runs in pre-commit and on every PR. It leaves out `src/ui/`, tests, stories and the lines that define a color (`--name: #...`). Each one is a Must, and the lint rule has the check's own name.
 
 **To keep a line on purpose,** put `oort-ignore <check>: <why>` in a comment on that line, or alone on the line above, so the reviewer sees the reason. For duplicate-component, that is line 1 of the file. An agent never adds one by itself: it asks the person first.
 
