@@ -121,7 +121,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -2344,11 +2343,7 @@ class SpansResourceTest {
 
             String projectName = UUID.randomUUID().toString();
 
-            Map<String, Integer> usage = new LinkedHashMap<>() {
-                {
-                    put("firstKey", 10);
-                }
-            };
+            Map<String, Integer> usage = Map.of("firstKey", 10);
 
             var expectedSpans = PodamFactoryUtils.manufacturePojoList(podamFactory, Span.class).stream()
                     .map(span -> span.toBuilder()

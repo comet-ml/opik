@@ -588,11 +588,7 @@ class ProjectMetricsResourceTest {
             String projectName = RandomStringUtils.secure().nextAlphabetic(10);
             var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
 
-            Map<String, Integer> emptyTraces = new HashMap<>() {
-                {
-                    put(ProjectMetricsDAO.NAME_TRACES, null);
-                }
-            };
+            Map<String, Integer> emptyTraces = singletonMap(ProjectMetricsDAO.NAME_TRACES, null);
 
             getMetricsAndAssert(projectId, ProjectMetricRequest.builder()
                     .metricType(MetricType.TRACE_COUNT)
@@ -746,11 +742,7 @@ class ProjectMetricsResourceTest {
             Instant marker = getIntervalStart(interval);
             String projectName = RandomStringUtils.secure().nextAlphabetic(10);
             var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
-            Map<String, BigDecimal> empty = new HashMap<>() {
-                {
-                    put("", null);
-                }
-            };
+            Map<String, BigDecimal> empty = singletonMap("", null);
 
             getMetricsAndAssert(projectId, ProjectMetricRequest.builder()
                     .metricType(MetricType.FEEDBACK_SCORES)
@@ -865,11 +857,7 @@ class ProjectMetricsResourceTest {
                     names);
             var scores = createThreadFeedbackScores(projectName, marker, names);
 
-            Map<String, BigDecimal> empty = new HashMap<>() {
-                {
-                    put("", null);
-                }
-            };
+            Map<String, BigDecimal> empty = singletonMap("", null);
 
             var expectedValues = new ArrayList<>(
                     List.of(filteredScoresMinus3, restScoresMinus3, scoresMinus1, scores, empty));
@@ -937,11 +925,7 @@ class ProjectMetricsResourceTest {
             Instant marker = getIntervalStart(interval);
             String projectName = RandomStringUtils.secure().nextAlphabetic(10);
             var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
-            Map<String, BigDecimal> empty = new HashMap<>() {
-                {
-                    put("", null);
-                }
-            };
+            Map<String, BigDecimal> empty = singletonMap("", null);
 
             getMetricsAndAssert(projectId, ProjectMetricRequest.builder()
                     .metricType(MetricType.THREAD_FEEDBACK_SCORES)
@@ -1215,11 +1199,7 @@ class ProjectMetricsResourceTest {
         }
 
         private void getAndAssertEmpty(UUID projectId, TimeInterval interval, Instant marker) {
-            Map<String, Long> empty = new HashMap<>() {
-                {
-                    put("", null);
-                }
-            };
+            Map<String, Long> empty = singletonMap("", null);
 
             getMetricsAndAssert(projectId, ProjectMetricRequest.builder()
                     .metricType(MetricType.TOKEN_USAGE)
@@ -1362,11 +1342,7 @@ class ProjectMetricsResourceTest {
             Instant marker = getIntervalStart(interval);
             String projectName = RandomStringUtils.secure().nextAlphabetic(10);
             var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
-            Map<String, BigDecimal> empty = new HashMap<>() {
-                {
-                    put(ProjectMetricsDAO.NAME_COST, null);
-                }
-            };
+            Map<String, BigDecimal> empty = singletonMap(ProjectMetricsDAO.NAME_COST, null);
 
             getMetricsAndAssert(projectId, ProjectMetricRequest.builder()
                     .metricType(MetricType.COST)
@@ -1562,13 +1538,10 @@ class ProjectMetricsResourceTest {
             String projectName = RandomStringUtils.secure().nextAlphabetic(10);
             var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
 
-            Map<String, BigDecimal> empty = new HashMap<>() {
-                {
-                    put(ProjectMetricsDAO.NAME_TRACE_DURATION_P50, null);
-                    put(ProjectMetricsDAO.NAME_TRACE_DURATION_P90, null);
-                    put(ProjectMetricsDAO.NAME_TRACE_DURATION_P99, null);
-                }
-            };
+            Map<String, BigDecimal> empty = new HashMap<>();
+            empty.put(ProjectMetricsDAO.NAME_TRACE_DURATION_P50, null);
+            empty.put(ProjectMetricsDAO.NAME_TRACE_DURATION_P90, null);
+            empty.put(ProjectMetricsDAO.NAME_TRACE_DURATION_P99, null);
 
             getMetricsAndAssert(
                     projectId,
@@ -1788,11 +1761,7 @@ class ProjectMetricsResourceTest {
         }
 
         private void getAndAssertEmpty(UUID projectId, TimeInterval interval, Instant marker) {
-            Map<String, Long> empty = new HashMap<>() {
-                {
-                    put(ProjectMetricsDAO.NAME_GUARDRAILS_FAILED_COUNT, null);
-                }
-            };
+            Map<String, Long> empty = singletonMap(ProjectMetricsDAO.NAME_GUARDRAILS_FAILED_COUNT, null);
 
             getMetricsAndAssert(projectId, ProjectMetricRequest.builder()
                     .metricType(MetricType.GUARDRAILS_FAILED_COUNT)
@@ -3387,11 +3356,7 @@ class ProjectMetricsResourceTest {
             String projectName = RandomStringUtils.secure().nextAlphabetic(10);
             var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
 
-            Map<String, Integer> emptySpans = new HashMap<>() {
-                {
-                    put("spans", null);
-                }
-            };
+            Map<String, Integer> emptySpans = singletonMap("spans", null);
 
             getMetricsAndAssert(projectId, ProjectMetricRequest.builder()
                     .metricType(MetricType.SPAN_COUNT)
@@ -3621,13 +3586,10 @@ class ProjectMetricsResourceTest {
             String projectName = RandomStringUtils.secure().nextAlphabetic(10);
             var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
 
-            Map<String, BigDecimal> empty = new HashMap<>() {
-                {
-                    put(ProjectMetricsDAO.SPAN_DURATION_PREFIX + "." + ProjectMetricsDAO.P50, null);
-                    put(ProjectMetricsDAO.SPAN_DURATION_PREFIX + "." + ProjectMetricsDAO.P90, null);
-                    put(ProjectMetricsDAO.SPAN_DURATION_PREFIX + "." + ProjectMetricsDAO.P99, null);
-                }
-            };
+            Map<String, BigDecimal> empty = new HashMap<>();
+            empty.put(ProjectMetricsDAO.SPAN_DURATION_PREFIX + "." + ProjectMetricsDAO.P50, null);
+            empty.put(ProjectMetricsDAO.SPAN_DURATION_PREFIX + "." + ProjectMetricsDAO.P90, null);
+            empty.put(ProjectMetricsDAO.SPAN_DURATION_PREFIX + "." + ProjectMetricsDAO.P99, null);
 
             getMetricsAndAssert(
                     projectId,
@@ -3935,11 +3897,7 @@ class ProjectMetricsResourceTest {
         }
 
         private void getAndAssertEmpty(UUID projectId, TimeInterval interval, Instant marker) {
-            Map<String, Long> empty = new HashMap<>() {
-                {
-                    put("", null);
-                }
-            };
+            Map<String, Long> empty = singletonMap("", null);
 
             getMetricsAndAssert(projectId, ProjectMetricRequest.builder()
                     .metricType(MetricType.SPAN_TOKEN_USAGE)
@@ -4056,16 +4014,8 @@ class ProjectMetricsResourceTest {
                     expectedIndexes.get(0) == 0
                             ? scoresForFilter
                             : expectedIndexes.get(0) == 1 ? scoresOnlyMinus3 : allScoresFilterMinus3,
-                    expectedIndexes.get(1) == 3 ? scoresMinus1 : new HashMap<>() {
-                        {
-                            put("", null);
-                        }
-                    },
-                    expectedIndexes.get(2) == 4 ? scores : new HashMap<>() {
-                        {
-                            put("", null);
-                        }
-                    });
+                    expectedIndexes.get(1) == 3 ? scoresMinus1 : singletonMap("", null),
+                    expectedIndexes.get(2) == 4 ? scores : singletonMap("", null));
         }
 
         Stream<Arguments> happyPathWithFilter() {
@@ -4081,11 +4031,7 @@ class ProjectMetricsResourceTest {
             Instant marker = getIntervalStart(interval);
             String projectName = RandomStringUtils.secure().nextAlphabetic(10);
             var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
-            Map<String, BigDecimal> empty = new HashMap<>() {
-                {
-                    put("", null);
-                }
-            };
+            Map<String, BigDecimal> empty = singletonMap("", null);
 
             getMetricsAndAssert(projectId, ProjectMetricRequest.builder()
                     .metricType(MetricType.SPAN_FEEDBACK_SCORES)
