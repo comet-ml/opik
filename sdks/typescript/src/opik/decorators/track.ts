@@ -40,6 +40,165 @@ function isPromise(obj: any): obj is Promise<any> {
   );
 }
 
+function isAsyncIterable(obj: any): obj is AsyncIterable<any> {
+  return (
+    !!obj &&
+    (typeof obj === "object" || typeof obj === "function") &&
+    typeof obj[Symbol.asyncIterator] === "function"
+  );
+}
+
+/**
+ * A generator/iterator object: an iterator (has `next`) that is also iterable and
+ * returns itself from `Symbol.iterator`. This deliberately excludes arrays, strings,
+ * Maps and Sets — they are iterable but are ordinary return values, not streams to
+ * consume — so a tracked function returning an array keeps returning that array.
+ */
+function isIterableIterator(obj: any): obj is IterableIterator<any> {
+  return (
+    !!obj &&
+    typeof obj === "object" &&
+    typeof obj.next === "function" &&
+    typeof obj[Symbol.iterator] === "function" &&
+    obj[Symbol.iterator]() === obj
+  );
+}
+
+type StreamHooks = {
+  span: Span;
+  trace?: Trace;
+  enrichSpan?: (result: any) => Record<string, unknown>;
+  runInContext: <R>(fn: () => R) => R;
+};
+
+/**
+ * One-shot span finalizer shared by the iterable wrappers: the span is closed exactly
+ * once, either on success (with the chunks streamed so far) or on the first error.
+ */
+function makeStreamFinalizer(chunks: any[], hooks: StreamHooks) {
+  let settled = false;
+  return {
+    succeed() {
+      if (settled) return;
+      settled = true;
+      logSuccess({
+        span: hooks.span,
+        result: chunks,
+        trace: hooks.trace,
+        enrichSpan: hooks.enrichSpan,
+      });
+    },
+    fail(error: unknown) {
+      if (settled) return;
+      settled = true;
+      logError({ span: hooks.span, error, trace: hooks.trace });
+    },
+  };
+}
+
+/**
+ * Wraps an async iterable returned by a tracked function so the span stays open for the
+ * whole stream: each chunk is collected, the span closes when iteration finishes (or the
+ * caller stops early), and an error thrown mid-stream is recorded and re-thrown.
+ *
+ * Driving the underlying iterator through `runInContext` keeps the enclosing
+ * AsyncLocalStorage span active across the generator's suspensions, so nested @track
+ * calls in the generator body still attach as children.
+ */
+function traceAsyncIterable(
+  source: AsyncIterable<any>,
+  hooks: StreamHooks
+): AsyncIterable<any> {
+  const iterator = source[Symbol.asyncIterator]();
+  const chunks: any[] = [];
+  const { succeed, fail } = makeStreamFinalizer(chunks, hooks);
+
+  return {
+    [Symbol.asyncIterator]() {
+      return {
+        async next(...callArgs: [] | [any]) {
+          try {
+            const result = await hooks.runInContext(() =>
+              iterator.next(...callArgs)
+            );
+            if (result.done) {
+              succeed();
+            } else {
+              chunks.push(result.value);
+            }
+            return result;
+          } catch (error) {
+            fail(error);
+            throw error;
+          }
+        },
+        async return(value?: any) {
+          // Caller stopped early (`break`/`return`): keep what streamed so far.
+          succeed();
+          if (typeof iterator.return === "function") {
+            return iterator.return(value);
+          }
+          return { value, done: true };
+        },
+        async throw(error?: any) {
+          fail(error);
+          if (typeof iterator.throw === "function") {
+            return iterator.throw(error);
+          }
+          throw error;
+        },
+      };
+    },
+  };
+}
+
+/**
+ * Sync-generator counterpart of {@link traceAsyncIterable}.
+ */
+function traceSyncIterable(
+  source: IterableIterator<any>,
+  hooks: StreamHooks
+): IterableIterator<any> {
+  const chunks: any[] = [];
+  const { succeed, fail } = makeStreamFinalizer(chunks, hooks);
+
+  const wrapped: IterableIterator<any> = {
+    next(...callArgs: [] | [any]) {
+      try {
+        const result = hooks.runInContext(() => source.next(...callArgs));
+        if (result.done) {
+          succeed();
+        } else {
+          chunks.push(result.value);
+        }
+        return result;
+      } catch (error) {
+        fail(error);
+        throw error;
+      }
+    },
+    return(value?: any) {
+      succeed();
+      if (typeof source.return === "function") {
+        return source.return(value);
+      }
+      return { value, done: true };
+    },
+    throw(error?: any) {
+      fail(error);
+      if (typeof source.throw === "function") {
+        return source.throw(error);
+      }
+      throw error;
+    },
+    [Symbol.iterator]() {
+      return wrapped;
+    },
+  };
+
+  return wrapped;
+}
+
 function logSpan({
   name,
   parentSpan,
@@ -288,6 +447,22 @@ function executeTrack<T extends (...args: any[]) => any>(
 
               throw err;
             }
+          ) as ReturnType<T>;
+        }
+
+        // Generators and streams: keep the span open until the caller finishes
+        // consuming them, instead of closing it now with an empty `{}` output.
+        if (isAsyncIterable(result) || isIterableIterator(result)) {
+          const hooks: StreamHooks = {
+            span,
+            trace: currentTrace,
+            enrichSpan,
+            runInContext: (fn) => trackStorage.run({ span, trace }, fn),
+          };
+          return (
+            isAsyncIterable(result)
+              ? traceAsyncIterable(result, hooks)
+              : traceSyncIterable(result, hooks)
           ) as ReturnType<T>;
         }
 
