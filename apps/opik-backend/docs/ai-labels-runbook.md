@@ -598,8 +598,8 @@ outcome.
 
 The save writes `labels_complete = false`. A pass that reaches the end of the window sets it to true, but only while
 `list_run_id` still names its run. What is left is read from ClickHouse each time, so a pass that was cut or failed
-loses nothing. The planner queues a `labels` run for each project with `labels_complete = false`, the oldest save
-first. A pass cut by its deadline ends `saved`, and the next plan queues the rest.
+loses nothing. The planner queues a `labels` run for each project with a saved list and `labels_complete = false`,
+the oldest save first. A pass cut by its deadline ends `saved`, and the next plan queues the rest.
 
 To see the projects that wait:
 
@@ -785,10 +785,10 @@ cache does not answer it with the old list.
 
 ### Resetting empty lists
 
-Releases up to 2.5.22 saved an empty list when a discovery run found no topic. Such a project has a `list_run_id` but
-no `topics` row. It gets no discovery run, because it has a list. Its nightly updates fail with
-`run_error_code = 'internal'`, because the list has no topic. Later releases save no list in this case (see "Retries"),
-but they do not repair the lists saved before.
+Releases without commit `b9b8028e71` (#10884), such as 2.5.22, save an empty list when a discovery run finds no topic.
+Such a project has a `list_run_id` but no `topics` row. It gets no discovery run, because it has a list. Its nightly
+updates fail with `run_error_code = 'internal'`, because the list has no topic. Releases with the commit save no list in
+this case (see "Retries"), but they do not repair the lists saved before.
 
 ```sql
 -- MySQL: the projects whose saved list has no topic. Deleted projects are left out
@@ -801,15 +801,17 @@ WHERE s.list_run_id IS NOT NULL
 ORDER BY s.workspace_id, s.project_id;
 ```
 
-1. Deploy a release after 2.5.22 first. An older one can save an empty list again.
+1. Deploy a release with the commit to every pod first (`git tag --contains b9b8028e71` lists them). A pod without it
+   can save an empty list again.
 2. Call the project reset (see "Running by hand") for each row. Do not call the workspace reset: it also forgets the
-   workspace's good lists. A row whose `run_status` is `queued`, `running` or `cancelling` answers `409`: reset it after
-   its run ends.
-3. Run the query again. A project that was reset is not in it.
+   workspace's good lists. A project with a run in flight answers `409`. So does a project whose workspace is not opted
+   in at stage `build` or later: leave it, as it gets no discovery run.
+3. When the runs in flight have ended, run the query again and reset only the projects it still returns. A project that
+   was reset is not in it. A second reset would delete the list built since the first one.
 
 The next plans then handle the project as any project with no list. The reset keeps `failed_runs`, so after failed
-nightly updates the project first waits its retry delay from `run_finished_at`, at most 24 hours (see "Retries"). To
-build it now, run it by hand.
+nightly updates the project first waits its retry delay from `run_finished_at`, at most 24 hours by default (see
+"Retries"). To build it now, run it by hand.
 
 ### Discovery runs and the vectors backfill
 
