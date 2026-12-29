@@ -9,7 +9,7 @@ import redis
 
 fakeredis = pytest.importorskip("fakeredis")
 
-from opik_backend import rq_worker_manager
+from opik_backend import create_app, rq_worker_manager
 from opik_backend.rq_worker import MetricsWorker
 from opik_backend.rq_worker_manager import RqWorkerManager, WorkerThread
 from opik_backend.utils import redis_utils
@@ -221,3 +221,17 @@ def test_restart_delay_resets_after_a_long_run(restart_delays):
 
 def test_slow_setup_does_not_reset_the_restart_delay(restart_delays):
     assert restart_delays(setup_seconds=40, work_seconds=[0] * 4) == [1, 2, 4, 8]
+
+
+def test_app_starts_workers_when_redis_is_down(monkeypatch):
+    def ping_fails():
+        raise redis.exceptions.ConnectionError("Connection refused")
+
+    started = []
+    monkeypatch.setenv("RQ_WORKER_ENABLED", "true")
+    monkeypatch.setattr(redis_utils, "get_redis_client", lambda: SimpleNamespace(ping=ping_fails, close=lambda: None))
+    monkeypatch.setattr(rq_worker_manager, "init_rq_worker", started.append)
+
+    app = create_app(should_init_executor=False)
+
+    assert started == [app]
