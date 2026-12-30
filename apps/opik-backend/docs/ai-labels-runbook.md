@@ -807,9 +807,9 @@ ORDER BY s.workspace_id, s.project_id;
    workspace's good lists. A project with a run in flight answers `409`. So does a project whose workspace is not opted
    in at stage `build` or later: leave it for now, and reset it if the workspace is opted in again. Its empty list
    stays, so opting in alone does not give it a discovery run.
-3. When the runs in flight have ended, run the query again and reset only the projects it still returns, without the
-   ones left in step 2. A project that was reset is not in it. A second reset would delete the list built since the
-   first one.
+3. When the runs in flight have ended, run the query again and reset only the projects it still returns, except those
+   of workspaces that are not opted in. A project that was reset is not in it. A second reset would delete the list
+   built since the first one.
 
 The next plans then handle the project as any project with no list. The reset keeps `failed_runs`, so after failed
 nightly updates the project first waits its retry delay from `run_finished_at`, at most 24 hours by default (see
