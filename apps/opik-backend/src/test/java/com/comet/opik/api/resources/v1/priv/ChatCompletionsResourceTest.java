@@ -84,6 +84,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.redisson.api.RedissonReactiveClient;
+import org.redisson.api.stream.StreamMessageId;
+import org.redisson.client.codec.StringCodec;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -287,6 +289,7 @@ class ChatCompletionsResourceTest {
         }
 
         private RedissonReactiveClient redisClient;
+        private Set<StreamMessageId> leftoverJudgeMessages;
 
         @BeforeAll
         void setUpAll(Injector injector) {
@@ -297,6 +300,12 @@ class ChatCompletionsResourceTest {
         void stubProvider() {
             WIRE_MOCK.server().resetRequests();
             stubProvider(okJson(COMPLETION));
+        }
+
+        /** Redis is shared with other test classes, which can leave messages that no consumer will ever take. */
+        @BeforeEach
+        void findLeftoverJudgeMessages() {
+            leftoverJudgeMessages = judgeMessages();
         }
 
         private void stubProvider(ResponseDefinitionBuilder answer) {
@@ -503,7 +512,15 @@ class ChatCompletionsResourceTest {
         }
 
         private void awaitNoJudgeMessages() {
-            await().untilAsserted(() -> assertThat(redisClient.getStream(JUDGE_STREAM).size().block()).isZero());
+            await().untilAsserted(() -> assertThat(judgeMessages()).isSubsetOf(leftoverJudgeMessages));
+        }
+
+        private Set<StreamMessageId> judgeMessages() {
+            return redisClient.getStream(JUDGE_STREAM, StringCodec.INSTANCE)
+                    .range(StreamMessageId.MIN, StreamMessageId.MAX)
+                    .defaultIfEmpty(Map.of())
+                    .block()
+                    .keySet();
         }
 
         private List<String> logsOf(UUID ruleId, Workspace workspace) {
