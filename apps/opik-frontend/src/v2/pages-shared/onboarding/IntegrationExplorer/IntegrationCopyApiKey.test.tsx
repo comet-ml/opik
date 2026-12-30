@@ -9,9 +9,12 @@ import {
 import copy from "clipboard-copy";
 import { TooltipProvider } from "@/ui/tooltip";
 import { trackEvent } from "@/lib/analytics/tracking";
-import useAppStore from "@/store/AppStore";
 import IntegrationCopyApiKey from "./IntegrationCopyApiKey";
 
+let mockApiKey = "";
+vi.mock("@/api/auth/useUserApiKey", () => ({
+  default: () => mockApiKey,
+}));
 vi.mock("posthog-js/react", () => ({ useFeatureFlagVariantKey: () => null }));
 vi.mock("clipboard-copy", () => ({ default: vi.fn() }));
 vi.mock("@/shared/CodeMirrorEditor/CodeMirrorEditor", () => ({
@@ -26,7 +29,7 @@ vi.mock("@/lib/analytics/tracking", async (importOriginal) => ({
 }));
 
 const renderButton = (apiKey: string) => {
-  useAppStore.setState({ user: { ...useAppStore.getState().user, apiKey } });
+  mockApiKey = apiKey;
   render(
     <TooltipProvider>
       <IntegrationCopyApiKey />

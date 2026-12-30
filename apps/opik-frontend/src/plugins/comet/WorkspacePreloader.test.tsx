@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { ORGANIZATION_ROLE_TYPE, Workspace } from "./types";
+import useAppStore from "@/store/AppStore";
 import WorkspacePreloader from "./WorkspacePreloader";
 import useAnalyticsStore from "./analytics/analyticsStore";
 import useSegment from "./analytics/useSegment";
@@ -73,7 +74,6 @@ describe("WorkspacePreloader", () => {
       isLoading: false,
       data: {
         loggedIn: true,
-        apiKeys: ["key"],
         userName: "admin",
         email: "admin@example.com",
         gitHub: false,
@@ -162,7 +162,6 @@ describe("WorkspacePreloader", () => {
         data: {
           loggedIn: true,
           emailVerificationRequired: true,
-          apiKeys: [],
           userName: "new-user",
           email: "new-user@example.com",
           gitHub: false,
@@ -199,6 +198,20 @@ describe("WorkspacePreloader", () => {
       render(<WorkspacePreloader>app</WorkspacePreloader>);
 
       expect(window.localStorage.getItem("mcpOAuthRedirectURL")).toBe(returnTo);
+    });
+  });
+
+  it("opens the app for a user with no API keys", () => {
+    givenWorkspaces([workspace("team-a", true)]);
+    route.workspaceName = "team-a";
+    route.pathname = "/team-a/projects";
+
+    render(<WorkspacePreloader>app</WorkspacePreloader>);
+
+    expect(screen.getByText("app")).toBeInTheDocument();
+    expect(useAppStore.getState().user).toEqual({
+      userName: "admin",
+      email: "admin@example.com",
     });
   });
 
