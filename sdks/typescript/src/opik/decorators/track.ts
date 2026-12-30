@@ -98,6 +98,7 @@ function makeStreamTracker(hooks: StreamHooks) {
 
   const succeed = () => {
     if (settled) return;
+    settled = true;
     try {
       logSuccess({
         span: hooks.span,
@@ -105,11 +106,19 @@ function makeStreamTracker(hooks: StreamHooks) {
         trace: hooks.trace,
         enrichSpan: hooks.enrichSpan,
       });
-      settled = true;
     } catch (error) {
-      // e.g. a throwing `enrichSpan`: still close the span, with the error.
-      fail(error);
-      throw error;
+      // The generator itself succeeded, so a tracing failure such as a throwing
+      // `enrichSpan` must not reject the caller's final `next()`/`return()`.
+      // Close the span without the enrichment and log the problem instead.
+      logger.warn(
+        "enrichSpan failed for a tracked generator; the span is logged without it:",
+        error instanceof Error ? error.message : error
+      );
+      try {
+        logSuccess({ span: hooks.span, result: chunks, trace: hooks.trace });
+      } catch (finalizeError) {
+        logger.warn("Failed to finalize the span of a tracked generator:", finalizeError);
+      }
     }
   };
 
