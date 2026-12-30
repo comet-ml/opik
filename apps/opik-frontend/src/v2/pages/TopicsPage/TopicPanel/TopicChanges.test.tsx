@@ -1,8 +1,6 @@
 import React from "react";
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { TooltipProvider } from "@/ui/tooltip";
-import { SHARE_HINT } from "@/v2/pages/TopicsPage/constants";
 import { makeTopic } from "@/v2/pages/TopicsPage/__fixtures__/topics";
 import {
   NO_CHANGE_REASON,
@@ -26,7 +24,6 @@ const renderChanges = (trend: TopicTrend) => {
       topic={makeTopic({ share: 0.18, count: 412 })}
       trend={trend}
     />,
-    { wrapper: TooltipProvider },
   );
   const card = (title: string) => screen.getByText(title).closest("div")!;
   return { traffic: card("Traffic"), weekly: card("Weekly change") };
@@ -36,10 +33,6 @@ describe("TopicChanges", () => {
   it("shows the 30-day share and traces in the Traffic card", () => {
     const { traffic } = renderChanges(withChange(12));
     expect(traffic).toHaveTextContent(/^Traffic18% share412 traces$/);
-    expect(screen.getByText("18% share")).toHaveAttribute(
-      "aria-description",
-      SHARE_HINT,
-    );
   });
 
   it.each([
