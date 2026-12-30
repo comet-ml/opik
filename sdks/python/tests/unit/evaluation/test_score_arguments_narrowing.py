@@ -13,6 +13,7 @@ from opik import exceptions, url_helpers
 from opik.api_objects import opik_client
 from opik.api_objects.dataset import dataset_item
 from opik import evaluation
+from opik.evaluation import metrics
 from opik.evaluation.metrics import base_metric, score_result
 
 
@@ -243,9 +244,7 @@ def test_evaluate__llm_juries_judge__narrows_arguments_for_each_judge(
     fake_backend, track
 ):
     # LLMJuriesJudge declares **kwargs too, so its judges must be narrowed in turn.
-    from opik.evaluation.metrics import LLMJuriesJudge
-
-    jury = LLMJuriesJudge(
+    jury = metrics.LLMJuriesJudge(
         judges=[
             CountingJudge(),
             NarrowSignature(track=track),
@@ -268,8 +267,6 @@ def test_evaluate__llm_juries_judge__narrows_arguments_for_each_judge(
 def test_evaluate__llm_juries_judge__judge_with_kwargs_still_receives_everything(
     fake_backend,
 ):
-    from opik.evaluation.metrics import LLMJuriesJudge
-
     received = {}
 
     class RecordingJudge(base_metric.BaseMetric):
@@ -280,7 +277,7 @@ def test_evaluate__llm_juries_judge__judge_with_kwargs_still_receives_everything
             received.update(kwargs)
             return score_result.ScoreResult(name=self.name, value=1.0)
 
-    _run_evaluation([LLMJuriesJudge(judges=[RecordingJudge()], track=False)])
+    _run_evaluation([metrics.LLMJuriesJudge(judges=[RecordingJudge()], track=False)])
 
     assert sorted(received) == ["expected_label", "id", "input"]
 
@@ -289,19 +286,21 @@ def test_evaluate__llm_juries_judge__judge_with_kwargs_still_receives_everything
 def test_evaluate__llm_juries_judge__missing_argument_raises_before_any_judge_runs(
     fake_backend, nested
 ):
-    from opik.evaluation.metrics import LLMJuriesJudge
-
     counting_judge = CountingJudge()
     narrow_judge = NarrowSignature()
     if nested:
-        narrow_judge = LLMJuriesJudge(judges=[narrow_judge], track=False)
+        narrow_judge = metrics.LLMJuriesJudge(judges=[narrow_judge], track=False)
     items = [dataset_item.DatasetItem(id="dataset-item-id-1", input="q", output="a")]
 
     with pytest.raises(
         exceptions.ScoreMethodMissingArguments, match="narrow_metric.*expected_label"
     ):
         _run_evaluation(
-            [LLMJuriesJudge(judges=[counting_judge, narrow_judge], track=False)],
+            [
+                metrics.LLMJuriesJudge(
+                    judges=[counting_judge, narrow_judge], track=False
+                )
+            ],
             items=items,
         )
 
