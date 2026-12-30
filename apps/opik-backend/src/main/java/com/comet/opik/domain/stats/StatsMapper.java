@@ -223,28 +223,20 @@ public class StatsMapper {
                 .orElse(null);
     }
 
-    // The percentage below truncates (integer division) and its formula disagrees with the tests: a user-visible fix,
-    // tracked in OPIK-10057, which removes this suppression.
-    @SuppressWarnings("MathRoundIntLong")
     public static ErrorCountWithDeviation getStatsErrorCount(Map<String, Object> projectStats) {
         if (projectStats == null) {
             return null;
         }
 
-        Long recentErrorCount = (Long) projectStats.get(RECENT_ERROR_COUNT);
-        Long partPeriodErrorCount = (Long) projectStats.get(PAST_PERIOD_ERROR_COUNT);
+        long recentErrorCount = (Long) projectStats.get(RECENT_ERROR_COUNT);
+        long pastPeriodErrorCount = (Long) projectStats.get(PAST_PERIOD_ERROR_COUNT);
 
-        long recentErrorTotal = recentErrorCount + partPeriodErrorCount;
-
-        Long deviationPercentage = null;
-        if (partPeriodErrorCount > 0) {
-            // Calculate the percentage change between recent errors and historical errors
-            deviationPercentage = Long
-                    .valueOf(Math.round(((recentErrorTotal - partPeriodErrorCount) / partPeriodErrorCount) * 100));
-        }
+        Long deviationPercentage = pastPeriodErrorCount > 0
+                ? Math.round((recentErrorCount - pastPeriodErrorCount) * 100.0 / pastPeriodErrorCount)
+                : null;
 
         return ErrorCountWithDeviation.builder()
-                .count(recentErrorTotal)
+                .count(recentErrorCount + pastPeriodErrorCount)
                 .deviation(recentErrorCount)
                 .deviationPercentage(deviationPercentage)
                 .build();
