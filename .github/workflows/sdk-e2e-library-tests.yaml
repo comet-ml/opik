@@ -57,6 +57,7 @@ jobs:
   has_needed_secrets:
     name: Check Secrets
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
         has_secrets: ${{ steps.init.outputs.has_secrets }}
     steps:
@@ -69,6 +70,7 @@ jobs:
     name: Missed OpenAI API Key Warning
     needs: [has_needed_secrets]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: ${{ needs.has_needed_secrets.outputs.has_secrets == 'false' }}
     steps:
       - name: Print disabled message

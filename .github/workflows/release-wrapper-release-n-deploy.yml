@@ -59,7 +59,7 @@ jobs:
 
   notify-release-n-deploy-agent:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 5
     needs: trigger-release
     if: ${{ always() }}
     # The agent accepts the completion call only with an OIDC token from this workflow.

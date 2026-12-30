@@ -64,6 +64,7 @@ permissions:
 jobs:
   generate-matrix:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       build_matrix: ${{ steps.set-matrix.outputs.build_matrix }}
       merge_matrix: ${{ steps.set-matrix.outputs.merge_matrix }}
@@ -227,6 +228,7 @@ jobs:
     if: inputs.push
     needs: [generate-matrix, build]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       packages: write

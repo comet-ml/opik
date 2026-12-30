@@ -21,6 +21,7 @@ jobs:
     # github.actor the human and let the lint run on a bot PR anyway.
     if: ${{ !contains(fromJSON('["dependabot[bot]", "comet-ci-bot[bot]", "comet-public-ci[bot]", "comet-renovate[bot]", "comet-renovate-security[bot]"]'), github.event.pull_request.user.login) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
