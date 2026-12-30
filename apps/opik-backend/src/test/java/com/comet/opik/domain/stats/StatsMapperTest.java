@@ -1,11 +1,14 @@
 package com.comet.opik.domain.stats;
 
+import com.comet.opik.api.ErrorCountWithDeviation;
 import com.comet.opik.api.ProjectStats;
 import io.r2dbc.spi.ColumnMetadata;
 import io.r2dbc.spi.Row;
 import io.r2dbc.spi.RowMetadata;
 import lombok.RequiredArgsConstructor;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.math.BigDecimal;
 import java.util.Collection;
@@ -19,6 +22,34 @@ import java.util.stream.Collectors;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class StatsMapperTest {
+
+    @ParameterizedTest(name = "recent={0}, past={1} -> {2}%")
+    @CsvSource(nullValues = "null", value = {
+            "3, 4, -25",
+            "5, 4, 25",
+            "4, 4, 0",
+            "8, 4, 100",
+            "1, 3, -67",
+            "2, 3, -33",
+            "0, 4, -100",
+            "3, 0, null",
+            "0, 0, null"})
+    void getStatsErrorCount_returnsWeekOverWeekPercentChange(long recent, long past, Long expectedPercentage) {
+        var stats = Map.<String, Object>of(
+                StatsMapper.RECENT_ERROR_COUNT, recent,
+                StatsMapper.PAST_PERIOD_ERROR_COUNT, past);
+
+        assertThat(StatsMapper.getStatsErrorCount(stats)).isEqualTo(ErrorCountWithDeviation.builder()
+                .count(recent + past)
+                .deviation(recent)
+                .deviationPercentage(expectedPercentage)
+                .build());
+    }
+
+    @Test
+    void getStatsErrorCount_whenNoStats_returnsNull() {
+        assertThat(StatsMapper.getStatsErrorCount(null)).isNull();
+    }
 
     @RequiredArgsConstructor
     private static class SimpleRowMetadata implements RowMetadata {

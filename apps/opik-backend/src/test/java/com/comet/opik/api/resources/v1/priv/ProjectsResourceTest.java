@@ -2614,6 +2614,46 @@ class ProjectsResourceTest {
             assertThat(actualItem.errorCount().count()).isEqualTo(ordinaryTraces.size());
         }
 
+        /**
+         * Errors are bucketed by the instant in each trace's UUIDv7 id, not by its start time, so a past-period error
+         * needs a backdated id. Ingestion rejects ids outside a 24h window (OPIK-6888), hence the direct insert.
+         */
+        @Test
+        @DisplayName("when project has errors in both periods, then the deviation percentage is the week-over-week change")
+        void getProjectStats__whenErrorsInBothPeriods__thenDeviationPercentageIsWeekOverWeekChange(
+                TransactionTemplateAsync templateAsync) {
+            var workspaceName = UUID.randomUUID().toString();
+            var apiKey = UUID.randomUUID().toString();
+            var workspaceId = UUID.randomUUID().toString();
+
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var project = factory.manufacturePojo(Project.class);
+            var projectId = createProject(project, apiKey, workspaceName);
+
+            createTracesWithSpecificErrors(project.name(), workspaceName, apiKey, 3, 0);
+            IntStream.range(0, 4).forEach(i -> {
+                var eventTime = Instant.now().minus(8 + i, ChronoUnit.DAYS);
+                var pastTrace = createTraceWithError(project.name(), eventTime).toBuilder()
+                        .id(idGenerator.generateId(eventTime))
+                        .projectId(projectId)
+                        .createdBy(USER)
+                        .lastUpdatedBy(USER)
+                        .build();
+                TraceDBUtils.createTraceViaDB(pastTrace, workspaceId, templateAsync);
+            });
+
+            var actualProjectsSummary = projectResourceClient.getProjectStatsSummary(project.name(), apiKey,
+                    workspaceName);
+
+            assertThat(actualProjectsSummary.content().getFirst().errorCount())
+                    .isEqualTo(ErrorCountWithDeviation.builder()
+                            .count(7)
+                            .deviation(3)
+                            .deviationPercentage(-25L)
+                            .build());
+        }
+
         private void assertSummaryResponse(ProjectStatsSummary actualProjectsSummary,
                 List<ProjectStatsSummaryItem> expectedProjectsSummary) {
             assertThat(actualProjectsSummary.content()).hasSize(expectedProjectsSummary.size());
