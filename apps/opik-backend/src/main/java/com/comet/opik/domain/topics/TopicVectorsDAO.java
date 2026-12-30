@@ -1,9 +1,11 @@
 package com.comet.opik.domain.topics;
 
+import com.comet.opik.api.TraceSummary;
 import com.comet.opik.infrastructure.TopicsConfig;
 import com.comet.opik.infrastructure.db.JsonEachRowBulkInsert;
 import com.comet.opik.infrastructure.db.TraceKeyedTableDeletes;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.WeeklyPartitions;
 import io.r2dbc.spi.ConnectionFactory;
 import jakarta.annotation.Nullable;
 import jakarta.inject.Inject;
@@ -258,6 +260,32 @@ public class TopicVectorsDAO {
                 log_comment = '<log_comment>'
             """;
 
+    /**
+     * The embedded text of each trace's highest live task version. The latest row of a key decides whether it is live,
+     * and on a tie the live row wins, as in {@link TopicWindowDAO}'s reads. {@code id_weeks} are the traces' weekly
+     * partitions ({@link WeeklyPartitions#weeksOf}).
+     */
+    private static final String FIND_SUMMARIES = """
+            SELECT trace_id, text
+            FROM (
+                SELECT trace_id, task_version, text, is_deleted
+                FROM topic_vectors
+                WHERE workspace_id = :workspace_id
+                AND project_id = :project_id
+                AND task = :task
+                AND trace_id IN :trace_ids
+                <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
+                ORDER BY trace_id, task_version, last_updated_at DESC, is_deleted
+                LIMIT 1 BY trace_id, task_version
+            )
+            WHERE is_deleted = 0
+            ORDER BY trace_id, task_version DESC
+            LIMIT 1 BY trace_id
+            SETTINGS max_threads = <max_threads>, max_rows_to_read = <max_rows_to_read>,
+                max_memory_usage = <max_memory_usage>, max_execution_time = <max_execution_time>,
+                log_comment = '<log_comment>'
+            """;
+
     private final @NonNull ConnectionFactory connectionFactory;
     private final @NonNull JsonEachRowBulkInsert jsonBulkInsert;
     private final @NonNull TraceKeyedTableDeletes deletes;
@@ -456,6 +484,37 @@ public class TopicVectorsDAO {
                         .projectId(UUID.fromString(row.get("project_id", String.class)))
                         .traces(row.get("traces", Long.class))
                         .lastDoneAt(row.get("last_done_at", Instant.class))
+                        .build()));
+    }
+
+    /** The stored summary of each of {@code traceIds} that has one, under the {@code topics.read} guards. */
+    public Flux<TraceSummary> findSummaries(@NonNull String workspaceId, @NonNull UUID projectId,
+            @NonNull Set<UUID> traceIds) {
+        if (traceIds.isEmpty()) {
+            return Flux.empty();
+        }
+        var read = config.getRead();
+        var idWeeks = WeeklyPartitions.weeksOf(traceIds).map(weeks -> weeks.toArray(Long[]::new));
+        var template = getSTWithLogComment(FIND_SUMMARIES, "topics:find_summaries", workspaceId, null,
+                "project_id=%s, traces=%d".formatted(projectId, traceIds.size()))
+                .add("id_weeks", idWeeks.isPresent())
+                .add("max_threads", read.getMaxThreads())
+                .add("max_rows_to_read", read.getMaxRowsToRead())
+                .add("max_memory_usage", read.getMaxMemoryUsage())
+                .add("max_execution_time", read.getBudget().toSeconds());
+        return Mono.from(connectionFactory.create())
+                .flatMapMany(connection -> {
+                    var statement = connection.createStatement(template.render())
+                            .bind("workspace_id", workspaceId)
+                            .bind("project_id", projectId.toString())
+                            .bind("task", TopicEmbedding.SUMMARY_TASK)
+                            .bind("trace_ids", traceIds.stream().map(UUID::toString).toArray(String[]::new));
+                    idWeeks.ifPresent(weeks -> statement.bind("id_weeks", weeks));
+                    return statement.execute();
+                })
+                .flatMap(result -> result.map((row, metadata) -> TraceSummary.builder()
+                        .traceId(UUID.fromString(row.get("trace_id", String.class)))
+                        .summary(row.get("text", String.class))
                         .build()));
     }
 

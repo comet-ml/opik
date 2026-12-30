@@ -1,4 +1,5 @@
 import React from "react";
+import { TraceSummary } from "@/types/topics";
 import { Trace } from "@/types/traces";
 import useTraceThreadPanelsState from "@/v2/pages-shared/traces/useTraceThreadPanelsState";
 import { Skeleton } from "@/ui/skeleton";
@@ -15,6 +16,9 @@ type TraceSampleRowsProps = {
   isPending?: boolean;
   pendingRows?: number;
   variant?: TraceSampleRowsVariant;
+  // Compact rows only: what a row shows when its trace has no readable request.
+  summaries?: TraceSummary[];
+  isSummariesLoading?: boolean;
   onRowOpen?: (trace: Trace) => void;
 };
 
@@ -24,6 +28,8 @@ const TraceSampleRows: React.FC<TraceSampleRowsProps> = ({
   isPending = false,
   pendingRows = 3,
   variant = "default",
+  summaries,
+  isSummariesLoading = false,
   onRowOpen,
 }) => {
   const { handleRowClick, activeRowId, panels } = useTraceThreadPanelsState({
@@ -58,6 +64,10 @@ const TraceSampleRows: React.FC<TraceSampleRowsProps> = ({
             trace={trace}
             isActive={activeRowId === trace.id}
             variant={variant}
+            summary={
+              summaries?.find(({ trace_id }) => trace_id === trace.id)?.summary
+            }
+            isSummaryLoading={isSummariesLoading}
             onClick={(row) => {
               // A click on the open row closes it.
               if (activeRowId !== row.id) onRowOpen?.(row);
