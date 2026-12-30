@@ -59,7 +59,8 @@ class MySqlQueryPlanGateTest {
     // for the MySQL gate.
     private static final Set<String> FULL_SCAN_SENSITIVE_TABLES = Set.of(
             "datasets", "prompts", "prompt_versions", "feedback_definitions", "projects",
-            "automation_rules", "automation_rule_evaluators", "automation_rule_projects");
+            "automation_rules", "automation_rule_evaluators", "automation_rule_evaluator_versions",
+            "automation_rule_projects");
 
     // MySQL-backed list endpoints. Each renders the SELECT of a DAO the gate must vet.
     private static final List<String> READ_PATHS = List.of(

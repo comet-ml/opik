@@ -32,6 +32,7 @@ import com.comet.opik.domain.sorting.SortingQueryBuilder;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.cache.CacheEvict;
 import com.comet.opik.infrastructure.cache.Cacheable;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.google.inject.ImplementedBy;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -103,6 +104,11 @@ public interface AutomationRuleEvaluatorService {
 class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorService {
 
     private static final String EVALUATOR_ALREADY_EXISTS = "AutomationRuleEvaluator already exists";
+
+    private static final Set<AutomationRuleEvaluatorType> LLM_JUDGE_TYPES = Set.of(
+            AutomationRuleEvaluatorType.LLM_AS_JUDGE,
+            AutomationRuleEvaluatorType.TRACE_THREAD_LLM_AS_JUDGE,
+            AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE);
 
     private final @NonNull IdGenerator idGenerator;
     private final @NonNull TransactionTemplate template;
@@ -219,6 +225,9 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
 
                 evaluatorsDAO.saveBaseRule(evaluator, workspaceId);
                 evaluatorsDAO.saveEvaluator(evaluator);
+                if (isVersioned(evaluator.type(), workspaceId)) {
+                    handle.attach(AutomationRuleEvaluatorVersionDAO.class).saveCurrentVersion(id, workspaceId);
+                }
 
                 // Save project associations
                 log.debug("Saving {} project associations for rule '{}'", projectIds.size(), id);
@@ -279,6 +288,7 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
             var dao = handle.attach(AutomationRuleEvaluatorDAO.class);
             var projectsDAO = handle.attach(AutomationRuleProjectsDAO.class);
             var ruleDAO = handle.attach(AutomationRuleDAO.class);
+            var versionDAO = handle.attach(AutomationRuleEvaluatorVersionDAO.class);
 
             try {
                 validateTypeUnchanged(dao, id, workspaceId, evaluatorUpdate.getType());
@@ -353,10 +363,26 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
                     }
                 };
 
+                // A judge that has versions keeps getting them without judge alignment. Otherwise its version would
+                // stand for two configs once the workspace has judge alignment again.
+                boolean isNewVersion = (isVersioned(modelUpdate.type(), workspaceId)
+                        || versionDAO.hasVersions(id, workspaceId))
+                        && isCodeChanged(dao, id, workspaceId, dao.lockCode(id).orElseThrow(this::newNotFoundException),
+                                modelUpdate.code());
+                if (isNewVersion) {
+                    // The replaced config has no copy if it was saved before the workspace had judge alignment
+                    versionDAO.saveCurrentVersion(id, workspaceId);
+                }
+
                 int resultEval = dao.updateEvaluator(id, modelUpdate);
 
                 if (resultEval == 0 || resultBase == 0) {
                     throw newNotFoundException();
+                }
+
+                if (isNewVersion) {
+                    dao.incrementVersion(id);
+                    versionDAO.saveCurrentVersion(id, workspaceId);
                 }
 
                 return uniqueName;
@@ -463,6 +489,7 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
             var dao = handle.attach(AutomationRuleEvaluatorDAO.class);
             var projectsDAO = handle.attach(AutomationRuleProjectsDAO.class);
             dao.deleteEvaluatorsByIds(workspaceId, ids);
+            handle.attach(AutomationRuleEvaluatorVersionDAO.class).deleteByRuleIds(ids, workspaceId);
             projectsDAO.deleteByRuleIds(ids, workspaceId);
             dao.deleteBaseRules(ids, workspaceId, AutomationRule.AutomationRuleAction.EVALUATOR.getAction());
             return null;
@@ -481,6 +508,29 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
             throw new ConflictException(
                     "Evaluator type can't be changed, delete the rule and create a new one with the new type, current type '%s', requested type '%s'"
                             .formatted(currentType.getType(), requestedType.getType()));
+        }
+    }
+
+    /** Only judge alignment uses the versions, so without it a judge doesn't start having them. */
+    private boolean isVersioned(AutomationRuleEvaluatorType type, String workspaceId) {
+        return LLM_JUDGE_TYPES.contains(type) && opikConfiguration.getJudgeAlignment().isEnabled(workspaceId);
+    }
+
+    /**
+     * The stored config is read as the new one's type, so a field added since it was stored doesn't count as a change.
+     * One that can't be read does, for the new one to replace it.
+     */
+    private static boolean isCodeChanged(AutomationRuleEvaluatorDAO dao, UUID id, String workspaceId, String storedCode,
+            Object newCode) {
+        var mapper = AutomationRuleEvaluatorRowMapper.OBJECT_MAPPER;
+        try {
+            Object stored = mapper.readValue(storedCode, newCode.getClass());
+            return !dao.isSameJson(mapper.writeValueAsString(stored), mapper.writeValueAsString(newCode));
+        } catch (JsonProcessingException exception) {
+            // Only the error's type: its message can quote the prompt
+            log.warn("Unreadable stored config of LLM judge, taking it as changed: ruleId '{}', workspaceId '{}', "
+                    + "error '{}'", id, workspaceId, exception.getClass().getSimpleName());
+            return true;
         }
     }
 
