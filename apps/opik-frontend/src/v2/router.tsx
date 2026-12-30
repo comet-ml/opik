@@ -1,5 +1,6 @@
 import React, { lazy } from "react";
 import * as Sentry from "@sentry/react";
+import posthog from "posthog-js";
 import {
   createRootRoute,
   createRoute,
@@ -784,6 +785,8 @@ installBrowserBackGuard();
 export const router = createRouter({
   basepath: import.meta.env.VITE_BASE_URL || "/",
   routeTree,
+  // The router keeps a pending screen for 500 ms by default, even when the page is ready.
+  defaultPendingMinMs: 0,
   defaultErrorComponent: RouteErrorFallback,
   defaultOnCatch: (error, errorInfo) => {
     // chunk-load-recovery reports chunk errors itself
@@ -793,5 +796,26 @@ export const router = createRouter({
     });
   },
 });
+
+// PostHog and Sentry start after the router, too late to see its page changes, so the router reports them.
+let reportedPage = new URL(window.location.href);
+router.history.subscribe(() =>
+  // The router updates the address in a microtask of its own, queued just before this one.
+  queueMicrotask(() => {
+    const previous = reportedPage;
+    const page = new URL(window.location.href);
+    reportedPage = page;
+
+    // Without the hash, which can hold a pairing secret
+    const from = previous.pathname + previous.search;
+    const to = page.pathname + page.search;
+    if (from !== to) {
+      Sentry.addBreadcrumb({ category: "navigation", data: { from, to } });
+    }
+    if (previous.pathname !== page.pathname && posthog.__loaded) {
+      posthog.capture("$pageview");
+    }
+  }),
+);
 
 export type AppRouter = typeof router;

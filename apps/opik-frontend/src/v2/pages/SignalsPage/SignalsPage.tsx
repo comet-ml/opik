@@ -115,10 +115,8 @@ const SignalsPage: React.FC<{ showClosed?: boolean }> = ({
     FeatureToggleKeys.AGENT_INSIGHTS_GUIDANCE_ENABLED,
   );
 
-  // Running and enabling diagnostics are gated on workspace-settings permission;
-  // viewing issues, changing their status and editing guidance stay open to all.
   const {
-    permissions: { canConfigureWorkspaceSettings: canConfigure },
+    permissions: { canUseDiagnostics, canConfigureDiagnostics: canConfigure },
   } = usePermissions();
 
   const { data: job, isPending: isJobPending } = useAgentInsightsJob({
@@ -361,16 +359,18 @@ const SignalsPage: React.FC<{ showClosed?: boolean }> = ({
   };
 
   const layout = columnsOverflow ? LAYOUT.scrolling : LAYOUT.fitted;
+  const canEditGuidance = guidanceEnabled && canUseDiagnostics;
   const headerControls = getHeaderControls({
     showClosed,
     canConfigure,
-    guidanceEnabled,
+    canRunDiagnostics: canUseDiagnostics,
+    canEditGuidance,
     showJobControls,
   });
 
   const canRun = !showRunning && !isOutOfCredits && !triggerMutation.isPending;
   const calloutAction = getGuidanceCalloutAction({
-    canConfigure,
+    canRunDiagnostics: canUseDiagnostics,
     canRun,
     isOutOfCredits,
   });
@@ -430,7 +430,7 @@ const SignalsPage: React.FC<{ showClosed?: boolean }> = ({
           awaitsAutoFirstRun={awaitsAutoFirstRun}
           traceCount={windowTraceCount}
           isOutOfCredits={isOutOfCredits}
-          canConfigure={canConfigure}
+          canRunDiagnostics={canUseDiagnostics}
           onRun={handleRunDiagnostic}
           isRunPending={triggerMutation.isPending}
         />
@@ -492,8 +492,11 @@ const SignalsPage: React.FC<{ showClosed?: boolean }> = ({
             staleTraceCount={recentTraceCount}
             staleDays={staleDays}
             canCloseAsNotUseful={guidanceEnabled}
+            canChangeStatus={canUseDiagnostics}
             closedCount={resolvedCount + notUsefulCount}
-            onRunDiagnostic={canConfigure ? handleRunDiagnostic : undefined}
+            onRunDiagnostic={
+              canUseDiagnostics ? handleRunDiagnostic : undefined
+            }
             onShowOpenIssues={goToOpenIssues}
             onShowClosedIssues={goToClosed}
           />
@@ -529,16 +532,18 @@ const SignalsPage: React.FC<{ showClosed?: boolean }> = ({
             )}
           </div>
         )}
-        {headerControls.settings && (
+        {(headerControls.settings || headerControls.run) && (
           <div className="flex items-center gap-2">
-            <DiagnosticsSettingsMenu
-              projectId={projectId}
-              enabled={isJobEnabled}
-              canConfigure={canConfigure}
-              onEditGuidance={
-                guidanceEnabled ? () => setGuidanceOpen(true) : undefined
-              }
-            />
+            {headerControls.settings && (
+              <DiagnosticsSettingsMenu
+                projectId={projectId}
+                enabled={isJobEnabled}
+                canConfigure={canConfigure}
+                onEditGuidance={
+                  canEditGuidance ? () => setGuidanceOpen(true) : undefined
+                }
+              />
+            )}
             {headerControls.run &&
               (isOutOfCredits && !showRunning ? (
                 <OutOfCreditsButton
@@ -565,7 +570,7 @@ const SignalsPage: React.FC<{ showClosed?: boolean }> = ({
           setOpen={setGuidanceOpen}
           projectId={projectId}
           job={job}
-          onRun={canConfigure && canRun ? handleRunDiagnostic : undefined}
+          onRun={canUseDiagnostics && canRun ? handleRunDiagnostic : undefined}
         />
       )}
     </PageBodyScrollContainer>

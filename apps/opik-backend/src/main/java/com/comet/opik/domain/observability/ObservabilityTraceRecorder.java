@@ -47,36 +47,35 @@ public class ObservabilityTraceRecorder {
      * returned {@link Mono} emits exactly what {@code source} emits (same value, same error,
      * unchanged), and the span is built and written fire-and-forget on success or error.
      * <p>
-     * {@code onSuccess}/{@code onError} run synchronously when the source emits, so any bookkeeping
-     * they perform (e.g. counters) happens before the value continues downstream; only the
-     * persistence is detached.
+     * {@code onSuccess}/{@code onError} run on the detached pipeline too, under {@code context}, so a
+     * span that needs a lookup to be built (e.g. the organization's prices) never delays the call.
      */
     public <T> Mono<T> recordSpan(@NonNull Mono<T> source, @NonNull ObservabilityContext context,
-            @NonNull Function<? super T, Span> onSuccess, @NonNull Function<Throwable, Span> onError) {
+            @NonNull Function<? super T, Mono<Span>> onSuccess, @NonNull Function<Throwable, Mono<Span>> onError) {
         return source
-                .doOnNext(value -> recordSpan(context, () -> onSuccess.apply(value)))
-                .doOnError(error -> recordSpan(context, () -> onError.apply(error)));
+                .doOnNext(value -> persist(context, () -> onSuccess.apply(value), spanService::create, "span"))
+                .doOnError(error -> persist(context, () -> onError.apply(error), spanService::create, "span"));
     }
 
     /** Schedules a fire-and-forget span write. Returns immediately; failures are logged and swallowed. */
     public void recordSpan(@NonNull ObservabilityContext context, @NonNull Supplier<Span> spanBuilder) {
-        persist(context, spanBuilder, spanService::create, "span");
+        persist(context, () -> Mono.just(spanBuilder.get()), spanService::create, "span");
     }
 
     /** Schedules a fire-and-forget trace write. Returns immediately; failures are logged and swallowed. */
     public void recordTrace(@NonNull ObservabilityContext context, @NonNull Supplier<Trace> traceBuilder) {
-        persist(context, traceBuilder, traceService::create, "trace");
+        persist(context, () -> Mono.just(traceBuilder.get()), traceService::create, "trace");
     }
 
-    private <E> void persist(ObservabilityContext context, Supplier<E> builder, Function<E, Mono<UUID>> create,
-            String kind) {
+    private <E> void persist(ObservabilityContext context, Supplier<Mono<E>> builder,
+            Function<E, Mono<UUID>> create, String kind) {
         // Build AND write run on a separate scheduler, in parallel with the observed flow — the caller's
         // thread only schedules and returns. So even building the entity (token usage, JSON serialization)
         // never runs on, blocks, or can throw into the flow being observed. A failure anywhere (build or
         // write) becomes an onError on this detached pipeline and is logged and swallowed; the outer
         // try/catch additionally guarantees that even scheduling can never surface to the observed flow.
         try {
-            Mono.fromCallable(builder::get)
+            Mono.defer(builder)
                     .flatMap(create)
                     .contextWrite(ctx -> ctx
                             .put(RequestContext.USER_NAME, context.userName())

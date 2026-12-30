@@ -80,6 +80,8 @@ check_empty "respects exclude (rest_api → no legs)" \
 	"$(printf 'sdks/python/src/opik/rest_api/x.py\n' | python3 scripts/precommit-detect-hooks.py .pre-commit-config.yaml | scoped_leg_ids)"
 out=$(printf 'apps/opik-frontend/src/components/Foo.tsx\n' | python3 scripts/precommit-detect-hooks.py .pre-commit-config.yaml)
 check "fe change emits fe-lint"          '"id": "fe-lint"'     "$out"
+check "fe change emits fe-oort-lint"     '"id": "fe-oort-lint"' "$out"
+check "fe-oort-lint provisions node-fe"  "$(printf '"id": "fe-oort-lint", "files": "apps/opik-frontend/src/components/Foo.tsx", "toolchain": "node-fe"')" "$out"
 check_empty "fe non-plugin change omits no-private-fe-plugins" \
 	"$(printf '%s' "$out" | leg_ids | grep -o 'no-private-fe-plugins' || true)"
 out=$(printf 'sdks/genui/js/src/ViewHost.tsx\n' | python3 scripts/precommit-detect-hooks.py .pre-commit-config.yaml)
@@ -111,6 +113,16 @@ check "spec input emits swagger-resolve"  '"id": "swagger-resolve"'  "$out"
 check "swagger-resolve provisions java"   '"toolchain": "java"'      "$out"
 check_empty "test-only java omits swagger-resolve" \
 	"$(printf 'apps/opik-backend/src/test/java/com/comet/opik/FooTest.java\n' | python3 scripts/precommit-detect-hooks.py .pre-commit-config.yaml | leg_ids | grep -o 'swagger-resolve' || true)"
+# errorprone analyzes test sources too, so a test-only change still emits it,
+# with the java toolchain.
+out=$(printf 'apps/opik-backend/src/test/java/com/comet/opik/FooTest.java\n' | python3 scripts/precommit-detect-hooks.py .pre-commit-config.yaml)
+check "test-only java emits errorprone" 'errorprone'          "$(printf '%s' "$out" | leg_ids)"
+check "errorprone provisions java"      '"toolchain": "java"' "$out"
+# It gates on Java sources, pom.xml and lombok.config, not on resources such as migrations.
+check_empty "resource-only change omits errorprone" \
+	"$(printf 'apps/opik-backend/src/main/resources/liquibase/db-app-state/migrations/000001_foo.sql\n' | python3 scripts/precommit-detect-hooks.py .pre-commit-config.yaml | leg_ids | grep -o 'errorprone' || true)"
+check "lombok.config emits errorprone" 'errorprone' \
+	"$(printf 'apps/opik-backend/lombok.config\n' | python3 scripts/precommit-detect-hooks.py .pre-commit-config.yaml | leg_ids)"
 
 echo "precommit-hook-desc.py:"
 # Single shared resolver both tables use. Substring match, TSV order honoured

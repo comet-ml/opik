@@ -8,7 +8,9 @@ import com.comet.opik.api.LlmProvider;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.ProviderFailures;
+import com.comet.opik.infrastructure.FreeModelConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.llm.freemodel.FreeModelLimiter;
 import com.comet.opik.utils.AsyncUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -44,6 +46,7 @@ public class DatasetExpansionService {
 
     private final @NonNull ChatCompletionService chatCompletionService;
     private final @NonNull LlmProviderFactory llmProviderFactory;
+    private final @NonNull FreeModelLimiter freeModelLimiter;
     private final @NonNull DatasetItemService datasetItemService;
     private final @NonNull DatasetService datasetService;
     private final @NonNull Provider<RequestContext> requestContext;
@@ -79,6 +82,11 @@ public class DatasetExpansionService {
         var generationPrompt = StringUtils.isNotBlank(request.customPrompt())
                 ? request.customPrompt().trim()
                 : buildGenerationPrompt(existingItems.content(), request);
+        if (FreeModelConfig.FREE_MODEL.equals(request.model())) {
+            freeModelLimiter.remember(workspaceId)
+                    .contextWrite(ctx -> AsyncUtils.setRequestContext(ctx, requestContext))
+                    .block();
+        }
         // Generate samples using LLM with batch processing for large requests
         var generatedSamples = generateSamplesInBatches(generationPrompt, request, datasetId, workspaceId,
                 datasetType);

@@ -10,7 +10,7 @@ configure(project_name="PROJECT_NAME_PLACEHOLDER")  # HIGHLIGHTED_LINE
 
 litellm.callbacks = [OpikLogger()]  # HIGHLIGHTED_LINE
 response = litellm.completion(
-    model="groq/llama3-8b-8192",
+    model="groq/openai/gpt-oss-20b",
     messages=[{"role": "user", "content": "Write a haiku about AI engineering."}],
 )
 print(response.choices[0].message.content)

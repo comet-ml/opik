@@ -46,6 +46,7 @@ public class StatsMapper {
     public static final String GUARDRAILS_FAILED_COUNT = "guardrails_failed_count";
     public static final String RECENT_ERROR_COUNT = "recent_error_count";
     public static final String PAST_PERIOD_ERROR_COUNT = "past_period_error_count";
+    public static final String PREVIOUS_WEEK_ERROR_COUNT = "previous_week_error_count";
     public static final String ERROR_COUNT = "error_count";
     public static final String EXPERIMENT_ITEMS_COUNT = "experiment_items_count";
 
@@ -146,6 +147,13 @@ public class StatsMapper {
             errorCount = errorCount == null ? pastPeriodErrorCount : errorCount + pastPeriodErrorCount;
         }
 
+        // Already part of the past period count: only the week-over-week percentage reads it
+        if (row.getMetadata().contains(PREVIOUS_WEEK_ERROR_COUNT)) {
+            Optional.ofNullable(row.get(PREVIOUS_WEEK_ERROR_COUNT, Long.class)).ifPresent(
+                    previousWeekErrorCount -> stats
+                            .add(new CountValueStat(PREVIOUS_WEEK_ERROR_COUNT, previousWeekErrorCount)));
+        }
+
         // Otherwise, if the error count is not calculated from recent and past period error counts
         if (errorCount == null && row.getMetadata().contains(ERROR_COUNT)) {
             errorCount = row.get(ERROR_COUNT, Long.class);
@@ -229,15 +237,17 @@ public class StatsMapper {
         }
 
         Long recentErrorCount = (Long) projectStats.get(RECENT_ERROR_COUNT);
-        Long partPeriodErrorCount = (Long) projectStats.get(PAST_PERIOD_ERROR_COUNT);
+        Long pastPeriodErrorCount = (Long) projectStats.get(PAST_PERIOD_ERROR_COUNT);
+        Long previousWeekErrorCount = (Long) projectStats.get(PREVIOUS_WEEK_ERROR_COUNT);
 
-        long recentErrorTotal = recentErrorCount + partPeriodErrorCount;
+        long recentErrorTotal = recentErrorCount + pastPeriodErrorCount;
 
         Long deviationPercentage = null;
-        if (partPeriodErrorCount > 0) {
-            // Calculate the percentage change between recent errors and historical errors
+        if (previousWeekErrorCount > 0) {
+            // Calculate the percentage change between this week's errors and the previous week's
             deviationPercentage = Long
-                    .valueOf(Math.round(((recentErrorTotal - partPeriodErrorCount) / partPeriodErrorCount) * 100));
+                    .valueOf(Math.round(
+                            (recentErrorCount - previousWeekErrorCount) * 100.0 / previousWeekErrorCount));
         }
 
         return ErrorCountWithDeviation.builder()

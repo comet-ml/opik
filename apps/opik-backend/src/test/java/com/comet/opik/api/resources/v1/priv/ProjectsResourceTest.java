@@ -32,6 +32,7 @@ import com.comet.opik.api.resources.utils.DurationUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.ProjectStatsSummaryItemMapper;
+import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.StatsUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -130,6 +131,7 @@ import static com.comet.opik.api.resources.utils.TestHttpClientUtils.UNAUTHORIZE
 import static com.comet.opik.domain.ProjectService.DEFAULT_PROJECT;
 import static com.comet.opik.infrastructure.auth.RequestContext.SESSION_COOKIE;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.PROJECT_EDIT;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
@@ -257,23 +259,29 @@ class ProjectsResourceTest {
     @DisplayName("Required permissions")
     class RequiredPermissionsTest {
 
-        @Test
-        @DisplayName("Update project returns 403 when PROJECT_CREATE permission is denied")
-        void updateProjectReturnsForbiddenWhenPermissionDenied() {
-            String apiKey = UUID.randomUUID().toString();
-            String workspaceName = "test-workspace-" + UUID.randomUUID();
+        static Stream<ProtectedEndpoint> protectedEndpoints() {
+            var id = UUID.randomUUID();
+            return Stream.of(
+                    ProtectedEndpoint.patch("/v1/private/projects/" + id, PROJECT_EDIT));
+        }
 
-            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                    WorkspaceUserPermission.PROJECT_CREATE.getValue());
+        static Stream<Arguments> permissionDenials() {
+            return ProtectedEndpoint.permissionDenials(protectedEndpoints());
+        }
 
-            try (var response = client.target(URL_TEMPLATE.formatted(baseURI))
-                    .path(UUID.randomUUID().toString())
-                    .request()
-                    .header(HttpHeaders.AUTHORIZATION, apiKey)
-                    .header(WORKSPACE_HEADER, workspaceName)
-                    .method(HttpMethod.PATCH, Entity.json(factory.manufacturePojo(ProjectUpdate.class)))) {
-                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
-            }
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("protectedEndpoints")
+        @DisplayName("Endpoint passes exactly its required permissions to the auth endpoint")
+        void endpointPassesExactlyItsRequiredPermissions(ProtectedEndpoint endpoint) {
+            endpoint.assertSendsRequiredPermissions(wireMock.server(), client, baseURI);
+        }
+
+        @ParameterizedTest(name = "{0} without {1}")
+        @MethodSource("permissionDenials")
+        @DisplayName("Endpoint returns 403 when a required permission is denied")
+        void endpointReturnsForbiddenWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
+                WorkspaceUserPermission deniedPermission) {
+            endpoint.assertForbiddenWhenDenied(wireMock.server(), client, baseURI, deniedPermission);
         }
 
         @Test
@@ -2083,10 +2091,19 @@ class ProjectsResourceTest {
                 })
                 .count();
 
+        Instant previousWeekStart = lastWeekStart.minus(7, ChronoUnit.DAYS);
+        long previousWeekErrorCount = traces.stream()
+                .filter(trace -> trace.errorInfo() != null)
+                .filter(trace -> {
+                    Instant traceTime = RetentionUtils.extractInstant(trace.id());
+                    return !traceTime.isBefore(previousWeekStart) && traceTime.isBefore(lastWeekStart);
+                })
+                .count();
+
         long errorCount = recentErrorCount + pastPeriodErrorCount;
-        Long deviationPercentage = pastPeriodErrorCount > 0
-                ? Long.valueOf(
-                        Math.round(((recentErrorCount - pastPeriodErrorCount) / (double) pastPeriodErrorCount) * 100))
+        Long deviationPercentage = previousWeekErrorCount > 0
+                ? Long.valueOf(Math.round(
+                        ((recentErrorCount - previousWeekErrorCount) / (double) previousWeekErrorCount) * 100))
                 : null;
 
         return ErrorCountWithDeviation.builder()
@@ -2604,6 +2621,49 @@ class ProjectsResourceTest {
             var actualItem = actualProjectsSummary.content().getFirst();
             assertThat(actualItem.traceCount()).isEqualTo(allTraces.size());
             assertThat(actualItem.errorCount().count()).isEqualTo(ordinaryTraces.size());
+        }
+
+        /**
+         * Errors are bucketed by the instant in each trace's UUIDv7 id, not by its start time, so a past-period error
+         * needs a backdated id. Ingestion rejects ids outside a 24h window (OPIK-6888), hence the direct insert.
+         * <p>
+         * The 20-day-old error belongs to the past period, so it counts in the total, but it is older than the
+         * previous week, so it must not change the percentage.
+         */
+        @Test
+        @DisplayName("when project has errors in both periods, then the deviation percentage is the week-over-week change")
+        void getProjectStats__whenErrorsInBothPeriods__thenDeviationPercentageIsWeekOverWeekChange(
+                TransactionTemplateAsync templateAsync) {
+            var workspaceName = UUID.randomUUID().toString();
+            var apiKey = UUID.randomUUID().toString();
+            var workspaceId = UUID.randomUUID().toString();
+
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var project = factory.manufacturePojo(Project.class);
+            var projectId = createProject(project, apiKey, workspaceName);
+
+            createTracesWithSpecificErrors(project.name(), workspaceName, apiKey, 3, 0);
+            Stream.of(8, 9, 10, 11, 20).forEach(daysAgo -> {
+                var eventTime = Instant.now().minus(daysAgo, ChronoUnit.DAYS);
+                var pastTrace = createTraceWithError(project.name(), eventTime).toBuilder()
+                        .id(idGenerator.generateId(eventTime))
+                        .projectId(projectId)
+                        .createdBy(USER)
+                        .lastUpdatedBy(USER)
+                        .build();
+                TraceDBUtils.createTraceViaDB(pastTrace, workspaceId, templateAsync);
+            });
+
+            var actualProjectsSummary = projectResourceClient.getProjectStatsSummary(project.name(), apiKey,
+                    workspaceName);
+
+            assertThat(actualProjectsSummary.content().getFirst().errorCount())
+                    .isEqualTo(ErrorCountWithDeviation.builder()
+                            .count(8)
+                            .deviation(3)
+                            .deviationPercentage(-25L)
+                            .build());
         }
 
         private void assertSummaryResponse(ProjectStatsSummary actualProjectsSummary,

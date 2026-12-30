@@ -130,6 +130,7 @@ public class WorkspaceNameService {
         log.info("Request react service for workspace name by id: '{}'", workspaceId);
         InstrumentAsyncUtils.Segment segment = startSegment("redirect", "React", "getWorkspaceNameById");
         try (var response = client.target(URI.create(reactServiceBaseUrl))
+                .path("internal")
                 .path("workspaces")
                 .path("workspace-name")
                 .queryParam("id", workspaceId)

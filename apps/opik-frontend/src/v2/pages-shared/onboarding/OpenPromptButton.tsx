@@ -60,11 +60,13 @@ const OTHER_AGENTS: AgentDeeplink[] = [
 
 type OpenPromptButtonProps = {
   prompt: string;
+  integration?: string;
   onAction?: () => void;
 };
 
 const OpenPromptButton: React.FC<OpenPromptButtonProps> = ({
   prompt,
+  integration,
   onAction,
 }) => {
   const { toast } = useToast();
@@ -75,7 +77,10 @@ const OpenPromptButton: React.FC<OpenPromptButtonProps> = ({
   const handleOpen = ({ action, agent, href }: AgentDeeplink) => {
     copy(prompt);
     onAction?.();
-    trackOnboardingEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, { action });
+    trackOnboardingEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, {
+      action,
+      integration,
+    });
     toast({
       title: `Opening ${agent}…`,
       description:
@@ -89,6 +94,7 @@ const OpenPromptButton: React.FC<OpenPromptButtonProps> = ({
     onAction?.();
     trackOnboardingEvent(OpikEvent.ONBOARDING_PROMPT_ACTION, {
       action: "copy_menu",
+      integration,
     });
     toast({ description: "Prompt copied to clipboard" });
   };

@@ -37,8 +37,6 @@ axiosInstance.interceptors.request.use((config) => {
   return config;
 });
 
-export const CODE_EXECUTOR_SERVICE_URL = import.meta.env
-  .VITE_GET_STARTED_API_URL;
 export const FEATURE_TOGGLES_REST_ENDPOINT = "/v1/private/toggles/";
 export const WELCOME_WIZARD_REST_ENDPOINT = "/v1/private/welcome-wizard";
 export const PROJECTS_REST_ENDPOINT = "/v1/private/projects/";
@@ -123,6 +121,7 @@ export const AGENT_INSIGHTS_ISSUE_KEY = "agent-insights-issue";
 export const AGENT_INSIGHTS_JOB_KEY = "agent-insights-job";
 export const PROJECT_TOPICS_KEY = "project-topics";
 export const OLLIE_CREDITS_KEY = "ollie-credits";
+export const USER_API_KEY_KEY = "user-api-key";
 export const GUARDRAILS_ENABLED_KEY = "guardrails-enabled";
 export const GUARDRAIL_POLICIES_KEY = "guardrail-policies";
 export const GUARDRAIL_POLICY_KEY = "guardrail-policy";

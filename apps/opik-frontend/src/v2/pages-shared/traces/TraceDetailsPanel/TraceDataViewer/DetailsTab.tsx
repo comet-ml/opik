@@ -40,6 +40,7 @@ const DetailsTab: React.FunctionComponent<DetailsTabProps> = ({
             preserveKey="syntax-highlighter-trace-sidebar-input"
             search={search}
             withSearch
+            withHideNulls
             quickFilterSection="input"
           />
         )}
@@ -55,6 +56,7 @@ const DetailsTab: React.FunctionComponent<DetailsTabProps> = ({
             preserveKey="syntax-highlighter-trace-sidebar-output"
             search={search}
             withSearch
+            withHideNulls
             quickFilterSection="output"
           />
         )}
@@ -62,7 +64,9 @@ const DetailsTab: React.FunctionComponent<DetailsTabProps> = ({
         {hasMetadata && (
           <CodeBlock
             title="Metadata"
+            preserveKey="syntax-highlighter-trace-sidebar-metadata"
             withSearch
+            withHideNulls
             data={data.metadata}
             search={search}
             quickFilterSection="metadata"

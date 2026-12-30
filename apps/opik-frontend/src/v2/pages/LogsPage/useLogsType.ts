@@ -42,6 +42,11 @@ const useLogsType = (options: UseLogsTypeOptions) => {
     {
       enabled: !!projectId,
       refetchOnMount: false,
+      // A new day must not replace the open tab with a loader. Another project waits for its own count.
+      placeholderData: (previousStats, previousQuery) =>
+        previousQuery?.queryKey[1].projectId === projectId
+          ? previousStats
+          : undefined,
     },
   );
 

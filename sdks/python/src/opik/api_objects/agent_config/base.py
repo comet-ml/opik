@@ -2,6 +2,9 @@ import dataclasses
 import logging
 import typing
 
+import httpx
+
+from opik import _logging
 from opik.exceptions import ConfigMismatch, ConfigNotFound
 from opik.rest_api import core as rest_api_core
 from .. import type_helpers
@@ -25,6 +28,8 @@ class _OpikState:
     blueprint_id: typing.Optional[str] = None
     blueprint_version: typing.Optional[str] = None
     is_fallback: bool = True
+    server_url: typing.Optional[str] = None
+    workspace: typing.Optional[str] = None
 
 
 def _infer_python_type(value: typing.Any) -> typing.Any:
@@ -32,6 +37,19 @@ def _infer_python_type(value: typing.Any) -> typing.Any:
     if value is None:
         return str
     return type(value)
+
+
+def _fallback_reason(
+    error: typing.Union[rest_api_core.ApiError, httpx.TransportError],
+) -> typing.Optional[str]:
+    """Why a failed create returns the fallback. ``None`` when it must be raised."""
+    if isinstance(error, httpx.TransportError):
+        return f"the request failed ({type(error).__name__})"
+    if error.status_code in (401, 403):
+        return "the API key needs the 'agent_config_update' permission"
+    if error.status_code is not None and error.status_code >= 500:
+        return f"the server returned a {error.status_code} error"
+    return None
 
 
 def _require_track_context() -> None:
@@ -106,6 +124,8 @@ def _init_fallback_cache_entry(
         field_types,
         manager,
         version=version,
+        server_url=manager.server_url,
+        workspace=manager.workspace,
     )
 
 
@@ -193,6 +213,8 @@ def _build_live_instance(
     state.blueprint_id = bp.id
     state.blueprint_version = bp.name
     state.is_fallback = False
+    state.server_url = manager.server_url
+    state.workspace = manager.workspace
 
     cache_mod.init_cache_entry(
         project_name,
@@ -202,6 +224,8 @@ def _build_live_instance(
         manager,
         blueprint=bp,
         version=version,
+        server_url=manager.server_url,
+        workspace=manager.workspace,
     )
     return instance
 
@@ -312,7 +336,12 @@ class Config:
         state = self._state
         project = typing.cast(str, state.project)
         instance_cache = cache_mod.get_cached_config(
-            project, state.env, state.mask_id, state.version
+            project,
+            state.env,
+            state.mask_id,
+            state.version,
+            server_url=state.server_url,
+            workspace=state.workspace,
         )
         state.blueprint_id = instance_cache.blueprint_id
         state.blueprint_version = instance_cache.blueprint_version
@@ -452,22 +481,35 @@ class Config:
 
         fields_with_values = fallback._extract_fields_with_values()
         try:
-            bp = manager.create_blueprint(
-                fields_with_values=fields_with_values,
-                field_types=field_types,
-            )
-        except rest_api_core.ApiError as e:
-            if e.status_code != 409:
-                raise
-            # Parallel caller created it first — fetch the current latest.
-            bp = manager.get_blueprint(
-                field_types=field_types,
-                timeout_in_seconds=timeout_in_seconds,
-            )
-            if bp is None:
-                raise ConfigNotFound(
-                    f"Failed to create or fetch config in project {project_name!r}."
+            try:
+                bp = manager.create_blueprint(
+                    fields_with_values=fields_with_values,
+                    field_types=field_types,
                 )
+            except rest_api_core.ApiError as e:
+                if e.status_code != 409:
+                    raise
+                # Parallel caller created it first — fetch the current latest.
+                bp = manager.get_blueprint(
+                    field_types=field_types,
+                    timeout_in_seconds=timeout_in_seconds,
+                )
+        except (rest_api_core.ApiError, httpx.TransportError) as e:
+            reason = _fallback_reason(e)
+            if reason is None:
+                raise
+            _logging.log_once_at_level(
+                logging.WARNING,
+                f"Failed to create or fetch config in project {project_name!r}: "
+                f"{reason}. Using the fallback config.",
+                logger,
+            )
+            return fallback
+
+        if bp is None:
+            raise ConfigNotFound(
+                f"Failed to create or fetch config in project {project_name!r}."
+            )
 
         return _build_live_instance(
             cls,

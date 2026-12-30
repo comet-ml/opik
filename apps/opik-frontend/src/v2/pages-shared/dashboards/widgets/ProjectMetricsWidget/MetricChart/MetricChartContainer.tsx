@@ -29,6 +29,7 @@ import MetricBarChart from "./MetricBarChart";
 import { BreakdownConfig } from "@/types/dashboard";
 import type { LegendLabelAction } from "@/shared/Charts/LegendItem/LegendItem";
 import { BREAKDOWN_GROUP_NAMES } from "../breakdown";
+import { isFeedbackScoreMetricType } from "../helpers";
 
 const renderTooltipValue = ({ value }: ChartTooltipRenderValueArguments) => {
   if (isNumber(value)) {
@@ -196,10 +197,15 @@ const MetricContainerChart = ({
     if (isPending) return false;
     if (data.length === 0) return true;
 
+    // An average score of 0 is data. For the other metrics, 0 is how the API fills an empty bucket.
+    const zeroIsData = isFeedbackScoreMetricType(metricName);
+
     return data.every((record) =>
-      lines.every((line) => isNil(record[line]) || record[line] === 0),
+      lines.every(
+        (line) => isNil(record[line]) || (record[line] === 0 && !zeroIsData),
+      ),
     );
-  }, [data, lines, isPending]);
+  }, [data, lines, isPending, metricName]);
 
   const config = useChartConfig(
     lines,

@@ -1,8 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { ORGANIZATION_ROLE_TYPE, Workspace } from "./types";
+import useAppStore from "@/store/AppStore";
 import WorkspacePreloader from "./WorkspacePreloader";
+import useAnalyticsStore from "./analytics/analyticsStore";
+import useSegment from "./analytics/useSegment";
 
 const ORG_ID = "org-1";
 const SPEND_WORKSPACE = `__ai_spend_${ORG_ID}__`;
@@ -20,6 +23,8 @@ const hooks = vi.hoisted(() => ({
   accept: vi.fn(),
 }));
 
+const posthog = vi.hoisted(() => ({ identify: vi.fn() }));
+
 vi.mock("@tanstack/react-router", () => ({
   Navigate: ({ params }: { params: { workspaceName: string } }) =>
     `navigate:${params.workspaceName}`,
@@ -32,7 +37,7 @@ vi.mock("@tanstack/react-router", () => ({
     select: (params: Record<string, string | undefined>) => unknown;
   }) => select({ workspaceName: route.workspaceName }),
 }));
-vi.mock("posthog-js/react", () => ({ usePostHog: () => undefined }));
+vi.mock("posthog-js/react", () => ({ usePostHog: () => posthog }));
 vi.mock("./analytics/useSegment", () => ({ default: vi.fn() }));
 vi.mock("./analytics/reo", () => ({ identifyReoUser: vi.fn() }));
 vi.mock("./useUser", () => ({ default: hooks.useUser }));
@@ -69,7 +74,6 @@ describe("WorkspacePreloader", () => {
       isLoading: false,
       data: {
         loggedIn: true,
-        apiKeys: ["key"],
         userName: "admin",
         email: "admin@example.com",
         gitHub: false,
@@ -158,7 +162,6 @@ describe("WorkspacePreloader", () => {
         data: {
           loggedIn: true,
           emailVerificationRequired: true,
-          apiKeys: [],
           userName: "new-user",
           email: "new-user@example.com",
           gitHub: false,
@@ -196,6 +199,37 @@ describe("WorkspacePreloader", () => {
 
       expect(window.localStorage.getItem("mcpOAuthRedirectURL")).toBe(returnTo);
     });
+  });
+
+  it("opens the app for a user with no API keys", () => {
+    givenWorkspaces([workspace("team-a", true)]);
+    route.workspaceName = "team-a";
+    route.pathname = "/team-a/projects";
+
+    render(<WorkspacePreloader>app</WorkspacePreloader>);
+
+    expect(screen.getByText("app")).toBeInTheDocument();
+    expect(useAppStore.getState().user).toEqual({
+      userName: "admin",
+      email: "admin@example.com",
+    });
+  });
+
+  it("identifies the user once analytics has started, even if the user loaded first", () => {
+    useAnalyticsStore.setState({ isReady: false });
+    givenWorkspaces([workspace("admin", true)]);
+    route.workspaceName = "admin";
+    route.pathname = "/admin/projects";
+
+    render(<WorkspacePreloader>app</WorkspacePreloader>);
+    expect(posthog.identify).not.toHaveBeenCalled();
+    expect(useSegment).toHaveBeenLastCalledWith(undefined);
+
+    act(() => useAnalyticsStore.setState({ isReady: true }));
+    expect(posthog.identify).toHaveBeenCalledExactlyOnceWith("admin", {
+      email: "admin@example.com",
+    });
+    expect(useSegment).toHaveBeenLastCalledWith("admin");
   });
 
   it("still opens the AI Spend pages", () => {

@@ -153,6 +153,7 @@ function mapActivationError(err: unknown): PairingErrorKind {
     return "insecure_context";
   }
   const status = httpStatus(err);
+  if (status === 401) return "not_allowed";
   if (status === 403) return "tampered_link";
   if (status === 404) return "expired_link";
   return "unreachable";

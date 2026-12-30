@@ -20,6 +20,7 @@ from opik.api_objects import span
 from opik.decorator import arguments_helpers, base_track_decorator
 from opik.integrations.openai import chat_completion_chunks_aggregator
 from opik.types import LLMProvider
+from opik.integrations import _credential_arguments
 
 from . import raw_response, stream_patchers
 
@@ -65,6 +66,7 @@ class OpenaiChatCompletionsTrackDecorator(base_track_decorator.BaseTrackDecorato
         input, new_metadata = dict_utils.split_dict_by_keys(
             kwargs, keys=KWARGS_KEYS_TO_LOG_AS_INPUTS
         )
+        new_metadata = _credential_arguments.remove_credentials(new_metadata)
         metadata = dict_utils.deepmerge(metadata, new_metadata)
         metadata.update(
             {

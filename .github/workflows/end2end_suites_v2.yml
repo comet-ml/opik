@@ -76,22 +76,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # The suite lives in comet-ml/comet-automation-tests; installer_utils stays here.
-      - name: Mint comet-ci App token
-        id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.COMET_CI_APP_CLIENT_ID }}
-          private-key: ${{ secrets.COMET_CI_APP_PRIVATE_KEY }}
-          owner: comet-ml
-          repositories: comet-automation-tests
-          permission-contents: read
-
       - name: Check out the e2e suite
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: comet-ml/comet-automation-tests
           ref: ${{ inputs.suite_ref || 'master' }}
-          token: ${{ steps.app-token.outputs.token }}
+          # A read-only deploy key on that one repo.
+          ssh-key: ${{ secrets.COMET_AUTOMATION_TESTS_DEPLOY_KEY }}
           persist-credentials: false
           sparse-checkout: tests_end_to_end
           path: .e2e-suite
@@ -175,7 +166,7 @@ jobs:
           SCAN_SECRET_OPENAI_API_KEY_E2E_APP: ${{ secrets.OPENAI_API_KEY_E2E_APP }}
           SCAN_SECRET_ANTHROPIC_API_KEY_E2E_TESTS: ${{ secrets.ANTHROPIC_API_KEY_E2E_TESTS }}
           SCAN_SECRET_ALLURE_TOKEN: ${{ secrets.ALLURE_TOKEN }}
-          SCAN_SECRET_COMET_CI_APP_PRIVATE_KEY: ${{ secrets.COMET_CI_APP_PRIVATE_KEY }}
+          SCAN_SECRET_COMET_AUTOMATION_TESTS_DEPLOY_KEY: ${{ secrets.COMET_AUTOMATION_TESTS_DEPLOY_KEY }}
         run: |
           python3 .github/scripts/check_reports_for_secrets.py \
             tests_end_to_end/e2e/allure-results \

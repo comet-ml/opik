@@ -105,6 +105,7 @@ import com.fasterxml.jackson.databind.node.TextNode;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.google.common.base.Suppliers;
 import com.google.common.collect.ImmutableMap;
 import com.google.inject.Injector;
 import com.redis.testcontainers.RedisContainer;
@@ -173,6 +174,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -3294,9 +3296,7 @@ class DatasetsResourceTest {
 
             IntStream.range(0, unexpectedDatasetCount)
                     .parallel()
-                    .mapToObj(i -> createDatasetWithExperiment(apiKey, workspaceName, null))
-                    .sorted(Comparator.comparing(Dataset::id))
-                    .toList();
+                    .forEach(i -> createDatasetWithExperiment(apiKey, workspaceName, null));
 
             List<Dataset> expectedMatchedDatasets = IntStream.range(0, expectedMatchCount)
                     .parallel()
@@ -7488,9 +7488,14 @@ class DatasetsResourceTest {
             }
         }
 
-        @ParameterizedTest
-        @MethodSource
-        void find__whenFilteringBySupportedFields__thenReturnMatchingRows(Filter filter) {
+        /** Created once: the filter cases only read it. */
+        private final Supplier<FilteringData> filteringData = Suppliers.memoize(this::createFilteringData);
+
+        private record FilteringData(String workspaceName, String apiKey, UUID datasetId, UUID experimentId,
+                List<DatasetItem> datasetItems, List<ExperimentItem> experimentItems, Set<Column> columns) {
+        }
+
+        private FilteringData createFilteringData() {
             var workspaceName = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
             var workspaceId = UUID.randomUUID().toString();
@@ -7530,17 +7535,27 @@ class DatasetsResourceTest {
 
             Set<Column> columns = getColumns(datasetItems.stream().map(DatasetItem::data).toList());
 
+            return new FilteringData(workspaceName, apiKey, datasetId, experimentId, datasetItems, experimentItems,
+                    columns);
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void find__whenFilteringBySupportedFields__thenReturnMatchingRows(Filter filter) {
+            var data = filteringData.get();
+
             List<Filter> filters = List.of(filter);
 
             var expectedDatasetItems = filter.operator() != Operator.NOT_EQUAL
-                    ? List.of(datasetItems.getFirst())
-                    : datasetItems.subList(1, datasetItems.size()).reversed();
+                    ? List.of(data.datasetItems().getFirst())
+                    : data.datasetItems().subList(1, data.datasetItems().size()).reversed();
             var expectedExperimentItems = filter.operator() != Operator.NOT_EQUAL
-                    ? List.of(experimentItems.getFirst())
-                    : experimentItems.subList(1, experimentItems.size()).reversed();
+                    ? List.of(data.experimentItems().getFirst())
+                    : data.experimentItems().subList(1, data.experimentItems().size()).reversed();
 
-            var actualPage = assertDatasetExperimentPage(datasetId, experimentId, filters, apiKey, workspaceName,
-                    columns, expectedDatasetItems);
+            var actualPage = assertDatasetExperimentPage(data.datasetId(), data.experimentId(), filters, data.apiKey(),
+                    data.workspaceName(),
+                    data.columns(), expectedDatasetItems);
 
             assertDatasetItemExperiments(actualPage, expectedDatasetItems, expectedExperimentItems);
         }
@@ -7807,42 +7822,40 @@ class DatasetsResourceTest {
         private void createDatasetItems(List<DatasetItem> items) {
             for (int i = 0; i < 5; i++) {
                 if (i == 0) {
+                    Map<String, JsonNode> data = new HashMap<>();
+                    data.put("sql_tag", JsonUtils.readTree("sql_test"));
+                    data.put("sql_rate", JsonUtils.readTree(100));
+                    data.put("sql_urls", JsonUtils.readTree(List.of("https://example.com",
+                            "https://test.org", "https://sql_match.io")));
+                    data.put("input", JsonUtils
+                            .getJsonNodeFromString(
+                                    JsonUtils.writeValueAsString(Map.of("input", "sql_cost"))));
+                    data.put("expected_output", JsonUtils
+                            .getJsonNodeFromString(
+                                    JsonUtils.writeValueAsString(Map.of("output", "sql_cost"))));
+                    data.put("metadata", JsonUtils
+                            .getJsonNodeFromString(
+                                    JsonUtils.writeValueAsString(Map.of("sql_cost", 10))));
+                    data.put("meta_field",
+                            JsonUtils.readTree(Map.of("version", new String[]{"10", "11", "12"})));
+                    data.put("releases", JsonUtils.readTree(
+                            List.of(
+                                    Map.of("fixes", new String[]{"10", "11", "12"}, "version", "1.0"),
+                                    Map.of("fixes", new String[]{"10", "11", "12"}, "version", "1.1"),
+                                    Map.of("fixes", new String[]{"10", "45", "30"}, "version",
+                                            "1.2"))));
+                    data.put("json_node", JsonUtils.readTree(Map.of("test", "1233", "test2", "12338")));
+                    data.put(RandomStringUtils.randomAlphanumeric(5),
+                            BigIntegerNode.valueOf(new BigInteger("18446744073709551615")));
+                    data.put(RandomStringUtils.randomAlphanumeric(5), DoubleNode.valueOf(132432432.79995));
+                    data.put(RandomStringUtils.randomAlphanumeric(5),
+                            DoubleNode.valueOf(1.1844674407370955444555));
+                    data.put(RandomStringUtils.randomAlphanumeric(5), IntNode.valueOf(100000000));
+                    data.put(RandomStringUtils.randomAlphanumeric(5), BooleanNode.valueOf(true));
                     DatasetItem item = DatasetResourceClient.buildDatasetItem(factory)
                             .toBuilder()
                             .source(DatasetItemSource.SDK)
-                            .data(new HashMap<>() {
-                                {
-                                    put("sql_tag", JsonUtils.readTree("sql_test"));
-                                    put("sql_rate", JsonUtils.readTree(100));
-                                    put("sql_urls", JsonUtils.readTree(List.of("https://example.com",
-                                            "https://test.org", "https://sql_match.io")));
-                                    put("input", JsonUtils
-                                            .getJsonNodeFromString(
-                                                    JsonUtils.writeValueAsString(Map.of("input", "sql_cost"))));
-                                    put("expected_output", JsonUtils
-                                            .getJsonNodeFromString(
-                                                    JsonUtils.writeValueAsString(Map.of("output", "sql_cost"))));
-                                    put("metadata", JsonUtils
-                                            .getJsonNodeFromString(
-                                                    JsonUtils.writeValueAsString(Map.of("sql_cost", 10))));
-                                    put("meta_field",
-                                            JsonUtils.readTree(Map.of("version", new String[]{"10", "11", "12"})));
-                                    put("releases", JsonUtils.readTree(
-                                            List.of(
-                                                    Map.of("fixes", new String[]{"10", "11", "12"}, "version", "1.0"),
-                                                    Map.of("fixes", new String[]{"10", "11", "12"}, "version", "1.1"),
-                                                    Map.of("fixes", new String[]{"10", "45", "30"}, "version",
-                                                            "1.2"))));
-                                    put("json_node", JsonUtils.readTree(Map.of("test", "1233", "test2", "12338")));
-                                    put(RandomStringUtils.randomAlphanumeric(5),
-                                            BigIntegerNode.valueOf(new BigInteger("18446744073709551615")));
-                                    put(RandomStringUtils.randomAlphanumeric(5), DoubleNode.valueOf(132432432.79995));
-                                    put(RandomStringUtils.randomAlphanumeric(5),
-                                            DoubleNode.valueOf(1.1844674407370955444555));
-                                    put(RandomStringUtils.randomAlphanumeric(5), IntNode.valueOf(100000000));
-                                    put(RandomStringUtils.randomAlphanumeric(5), BooleanNode.valueOf(true));
-                                }
-                            })
+                            .data(data)
                             .traceId(null)
                             .spanId(null)
                             .build();
@@ -9778,12 +9791,13 @@ class DatasetsResourceTest {
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class FindDatasetItemsWithExperimentItemsSortingTest {
 
-        @ParameterizedTest
-        @MethodSource
-        @DisplayName("when sorting dataset items with experiment items, then return items sorted by valid fields")
-        void findDatasetItemsWithExperimentItems__whenSorting__thenReturnItemsSortedByValidFields(
-                SortingField sorting) {
+        /** Created once: the sorting cases only read it. */
+        private final Supplier<SortingData> sortingData = Suppliers.memoize(this::createSortingData);
 
+        private record SortingData(String workspaceName, String apiKey, UUID datasetId, UUID experimentId) {
+        }
+
+        private SortingData createSortingData() {
             String workspaceName = UUID.randomUUID().toString();
             String apiKey = UUID.randomUUID().toString();
             String workspaceId = UUID.randomUUID().toString();
@@ -9837,22 +9851,32 @@ class DatasetsResourceTest {
 
             createAndAssert(new ExperimentItemsBatch(experimentItems), apiKey, workspaceName);
 
+            return new SortingData(workspaceName, apiKey, datasetId, experiment.id());
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("when sorting dataset items with experiment items, then return items sorted by valid fields")
+        void findDatasetItemsWithExperimentItems__whenSorting__thenReturnItemsSortedByValidFields(
+                SortingField sorting) {
+            var data = sortingData.get();
+
             // Fetch dataset items with sorting (first call)
             var sortingParam = URLEncoder.encode(JsonUtils.writeValueAsString(List.of(sorting)),
                     StandardCharsets.UTF_8);
-            var experimentIdsParam = JsonUtils.writeValueAsString(List.of(experiment.id()));
+            var experimentIdsParam = JsonUtils.writeValueAsString(List.of(data.experimentId()));
 
             List<UUID> firstFetchIds;
             try (var actualResponse = client.target(BASE_RESOURCE_URI.formatted(baseURI))
-                    .path(datasetId.toString())
+                    .path(data.datasetId().toString())
                     .path(DATASET_ITEMS_WITH_EXPERIMENT_ITEMS_PATH)
                     .queryParam("page", 1)
                     .queryParam("size", 10)
                     .queryParam("experiment_ids", experimentIdsParam)
                     .queryParam("sorting", sortingParam)
                     .request()
-                    .header(HttpHeaders.AUTHORIZATION, apiKey)
-                    .header(WORKSPACE_HEADER, workspaceName)
+                    .header(HttpHeaders.AUTHORIZATION, data.apiKey())
+                    .header(WORKSPACE_HEADER, data.workspaceName())
                     .get()) {
 
                 assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
@@ -9868,15 +9892,15 @@ class DatasetsResourceTest {
             // Fetch again to verify deterministic ordering (second call)
             List<UUID> secondFetchIds;
             try (var actualResponse = client.target(BASE_RESOURCE_URI.formatted(baseURI))
-                    .path(datasetId.toString())
+                    .path(data.datasetId().toString())
                     .path(DATASET_ITEMS_WITH_EXPERIMENT_ITEMS_PATH)
                     .queryParam("page", 1)
                     .queryParam("size", 10)
                     .queryParam("experiment_ids", experimentIdsParam)
                     .queryParam("sorting", sortingParam)
                     .request()
-                    .header(HttpHeaders.AUTHORIZATION, apiKey)
-                    .header(WORKSPACE_HEADER, workspaceName)
+                    .header(HttpHeaders.AUTHORIZATION, data.apiKey())
+                    .header(WORKSPACE_HEADER, data.workspaceName())
                     .get()) {
 
                 assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);

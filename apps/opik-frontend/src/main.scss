@@ -328,6 +328,82 @@
 
     --header-height: 48px;
     --sidebar-width: 61px;
+
+    /* DS 2.0 colors */
+    --ds-background-primary: #ffffff;
+    --ds-background-primary-hover: #fafafa;
+    --ds-background-primary-active: #f4f4f5;
+    --ds-background-secondary: #f4f4f5;
+    --ds-background-secondary-hover: #e4e4e7;
+    --ds-background-secondary-active: #d4d4d8;
+    --ds-background-subtle: #fafafa;
+
+    --ds-text-primary: #27272a;
+    --ds-text-secondary: #71717a;
+    --ds-text-placeholder: #71717a;
+    --ds-text-disabled: #a1a1aa;
+    --ds-text-brand: #5155f5;
+    --ds-text-on-action: #ffffff;
+
+    --ds-icon-primary: #27272a;
+    --ds-icon-primary-hover: #27272a;
+    --ds-icon-primary-active: #18181b;
+    --ds-icon-secondary: #71717a;
+    --ds-icon-secondary-hover: #52525b;
+    --ds-icon-secondary-active: #3f3f46;
+    --ds-icon-brand: #5155f5;
+    --ds-icon-on-action: #ffffff;
+    --ds-icon-on-color: #27272a;
+
+    --ds-border-default: #efeff1;
+    --ds-border-default-hover: #d4d4d8;
+    --ds-border-strong: #71717a;
+    --ds-border-strong-hover: #52525b;
+    --ds-border-focus: #5155f5;
+
+    --ds-action-primary: #5155f5;
+    --ds-action-primary-hover: #3f43e0;
+    --ds-action-primary-active: #3236c2;
+
+    --ds-status-error-default: #fb2c36;
+    --ds-status-error-mark: #fd4c50;
+    --ds-status-error-text: #dc2626;
+    --ds-status-error-tile: #ff6467;
+    --ds-status-warning-default: #fe9a00;
+    --ds-status-warning-mark: #ffab14;
+    --ds-status-warning-text: #bb4d00;
+    --ds-status-warning-tile: #ffbb29;
+    --ds-status-success-default: #00c950;
+    --ds-status-success-mark: #05df72;
+    --ds-status-success-text: #11834b;
+    --ds-status-success-tile: #4df89a;
+
+    --ds-accent-cyan-mark: #00d3f2;
+    --ds-accent-cyan-tile: #53eafd;
+    --ds-accent-fuchsia-mark: #ed6aff;
+    --ds-accent-fuchsia-tile: #f4a8ff;
+    --ds-accent-lime-mark: #9ae600;
+    --ds-accent-lime-tile: #bbf451;
+    --ds-accent-pink-mark: #fb64b6;
+    --ds-accent-pink-tile: #ff90cd;
+    --ds-accent-teal-mark: #00d5be;
+    --ds-accent-teal-tile: #46ecd5;
+    --ds-accent-violet-mark: #a684ff;
+    --ds-accent-violet-tile: #c4b4ff;
+    --ds-accent-yellow-mark: #fdc700;
+    --ds-accent-yellow-tile: #ffdf20;
+
+    --ds-chart-series-1: #a684ff;
+    --ds-chart-series-2: #00d3f2;
+    --ds-chart-series-3: #ed6aff;
+    --ds-chart-series-4: #9ae600;
+    --ds-chart-series-5: #fdc700;
+    --ds-chart-series-6: #00d5be;
+    --ds-chart-series-7: #fb64b6;
+    --ds-chart-error: #fd4c50;
+    --ds-chart-warning: #ffab14;
+    --ds-chart-success: #05df72;
+    --ds-chart-grid: #efeff1;
   }
 
   .dark {
@@ -610,6 +686,82 @@
 
     --selection-bar: 237 58% 39%;
     --row-selected: 0 0% 15%;
+
+    /* DS 2.0 colors */
+    --ds-background-primary: #09090b;
+    --ds-background-primary-hover: #18181b;
+    --ds-background-primary-active: #27272a;
+    --ds-background-secondary: #27272a;
+    --ds-background-secondary-hover: #3f3f46;
+    --ds-background-secondary-active: #52525b;
+    --ds-background-subtle: #18181b;
+
+    --ds-text-primary: #f4f4f5;
+    --ds-text-secondary: #a1a1aa;
+    --ds-text-placeholder: #a1a1aa;
+    --ds-text-disabled: #52525b;
+    --ds-text-brand: #6487fc;
+    --ds-text-on-action: #ffffff;
+
+    --ds-icon-primary: #e4e4e7;
+    --ds-icon-primary-hover: #f4f4f5;
+    --ds-icon-primary-active: #ffffff;
+    --ds-icon-secondary: #a1a1aa;
+    --ds-icon-secondary-hover: #d4d4d8;
+    --ds-icon-secondary-active: #e4e4e7;
+    --ds-icon-brand: #6487fc;
+    --ds-icon-on-action: #ffffff;
+    --ds-icon-on-color: #27272a;
+
+    --ds-border-default: #27272a;
+    --ds-border-default-hover: #3f3f46;
+    --ds-border-strong: #71717a;
+    --ds-border-strong-hover: #a1a1aa;
+    --ds-border-focus: #6487fc;
+
+    --ds-action-primary: #5155f5;
+    --ds-action-primary-hover: #6487fc;
+    --ds-action-primary-active: #3f43e0;
+
+    --ds-status-error-default: #fb2c36;
+    --ds-status-error-mark: #ff6467;
+    --ds-status-error-text: #fd4c50;
+    --ds-status-error-tile: #fd4c50;
+    --ds-status-warning-default: #fe9a00;
+    --ds-status-warning-mark: #ffbb29;
+    --ds-status-warning-text: #ffab14;
+    --ds-status-warning-tile: #ffab14;
+    --ds-status-success-default: #00c950;
+    --ds-status-success-mark: #4df89a;
+    --ds-status-success-text: #05df72;
+    --ds-status-success-tile: #05df72;
+
+    --ds-accent-cyan-mark: #53eafd;
+    --ds-accent-cyan-tile: #00d3f2;
+    --ds-accent-fuchsia-mark: #f4a8ff;
+    --ds-accent-fuchsia-tile: #ed6aff;
+    --ds-accent-lime-mark: #bbf451;
+    --ds-accent-lime-tile: #9ae600;
+    --ds-accent-pink-mark: #ff90cd;
+    --ds-accent-pink-tile: #fb64b6;
+    --ds-accent-teal-mark: #46ecd5;
+    --ds-accent-teal-tile: #00d5be;
+    --ds-accent-violet-mark: #c4b4ff;
+    --ds-accent-violet-tile: #a684ff;
+    --ds-accent-yellow-mark: #ffdf20;
+    --ds-accent-yellow-tile: #fdc700;
+
+    --ds-chart-series-1: #a684ff;
+    --ds-chart-series-2: #00d3f2;
+    --ds-chart-series-3: #ed6aff;
+    --ds-chart-series-4: #9ae600;
+    --ds-chart-series-5: #fdc700;
+    --ds-chart-series-6: #00d5be;
+    --ds-chart-series-7: #fb64b6;
+    --ds-chart-error: #fd4c50;
+    --ds-chart-warning: #ffab14;
+    --ds-chart-success: #05df72;
+    --ds-chart-grid: #27272a;
   }
 
   /* CodeMirror cursor and selection fix for dark mode */

@@ -29,6 +29,15 @@ def register_encoder_extension(obj_type: Type, encoder: Callable[[Any], Any]) ->
     _ENCODER_EXTENSIONS.add((obj_type, encoder))
 
 
+def has_encoder_extension(obj: Any) -> bool:
+    return any(isinstance(obj, type_) for type_, _ in _ENCODER_EXTENSIONS)
+
+
+def pydantic_model_fields(model: pydantic.BaseModel) -> Dict[str, Any]:
+    extra = model.__pydantic_extra__
+    return {**model.__dict__, **(extra if isinstance(extra, dict) else {})}
+
+
 def stringify_key(key: Any) -> str:
     if isinstance(key, frozenset):
         # Set iteration order depends on PYTHONHASHSEED; sort for a stable key.
@@ -83,13 +92,7 @@ def encode(obj: Any, seen: Optional[Set[int]] = None) -> Any:
             return encode(obj_dict, seen)
 
         if isinstance(obj, pydantic.BaseModel):
-            obj_dict = {**obj.__dict__}
-            obj_dict.update(
-                obj.__pydantic_extra__
-                if isinstance(obj.__pydantic_extra__, dict)
-                else {}
-            )
-            return encode(obj_dict, seen)
+            return encode(pydantic_model_fields(obj), seen)
 
         if isinstance(obj, Enum):
             return encode(obj.value, seen)

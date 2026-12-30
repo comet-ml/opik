@@ -16,6 +16,7 @@ import com.comet.opik.api.EvaluationStarterCase;
 import com.comet.opik.api.EvaluationStarterCheck;
 import com.comet.opik.api.EvaluationStarterCheckKind;
 import com.comet.opik.api.EvaluationStarterFlow;
+import com.comet.opik.api.EvaluationStarterGuide;
 import com.comet.opik.api.EvaluationStarterOffer;
 import com.comet.opik.api.EvaluationStarterOption;
 import com.comet.opik.api.EvaluationStarterProposal;
@@ -36,7 +37,9 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
 import com.comet.opik.utils.JsonUtils;
 import com.comet.opik.utils.Offload;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.inject.Inject;
@@ -49,7 +52,9 @@ import jakarta.ws.rs.core.Response;
 import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
+import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -82,7 +87,8 @@ import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
  * item write is reactive: {@link #createDataset}, {@link #addCasesAndChecks}, {@link #recordBuild}. When a later step
  * fails the resource calls {@link #discard}, so no empty dataset is left behind.
  * <p>
- * Cases come either written out, from the user's code, or as traces picked by a build that Ollie runs on request:
+ * Cases come written out, from the user's code, or as traces. A client that reads traces itself, such as a coding
+ * agent, picks them with {@link #getGuide}. For one that does not, a build that Ollie runs on request picks them:
  * {@link #startBuild} asks for one, the build answers through {@link #reportBuild}.
  */
 @Singleton
@@ -111,6 +117,7 @@ public class EvaluationStarterService {
     private final @NonNull TraceService traceService;
     private final @NonNull AgentInsightsIssueService issueService;
     private final @NonNull EvaluationStarterSignalDAO signalDAO;
+    private final @NonNull EvaluationStarterCandidateDAO candidateDAO;
     private final @NonNull InstantToUUIDMapper instantToUUIDMapper;
     private final @NonNull EvaluationStarterBuildTrigger trigger;
     private final @NonNull AnalyticsService analyticsService;
@@ -124,11 +131,6 @@ public class EvaluationStarterService {
         // The issue service works in the request scope, so it is read before the chain starts.
         long openIssues = issueService.findIssues(projectId, null, null, AgentInsightsIssueStatus.OPEN, null,
                 List.of(), 1, 1).total();
-        UUID idFrom = instantToUUIDMapper.toLowerBound(
-                clock.instant().minus(config.signalWindow().toJavaDuration()));
-        // Ids carry the client's clock. One set far ahead would stay inside every window, so the window has an end,
-        // with room for a clock that runs a little fast.
-        UUID idTo = instantToUUIDMapper.toUpperBound(clock.instant().plus(CLOCK_SLACK));
 
         Mono<StoredOffer> stored = Offload.blocking(() -> transactionTemplate.inTransaction(READ_ONLY,
                 handle -> StoredOffer.builder()
@@ -139,9 +141,34 @@ public class EvaluationStarterService {
                         .build()))
                 .map(offer -> withoutDeletedSets(offer, workspaceId));
 
-        return Mono.zip(stored, signalDAO.getSignals(projectId, idFrom, idTo))
+        return Mono.zip(stored, signalDAO.getSignals(projectId, windowStart(), windowEnd()))
                 .map(tuple -> toOffer(projectId, tuple.getT1(),
                         tuple.getT2().toBuilder().openIssues(openIssues).build()));
+    }
+
+    /** What to look for and where to look first, for a client that picks the traces of a starter itself. */
+    public Mono<EvaluationStarterGuide> getGuide(@NonNull UUID projectId, @NonNull EvaluationStarter starter) {
+        projectService.validateProjectIdExists(projectId, requestContext.get().getWorkspaceId());
+        return candidateDAO.find(starter, projectId, windowStart(), windowEnd())
+                .map(candidates -> EvaluationStarterGuide.builder()
+                        .id(starter)
+                        .name(starter.getTitle())
+                        .type(starter.getType())
+                        .pick(starter.getPick())
+                        .check(starter.getCheck())
+                        .maxCases(config.maxCases())
+                        .candidates(candidates)
+                        .build());
+    }
+
+    private UUID windowStart() {
+        return instantToUUIDMapper.toLowerBound(clock.instant().minus(config.signalWindow().toJavaDuration()));
+    }
+
+    // Ids carry the client's clock. One set far ahead would stay inside every window, so the window has an end, with
+    // room for a clock that runs a little fast.
+    private UUID windowEnd() {
+        return instantToUUIDMapper.toUpperBound(clock.instant().plus(CLOCK_SLACK));
     }
 
     public void dismiss(@NonNull UUID projectId) {
@@ -184,7 +211,7 @@ public class EvaluationStarterService {
         }
         if (!serviceToggles.isEvaluationStarterBuildsActive()) {
             throw new ClientErrorException(
-                    "Builds from traces are off on this deployment: write the cases from the code",
+                    "Builds are off on this deployment: pick the traces with the starter's guide, or write the cases from the code",
                     Response.Status.CONFLICT);
         }
         var ctx = requestContext.get();
@@ -301,14 +328,19 @@ public class EvaluationStarterService {
         return findBuild(workspaceId, id);
     }
 
-    /** The proposal with its flow filled in: 'code' without a build, the build's own with one. */
+    /** The proposal with its flow filled in: the build's own with one, else by whether the cases name traces. */
     public EvaluationStarterProposal withFlow(@NonNull EvaluationStarterProposal proposal) {
         if (proposal.buildId() == null) {
-            return proposal.flow() != null
-                    ? proposal
-                    : proposal.toBuilder().flow(EvaluationStarterFlow.CODE).build();
+            if (proposal.flow() != null) {
+                return proposal;
+            }
+            boolean namesTraces = proposal.cases().stream().anyMatch(starterCase -> starterCase.traceId() != null);
+            return proposal.toBuilder()
+                    .flow(namesTraces ? EvaluationStarterFlow.TRACES : EvaluationStarterFlow.CODE)
+                    .build();
         }
-        if (proposal.flow() == EvaluationStarterFlow.CODE) {
+        if (proposal.flow() != null && !isFromABuild(proposal.flow())) {
+            // Left for the case check, which refuses the build.
             return proposal;
         }
         if (proposal.flow() != null
@@ -322,6 +354,10 @@ public class EvaluationStarterService {
                     .formatted(proposal.flow().getValue(), build.flow().getValue()));
         }
         return proposal.toBuilder().flow(build.flow()).build();
+    }
+
+    private static boolean isFromABuild(EvaluationStarterFlow flow) {
+        return flow == EvaluationStarterFlow.STARTER || flow == EvaluationStarterFlow.GOAL;
     }
 
     public Dataset createDataset(@NonNull EvaluationStarterProposal proposal) {
@@ -444,8 +480,10 @@ public class EvaluationStarterService {
     }
 
     /**
-     * What an earlier create with this key made, so a retry after a lost answer gets the same set. A key that was
-     * used for another project or starter is a different request, and is refused.
+     * What an earlier create with this key made, so a retry after a lost answer gets the same set. A key sent with
+     * anything else in the request is refused: answering it with the earlier set would hide that nothing was
+     * created. The request is compared and not the set, so a set renamed or edited since still answers its own
+     * repeat. Once that set is deleted the key is free again.
      */
     public Optional<EvaluationStarterBuild> findCreated(String clientId, @NonNull EvaluationStarterProposal proposal) {
         if (StringUtils.isBlank(clientId)) {
@@ -454,13 +492,33 @@ public class EvaluationStarterService {
         String workspaceId = requestContext.get().getWorkspaceId();
         Optional<EvaluationStarterBuild> created = transactionTemplate.inTransaction(READ_ONLY,
                 handle -> handle.attach(EvaluationStarterBuildDAO.class).findAcceptedByClientId(workspaceId, clientId));
-        created.filter(build -> !build.projectId().equals(proposal.projectId())
-                || build.starterId() != proposal.starterId())
-                .ifPresent(build -> {
-                    throw new ClientErrorException("This idempotency key was used for another create",
-                            Response.Status.CONFLICT);
-                });
+        if (created.isEmpty()) {
+            return created;
+        }
+        var build = created.get();
+        var dataset = datasetService.findByIds(Set.of(build.datasetId()), workspaceId).stream().findFirst();
+        if (dataset.isEmpty()) {
+            return Optional.empty();
+        }
+        // A row written before the hash was kept is compared by what it has.
+        boolean repeated = build.requestHash() != null
+                ? build.requestHash().equals(requestHash(proposal))
+                : build.projectId().equals(proposal.projectId())
+                        && build.starterId() == proposal.starterId()
+                        && dataset.get().name().equals(proposal.name());
+        if (!repeated) {
+            throw new ClientErrorException("This idempotency key was used for another create",
+                    Response.Status.CONFLICT);
+        }
         return created;
+    }
+
+    // Read as plain maps, whose keys the writer sorts: the same JSON with its keys in another order is a repeat.
+    @SneakyThrows(JsonProcessingException.class)
+    private static String requestHash(EvaluationStarterProposal proposal) {
+        var mapper = JsonUtils.getMapper();
+        return DigestUtils.sha256Hex(mapper.writer(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                .writeValueAsBytes(mapper.convertValue(proposal, Object.class)));
     }
 
     public EvaluationStarterBuild recordBuild(@NonNull Dataset dataset, @NonNull EvaluationStarterProposal proposal,
@@ -468,16 +526,18 @@ public class EvaluationStarterService {
         var ctx = requestContext.get();
         String workspaceId = ctx.getWorkspaceId();
         boolean fromCode = proposal.flow() == EvaluationStarterFlow.CODE;
-        UUID id = fromCode ? idGenerator.generateId() : proposal.buildId();
+        boolean fromABuild = isFromABuild(proposal.flow());
+        UUID id = fromABuild ? proposal.buildId() : idGenerator.generateId();
         // What the set was created with, so the build reads as what exists. Cases written from the code live in
         // the set alone.
         String accepted = JsonUtils.writeValueAsString(fromCode
                 ? Map.of("checks", proposal.checks())
                 : Map.of("cases", proposal.cases(), "checks", proposal.checks()));
+        String requestHash = StringUtils.isBlank(clientId) ? null : requestHash(proposal);
 
         EvaluationStarterBuild build = transactionTemplate.inTransaction(WRITE, handle -> {
             var dao = handle.attach(EvaluationStarterBuildDAO.class);
-            if (fromCode) {
+            if (!fromABuild) {
                 dao.create(id, workspaceId, proposal.projectId(), proposal.flow().getValue(),
                         proposal.starterId().getId(), proposal.harness(),
                         EvaluationStarterBuildStatus.ACCEPTED.getValue(), null, accepted, dataset.id(),
@@ -486,8 +546,8 @@ public class EvaluationStarterService {
                 throw new ClientErrorException("The build is not ready to accept, build '%s'".formatted(id),
                         Response.Status.CONFLICT);
             }
-            if (StringUtils.isNotBlank(clientId)) {
-                dao.setClientId(workspaceId, id, clientId);
+            if (requestHash != null) {
+                dao.setClientRequest(workspaceId, id, clientId, requestHash);
             }
             return dao.findById(workspaceId, id).orElseThrow();
         });
@@ -508,16 +568,14 @@ public class EvaluationStarterService {
         return build;
     }
 
-    private EvaluationStarterOffer.State state(boolean dismissed, boolean fewTraces) {
+    private static EvaluationStarterOffer.State state(boolean dismissed, boolean fewTraces) {
         if (dismissed) {
             return EvaluationStarterOffer.State.DISMISSED;
         }
         if (fewTraces) {
             return EvaluationStarterOffer.State.FEW_TRACES;
         }
-        return serviceToggles.isEvaluationStarterBuildsActive()
-                ? EvaluationStarterOffer.State.STARTERS
-                : EvaluationStarterOffer.State.UNAVAILABLE;
+        return EvaluationStarterOffer.State.STARTERS;
     }
 
     // A set the user deleted no longer counts: its starter is offered again.
@@ -544,16 +602,18 @@ public class EvaluationStarterService {
     }
 
     private void validateCases(EvaluationStarterProposal proposal) {
+        boolean fromABuild = isFromABuild(proposal.flow());
+        if (!fromABuild && proposal.buildId() != null) {
+            throw new BadRequestException(
+                    "Flow '%s' takes no 'build_id'".formatted(proposal.flow().getValue()));
+        }
         if (proposal.flow() == EvaluationStarterFlow.CODE) {
-            if (proposal.buildId() != null) {
-                throw new BadRequestException("Flow 'code' takes no 'build_id'");
-            }
             if (proposal.cases().stream().anyMatch(starterCase -> starterCase.input() == null)) {
                 throw new BadRequestException("Each case of flow 'code' needs 'input'");
             }
             return;
         }
-        if (proposal.buildId() == null) {
+        if (fromABuild && proposal.buildId() == null) {
             throw new BadRequestException(
                     "This flow needs 'build_id', flow '%s'".formatted(proposal.flow().getValue()));
         }
@@ -562,6 +622,10 @@ public class EvaluationStarterService {
                     "Each case of this flow needs 'trace_id', flow '%s'".formatted(proposal.flow().getValue()));
         }
         requireEachTraceOnce(proposal.cases());
+        if (!fromABuild) {
+            validatePickedTraces(proposal.starterId(), proposal.cases());
+            return;
+        }
         EvaluationStarterBuild build = findBuild(requestContext.get().getWorkspaceId(), proposal.buildId());
         if (build.status() != EvaluationStarterBuildStatus.READY
                 || !build.projectId().equals(proposal.projectId())
@@ -570,6 +634,23 @@ public class EvaluationStarterService {
                     "The build is not a ready build of this starter in this project, build '%s', starter '%s'"
                             .formatted(proposal.buildId(), proposal.starterId().getId()),
                     Response.Status.CONFLICT);
+        }
+    }
+
+    private void validatePickedTraces(EvaluationStarter starter, List<EvaluationStarterCase> cases) {
+        if (starter == EvaluationStarter.CORRECT_ANSWER) {
+            throw new BadRequestException(
+                    "A case from a trace has no expected output to compare with, use flow 'code', starter '%s'"
+                            .formatted(starter.getId()));
+        }
+        if (cases.size() > config.maxCases()) {
+            throw new BadRequestException("More cases than a proposal from traces may have, limit '%d'"
+                    .formatted(config.maxCases()));
+        }
+        // The item is made from the trace, so either would be lost without a word.
+        if (cases.stream()
+                .anyMatch(starterCase -> starterCase.input() != null || starterCase.expectedOutput() != null)) {
+            throw new BadRequestException("A case with 'trace_id' takes no 'input' or 'expected_output'");
         }
     }
 

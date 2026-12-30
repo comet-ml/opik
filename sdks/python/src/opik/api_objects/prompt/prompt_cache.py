@@ -14,6 +14,8 @@ logger = logging.getLogger(__name__)
 _MIN_REFRESH_INTERVAL_SECONDS = 1.0
 
 _CacheKey = typing.Tuple[
+    typing.Optional[str],
+    typing.Optional[str],
     str,
     typing.Optional[str],
     typing.Optional[str],
@@ -21,7 +23,7 @@ _CacheKey = typing.Tuple[
     typing.Optional[str],
     typing.Optional[str],
 ]
-#             name  pin(commit/ver)  project_name  tmpl  environment  mask_id
+# server_url  workspace  name  pin(commit/ver)  project_name  tmpl  environment  mask_id
 
 _RefreshCallback = typing.Callable[[], typing.Optional[BasePrompt]]
 
@@ -75,7 +77,10 @@ class PromptCache:
     def invalidate_for_prompt(
         self, name: str, project_name: typing.Optional[str]
     ) -> None:
-        """Drop every cached entry for the given prompt name + project scope.
+        """Drop every cached entry for the given prompt name + project.
+
+        Entries of every server and workspace go: one that did not need it only
+        fetches once more.
 
         Used after operations that change the env-to-version mapping (such as
         ``Opik.set_prompt_environments``) so that subsequent
@@ -85,7 +90,7 @@ class PromptCache:
             stale_keys = [
                 key
                 for key in self._entries
-                if key[0] == name and key[2] == project_name
+                if key[2] == name and key[4] == project_name
             ]
             for key in stale_keys:
                 del self._entries[key]
@@ -234,6 +239,8 @@ def get_or_fetch(
     mask_id: typing.Optional[str] = None,
     version: typing.Optional[str] = None,
     environment: typing.Optional[str] = None,
+    server_url: typing.Optional[str] = None,
+    workspace: typing.Optional[str] = None,
 ) -> typing.Optional[_PromptT]:
     """Return a cached prompt or fetch, cache, and return it.
 
@@ -258,6 +265,8 @@ def get_or_fetch(
         fetch_fn if (ttl_seconds is not None and mask_id is None) else None
     )
     key: _CacheKey = (
+        server_url,
+        workspace,
         name,
         identifier,
         project_name,

@@ -374,7 +374,7 @@ class RunnerServiceImpl implements RunnerService {
 
     @Override
     public String getActiveRunnerId(String workspaceId, UUID projectId, String userName, RunnerType type) {
-        return redisClient.<String>getBucket(
+        return redisClient.getBucket(
                 projectUserRunnerKey(workspaceId, projectId, userName, type)).get();
     }
 

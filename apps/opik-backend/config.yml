@@ -324,6 +324,14 @@ databaseAnalyticsReadOnlyCostIntelligenceSql:
   #  Description: Socket read timeout, kept above the profile's max_execution_time (180s) so the server cap fires first
   socketTimeout: ${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_SOCKET_TIMEOUT:-200s}
 
+# Judge alignment: how often an online LLM judge agrees with human scores.
+judgeAlignment:
+  #  Default: empty (no workspace)
+  #  Description: Comma-separated workspace ids judge alignment is on for, or * for every workspace, those created later
+  #   included. Sets the UI toggle judge_alignment_enabled for the caller's workspace. Quoted, since a bare * is a YAML
+  #   alias
+  enabledWorkspaces: "${JUDGE_ALIGNMENT_ENABLED_WORKSPACES:-}"
+
 # Custom Charts. The ClickHouse credentials it runs as are in databaseAnalyticsReadOnlyFreeFormExtendedSql instead:
 # those describe a database connection and keep the same shape as the account Agent Insights uses.
 customCharts:
@@ -1733,7 +1741,7 @@ evaluationStarters:
   # Description: How long a build may stay in progress before it reads as failed
   buildTimeout: ${EVALUATION_STARTERS_BUILD_TIMEOUT:-15m}
   # Default: 15
-  # Description: Cases a build may propose
+  # Description: Cases a build, or a client that picks the traces itself, may propose
   maxCases: ${EVALUATION_STARTERS_MAX_CASES:-15}
 
 # Environment CRUD configuration
@@ -2327,8 +2335,8 @@ serviceToggles:
   skillReviewsEnabled: ${TOGGLE_SKILL_REVIEWS_ENABLED:-"false"}
   # Default: false
   # Description: Whether evaluation starters are enabled. When false, every /v1/private/evaluation-starters endpoint
-  #   answers 404, as on a deployment without the feature. Builds from traces also need ollieEnabled; without it the
-  #   offer reads 'unavailable' and cases come from the code.
+  #   answers 404, as on a deployment without the feature. Starting an Ollie build also needs ollieEnabled; without
+  #   it that returns 409 and everything else works, as a client can pick the traces itself.
   evaluationStartersEnabled: ${TOGGLE_EVALUATION_STARTERS_ENABLED:-"false"}
   # Default: false
   # Description: Whether Opik Connect (`opik connect`: a local daemon that runs bridge commands from Ollie on the
@@ -2689,6 +2697,27 @@ freeModel:
   # Description: API key for the endpoint (optional for auth-less endpoints)
   # Default: empty
   apiKey: ${OPIK_FREE_MODEL_API_KEY:-}
+  # Description: The most tokens one request can send to the free model, estimated from its length (4 characters per
+  #   token). Text in languages such as Chinese or Japanese has more tokens than the estimate, and the images of a
+  #   judge aren't counted. A larger request is refused with a message for the user. 0 means no limit
+  # Default: 0
+  maxTokensPerCall: ${OPIK_FREE_MODEL_MAX_TOKENS_PER_CALL:-0}
+  # Description: The most tokens of one answer, applied only while there is another limit. A longer answer is cut.
+  #   0 means no limit
+  # Default: 8192
+  maxAnswerTokensPerCall: ${OPIK_FREE_MODEL_MAX_ANSWER_TOKENS_PER_CALL:-8192}
+  # Description: The most tokens the workspaces of an organization on a free plan can use together in a UTC day, as the
+  #   provider reports them for the requests and answers of the calls that worked. Calls running at the same time can
+  #   go over it. A workspace whose organization isn't known has the limit for itself. 0 means no limit
+  # Default: 0
+  dailyTokensFreePlan: ${OPIK_FREE_MODEL_DAILY_TOKENS_FREE_PLAN:-0}
+  # Description: The same limit for every other organization. 0 means no limit
+  # Default: 0
+  dailyTokensPaidPlan: ${OPIK_FREE_MODEL_DAILY_TOKENS_PAID_PLAN:-0}
+  # Description: Comma-separated ids of the organizations without a daily limit nor maxTokensPerCall.
+  #   maxAnswerTokensPerCall still applies to them
+  # Default: empty
+  unlimitedOrganizations: "${OPIK_FREE_MODEL_UNLIMITED_ORGANIZATIONS:-}"
 
 # Dataset Versioning Migration configuration
 # Includes both lazy migration (on-demand) and items_total migration (startup)
@@ -3271,8 +3300,8 @@ topics:
     #  Between 0.5 and 1.0
     timedOutShare: ${TOPICS_DISCOVERY_TIMED_OUT_SHARE:-0.99}
     #  Default: 1h,6h,1d
-    #  Description: The wait after a project's first, second, ... failed discovery run; the last applies to every later
-    #  one. The first is also the wait after a failed labelling pass. 1 to 10 comma-separated entries
+    #  Description: The wait after a project's first, second, ... discovery run that failed or found no topic; the last
+    #  applies to every later one. The first is also the wait after a failed labelling pass. 1 to 10 comma-separated entries
     retryDelays: ${TOPICS_DISCOVERY_RETRY_DELAYS:-1h,6h,1d}
   #  The nightly update of each project that has a topic list, for the workspaces listed at stage nightly or later.
   #  Each plan of topics.runs queues the night's updates as runs; to stop it for a workspace, list it at an earlier

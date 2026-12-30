@@ -8,10 +8,15 @@ export const OpikEvent = {
   ONBOARDING_SKIPPED: "opik_onboarding_skipped",
   ONBOARDING_PROMPT_ACTION: "opik_onboarding_prompt_action",
   ONBOARDING_API_KEY_COPIED: "opik_onboarding_api_key_copied",
+  ONBOARDING_INTEGRATION_OPENED: "opik_onboarding_integration_opened",
+  ONBOARDING_SETUP_COPIED: "opik_onboarding_setup_copied",
+  ONBOARDING_INSTALL_COPIED: "opik_onboarding_install_copied",
+  ONBOARDING_CODE_COPIED: "opik_onboarding_code_copied",
   ONBOARDING_TAB_CHANGED: "opik_onboarding_tab_changed",
   ONBOARDING_BACK_CLICKED: "opik_onboarding_back_clicked",
   ONBOARDING_EXPLORE_CLICKED: "opik_onboarding_explore_clicked",
   ONBOARDING_DEMO_PROJECT_CLICKED: "opik_onboarding_demo_project_clicked",
+  ONBOARDING_EXAMPLE_RUN: "opik_onboarding_example_run",
   MOBILE_ONBOARDING_ABANDONED: "opik_mobile_onboarding_abandoned",
   MOBILE_ONBOARDING_EMAIL_SENT: "opik_mobile_onboarding_email_sent",
   EVAL_SUITE_UI_CONFIGURED: "opik_eval_suite_ui_configured",
@@ -87,24 +92,41 @@ export type OpikEventName = OpikEventValues extends never
   ? string
   : OpikEventValues;
 
+type EventProperties = Record<string, unknown>;
+
+// A page can open before Segment starts, so its first events wait here. Installs without Segment never
+// send them, which is why the list has a limit.
+const MAX_WAITING_EVENTS = 50;
+const waitingEvents: Array<[OpikEventName, EventProperties]> = [];
+
+const sendEvent = (event: OpikEventName, properties: EventProperties) => {
+  const prefixedEvent = event.startsWith(EVENT_PREFIX)
+    ? event
+    : EVENT_PREFIX + event;
+  const environment =
+    window.environmentVariablesOverwrite?.OPIK_ANALYTICS_ENVIRONMENT;
+
+  window.analytics.track(prefixedEvent, { ...properties, environment });
+};
+
 export const trackEvent = (
   event: OpikEventName,
-  properties?: Record<string, unknown>,
+  properties?: EventProperties,
 ) => {
   try {
-    if (!window.analytics) return;
-
-    const prefixedEvent = event.startsWith(EVENT_PREFIX)
-      ? event
-      : EVENT_PREFIX + event;
-
-    const environment =
-      window.environmentVariablesOverwrite?.OPIK_ANALYTICS_ENVIRONMENT;
     const workspace = useAppStore.getState().activeWorkspaceName || undefined;
-    const enrichedProperties = { ...properties, workspace, environment };
+    const enrichedProperties = { ...properties, workspace };
 
-    window.analytics.track(prefixedEvent, enrichedProperties);
+    if (window.analytics) {
+      sendEvent(event, enrichedProperties);
+    } else if (waitingEvents.length < MAX_WAITING_EVENTS) {
+      waitingEvents.push([event, enrichedProperties]);
+    }
   } catch {
     // no-op when Segment isn't available
   }
+};
+
+export const sendWaitingEvents = () => {
+  waitingEvents.splice(0).forEach((waiting) => sendEvent(...waiting));
 };

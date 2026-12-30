@@ -17,6 +17,7 @@ import useAppStore, { useSetAppUser } from "@/store/AppStore";
 import { usePostHog } from "posthog-js/react";
 import Logo from "@/shared/Logo/Logo";
 import { identifyReoUser } from "./analytics/reo";
+import useAnalyticsStore from "./analytics/analyticsStore";
 import useSegment from "./analytics/useSegment";
 import { ORGANIZATION_ROLE_TYPE, Organization, Workspace } from "./types";
 import { isAiSpendWorkspace, isHiddenSpendWorkspace } from "./lib/aiSpend";
@@ -91,7 +92,8 @@ const WorkspacePreloader: React.FunctionComponent<WorkspacePreloaderProps> = ({
   const { pathname } = useLocation();
   const isRootPath = matchRoute({ to: "/" });
 
-  useSegment(user?.userName);
+  const isAnalyticsReady = useAnalyticsStore((state) => state.isReady);
+  useSegment(isAnalyticsReady ? user?.userName : undefined);
 
   const posthog = usePostHog();
   useEffect(() => {
@@ -100,10 +102,11 @@ const WorkspacePreloader: React.FunctionComponent<WorkspacePreloaderProps> = ({
     }
 
     setAppUser({
-      apiKey: user.apiKeys[0],
       userName: user.userName,
       email: user.email,
     });
+
+    if (!isAnalyticsReady) return;
 
     posthog?.identify(user.userName, {
       email: user.email,
@@ -138,11 +141,11 @@ const WorkspacePreloader: React.FunctionComponent<WorkspacePreloaderProps> = ({
       });
     }
   }, [
+    isAnalyticsReady,
     posthog,
     user?.loggedIn,
     user?.userName,
     user?.email,
-    user?.apiKeys,
     user?.gitHub,
     allWorkspaces,
     organizations,

@@ -78,7 +78,12 @@ describe("IssueDetail status actions", () => {
 
   const renderWithToggle = () =>
     render(
-      <IssueDetail issue={baseIssue} projectId="p1" canCloseAsNotUseful />,
+      <IssueDetail
+        issue={baseIssue}
+        projectId="p1"
+        canCloseAsNotUseful
+        canChangeStatus
+      />,
     );
 
   const dialogCloseButton = () =>
@@ -272,7 +277,7 @@ describe("IssueDetail status actions", () => {
   });
 
   it("resolves in one click with a toast when the guidance toggle is off", () => {
-    render(<IssueDetail issue={baseIssue} projectId="p1" />);
+    render(<IssueDetail issue={baseIssue} projectId="p1" canChangeStatus />);
 
     fireEvent.click(screen.getByRole("button", { name: "Close issue" }));
 
@@ -288,7 +293,12 @@ describe("IssueDetail status actions", () => {
 
   it("shows how a not-useful issue was closed, and Undo of Reopen restores the reason", () => {
     render(
-      <IssueDetail issue={closedIssue} projectId="p1" canCloseAsNotUseful />,
+      <IssueDetail
+        issue={closedIssue}
+        projectId="p1"
+        canCloseAsNotUseful
+        canChangeStatus
+      />,
     );
 
     expect(
@@ -323,21 +333,23 @@ describe("IssueDetail status actions", () => {
     });
   });
 
-  it("offers Close issue to every project user", () => {
+  it("hides Close issue from callers who can't change the status", () => {
     render(
       <IssueDetail issue={baseIssue} projectId="p1" canCloseAsNotUseful />,
     );
 
     expect(
-      screen.getByRole("button", { name: "Close issue" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: "Close issue" }),
+    ).not.toBeInTheDocument();
   });
 
-  it("offers Reopen to every project user", () => {
+  it("hides Reopen from callers who can't change the status", () => {
     render(
       <IssueDetail issue={closedIssue} projectId="p1" canCloseAsNotUseful />,
     );
 
-    expect(screen.getByRole("button", { name: "Reopen" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Reopen" }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -63,6 +63,7 @@ import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.common.base.Suppliers;
 import com.google.common.collect.Lists;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.core.Response;
@@ -112,6 +113,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -1012,12 +1014,20 @@ class GetTracesByProjectResourceTest {
                     filters, Map.of());
         }
 
+        /** Created once: the queue cases only read it. */
+        private final Supplier<QueueFixture> queueFixture = Suppliers.memoize(this::createQueueFixture);
+
         /** Queue ids of the fixture: trace 0 is in queue A, trace 1 in queue B, trace 2 in a deleted queue. */
-        private record QueueFixture(String projectName, List<Trace> traces, UUID queueA, UUID queueB,
-                UUID deletedQueue) {
+        private record QueueFixture(String workspaceName, String apiKey, String projectName, List<Trace> traces,
+                UUID queueA, UUID queueB, UUID deletedQueue) {
         }
 
-        private QueueFixture createQueueFixture(String apiKey, String workspaceName) {
+        private QueueFixture createQueueFixture() {
+            var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var workspaceId = UUID.randomUUID().toString();
+            var apiKey = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
             var project = factory.manufacturePojo(Project.class);
             var projectId = projectResourceClient.createProject(project, apiKey, workspaceName);
 
@@ -1060,7 +1070,8 @@ class GetTracesByProjectResourceTest {
             var tracesWithSpans = traces.stream()
                     .map(trace -> trace.toBuilder().spanCount(1).build())
                     .toList();
-            return new QueueFixture(project.name(), tracesWithSpans, queueA.id(), queueB.id(), deletedQueue.id());
+            return new QueueFixture(workspaceName, apiKey, project.name(), tracesWithSpans, queueA.id(), queueB.id(),
+                    deletedQueue.id());
         }
 
         private static TraceFilter queueFilter(Operator operator, String value) {
@@ -1072,8 +1083,7 @@ class GetTracesByProjectResourceTest {
         }
 
         private <T> void assertQueueSelection(TracePageTestAssertion<T, Trace> testAssertion, QueueFixture fixture,
-                Set<Integer> expectedIndexes, List<TraceFilter> filters, Map<String, String> queryParams,
-                String apiKey, String workspaceName) {
+                Set<Integer> expectedIndexes, List<TraceFilter> filters, Map<String, String> queryParams) {
             var expected = IntStream.range(0, fixture.traces().size())
                     .filter(expectedIndexes::contains)
                     .mapToObj(fixture.traces()::get)
@@ -1085,8 +1095,8 @@ class GetTracesByProjectResourceTest {
 
             var values = testAssertion.transformTestParams(fixture.traces(), expected.reversed(), unexpected);
 
-            testAssertion.assertTest(fixture.projectName(), null, apiKey, workspaceName, values.expected(),
-                    values.unexpected(), values.all(), filters, queryParams);
+            testAssertion.assertTest(fixture.projectName(), null, fixture.apiKey(), fixture.workspaceName(),
+                    values.expected(), values.unexpected(), values.all(), filters, queryParams);
         }
 
         private Stream<Arguments> annotationQueueIdsFilterArguments() {
@@ -1150,15 +1160,10 @@ class GetTracesByProjectResourceTest {
                 Function<QueueFixture, List<TraceFilter>> getFilters,
                 Function<QueueFixture, Set<Integer>> getExpectedIndexes,
                 TracePageTestAssertion<?, Trace> testAssertion) {
-            var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
-            var workspaceId = UUID.randomUUID().toString();
-            var apiKey = UUID.randomUUID().toString();
-            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
-
-            var fixture = createQueueFixture(apiKey, workspaceName);
+            var fixture = queueFixture.get();
 
             assertQueueSelection(testAssertion, fixture, getExpectedIndexes.apply(fixture), getFilters.apply(fixture),
-                    Map.of(), apiKey, workspaceName);
+                    Map.of());
         }
 
         private Stream<Arguments> annotationQueueIdParamArguments() {
@@ -1202,15 +1207,10 @@ class GetTracesByProjectResourceTest {
                 Function<QueueFixture, List<TraceFilter>> getFilters,
                 Set<Integer> expectedIndexes,
                 TracePageTestAssertion<?, Trace> testAssertion) {
-            var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
-            var workspaceId = UUID.randomUUID().toString();
-            var apiKey = UUID.randomUUID().toString();
-            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
-
-            var fixture = createQueueFixture(apiKey, workspaceName);
+            var fixture = queueFixture.get();
 
             assertQueueSelection(testAssertion, fixture, expectedIndexes, getFilters.apply(fixture),
-                    Map.of("annotation_queue_id", getQueueId.apply(fixture).toString()), apiKey, workspaceName);
+                    Map.of("annotation_queue_id", getQueueId.apply(fixture).toString()));
         }
 
         @Test
@@ -4640,6 +4640,57 @@ class GetTracesByProjectResourceTest {
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class FindTraces {
 
+        private Stream<Arguments> totalCases() {
+            var noMatch = TraceFilter.builder()
+                    .field(TraceField.NAME)
+                    .operator(Operator.EQUAL)
+                    .value(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .build();
+            var noLlmSpans = TraceFilter.builder()
+                    .field(TraceField.LLM_SPAN_COUNT)
+                    .operator(Operator.EQUAL)
+                    .value("0")
+                    .build();
+            return Stream.of(
+                    arguments(List.of(), 2),
+                    arguments(List.of(noMatch), 0),
+                    arguments(List.of(noLlmSpans), 2))
+                    .flatMap(testCase -> Stream.of(1, 10)
+                            .map(size -> arguments(testCase.get()[0], size, testCase.get()[1])));
+        }
+
+        @ParameterizedTest
+        @MethodSource("totalCases")
+        void whenFirstPageIsFullOrNot__thenTotalCountsEachTraceOnce(List<TraceFilter> filters, int size,
+                long expectedTotal) {
+            var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var traces = Stream.generate(() -> createTrace().toBuilder().projectName(projectName).build())
+                    .limit(2)
+                    .toList();
+            traceResourceClient.batchCreateTraces(traces, API_KEY, TEST_WORKSPACE);
+            var traceInTwoExperiments = traces.getFirst();
+            var nonLlmSpan = factory.manufacturePojo(Span.class).toBuilder()
+                    .projectName(projectName)
+                    .traceId(traceInTwoExperiments.id())
+                    .type(SpanType.general)
+                    .build();
+            spanResourceClient.batchCreateSpans(List.of(nonLlmSpan), API_KEY, TEST_WORKSPACE);
+            var items = Stream.generate(() -> experimentResourceClient.create(
+                    experimentResourceClient.createPartialExperiment().build(), API_KEY, TEST_WORKSPACE))
+                    .limit(2)
+                    .map(experimentId -> factory.manufacturePojo(ExperimentItem.class).toBuilder()
+                            .experimentId(experimentId)
+                            .traceId(traceInTwoExperiments.id())
+                            .build())
+                    .collect(Collectors.toSet());
+            experimentResourceClient.createExperimentItem(items, API_KEY, TEST_WORKSPACE);
+
+            var actualPage = traceResourceClient.getTraces(projectName, null, API_KEY, TEST_WORKSPACE, filters, null,
+                    size, Map.of());
+
+            assertThat(actualPage.total()).isEqualTo(expectedTotal);
+        }
+
         @ParameterizedTest
         @MethodSource("com.comet.opik.api.resources.utils.ImageTruncationArgProvider#provideTestArguments")
         void findWithImageTruncation(JsonNode original, JsonNode expected, boolean truncate) {
@@ -5814,9 +5865,13 @@ class GetTracesByProjectResourceTest {
                     sortingFields, Set.of());
         }
 
-        @ParameterizedTest
-        @EnumSource(Trace.TraceField.class)
-        void getTracesByProject__whenExcludeParamIdDefined__thenReturnSpanExcludingFields(Trace.TraceField field) {
+        /** Created once: the exclude cases only read it. */
+        private final Supplier<ExcludeData> excludeData = Suppliers.memoize(this::createExcludeData);
+
+        private record ExcludeData(String workspaceName, String apiKey, String projectName, List<Trace> traces) {
+        }
+
+        private ExcludeData createExcludeData() {
             var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
@@ -5920,13 +5975,22 @@ class GetTracesByProjectResourceTest {
 
             guardrailsResourceClient.addBatch(guardrailsByTraceId, apiKey, workspaceName);
 
-            traces = traces.stream()
+            return new ExcludeData(workspaceName, apiKey, projectName, traces);
+        }
+
+        @ParameterizedTest
+        @EnumSource(Trace.TraceField.class)
+        void getTracesByProject__whenExcludeParamIdDefined__thenReturnSpanExcludingFields(Trace.TraceField field) {
+            var data = excludeData.get();
+
+            var traces = data.traces().stream()
                     .map(span -> TraceAssertions.EXCLUDE_FUNCTIONS.get(field).apply(span))
                     .toList();
 
             Set<Trace.TraceField> exclude = Set.of(field);
 
-            getAndAssertPage(workspaceName, projectName, null, List.of(), traces, traces.reversed(), List.of(), apiKey,
+            getAndAssertPage(data.workspaceName(), data.projectName(), null, List.of(), traces, traces.reversed(),
+                    List.of(), data.apiKey(),
                     List.of(), exclude);
 
         }

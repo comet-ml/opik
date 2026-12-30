@@ -286,18 +286,69 @@ jobs:
       - build-frontend
       - build-python-backend
     runs-on: ubuntu-latest
+    # Should take seconds: one API call, no checkout or git push.
+    timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
+      # A lightweight tag on the run's commit, created through the API.
       - name: Create git tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.set-version.outputs.version }}
         run: |
-          set -x
-          git config --local user.email "343190037+comet-ci-bot[bot]@users.noreply.github.com"
-          git config --local user.name "comet-ci"
-          git tag ${{needs.set-version.outputs.version}}
-          git push --no-verify origin refs/tags/${{needs.set-version.outputs.version}}
-        
-    
+          set -euo pipefail
+
+          TAG="${VERSION#refs/tags/}"
+          if [[ -z "${TAG}" || "${TAG}" =~ [[:space:]] ]]; then
+            echo "::error::Invalid build version '${VERSION}'"
+            exit 1
+          fi
+          REF_PATH="repos/${GITHUB_REPOSITORY}/git"
+
+          # Sets STATUS (empty on a network error or timeout) and BODY.
+          call_api() {
+            local out
+            out=$(timeout 20 gh api --include "$@" 2>/dev/null) || true
+            STATUS=$(head -n 1 <<<"${out}" | awk '{print $2}')
+            BODY=$(sed '1,/^\r*$/d' <<<"${out}")
+          }
+
+          retryable() {
+            [[ -z "${STATUS}" || "${STATUS}" == 429 || "${STATUS}" -ge 500 ]]
+          }
+
+          # Checks for the tag before every create: a POST can succeed just before a 5xx,
+          # and a 422 can mean the tag already exists.
+          for attempt in 1 2 3 4 5; do
+            call_api "${REF_PATH}/ref/tags/${TAG}"
+            if [[ "${STATUS}" == 200 ]]; then
+              TAGGED=$(jq -r '"\(.object.type) \(.object.sha)"' <<<"${BODY}")
+              if [[ "${TAGGED}" == "commit ${GITHUB_SHA}" ]]; then
+                echo "Tag ${TAG} is on ${GITHUB_SHA}"
+                exit 0
+              fi
+              echo "::error::Tag ${TAG} already exists on ${TAGGED}, not on commit ${GITHUB_SHA}"
+              exit 1
+            elif [[ "${STATUS}" == 404 ]]; then
+              call_api --method POST "${REF_PATH}/refs" -f ref="refs/tags/${TAG}" -f sha="${GITHUB_SHA}"
+              if [[ "${STATUS}" == 201 ]]; then
+                echo "Created tag ${TAG} on ${GITHUB_SHA}"
+                exit 0
+              elif [[ "${STATUS}" == 422 ]]; then
+                echo "Create returned 422: ${BODY}"
+              elif ! retryable; then
+                echo "::error::Creating tag ${TAG} failed with HTTP ${STATUS}: ${BODY}"
+                exit 1
+              fi
+            elif ! retryable; then
+              echo "::error::Reading tag ${TAG} failed with HTTP ${STATUS}: ${BODY}"
+              exit 1
+            fi
+            echo "Attempt ${attempt} got HTTP ${STATUS:-no response}"
+            if [[ "${attempt}" -lt 5 ]]; then
+              sleep $((2 ** attempt))
+            fi
+          done
+          echo "::error::Could not create tag ${TAG} on ${GITHUB_SHA}"
+          exit 1

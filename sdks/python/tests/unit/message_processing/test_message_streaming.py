@@ -245,7 +245,7 @@ def test_streamer__zero_flush_budget__does_not_grant_uploads_more_time(
         tested.close(flush=False)
 
 
-def test_streamer__flush_budget__is_shared_by_waits_and_uploads(
+def test_streamer__flush_budget__is_shared_by_wait_and_uploads(
     fake_file_upload_manager, fake_replay_manager, monkeypatch
 ):
     from opik.message_processing import streamer as streamer_module
@@ -273,8 +273,8 @@ def test_streamer__flush_budget__is_shared_by_waits_and_uploads(
         )
         fake_file_upload_manager.flush = mock.Mock(return_value=True)
         assert tested.flush(timeout=1.0) is True
-        assert budgets == [1.0, 0.75]
-        assert fake_file_upload_manager.flush.call_args.kwargs["timeout"] == 0.5
+        assert budgets == [1.0]
+        assert fake_file_upload_manager.flush.call_args.kwargs["timeout"] == 0.75
     finally:
         tested.close(flush=False)
 

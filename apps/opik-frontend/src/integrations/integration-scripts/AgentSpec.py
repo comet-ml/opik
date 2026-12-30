@@ -2,6 +2,7 @@ import asyncio
 import uuid
 from pyagentspec.agent import Agent
 from pyagentspec.llms import OpenAiConfig
+from pyagentspec.llms.openaicompatibleconfig import OpenAIAPIType
 from pyagentspec.property import FloatProperty
 from pyagentspec.tools import ServerTool
 
@@ -37,7 +38,11 @@ def build_agentspec_agent() -> Agent:
     return Agent(
         name="calculator_agent",
         description="An agent that provides assistance with tool use.",
-        llm_config=OpenAiConfig(name="openai-gpt-5-mini", model_id="gpt-5-mini"),
+        llm_config=OpenAiConfig(
+            name="openai-gpt-6-luna",
+            model_id="gpt-6-luna",
+            api_type=OpenAIAPIType.RESPONSES,
+        ),
         system_prompt=(
             "You are a helpful calculator agent.\n"
             "Your duty is to compute the result of the given operation using tools, "
@@ -54,7 +59,7 @@ async def main():
     from opik.integrations.agentspec import AgentSpecInstrumentor  # HIGHLIGHTED_LINE
     from pyagentspec.adapters.langgraph import AgentSpecLoader
 
-    opik.configure()  # HIGHLIGHTED_LINE
+    opik.configure(project_name="PROJECT_NAME_PLACEHOLDER")  # HIGHLIGHTED_LINE
 
     agent = build_agentspec_agent()
     tool_registry = {
@@ -74,7 +79,6 @@ async def main():
         messages.append({"role": "user", "content": user_input})
 
         with AgentSpecInstrumentor().instrument_context(  # HIGHLIGHTED_LINE
-            project_name="calculator-agent-trace",  # HIGHLIGHTED_LINE
             mask_sensitive_information=False,  # HIGHLIGHTED_LINE
             thread_id=thread_id,  # HIGHLIGHTED_LINE
         ):  # HIGHLIGHTED_LINE
