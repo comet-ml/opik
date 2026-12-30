@@ -32,9 +32,9 @@ const renderPanel = (
   );
 
 describe("TopicPanel", () => {
-  it("shows the place in the current sort and the first-seen date as chips", () => {
+  it("shows the place in the current sort and the day the topic was created as chips", () => {
     renderPanel();
     expect(screen.getByText("#3 by volume")).toBeInTheDocument();
-    expect(screen.getByText("First seen Oct 20")).toBeInTheDocument();
+    expect(screen.getByText("Topic created Oct 20")).toBeInTheDocument();
   });
 });
