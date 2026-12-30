@@ -54,9 +54,9 @@ const TraceSampleRow: React.FC<TraceSampleRowProps> = ({
             <span className="block truncate">{requestText}</span>
           </TooltipWrapper>
         ) : (
-          <>
+          <span>
             {trace.id.slice(0, 4)}...{trace.id.slice(-3)}
-          </>
+          </span>
         )}
       </TraceSampleRowCell>
       <TraceSampleRowCell icon={Timer} className={cellClassName}>
