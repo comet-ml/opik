@@ -13,6 +13,12 @@ vi.mock("@/v2/pages/TopicsPage/TopicPanel/TopicSampleTraces", () => ({
   default: () => null,
 }));
 
+vi.mock("@/v2/pages/TopicsPage/TopicPanel/TopicKpis", () => ({
+  default: ({ projectId }: { projectId: string }) => (
+    <div>{`Numbers of ${projectId}`}</div>
+  ),
+}));
+
 import TopicPanel from "./TopicPanel";
 
 const renderPanel = (
@@ -36,5 +42,10 @@ describe("TopicPanel", () => {
     renderPanel();
     expect(screen.getByText("#3 by volume")).toBeInTheDocument();
     expect(screen.getByText("Topic created Oct 20")).toBeInTheDocument();
+  });
+
+  it("shows the topic's numbers", () => {
+    renderPanel();
+    expect(screen.getByText("Numbers of p1")).toBeInTheDocument();
   });
 });
