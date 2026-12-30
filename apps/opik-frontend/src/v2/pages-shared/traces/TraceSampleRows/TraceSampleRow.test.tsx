@@ -96,6 +96,13 @@ describe("TraceSampleRow", () => {
     expect(screen.getByRole("button").textContent).toBe(`${text}1.9s$0.25`);
   });
 
+  it("cuts a long request text", () => {
+    renderRow({ question: LONG_TEXT }, "compact");
+    expect(screen.getByRole("button").textContent).toBe(
+      `${LONG_TEXT.slice(0, 497)}...1.9s$0.25`,
+    );
+  });
+
   it.each([
     ["no input", undefined],
     ["an empty object", {}],

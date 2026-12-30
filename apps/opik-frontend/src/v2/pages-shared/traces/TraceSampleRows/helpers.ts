@@ -3,8 +3,12 @@ import isArray from "lodash/isArray";
 import isObject from "lodash/isObject";
 import isPlainObject from "lodash/isPlainObject";
 import isString from "lodash/isString";
+import truncate from "lodash/truncate";
 import { Trace } from "@/types/traces";
 import { prettifyMessage } from "@/lib/traces";
+
+// A request can be thousands of characters long, more than its tooltip can show.
+const MAX_TEXT_LENGTH = 500;
 
 // Matches cut JSON too, but not a message such as "[urgent] Where is my order?".
 const JSON_START_REGEX = /^\s*(\{\s*["}]|\[\s*["[{\]])/;
@@ -52,5 +56,5 @@ export const getTraceRequestText = ({ input }: Trace): string | undefined => {
 
   const { message } = prettifyMessage(normalizeChatInput(input));
   if (!isString(message) || JSON_START_REGEX.test(message)) return undefined;
-  return message.trim() || undefined;
+  return truncate(message.trim(), { length: MAX_TEXT_LENGTH }) || undefined;
 };
