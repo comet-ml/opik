@@ -1,10 +1,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+  chmodSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   statSync,
@@ -374,6 +376,64 @@ describe("claude-hook.mjs on a git repository", { timeout: 30_000 }, () => {
       expect(command(session)).toBeNull();
     });
 
+    describe("while an edit runs at the same time", () => {
+      const LATER = "apps/opik-frontend/src/pages/Later.tsx";
+      // Stands in for git and runs a whole edit, with its hook, in the middle
+      // of the command's own hook: after it read its notes, before it saves.
+      const editDuringCommand = (session: string) => {
+        const realGit = execFileSync("which", ["git"], {
+          encoding: "utf8",
+        }).trim();
+        const input = write(
+          "bin/input.json",
+          JSON.stringify(edit(session, path.join(repo, LATER))),
+        );
+        const text = write("bin/later.txt", BAD);
+        const fake = write(
+          "bin/git",
+          `#!/bin/sh
+if [ "$1" = log ] && mkdir "${repo}/bin/once" 2>/dev/null; then
+  cp "${text}" "${repo}/${LATER}"
+  node "${repo}/apps/opik-frontend/scripts/oort-lint/claude-hook.mjs" after-edit < "${input}" > "${repo}/bin/edit.json"
+fi
+exec "${realGit}" "$@"
+`,
+        );
+        chmodSync(fake, 0o755);
+        vi.stubEnv("PATH", `${path.dirname(fake)}:${process.env.PATH}`);
+        const output = command(session);
+        vi.unstubAllEnvs();
+        return {
+          output,
+          edited: JSON.parse(
+            readFileSync(path.join(repo, "bin/edit.json"), "utf8"),
+          ),
+        };
+      };
+
+      it("remembers the files of both, so neither is reported again", () => {
+        const session = start();
+        write("apps/opik-frontend/src/pages/Cmd.tsx", BAD);
+
+        const { output, edited } = editDuringCommand(session);
+
+        expect(edited.reason).toContain("Later.tsx:1:");
+        expect(output.reason).toContain("Cmd.tsx:1:");
+        expect(command(session)).toBeNull();
+      });
+
+      it("tells the user only once that the checks can't run", () => {
+        const session = start();
+        write("apps/opik-frontend/.oxlintrc.oort.json", "{ broken");
+        write("apps/opik-frontend/src/pages/Cmd.tsx", BAD);
+
+        const { output, edited } = editDuringCommand(session);
+
+        expect(edited.systemMessage).toContain("was not checked");
+        expect(output.systemMessage).toBeUndefined();
+      });
+    });
+
     it("starts counting now when the session start was missed", () => {
       const session = randomUUID();
       write("apps/opik-frontend/src/pages/Missed.tsx", BAD);
@@ -435,6 +495,29 @@ describe("claude-hook.mjs on a git repository", { timeout: 30_000 }, () => {
 
     expect(readdirSync(notes).sort()).toEqual(["new.json", "recent.json"]);
     expect(statSync(notes).mode & 0o077).toBe(0);
+  });
+
+  it("runs the installed command when the checkout is reached through a symlink", () => {
+    const link = path.join(home, "opik");
+    symlinkSync(repo, link);
+    write(
+      "apps/opik-frontend/src/pages/L.tsx",
+      'export const L = "#123456";\n',
+    );
+    const [{ command }] = addHooks({}).hooks.PostToolUse[0].hooks;
+
+    const result = spawnSync("sh", ["-c", command], {
+      encoding: "utf8",
+      input: JSON.stringify(
+        edit(
+          randomUUID(),
+          path.join(link, "apps/opik-frontend/src/pages/L.tsx"),
+        ),
+      ),
+      env: { ...process.env, CI: "", HOME: home, CLAUDE_PROJECT_DIR: link },
+    });
+
+    expect(JSON.parse(result.stdout).reason).toContain("L.tsx:1:");
   });
 
   it("does nothing when the frontend dependencies are missing", () => {

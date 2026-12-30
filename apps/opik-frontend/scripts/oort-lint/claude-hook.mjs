@@ -111,10 +111,20 @@ function readState(sessionId) {
   }
 }
 
+// Claude can run several tools at once, so another hook may have saved its own
+// notes since this one started. Read them again and change only what is new.
+function updateState(sessionId, { files, ...changes }) {
+  const state = readState(sessionId);
+  writeState(sessionId, {
+    ...state,
+    ...changes,
+    files: { ...state.files, ...files },
+  });
+}
+
 function writeState(sessionId, state) {
   try {
     mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
-    // Claude can run several tools at once, so another hook may be reading.
     const partial = `${statePath(sessionId)}.${process.pid}`;
     writeFileSync(partial, JSON.stringify(state));
     renameSync(partial, statePath(sessionId));
@@ -154,9 +164,8 @@ export function lint(files) {
 
 function describeFailure(input, failure) {
   if (!failure) return null;
-  const state = readState(input.session_id);
-  if (state.failureShown) return null;
-  writeState(input.session_id, { ...state, failureShown: true });
+  if (readState(input.session_id).failureShown) return null;
+  updateState(input.session_id, { failureShown: true });
   return {
     systemMessage:
       "The Oort checks couldn't run, so this change was not checked. " +
@@ -239,9 +248,8 @@ function needsReminder(input, state) {
 
 // A resumed session keeps its id, and its earlier edits still count.
 export function sessionStart(input) {
-  const state = readState(input.session_id);
-  if (state.startedAt) return null;
-  writeState(input.session_id, { ...state, startedAt: Date.now() });
+  if (readState(input.session_id).startedAt) return null;
+  updateState(input.session_id, { startedAt: Date.now() });
   removeOldStates();
   return null;
 }
@@ -250,8 +258,7 @@ export function beforeEdit(input) {
   if (!isFrontendSource(editedFile(input))) return null;
   const state = readState(input.session_id);
   const remind = needsReminder(input, state);
-  if (!state.reminded)
-    writeState(input.session_id, { ...state, reminded: true });
+  if (!state.reminded) updateState(input.session_id, { reminded: true });
   if (!remind) return null;
   return {
     hookSpecificOutput: {
@@ -264,10 +271,8 @@ export function beforeEdit(input) {
 export function afterEdit(input) {
   const absolute = editedFile(input);
   if (!isFrontendSource(absolute)) return null;
-  const state = readState(input.session_id);
-  writeState(input.session_id, {
-    ...state,
-    files: { ...state.files, [absolute]: modifiedAt(absolute) },
+  updateState(input.session_id, {
+    files: { [absolute]: modifiedAt(absolute) },
   });
   const { problems, failure } = lint([absolute]);
   if (!problems.length) return describeFailure(input, failure);
@@ -285,13 +290,9 @@ export function afterCommand(input) {
   );
   if (!changed.length) return null;
   const remind = needsReminder(input, state);
-  writeState(input.session_id, {
-    ...state,
+  updateState(input.session_id, {
     reminded: true,
-    files: {
-      ...state.files,
-      ...Object.fromEntries(changed.map((file) => [file, modifiedAt(file)])),
-    },
+    files: Object.fromEntries(changed.map((file) => [file, modifiedAt(file)])),
   });
   const { problems, failure } = lint(changed);
   if (problems.length)
@@ -441,7 +442,7 @@ function main(command) {
 
 if (
   process.argv[1] &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+  realPath(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   try {
     main(process.argv[2]);
