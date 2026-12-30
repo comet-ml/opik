@@ -40,28 +40,18 @@ function isPromise(obj: any): obj is Promise<any> {
   );
 }
 
-function isAsyncIterable(obj: any): obj is AsyncIterable<any> {
-  return (
-    !!obj &&
-    (typeof obj === "object" || typeof obj === "function") &&
-    typeof obj[Symbol.asyncIterator] === "function"
-  );
+/**
+ * Only real generator objects are traced as streams. Other iterables a tracked function
+ * may return — arrays, Maps, a ReadableStream, an SDK stream object with its own methods
+ * (`tee()`, `controller`, `getReader()`) — are returned unchanged, because wrapping them
+ * would hide those methods from the caller.
+ */
+function isAsyncGenerator(obj: any): obj is AsyncGenerator<any> {
+  return Object.prototype.toString.call(obj) === "[object AsyncGenerator]";
 }
 
-/**
- * A generator/iterator object: an iterator (has `next`) that is also iterable and
- * returns itself from `Symbol.iterator`. This deliberately excludes arrays, strings,
- * Maps and Sets — they are iterable but are ordinary return values, not streams to
- * consume — so a tracked function returning an array keeps returning that array.
- */
-function isIterableIterator(obj: any): obj is IterableIterator<any> {
-  return (
-    !!obj &&
-    typeof obj === "object" &&
-    typeof obj.next === "function" &&
-    typeof obj[Symbol.iterator] === "function" &&
-    obj[Symbol.iterator]() === obj
-  );
+function isGenerator(obj: any): obj is Generator<any> {
+  return Object.prototype.toString.call(obj) === "[object Generator]";
 }
 
 type StreamHooks = {
@@ -450,9 +440,9 @@ function executeTrack<T extends (...args: any[]) => any>(
           ) as ReturnType<T>;
         }
 
-        // Generators and streams: keep the span open until the caller finishes
+        // Generators: keep the span open until the caller finishes
         // consuming them, instead of closing it now with an empty `{}` output.
-        if (isAsyncIterable(result) || isIterableIterator(result)) {
+        if (isAsyncGenerator(result) || isGenerator(result)) {
           const hooks: StreamHooks = {
             span,
             trace: currentTrace,
@@ -460,7 +450,7 @@ function executeTrack<T extends (...args: any[]) => any>(
             runInContext: (fn) => trackStorage.run({ span, trace }, fn),
           };
           return (
-            isAsyncIterable(result)
+            isAsyncGenerator(result)
               ? traceAsyncIterable(result, hooks)
               : traceSyncIterable(result, hooks)
           ) as ReturnType<T>;
