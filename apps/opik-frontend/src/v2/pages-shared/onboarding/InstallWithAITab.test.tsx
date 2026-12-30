@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import copy from "clipboard-copy";
 import { TooltipProvider } from "@/ui/tooltip";
 import useAppStore from "@/store/AppStore";
 import type { UserApiKeyState } from "@/api/auth/useUserApiKey";
@@ -35,6 +42,7 @@ const openButton = () =>
 
 describe("InstallWithAITab", () => {
   beforeEach(() => {
+    vi.mocked(copy).mockClear();
     useAppStore.setState({ activeWorkspaceName: "test-workspace" });
   });
 
@@ -45,9 +53,16 @@ describe("InstallWithAITab", () => {
     renderTab();
 
     expect(openButton()).toBeInTheDocument();
-    expect(
-      screen.getByText(/OPIK_WORKSPACE=test-workspace/),
-    ).toBeInTheDocument();
+
+    const promptHeader = screen.getByText("Prompt").parentElement!;
+    fireEvent.click(within(promptHeader).getByRole("button"));
+
+    expect(copy).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("OPIK_API_KEY=test-api-key"),
+    );
+    expect(copy).toHaveBeenCalledWith(
+      expect.stringContaining("OPIK_WORKSPACE=test-workspace"),
+    );
   });
 
   it("offers the prompt when there is no key to load", () => {
