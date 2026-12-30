@@ -11,13 +11,13 @@ type CustomMeta = {
   onZoomIn: (row: unknown) => void;
 };
 
-const getErrorDeviationCopy = (error: ProjectErrorCount) => {
+export const getErrorDeviationCopy = (error: ProjectErrorCount) => {
   if (error.deviation === 0) {
     return "(No new errors this week)";
   }
 
   if (error.deviation_percentage < 0) {
-    return `(-${error.deviation_percentage}% since last week)`;
+    return `(${error.deviation_percentage}% since last week)`;
   }
 
   if (error.deviation_percentage > 0) {

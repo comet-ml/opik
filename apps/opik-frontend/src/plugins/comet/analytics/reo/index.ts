@@ -1,5 +1,4 @@
-import { isOnPremise, isProduction } from "@/plugins/comet/utils";
-import initReoSnippet from "./snippet";
+import { isOnPremise, isProduction, loadScript } from "@/plugins/comet/utils";
 
 export type ReoIdentityType =
   | "email"
@@ -29,13 +28,25 @@ declare global {
   }
 }
 
+// The user can load before the Reo script does, so the latest identity waits for it.
+let latestIdentity: ReoIdentity | undefined;
+
 export const initReo = (clientId?: string) => {
   if (clientId && isProduction() && !isOnPremise()) {
-    initReoSnippet(clientId);
+    loadScript(`https://static.reo.dev/${clientId}/reo.js`).then(
+      () => {
+        window.Reo?.init({ clientID: clientId });
+        if (latestIdentity) window.Reo?.identify(latestIdentity);
+      },
+      () => {
+        // Blocked by the browser or offline: Opik works without it
+      },
+    );
   }
 };
 
 export const identifyReoUser = (identity: ReoIdentity) => {
+  latestIdentity = identity;
   if (window.Reo && isProduction() && !isOnPremise()) {
     window.Reo.identify(identity);
   }

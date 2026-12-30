@@ -1,7 +1,9 @@
+import collections
+import contextlib
 import threading
 import logging
 import time
-from typing import List, Optional
+from typing import Deque, Iterator, List, Optional
 
 from opik.file_upload import base_upload_manager
 from . import data_loss, messages, message_queue, queue_consumer
@@ -16,8 +18,21 @@ from .replay import replay_manager
 
 LOGGER = logging.getLogger(__name__)
 
+# Long enough that a busy lock slows callers down instead of piling their messages
+# on whichever thread holds it, short enough not to matter when a garbage
+# collection finalizer is the one waiting.
+PUT_LOCK_TIMEOUT_SECONDS = 0.05
+
 
 class Streamer:
+    """Moves messages from callers to the queue consumers.
+
+    ``put`` can be called by a garbage collection finalizer, on any thread at any
+    point, including on a thread that already holds one of the SDK's locks. So it
+    never waits for ``_lock`` without a limit: it adds the message to
+    ``_pending_messages``, and if the lock stays busy, its holder processes it.
+    """
+
     def __init__(
         self,
         queue: message_queue.MessageQueue[messages.BaseMessage],
@@ -28,7 +43,11 @@ class Streamer:
         fallback_replay_manager: replay_manager.ReplayManager,
         data_loss_tracker: data_loss.DataLossTracker,
     ) -> None:
+        # An RLock because it records its owner in the same step that takes it.
+        # Nothing re-enters it on purpose: a call that interrupts the holder must
+        # not change batches the holder is working on.
         self._lock = threading.RLock()
+        self._pending_messages: Deque[messages.BaseMessage] = collections.deque()
         self._message_queue = queue
         self._queue_consumers = queue_consumers
         self._attachments_preprocessor = attachments_preprocessor
@@ -39,12 +58,10 @@ class Streamer:
 
         self._drain = False
 
-        self._idle = True
-
         self._message_queue.set_eviction_callback(self._on_message_evicted)
 
         self._start_queue_consumers()
-        self._batch_preprocessor.start()
+        self._batch_preprocessor.start(flush_ready_callback=self._flush_ready_batches)
 
         self._fallback_replay_manager.set_replay_callback(self.put)
         self._fallback_replay_manager.start()
@@ -54,30 +71,72 @@ class Streamer:
         return self._batch_preprocessor._batch_manager is not None
 
     def put(self, message: messages.BaseMessage, force: bool = False) -> None:
+        if self._drain and not force:
+            return
+
+        self._pending_messages.append(message)
+        if not self._lock_held_by_current_thread():
+            self._acquire_and_process_pending(PUT_LOCK_TIMEOUT_SECONDS)
+
+    def _lock_held_by_current_thread(self) -> bool:
+        # `_is_owned` is private, but there is no public way to ask, and
+        # `threading.Condition` relies on the same method. An owner kept next to the
+        # lock would be wrong for a moment after every acquire and release.
+        return self._lock._is_owned()  # type: ignore[attr-defined]
+
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[None]:
         with self._lock:
-            if self._drain and not force:
-                return
+            self._process_pending()
+            yield
+        self._acquire_and_process_pending(timeout=0)
 
-            self._idle = False
+    def _acquire_and_process_pending(self, timeout: float) -> None:
+        # The check repeats after every release, so a message added while the lock
+        # was held is never left behind.
+        while self._pending_messages:
+            # `acquire` is inside the `try`, so the lock is released even if a
+            # KeyboardInterrupt lands right after it.
             try:
-                # do embedded attachments pre-processing first (MUST ALWAYS BE DONE FIRST)
-                preprocessed_message = self._attachments_preprocessor.preprocess(
-                    message
-                )
+                if not self._lock.acquire(timeout=timeout):
+                    return
+                self._process_pending()
+            finally:
+                if self._lock_held_by_current_thread():
+                    self._lock.release()
 
-                # do batching pre-processing third
-                preprocessed_message = self._batch_preprocessor.preprocess(
-                    preprocessed_message
-                )
+    def _process_pending(self) -> None:
+        # Caller holds the lock. A message leaves the deque only after it has
+        # reached a batch or the queue, so `_all_done` never misses it.
+        while self._pending_messages:
+            try:
+                self._process_message(self._pending_messages[0])
+            finally:
+                self._pending_messages.popleft()
 
-                # work with resulting message if not fully consumed by preprocessors
-                if preprocessed_message is not None:
-                    self._message_queue.put(preprocessed_message)
-            except Exception as ex:
-                LOGGER.error(
-                    "Failed to process message by streamer: %s", ex, exc_info=ex
-                )
-            self._idle = True
+    def _process_message(self, message: messages.BaseMessage) -> None:
+        try:
+            # do embedded attachments pre-processing first (MUST ALWAYS BE DONE FIRST)
+            preprocessed_message = self._attachments_preprocessor.preprocess(message)
+
+            # do batching pre-processing third
+            preprocessed_message = self._batch_preprocessor.preprocess(
+                preprocessed_message
+            )
+
+            # work with resulting message if not fully consumed by preprocessors
+            if preprocessed_message is not None:
+                self._message_queue.put(preprocessed_message)
+        except Exception as ex:
+            LOGGER.error("Failed to process message by streamer: %s", ex, exc_info=ex)
+
+    def _flush_batches(self) -> None:
+        with self._locked():
+            self._batch_preprocessor.flush()
+
+    def _flush_ready_batches(self) -> None:
+        with self._locked():
+            self._batch_preprocessor.flush_ready()
 
     def close(self, timeout: Optional[int] = None, *, flush: bool = True) -> bool:
         """
@@ -98,19 +157,19 @@ class Streamer:
             ``flush=True`` close: ``False`` if the internal ``flush(timeout)``
             timed out or messages were still parked for replay when the store was
             torn down; ``False`` on ``flush=False`` (pending data is deliberately
-            dropped).
+            dropped). Also ``False``, with nothing closed, when a finalizer or a
+            signal handler calls it on a thread that is inside the streamer.
         """
-        with self._lock:
+        if self._lock_held_by_current_thread():
+            # Same as in `flush`: the work left is this thread's own.
+            LOGGER.debug("Streamer.close() called while this thread holds the lock")
+            return False
+
+        with self._locked():
             if self._drain:
                 # Already closed — make the call idempotent so atexit can fire
                 # safely after an explicit close (common in test teardown).
                 return self._message_queue.empty()
-            if flush:
-                synchronization.wait_for_done(
-                    check_function=lambda: self._idle,
-                    timeout=timeout,
-                    sleep_time=0.1,
-                )
 
         if flush:
             # Replay before anything is torn down. `flush()` is what actually
@@ -124,7 +183,7 @@ class Streamer:
             undelivered = self._record_undelivered_messages()
 
             # Only now stop accepting work and shut the machinery down.
-            with self._lock:
+            with self._locked():
                 self._drain = True
             self._batch_preprocessor.stop(flush=False)
             self._fallback_replay_manager.close()
@@ -136,7 +195,7 @@ class Streamer:
             # An uncounted store (None) may have held messages, so not a success.
             return flushed and undelivered == 0
         else:
-            with self._lock:
+            with self._locked():
                 self._drain = True
             self._batch_preprocessor.stop(flush=False)
             self._fallback_replay_manager.close()
@@ -177,29 +236,26 @@ class Streamer:
         path treats False as "best-effort applied" and proceeds with
         whatever state is currently in the emulator.
         """
-        self._batch_preprocessor.flush()
+        self._flush_batches()
         synchronization.wait_for_done(
             check_function=lambda: self._all_done(),
             timeout=timeout,
             sleep_time=0.05,
-            progress_callback=self._batch_preprocessor.flush,
+            progress_callback=self._flush_batches,
         )
         return self._all_done()
 
     def flush(self, timeout: Optional[float], upload_sleep_time: int = 5) -> bool:
         end_time = time.time() + timeout if timeout is not None else None
 
-        # wait for current pending messages processing to be completed
-        # this should be done before flushing batch preprocessor because some
-        # batch messages may be added to the queue during processing
-        with self._lock:
-            synchronization.wait_for_done(
-                check_function=lambda: self._idle,
-                timeout=None if end_time is None else max(0.0, end_time - time.time()),
-                sleep_time=0.1,
-            )
+        if self._lock_held_by_current_thread():
+            # Re-entered on the thread that holds the lock, by a finalizer or a
+            # signal handler. The work left is this thread's own, so waiting for it
+            # would never end; the outer holder finishes it.
+            LOGGER.debug("Streamer.flush() called while this thread holds the lock")
+            return False
 
-        self._batch_preprocessor.flush()
+        self._flush_batches()
 
         self._fallback_replay_manager.refresh_server_connection(
             None if end_time is None else max(0.0, end_time - time.time())
@@ -215,7 +271,7 @@ class Streamer:
             check_function=lambda: self._all_done(),
             timeout=None if end_time is None else max(0.0, end_time - time.time()),
             sleep_time=0.1,
-            progress_callback=self._batch_preprocessor.flush,
+            progress_callback=self._flush_batches,
         )
 
         # flushing upload manager is blocking operation
@@ -281,8 +337,12 @@ class Streamer:
         # `message_processor.process(...)` returned or raised a non-rate-limit
         # error). This closes the race where a message was popped off the
         # queue but not yet processed.
+        # The checks go in the order a message moves, so a message that moves on
+        # between two of them is seen by the later one.
         return (
-            self._message_queue.all_tasks_done() and self._batch_preprocessor.is_empty()
+            not self._pending_messages
+            and self._batch_preprocessor.is_empty()
+            and self._message_queue.all_tasks_done()
         )
 
     def __internal_api__failed_uploads__(self, timeout: Optional[float]) -> int:

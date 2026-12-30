@@ -430,6 +430,7 @@ jobs:
   notify-slack:
     name: "📢 Slack Notification"
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: e2e-tests
     if: |
       always() &&

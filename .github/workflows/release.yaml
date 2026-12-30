@@ -226,6 +226,7 @@ jobs:
       - release-genui
       - publish-helm-chart
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Create GitHub release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3

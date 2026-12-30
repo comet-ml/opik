@@ -47,10 +47,8 @@ const CustomDatesOption: React.FC<CustomDatesOptionProps> = ({ className }) => {
     setDate(customDayClick(date, day, setCustomRange));
   };
 
-  const disabledDates = React.useMemo(
-    () => getDisabledDates(minDate, maxDate),
-    [minDate, maxDate],
-  );
+  // The page around may not have redrawn since yesterday, so the last day is read here.
+  const disabledDates = getDisabledDates(minDate, maxDate && new Date());
 
   const handleSetIsCalendarOpen = (open: boolean) => {
     if (open) {

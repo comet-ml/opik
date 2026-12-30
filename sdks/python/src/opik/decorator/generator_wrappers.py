@@ -76,6 +76,7 @@ class BaseTrackedGenerator(Generic[YieldType]):
         self._accumulated_values: List[YieldType] = []
 
         self._finally_callback = finally_callback
+        self._flush_when_ended = track_options.flush
 
         # A generator can stop being consumed at any point, and the span must be
         # ended exactly once however that happens: exhaustion, an error, an
@@ -119,7 +120,7 @@ class BaseTrackedGenerator(Generic[YieldType]):
                 output=output,
                 error_info=error_info,
                 capture_output=self._track_options.capture_output,
-                flush=self._track_options.flush,
+                flush=self._flush_when_ended,
                 generators_span_to_end=None,
                 generators_trace_to_end=self._created_trace_data,
                 end_handed_over_trace_only=True,
@@ -129,7 +130,7 @@ class BaseTrackedGenerator(Generic[YieldType]):
             output=output,
             error_info=error_info,
             capture_output=self._track_options.capture_output,
-            flush=self._track_options.flush,
+            flush=self._flush_when_ended,
             generators_span_to_end=self._created_span_data,
             generators_trace_to_end=self._created_trace_data,
         )
@@ -227,6 +228,13 @@ class BaseTrackedGenerator(Generic[YieldType]):
 
     def _finalize_at_exit(self) -> None:
         self._finalize_if_unfinished()
+
+    def _disable_flush_in_finalizer(self) -> None:
+        # The garbage collector can run `__del__` on a thread that holds one of the
+        # SDK's locks or is sending a message, and a flush there would wait for that
+        # same thread forever. A flush in a close scheduled on an event loop would
+        # block that loop. The background thread sends the span instead.
+        self._flush_when_ended = False
 
     def _handle_stop_iteration_before_raising(self) -> None:
         self._end_span_with_yielded_output()
@@ -377,6 +385,7 @@ class SyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
         # The end time is stamped here, which can be later than when the caller
         # stopped iterating; an explicit `close()` gives an exact one.
         try:
+            self._disable_flush_in_finalizer()
             self.close()
         except Exception:
             LOGGER.debug("Failed to close dropped tracked generator", exc_info=True)
@@ -470,6 +479,7 @@ class AsyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
         try:
             if self._span_finished or not self._has_tracking_data():
                 return
+            self._disable_flush_in_finalizer()
             loop = self._loop
             if loop is not None and loop.is_running():
                 future = asyncio.run_coroutine_threadsafe(self._aclose_quietly(), loop)
