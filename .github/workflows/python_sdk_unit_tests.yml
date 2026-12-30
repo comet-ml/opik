@@ -78,7 +78,20 @@ jobs:
       - name: Running SDK Unit Tests
         # Per-test timeout (thread method dumps all thread stacks via faulthandler)
         # so a hung test fails fast with a traceback instead of a silent 20-min cancel.
-        run: python -m pytest -vv tests/unit/ --timeout=120 --timeout-method=thread --junitxml=${{ github.workspace }}/test_results.xml
+        # HOME is an empty folder so the next step can check that no test wrote to it.
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/test-home"
+          HOME="$RUNNER_TEMP/test-home" python -m pytest -vv tests/unit/ --timeout=120 --timeout-method=thread --junitxml=${{ github.workspace }}/test_results.xml
+
+      - name: Check that the unit tests left the home folder empty
+        # nltk_data is the NLTK corpora the text metrics download on first use.
+        run: |
+          leftover=$(find "$RUNNER_TEMP/test-home" -mindepth 1 -maxdepth 1 ! -name nltk_data)
+          if [ -n "$leftover" ]; then
+            echo "::error::Unit tests wrote to the home folder. Use the temp_home fixture (tests/unit/conftest.py) in the tests that did:"
+            find "$RUNNER_TEMP/test-home" -mindepth 1 -maxdepth 3 -not -path "*/nltk_data*"
+            exit 1
+          fi
 
       - name: Publish Test Report
         uses: EnricoMi/publish-unit-test-result-action/linux@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2
