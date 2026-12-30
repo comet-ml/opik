@@ -261,7 +261,7 @@ describe("IntegrationDetailsDialog", () => {
     expect(useUserApiKeyState).toHaveBeenLastCalledWith({ enabled: false });
   });
 
-  it("holds the coding agent prompt back while the API key loads", () => {
+  it("holds the coding agent prompt and the code back while the API key loads", () => {
     keyState = { isLoading: true, isError: false };
     renderDialog("gemini");
 
@@ -269,16 +269,25 @@ describe("IntegrationDetailsDialog", () => {
       screen.queryByRole("button", { name: "Open in Claude" }),
     ).not.toBeInTheDocument();
     expect(
+      screen.queryByRole("button", { name: "Copy code" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Run the following code to get started/),
+    ).toBeInTheDocument();
+    expect(
       screen.queryByText("Couldn't load your API key."),
     ).not.toBeInTheDocument();
   });
 
-  it("offers a retry instead of the prompt when the API key fails to load", () => {
+  it("offers one retry instead of the prompt and the code when the API key fails to load", () => {
     keyState = { isLoading: false, isError: true };
     renderDialog("gemini");
 
     expect(
       screen.queryByRole("button", { name: "Open in Claude" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Run the following code to get started/),
     ).not.toBeInTheDocument();
     expect(screen.getByText("Couldn't load your API key.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));

@@ -190,43 +190,53 @@ const IntegrationDetailsDialog: React.FunctionComponent<
               stepClassName="mb-6"
             />
           )}
-          {selectedIntegration.code && (
+          {/* On failure, the notice in the first step covers this one too. */}
+          {selectedIntegration.code && !isApiKeyError && (
             <IntegrationStep
               title={`2. Run the following code to get started with ${selectedIntegration.title}`}
               className="mb-6"
             >
-              <div className="mb-3 flex flex-wrap items-center gap-2">
-                <CopyCodeButton
-                  code={codeWithConfig}
-                  integration={selectedIntegration.id}
-                />
-                <ApiKeyCopyButton
-                  id="copy-api-key-button-integration"
-                  size="xs"
-                  onCopy={() =>
-                    trackOnboardingEvent(OpikEvent.ONBOARDING_API_KEY_COPIED, {
-                      location: "integration-dialog",
-                      integration: selectedIntegration.id,
-                    })
-                  }
-                />
-              </div>
-              {exampleRun && canShowCodeExecutor ? (
-                <CodeExecutor
-                  exampleRun={exampleRun}
-                  data={codeWithConfig}
-                  workspaceName={workspaceName}
-                  projectName={projectName}
-                  isProjectNameLoading={isProjectNameLoading}
-                  highlightedLines={lines}
-                />
+              {isApiKeyLoading ? (
+                <Skeleton className="h-64 w-full" />
               ) : (
-                <CodeHighlighter
-                  data={codeWithConfig}
-                  highlightedLines={lines}
-                  language={selectedIntegration.codeLanguage}
-                  hideCopy
-                />
+                <>
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <CopyCodeButton
+                      code={codeWithConfig}
+                      integration={selectedIntegration.id}
+                    />
+                    <ApiKeyCopyButton
+                      id="copy-api-key-button-integration"
+                      size="xs"
+                      onCopy={() =>
+                        trackOnboardingEvent(
+                          OpikEvent.ONBOARDING_API_KEY_COPIED,
+                          {
+                            location: "integration-dialog",
+                            integration: selectedIntegration.id,
+                          },
+                        )
+                      }
+                    />
+                  </div>
+                  {exampleRun && canShowCodeExecutor ? (
+                    <CodeExecutor
+                      exampleRun={exampleRun}
+                      data={codeWithConfig}
+                      workspaceName={workspaceName}
+                      projectName={projectName}
+                      isProjectNameLoading={isProjectNameLoading}
+                      highlightedLines={lines}
+                    />
+                  ) : (
+                    <CodeHighlighter
+                      data={codeWithConfig}
+                      highlightedLines={lines}
+                      language={selectedIntegration.codeLanguage}
+                      hideCopy
+                    />
+                  )}
+                </>
               )}
             </IntegrationStep>
           )}
