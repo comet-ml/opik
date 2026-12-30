@@ -49,7 +49,9 @@ def get_column_heights(layout: List[DashboardLayoutItem]) -> List[int]:
     heights = [0] * GRID_COLUMNS
 
     for item in layout:
-        start_col = item.x
+        # Clamp to the grid: a negative x would otherwise wrap around via
+        # negative indexing and write the height into the last column.
+        start_col = max(0, item.x)
         end_col = min(item.x + item.w, GRID_COLUMNS)
         item_bottom = item.y + item.h
 
@@ -129,12 +131,16 @@ def normalize_layout(
         else:
             min_w, min_h = MIN_WIDGET_WIDTH, MIN_WIDGET_HEIGHT
 
+        # Clamp x against the normalized width: raising w to the widget
+        # minimum after clamping x against the stored width could push the
+        # right edge past the grid.
+        normalized_w = max(min_w, min(item.w, GRID_COLUMNS))
         normalized.append(
             DashboardLayoutItem(
                 id=item.id,
-                x=max(0, min(item.x, GRID_COLUMNS - item.w)),
+                x=max(0, min(item.x, GRID_COLUMNS - normalized_w)),
                 y=max(0, item.y),
-                w=max(min_w, min(item.w, GRID_COLUMNS)),
+                w=normalized_w,
                 h=max(min_h, min(item.h, MAX_WIDGET_HEIGHT)),
                 min_w=min_w,
                 min_h=min_h,
