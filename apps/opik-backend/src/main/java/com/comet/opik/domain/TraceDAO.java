@@ -56,6 +56,7 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.tuple.Pair;
 import org.reactivestreams.Publisher;
@@ -1841,7 +1842,7 @@ class TraceDAOImpl implements TraceDAO {
      * <li>{@code guardrails_agg} is joined only under {@code guardrails_filters}, matching the other filter-side
      * joins in this class. Nothing else in the count reads {@code gagg.guardrails_result}, and the join is also what
      * makes {@code trace_id_prefilter} referenced - so leaving it in costs a second full scan of the project on
-     * every page load (measured 15.9M read rows on a 7.9M-row project). The gate cannot silently return a wrong
+     * every count (measured 15.9M read rows on a 7.9M-row project). The gate cannot silently return a wrong
      * count: {@code FilterUtils} sets {@code guardrails_filters} in exactly the cases that render the {@code gagg}
      * alias into {@code filters}, so a mismatch fails to parse (see {@link #canDedupByArgMax}).</li>
      * <li>The {@code ORDER BY} + {@code LIMIT 1 BY id} dedup of {@code ReplacingMergeTree} versions is kept only
@@ -4679,12 +4680,26 @@ class TraceDAOImpl implements TraceDAO {
     @WithSpan
     public Mono<TracePage> find(
             int size, int page, @NonNull TraceSearchCriteria traceSearchCriteria, @NonNull Connection connection) {
-        return countTotal(traceSearchCriteria, connection)
-                .flatMap(result -> Mono.from(result.map((row, rowMetadata) -> row.get("count", Long.class))))
-                .flatMap(total -> findPage(size, page, traceSearchCriteria, //Get count then pagination
+        var count = countTotal(traceSearchCriteria, connection)
+                .flatMap(result -> Mono.from(result.map((row, rowMetadata) -> row.get("count", Long.class))));
+        // With only filters that both queries apply alike, a first page that isn't full holds every trace, so its ids
+        // give the total, once each: a trace in several experiments has several rows. The page picks its ids before it
+        // reads their rows: a trace deleted in between, or not yet on the replica that serves them, shortens it.
+        var pageFirst = page == 1 && traceSearchCriteria.topicScope() == null
+                && traceSearchCriteria.annotationQueueId() == null
+                && ListUtils.emptyIfNull(traceSearchCriteria.filters()).stream().allMatch(filter -> FilterQueryBuilder
+                        .toAnalyticsDbFilters(List.of(filter), FilterStrategy.TRACE).isPresent());
+        var pageAndTotal = pageFirst
+                ? findPage(size, page, traceSearchCriteria, List.of(), connection)
+                        .zipWhen(traces -> traces.size() < size
+                                ? Mono.just(traces.stream().map(Trace::id).distinct().count())
+                                : count)
+                : count.flatMap(total -> findPage(size, page, traceSearchCriteria,
                         TopicPageWindows.lowerBounds(traceSearchCriteria, size, page, total, Instant.now()), connection)
-                        .map(traces -> new TracePage(page, traces.size(), total, traces,
-                                sortingFactory.getSortableFields())))
+                        .zipWith(Mono.just(total)));
+        return pageAndTotal
+                .map(result -> new TracePage(page, result.getT1().size(), result.getT2(), result.getT1(),
+                        sortingFactory.getSortableFields()))
                 .onErrorResume(e -> ErrorUtils.handleMalformedJsonPath(e,
                         TracePage.empty(page, sortingFactory.getSortableFields())));
     }
