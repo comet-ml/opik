@@ -108,7 +108,21 @@ describe("TopicKpis", () => {
     expect(getColumn("Technical errors")).toHaveTextContent(/12\.5%$/);
   });
 
-  it("shows a dash for each number without traces in the window", () => {
+  it("gives the keyboard the exact cost when the shown one hides digits", () => {
+    kpis.current.data = {
+      stats: [
+        { type: "count", current_value: 60, previous_value: 50 },
+        { type: "total_cost", current_value: 0.36, previous_value: 0.1 },
+      ],
+    };
+    renderKpis();
+    const cost = screen.getByText("<$0.01");
+    expect(cost).toHaveAttribute("tabindex", "0");
+    expect(cost).toHaveAttribute("aria-description", "$0.006");
+    expect(screen.getAllByText("N/A")[0]).not.toHaveAttribute("tabindex");
+  });
+
+  it("shows N/A for each number without traces in the window", () => {
     kpis.current.data = {
       stats: [
         { type: "count", current_value: 0, previous_value: 50 },
@@ -118,7 +132,7 @@ describe("TopicKpis", () => {
       ],
     };
     renderKpis();
-    expect(screen.getAllByText("-")).toHaveLength(3);
+    expect(screen.getAllByText("N/A")).toHaveLength(3);
   });
 
   it("keeps the labels and shows no values while loading", () => {
@@ -127,7 +141,7 @@ describe("TopicKpis", () => {
     expect(getColumn("Technical errors")).toHaveTextContent(
       /^Technical errors$/,
     );
-    expect(screen.queryByText("-")).not.toBeInTheDocument();
+    expect(screen.queryByText("N/A")).not.toBeInTheDocument();
   });
 
   it("says what failed and reads again on Try again", () => {

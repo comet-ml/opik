@@ -90,8 +90,13 @@ const TopicKpis: React.FC<TopicKpisProps> = ({ topic, trend, projectId }) => {
                 {kpis ? (
                   <>
                     <TooltipWrapper content={kpis[type].exactValue}>
-                      <span className="comet-body-s text-foreground">
-                        {kpis[type].value ?? "-"}
+                      <span
+                        // The keyboard and a screen reader get the exact value too.
+                        tabIndex={kpis[type].exactValue ? 0 : undefined}
+                        aria-description={kpis[type].exactValue}
+                        className="comet-body-s text-foreground"
+                      >
+                        {kpis[type].value ?? "N/A"}
                       </span>
                     </TooltipWrapper>
                     {kpis[type].change && (
