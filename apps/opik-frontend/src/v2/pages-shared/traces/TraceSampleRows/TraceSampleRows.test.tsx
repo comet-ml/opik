@@ -10,13 +10,19 @@ vi.mock("./TraceSampleRow", () => ({
   default: ({
     trace,
     summary,
+    isSummaryLoading,
     onClick,
   }: {
     trace: Trace;
     summary?: string;
+    isSummaryLoading?: boolean;
     onClick: (t: Trace) => void;
   }) => (
-    <button onClick={() => onClick(trace)} title={summary}>
+    <button
+      onClick={() => onClick(trace)}
+      title={summary}
+      aria-busy={isSummaryLoading}
+    >
       {trace.id}
     </button>
   ),
@@ -56,6 +62,22 @@ describe("TraceSampleRows", () => {
       screen.getAllByRole("button").map((row) => row.getAttribute("title")),
     ).toEqual(["First", null, "Third"]);
   });
+
+  it.each([true, false])(
+    "tells the row whether the summaries are loading: %s",
+    (isSummariesLoading) => {
+      render(
+        <TraceSampleRows
+          projectId="p1"
+          traces={[{ id: "t1" } as Trace]}
+          isSummariesLoading={isSummariesLoading}
+        />,
+      );
+      expect(
+        screen.getByRole("button", { busy: isSummariesLoading }),
+      ).toBeInTheDocument();
+    },
+  );
 
   it("reports a row that opens, not the click that closes it", () => {
     const onRowOpen = vi.fn();

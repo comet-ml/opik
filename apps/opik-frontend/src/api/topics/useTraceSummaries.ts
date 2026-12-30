@@ -6,6 +6,10 @@ import api, {
 } from "@/api/api";
 import { TraceSummary } from "@/types/topics";
 import { TOPICS_STALE_TIME } from "@/constants/topics";
+import {
+  getProjectTopicsRetryDelay,
+  shouldRetryProjectTopics,
+} from "@/api/topics/useProjectTopics";
 
 type UseTraceSummariesParams = {
   projectId: string;
@@ -38,6 +42,8 @@ export default function useTraceSummaries(
     queryFn: (context) => getTraceSummaries(context, params),
     staleTime: TOPICS_STALE_TIME,
     refetchOnWindowFocus: false,
+    retry: shouldRetryProjectTopics,
+    retryDelay: getProjectTopicsRetryDelay,
     ...options,
     enabled: (options?.enabled ?? true) && params.traceIds.length > 0,
   });

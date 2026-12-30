@@ -53,11 +53,14 @@ const TopicSampleTraces: React.FC<TopicSampleTracesProps> = ({
         .map(({ id }) => id),
     [data?.content],
   );
-  // isLoading, not isPending: with no ids the read is off and stays pending.
-  const { data: summaries, isLoading: isSummariesLoading } = useTraceSummaries({
-    projectId,
-    traceIds,
-  });
+  // isLoading, not isPending: with no ids the read is off and stays pending. A busy read is retried for a while, and
+  // the rows show their ids meanwhile.
+  const {
+    data: summaries,
+    isLoading,
+    failureCount,
+  } = useTraceSummaries({ projectId, traceIds });
+  const isSummariesLoading = isLoading && failureCount === 0;
 
   return (
     <TopicSection title="Sample traces" className="py-2">

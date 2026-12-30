@@ -26,7 +26,11 @@ vi.mock("@/api/traces/useTracesList", () => ({
 }));
 
 const summaries = vi.hoisted(() => ({
-  current: {} as { data?: TraceSummary[]; isLoading: boolean },
+  current: {} as {
+    data?: TraceSummary[];
+    isLoading: boolean;
+    failureCount: number;
+  },
   traceIds: undefined as string[] | undefined,
 }));
 
@@ -83,7 +87,7 @@ describe("TopicSampleTraces", () => {
       isError: false,
     };
     traces.params = undefined;
-    summaries.current = { isLoading: false };
+    summaries.current = { isLoading: false, failureCount: 0 };
     summaries.traceIds = undefined;
     window.history.replaceState({}, "", "/topics");
   });
@@ -97,7 +101,7 @@ describe("TopicSampleTraces", () => {
       ],
     };
     const loaded = [{ trace_id: "json", summary: "User opens page 2" }];
-    summaries.current = { data: loaded, isLoading: false };
+    summaries.current = { data: loaded, isLoading: false, failureCount: 0 };
     renderSample();
 
     expect(summaries.traceIds).toEqual(["json", "empty"]);
@@ -105,6 +109,16 @@ describe("TopicSampleTraces", () => {
       summaries: loaded,
       isSummariesLoading: false,
     });
+  });
+
+  it.each([
+    ["loading during the first read", 0, true],
+    ["not loading while a busy read is retried", 1, false],
+  ])("hands the summaries to the rows as %s", (_, failureCount, expected) => {
+    summaries.current = { isLoading: true, failureCount };
+    renderSample();
+
+    expect(rows.props).toMatchObject({ isSummariesLoading: expected });
   });
 
   it("opens the logs panel locked to the topic, with the sample's filter and the past 30 days", () => {

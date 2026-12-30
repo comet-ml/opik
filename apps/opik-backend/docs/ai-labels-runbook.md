@@ -270,6 +270,18 @@ row as it is.
 calls it for the sample traces of an open topic whose input has no readable request. It needs the same permission as
 the read above. A trace without a vector is left out, and a `disabled` workspace gets an empty list.
 
+| Code | When |
+|---|---|
+| 501 | `TOPICS_ENABLED=false`. No body. |
+| 404 | The project is not in the workspace. |
+| 400 | No `project_id`, or `trace_ids` is missing, is not a JSON array of ids, or has more than 20. |
+| 503, `Topics are busy; retry shortly`, `Retry-After: 5` | The query hit its time (159, `TOPICS_READ_BUDGET`) or memory (241, `TOPICS_READ_MAX_MEMORY_USAGE`) guard, or ClickHouse did not answer within the budget and 2 s. The backend logs a WARN `Trace summaries read is busy` with the workspace and the project. The UI shows the trace ids and retries up to 3 times. |
+| 429 | More than `RATE_LIMIT_GET_TRACE_SUMMARIES_PER_WORKSPACE_LIMIT` (60) requests from one workspace in `RATE_LIMIT_GET_TRACE_SUMMARIES_DURATION_IN_SEC` (60 s). |
+| 500 | Any other error, the rows guard (158, `TOPICS_READ_MAX_ROWS_TO_READ`) included. |
+
+In ClickHouse `system.query_log`, the query's `log_comment` starts with `topics:find_summaries:` (filter
+`log_comment LIKE 'topics:find_summaries:%'`), then the workspace id, the project and the number of traces.
+
 ### Reading a project by hand
 
 First check the config: a workspace outside `AI_LABELS_ENABLED_WORKSPACES`, or not in `TOPICS_ENABLED_WORKSPACES` with no
