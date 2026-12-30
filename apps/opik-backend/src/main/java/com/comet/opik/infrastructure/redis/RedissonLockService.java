@@ -142,9 +142,13 @@ class RedissonLockService implements LockService {
         var defaultLockTTL = Duration.ofSeconds(distributedLockConfig.getTtlInSeconds());
         // Ensure the TTL is at least as long as the lock duration
         long ttlInMillis = Math.max(duration.toMillis(), defaultLockTTL.toMillis());
+        // The lock's keys can expire between these two calls. Nobody holds a permit then, so no release comes to wake
+        // this caller up. Wait in rounds instead of without a limit, each one creating the lock again if it's gone.
         return semaphore
                 .trySetPermits(1)
-                .then(Mono.defer(() -> semaphore.acquire(duration.toMillis(), TimeUnit.MILLISECONDS)))
+                .then(Mono.defer(() -> semaphore.tryAcquire(
+                        distributedLockConfig.getLockTimeoutMS(), duration.toMillis(), TimeUnit.MILLISECONDS)))
+                .repeatWhenEmpty(rounds -> rounds)
                 .flatMap(permitId -> {
                     var lockInstance = new LockInstance(semaphore, permitId);
                     return expire(lockInstance, Duration.ofMillis(ttlInMillis))
