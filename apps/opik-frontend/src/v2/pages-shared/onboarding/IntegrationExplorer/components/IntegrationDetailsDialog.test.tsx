@@ -29,8 +29,18 @@ vi.mock("posthog-js/react", () => ({
   useFeatureFlagVariantKey: (key: string) => flags[key],
 }));
 
+let keyState = { isLoading: false, isError: false };
+const retryApiKey = vi.fn();
+const useUserApiKeyState = vi.fn((_options: { enabled?: boolean }) => ({
+  apiKey,
+  ...keyState,
+  retry: retryApiKey,
+}));
+
 vi.mock("@/api/auth/useUserApiKey", () => ({
   default: () => apiKey,
+  useUserApiKeyState: (options: { enabled?: boolean }) =>
+    useUserApiKeyState(options),
 }));
 
 vi.mock("@/hooks/useIsPhone", () => ({
@@ -122,6 +132,7 @@ describe("IntegrationDetailsDialog", () => {
       activeWorkspaceName: "test-workspace",
     });
     apiKey = "test-api-key";
+    keyState = { isLoading: false, isError: false };
   });
 
   afterEach(() => {
@@ -235,6 +246,43 @@ describe("IntegrationDetailsDialog", () => {
     expect(
       screen.queryByRole("button", { name: "Open in Claude" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("loads the API key only while an integration is open", () => {
+    renderDialog("gemini");
+    expect(useUserApiKeyState).toHaveBeenLastCalledWith({ enabled: true });
+
+    cleanup();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <IntegrationDetailsDialog onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(useUserApiKeyState).toHaveBeenLastCalledWith({ enabled: false });
+  });
+
+  it("holds the coding agent prompt back while the API key loads", () => {
+    keyState = { isLoading: true, isError: false };
+    renderDialog("gemini");
+
+    expect(
+      screen.queryByRole("button", { name: "Open in Claude" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Couldn't load your API key."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers a retry instead of the prompt when the API key fails to load", () => {
+    keyState = { isLoading: false, isError: true };
+    renderDialog("gemini");
+
+    expect(
+      screen.queryByRole("button", { name: "Open in Claude" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("Couldn't load your API key.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retryApiKey).toHaveBeenCalledOnce();
   });
 
   it.each([EXAMPLE_RUNS.openai, EXAMPLE_RUNS.anthropic])(

@@ -14,7 +14,9 @@ import {
   INSTALL_OPIK_DEFAULT_TITLE,
 } from "@/constants/shared";
 import useAppStore from "@/store/AppStore";
-import useUserApiKey from "@/api/auth/useUserApiKey";
+import { useUserApiKeyState } from "@/api/auth/useUserApiKey";
+import { Skeleton } from "@/ui/skeleton";
+import ApiKeyLoadError from "@/shared/ApiKeyLoadError/ApiKeyLoadError";
 import { useActiveProjectNameQuery } from "@/hooks/useActiveProjectName";
 import { putConfigInCode } from "@/lib/formatCodeSnippets";
 import { Integration } from "@/constants/integrations";
@@ -48,7 +50,13 @@ const IntegrationDetailsDialog: React.FunctionComponent<
   IntegrationDetailsDialogProps
 > = ({ selectedIntegration, onClose }) => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
-  const apiKey = useUserApiKey();
+  // Loaded only while an integration is open; the agent prompt waits for it.
+  const {
+    apiKey,
+    isLoading: isApiKeyLoading,
+    isError: isApiKeyError,
+    retry: retryApiKey,
+  } = useUserApiKeyState({ enabled: Boolean(selectedIntegration) });
   const variant = useFeatureFlagVariantKey("run-button-activation-test");
   // Group A (control) of the guided-mobile-onboarding A/B test (OPIK-7476) is
   // defined as the legacy onboarding flow *with* the Run button, so force the
@@ -135,14 +143,20 @@ const IntegrationDetailsDialog: React.FunctionComponent<
               title="Set up with your coding agent"
               className="mb-6"
             >
-              <OpenPromptButton
-                prompt={buildInstrumentPrompt({
-                  workspaceName,
-                  projectName,
-                  apiKey,
-                })}
-                integration={selectedIntegration.id}
-              />
+              {isApiKeyLoading ? (
+                <Skeleton className="h-6 w-36" />
+              ) : isApiKeyError ? (
+                <ApiKeyLoadError retry={retryApiKey} />
+              ) : (
+                <OpenPromptButton
+                  prompt={buildInstrumentPrompt({
+                    workspaceName,
+                    projectName,
+                    apiKey,
+                  })}
+                  integration={selectedIntegration.id}
+                />
+              )}
             </IntegrationStep>
           )}
           <IntegrationStep
