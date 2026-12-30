@@ -1,6 +1,7 @@
 import { getTrackOpikClient } from "@/decorators/track";
 import { track } from "opik";
 import { MockInstance } from "vitest";
+import { logger } from "@/utils/logger";
 import { mockAPIFunction } from "./mockUtils";
 
 describe("track() with generators", () => {
@@ -171,7 +172,8 @@ describe("track() with generators", () => {
     expect(it.next()).toEqual({ value: undefined, done: true });
   });
 
-  it("closes the span with the error when enrichSpan throws at the end of the stream", async () => {
+  it("finishes the stream normally and still closes the span when enrichSpan throws", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
     const gen = track(
       {
         name: "agen-enrich",
@@ -184,14 +186,17 @@ describe("track() with generators", () => {
       }
     );
 
-    await expect(async () => {
-      for await (const _ of gen()) void _;
-    }).rejects.toThrow("enrich failed");
+    const seen: unknown[] = [];
+    for await (const chunk of gen()) seen.push(chunk);
     await client.flush();
 
+    expect(seen).toEqual([{ n: 1 }]);
     const span = sentSpan("agen-enrich");
-    expect(span?.errorInfo?.message).toBe("enrich failed");
+    expect(span?.errorInfo).toBeUndefined();
+    expect(span?.output).toEqual([{ n: 1 }]);
     expect(span?.endTime).toBeInstanceOf(Date);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it("runs the generator's cleanup inside its span when the caller stops early", async () => {
