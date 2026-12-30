@@ -114,4 +114,31 @@ describe("track() with generators", () => {
     expect(Array.isArray(out)).toBe(true);
     expect(sentSpans()[0]?.output).toEqual([{ a: 1 }]);
   });
+
+  it("returns a ReadableStream unchanged instead of wrapping it", () => {
+    const fn = track({ name: "rs" }, () =>
+      new ReadableStream({
+        start(c) {
+          c.enqueue("x");
+          c.close();
+        },
+      })
+    );
+    expect(fn()).toBeInstanceOf(ReadableStream);
+  });
+
+  it("returns an async-iterable object with its own methods unchanged", () => {
+    class SdkStream {
+      controller = new AbortController();
+      async *[Symbol.asyncIterator]() {
+        yield 1;
+      }
+      tee() {
+        return [this, this];
+      }
+    }
+    const stream = new SdkStream();
+    const fn = track({ name: "sdk-stream" }, () => stream);
+    expect(fn()).toBe(stream);
+  });
 });
