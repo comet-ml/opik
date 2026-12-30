@@ -1,3 +1,4 @@
+import math
 from types import SimpleNamespace
 
 from opik import logging_messages, exceptions
@@ -49,7 +50,9 @@ def _response(content, entries):
 def test_two_digit_score_split_across_tokens_scores_near_one():
     # {"score":10} tokenizes as {" score ": "1" "0" ...}; the score is 10 but
     # position 3 only sees the first digit "1", so the weighted average of
-    # digit candidates lands near 0.1 instead of 1.0.
+    # digit candidates lands near 0.1 instead of ~0.85. First-token
+    # alternatives 0 and 2 are complete scores; pairing 2 with the 0 that
+    # followed 1 would invent 20 and drop that mass, inflating the mean.
     entries = [
         _entry('{"', -0.01),
         _entry("score", -0.01),
@@ -82,7 +85,9 @@ def test_two_digit_score_split_across_tokens_scores_near_one():
         name="g_eval",
         log_probs_supported=True,
     )
-    assert result.value > 0.9, f"score 10 parsed as {result.value}"
+    assert result.value == pytest.approx(0.8461476526522642, abs=1e-9), (
+        f"score 10 parsed as {result.value}"
+    )
 
 
 def test_leading_space_score_token_is_scored_not_rejected():
@@ -647,7 +652,7 @@ _PROVIDER_CASES = [
     (
         _SPLIT_SCORE_ENTRIES,
         '{"score":10, "reason": "excellent"}',
-        0.9007723389857002,
+        0.8461476526522642,
         "excellent",
     ),
     (
@@ -665,11 +670,13 @@ _PROVIDER_CASES = [
 def test_geval_litellm_path_scores_end_to_end(
     monkeypatch, entries, content, expected_value, expected_reason
 ):
-    # The split-score case ({"score":10} across "1" + "0") must score near 1.0
-    # end to end: a legacy fixed-offset read of entries[3] alone averages to
-    # ~0.099. The folded-whitespace twin (the space after the colon folds into
-    # the score token, " 0") must score instead of raising on a perfectly
-    # parseable response.
+    # The split-score case ({"score":10} across "1" + "0") must score from both
+    # digits end to end: a legacy fixed-offset read of entries[3] alone
+    # averages to ~0.099. First-token alternatives are complete scores, so
+    # the mean is ~0.846 rather than ~0.90 from pairing 2 with the trailing 0
+    # into an out-of-range 20. The folded-whitespace twin (the space after
+    # the colon folds into the score token, " 0") must score instead of
+    # raising on a perfectly parseable response.
     metric, captured = _geval_on_stubbed_provider(monkeypatch, content, entries)
 
     result = metric.score("any input")
@@ -831,6 +838,49 @@ def _score_reply(*score_tokens):
         _entry("}", -0.01),
     ]
     return "".join(entry["token"] for entry in entries), entries
+
+
+def test_parser__split_ten_with_first_token_five_alternative__scores_zero_point_eight():
+    # '10' split as '1'+'0' with P('1')=0.6, P('5')=0.4, P('0'|prefix)=1.
+    # Pairing '5' with the '0' predicted after '1' invents 50 and discards
+    # the alternative; the '5' is a complete score of 5, so the weighted
+    # mean is 0.8, the same as a single-token {'10': .6, '5': .4}.
+    content, entries = _score_reply(
+        [("1", math.log(0.6)), ("5", math.log(0.4))],
+        [("0", math.log(1.0))],
+    )
+    result = parser.parse_litellm_model_output(
+        _response(content, entries), name="g_eval", log_probs_supported=True
+    )
+    assert result.value == pytest.approx(0.8, abs=1e-9)
+
+
+def test_parser__split_ten_with_first_token_zero_alternative__does_not_borrow_continuation():
+    # Second-token probabilities are P(digit | chosen prefix '1'). A
+    # first-position '0' is a complete score of 0; combining it with '8'
+    # predicted after '1' would invent 08.
+    # P('1')=0.6, P('0')=0.4; P('0'|prefix)=0.75, P('8'|prefix)=0.25.
+    # Mass: 10 at 0.6*0.75=0.45, 0 at 0.4; mean = 0.45/(0.45+0.4).
+    content, entries = _score_reply(
+        [("1", math.log(0.6)), ("0", math.log(0.4))],
+        [("0", math.log(0.75)), ("8", math.log(0.25))],
+    )
+    result = parser.parse_litellm_model_output(
+        _response(content, entries), name="g_eval", log_probs_supported=True
+    )
+    assert result.value == pytest.approx(0.45 / (0.45 + 0.4), abs=1e-9)
+
+
+def test_parser__single_token_ten_with_five_alternative__scores_zero_point_eight():
+    # Control: the same distribution in one token already returns 0.8, and
+    # the split-token case above must match it.
+    content, entries = _score_reply(
+        [("10", math.log(0.6)), ("5", math.log(0.4))],
+    )
+    result = parser.parse_litellm_model_output(
+        _response(content, entries), name="g_eval", log_probs_supported=True
+    )
+    assert result.value == pytest.approx(0.8, abs=1e-9)
 
 
 # The weighting drops candidates above 10, so without the check on the text

@@ -204,10 +204,14 @@ def _weighted_score_sums(entries: list, entry_indices: list[int]) -> tuple:
 
     A single-entry span averages that entry's decimal candidates (the
     legacy behaviour, plus leading/trailing whitespace tolerance). A
-    two-entry span additionally combines the two positions' candidates
-    ("1" + "0" -> 10) and counts a first-position candidate only when it
-    covers the whole digit span ("10"), so the chosen digits are not
-    double-counted.
+    two-entry span combines the chosen first-token prefix with the
+    second token's candidates ("1" + "0" -> 10). Second-token
+    probabilities are conditioned on that prefix, so first-position
+    alternatives are complete scores on their own: pairing an
+    alternative "5" with the "0" that followed "1" would invent a 50.
+    A first-position candidate that covers the whole digit span ("10")
+    is counted as that score so an alternative tokenization of the
+    chosen digits is not double-counted.
     """
     token_candidate = "".join(
         str(_to_dict(entries[index]).get("token", "")) for index in entry_indices
@@ -226,6 +230,7 @@ def _weighted_score_sums(entries: list, entry_indices: list[int]) -> tuple:
         return linear_probs_sum, weighted_score_sum, token_candidate
 
     digits = token_candidate
+    chosen_first = str(_to_dict(entries[entry_indices[0]]).get("token", "")).strip()
     first_candidates = _decimal_candidates(entries[entry_indices[0]])
     second_candidates = _decimal_candidates(entries[entry_indices[1]])
 
@@ -234,13 +239,17 @@ def _weighted_score_sums(entries: list, entry_indices: list[int]) -> tuple:
             # one token covering the whole span (alternative tokenization)
             linear_probs_sum += prob_a
             weighted_score_sum += prob_a * int(token_a)
-        for token_b, prob_b in second_candidates:
-            combined = token_a + token_b
-            if not combined.isdecimal() or not 0 <= int(combined) <= 10:
-                continue
-            prob = prob_a * prob_b
-            linear_probs_sum += prob
-            weighted_score_sum += prob * int(combined)
+        elif token_a == chosen_first:
+            for token_b, prob_b in second_candidates:
+                combined = token_a + token_b
+                if not combined.isdecimal() or not 0 <= int(combined) <= 10:
+                    continue
+                prob = prob_a * prob_b
+                linear_probs_sum += prob
+                weighted_score_sum += prob * int(combined)
+        elif 0 <= int(token_a) <= 10:
+            linear_probs_sum += prob_a
+            weighted_score_sum += prob_a * int(token_a)
 
     return linear_probs_sum, weighted_score_sum, token_candidate
 
