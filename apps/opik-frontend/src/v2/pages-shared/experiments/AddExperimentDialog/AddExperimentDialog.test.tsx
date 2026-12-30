@@ -8,8 +8,11 @@ vi.mock("@/store/AppStore", () => ({
     selector({ activeWorkspaceName: "test-workspace" }),
 }));
 
+const mockUseUserApiKey = vi.fn((options?: { enabled?: boolean }) =>
+  options?.enabled === false ? "" : "test-api-key",
+);
 vi.mock("@/api/auth/useUserApiKey", () => ({
-  default: () => "test-api-key",
+  default: (options?: { enabled?: boolean }) => mockUseUserApiKey(options),
 }));
 
 vi.mock("@/contexts/PermissionsContext", () => ({
@@ -103,6 +106,22 @@ const renderDialog = () =>
 describe("AddExperimentDialog", () => {
   beforeEach(() => {
     mockIsPhone = false;
+  });
+
+  it("loads the API key only while it is open", () => {
+    const { rerender } = render(
+      <AddExperimentDialog
+        open={false}
+        setOpen={vi.fn()}
+        projectId="project-1"
+      />,
+    );
+    expect(mockUseUserApiKey).toHaveBeenLastCalledWith({ enabled: false });
+
+    rerender(
+      <AddExperimentDialog open setOpen={vi.fn()} projectId="project-1" />,
+    );
+    expect(mockUseUserApiKey).toHaveBeenLastCalledWith({ enabled: true });
   });
 
   it("orders evaluators in the snippet by the explanation list, not by click order", () => {

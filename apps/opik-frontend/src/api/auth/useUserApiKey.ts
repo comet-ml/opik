@@ -20,15 +20,42 @@ const userApiKeyQueryOptions = (getUserApiKey: GetUserApiKey | null) =>
     gcTime: 0,
   });
 
-// Only the Comet plugin can answer; without it (OSS) there is no key and this stays "".
-export default function useUserApiKey(): string {
-  const getUserApiKey = usePluginsStore((state) => state.getUserApiKey);
-  const { data, isRefetchError } = useQuery(
-    userApiKeyQueryOptions(getUserApiKey),
-  );
+type UserApiKeyOptions = {
+  enabled?: boolean;
+};
 
-  // The previous key stays shown while it reloads, but not once reloading fails.
-  return isRefetchError ? "" : (data ?? "");
+export type UserApiKeyState = {
+  apiKey: string;
+  isLoading: boolean;
+  isError: boolean;
+  retry: () => void;
+};
+
+// Only the Comet plugin can answer; without it (OSS) there is no key, and the
+// key is never loading or failed.
+export function useUserApiKeyState({
+  enabled = true,
+}: UserApiKeyOptions = {}): UserApiKeyState {
+  const getUserApiKey = usePluginsStore((state) => state.getUserApiKey);
+  const { data, isLoading, isError, isRefetchError, refetch } = useQuery({
+    ...userApiKeyQueryOptions(getUserApiKey),
+    enabled,
+  });
+  const retry = useCallback(() => {
+    void refetch();
+  }, [refetch]);
+
+  return {
+    // The previous key stays shown while it reloads, but not once reloading fails.
+    apiKey: isRefetchError ? "" : (data ?? ""),
+    isLoading,
+    isError,
+    retry,
+  };
+}
+
+export default function useUserApiKey(options?: UserApiKeyOptions): string {
+  return useUserApiKeyState(options).apiKey;
 }
 
 // For code that needs the key at the moment of an action rather than on render.

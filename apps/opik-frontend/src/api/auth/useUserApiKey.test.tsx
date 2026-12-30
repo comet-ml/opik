@@ -1,10 +1,13 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { USER_API_KEY_KEY } from "@/api/api";
 import usePluginsStore from "@/store/PluginsStore";
-import useUserApiKey, { useFetchUserApiKey } from "./useUserApiKey";
+import useUserApiKey, {
+  useFetchUserApiKey,
+  useUserApiKeyState,
+} from "./useUserApiKey";
 
 const wrapperFor = (queryClient: QueryClient) => {
   const Wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -63,6 +66,89 @@ describe("useUserApiKey", () => {
     await queryClient.refetchQueries({ queryKey: [USER_API_KEY_KEY] });
 
     await waitFor(() => expect(result.current).toBe(""));
+  });
+
+  it("loads the key only once enabled", async () => {
+    const getUserApiKey = vi.fn().mockResolvedValue("the-key");
+    givenPlugin(getUserApiKey);
+
+    const { result, rerender } = renderHook(
+      ({ enabled }) => useUserApiKey({ enabled }),
+      {
+        wrapper: wrapperFor(new QueryClient()),
+        initialProps: { enabled: false },
+      },
+    );
+
+    expect(result.current).toBe("");
+    expect(getUserApiKey).not.toHaveBeenCalled();
+
+    rerender({ enabled: true });
+
+    await waitFor(() => expect(result.current).toBe("the-key"));
+  });
+});
+
+describe("useUserApiKeyState", () => {
+  afterEach(() => {
+    givenPlugin(null);
+  });
+
+  it("is neither loading nor failed without the Comet plugin", () => {
+    const { result } = renderHook(() => useUserApiKeyState(), {
+      wrapper: wrapperFor(new QueryClient()),
+    });
+
+    expect(result.current).toMatchObject({
+      apiKey: "",
+      isLoading: false,
+      isError: false,
+    });
+  });
+
+  it("is loading until the key arrives", async () => {
+    givenPlugin(vi.fn().mockResolvedValue("the-key"));
+
+    const { result } = renderHook(() => useUserApiKeyState(), {
+      wrapper: wrapperFor(new QueryClient()),
+    });
+
+    expect(result.current.isLoading).toBe(true);
+    await waitFor(() =>
+      expect(result.current).toMatchObject({
+        apiKey: "the-key",
+        isLoading: false,
+        isError: false,
+      }),
+    );
+  });
+
+  it("reports a failed load and loads the key on retry", async () => {
+    givenPlugin(
+      vi
+        .fn()
+        .mockRejectedValueOnce(new Error("unavailable"))
+        .mockResolvedValueOnce("the-key"),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    const { result } = renderHook(() => useUserApiKeyState(), {
+      wrapper: wrapperFor(queryClient),
+    });
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ apiKey: "", isError: true }),
+    );
+
+    act(() => result.current.retry());
+
+    await waitFor(() =>
+      expect(result.current).toMatchObject({
+        apiKey: "the-key",
+        isError: false,
+      }),
+    );
   });
 });
 

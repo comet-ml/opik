@@ -195,7 +195,7 @@ const AddExperimentDialog: React.FunctionComponent<
   } = usePermissions();
 
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
-  const apiKey = useUserApiKey();
+  const apiKey = useUserApiKey({ enabled: open });
   const { isPhonePortrait } = useIsPhone();
   const { data: projectData } = useProjectById(
     { projectId: projectId! },
