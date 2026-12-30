@@ -10,8 +10,8 @@ import dayjs from "dayjs";
 import {
   DATE_RANGE_PRESET_ALLTIME,
   DEFAULT_DATE_PRESET,
-  MIN_METRICS_DATE,
-  MAX_METRICS_DATE,
+  getMinMetricsDate,
+  getMaxMetricsDate,
 } from "./constants";
 
 export const serializeDateForURL = (date: Date): string => {
@@ -132,8 +132,8 @@ export const calculateIntervalConfig = (
 
   const parsedDateRange = parseDateRangeFromState(
     safeRange,
-    MIN_METRICS_DATE,
-    MAX_METRICS_DATE,
+    getMinMetricsDate(),
+    getMaxMetricsDate(),
     DEFAULT_DATE_PRESET,
   );
 

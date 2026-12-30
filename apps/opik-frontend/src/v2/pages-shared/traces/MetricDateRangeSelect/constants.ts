@@ -11,5 +11,5 @@ export const DATE_RANGE_PRESET_ALLTIME: DateRangePreset = "alltime";
 export const DEFAULT_DATE_PRESET = DATE_RANGE_PRESET_PAST_30_DAYS;
 export const DEFAULT_DATE_URL_KEY = "time_range";
 
-export const MIN_METRICS_DATE = dayjs().subtract(1, "year").toDate();
-export const MAX_METRICS_DATE = dayjs().toDate();
+export const getMinMetricsDate = () => dayjs().subtract(1, "year").toDate();
+export const getMaxMetricsDate = () => dayjs().toDate();
