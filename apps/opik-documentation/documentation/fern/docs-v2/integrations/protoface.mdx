@@ -1,0 +1,121 @@
+---
+description: Trace DeepSeek V4.1 Flash and other Protoface API calls with Opik's OpenAI Python SDK wrapper.
+headline: Protoface
+og:description: Log Protoface prompts, responses, models, and token usage in Opik using the OpenAI Python SDK.
+og:site_name: Opik Documentation
+og:title: Integrate Protoface with Opik for LLM Observability
+title: Observability for Protoface with Opik
+---
+
+[Protoface](https://www.protoface.com/) provides pay-as-you-go LLM APIs, including [DeepSeek V4.1 Flash 1214](https://www.protoface.com/models/deepseek-deepseek-v4.1-flash-1214). Its OpenAI-compatible endpoint works with Opik's `track_openai` wrapper to log prompts, responses, model names, and token usage.
+
+## Account Setup
+
+[Comet](https://www.comet.com/site?from=llm&utm_source=opik&utm_medium=colab&utm_content=protoface&utm_campaign=opik) provides a hosted version of Opik. [Create an account](https://www.comet.com/signup?from=llm&utm_source=opik&utm_medium=colab&utm_content=protoface&utm_campaign=opik) and obtain your Opik API key.
+
+## Getting Started
+
+### Installation
+
+Install the Opik and OpenAI Python packages:
+
+```bash wordWrap
+pip install opik openai
+```
+
+### Configuring Opik
+
+Configure your Opik API key, workspace, and deployment using the CLI:
+
+```bash wordWrap
+opik configure
+```
+
+See the [Python SDK configuration guide](/tracing/advanced/sdk_configuration) for configuration files, environment variables, and local deployments.
+
+### Configuring Protoface
+
+Create a Protoface account, add credits, and create an API key using the [Protoface LLM API setup guide](https://docs.protoface.com/guides/llm-inference). Set the key in your environment:
+
+```bash wordWrap
+export PROTOFACE_API_KEY="YOUR_PROTOFACE_API_KEY"
+```
+
+## Logging LLM Calls
+
+Point the OpenAI client at `https://llm.protoface.com/v1`, then wrap it with `track_openai`. The example uses DeepSeek V4.1 Flash 1214 with reasoning disabled for a short response:
+
+```python wordWrap
+import os
+
+import opik
+from openai import OpenAI
+from opik.integrations.openai import track_openai
+
+client = OpenAI(
+    api_key=os.environ["PROTOFACE_API_KEY"],
+    base_url="https://llm.protoface.com/v1",
+)
+client = track_openai(
+    client,
+    project_name="protoface-integration-demo",
+    provider="protoface",
+)
+
+response = client.chat.completions.create(
+    model="deepseek/deepseek-v4.1-flash-1214",
+    messages=[
+        {"role": "user", "content": "Explain a database index in one sentence."},
+    ],
+    max_tokens=64,
+    reasoning_effort="none",
+)
+
+print(response.choices[0].message.content)
+opik.flush_tracker()
+```
+
+Open the `protoface-integration-demo` project in Opik to inspect the LLM span. The `provider` argument labels the span as `protoface`; token usage is parsed from the OpenAI-compatible response.
+
+### Streaming
+
+The same wrapper supports streaming. Request the final usage chunk so Opik can record the token counts, and consume the stream completely:
+
+```python wordWrap
+stream = client.chat.completions.create(
+    model="deepseek/deepseek-v4.1-flash-1214",
+    messages=[
+        {"role": "user", "content": "Explain a Python list in one sentence."},
+    ],
+    max_tokens=64,
+    reasoning_effort="none",
+    stream=True,
+    stream_options={"include_usage": True},
+)
+
+for chunk in stream:
+    if chunk.choices:
+        print(chunk.choices[0].delta.content or "", end="", flush=True)
+
+print()
+opik.flush_tracker()
+```
+
+The final usage chunk can have an empty `choices` array, which the example handles.
+
+## Choosing a Model
+
+Use an exact model ID from Protoface's [public model catalog](https://llm.protoface.com/v1/models). The same client can call:
+
+| Model | API model ID |
+|---|---|
+| DeepSeek V4.1 Flash 1214 | `deepseek/deepseek-v4.1-flash-1214` |
+| Kimi K3.1 Pro | `moonshotai/kimi-k3.1-pro` |
+| GLM 5.3 | `z-ai/glm-5.3` |
+| GLM 5.3 Flash | `z-ai/glm-5.3-flash` |
+
+For current token prices, see [DeepSeek V4.1 Flash API pricing](https://www.protoface.com/models/deepseek-deepseek-v4.1-flash-1214). For supported request options and API formats, see the [Protoface LLM API guide](https://docs.protoface.com/guides/llm-inference).
+
+## Further Improvements
+
+If you have suggestions for improving this integration, open an issue on [GitHub](https://github.com/comet-ml/opik/issues).
