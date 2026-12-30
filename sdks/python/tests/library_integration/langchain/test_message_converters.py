@@ -11,7 +11,7 @@ from typing import Callable, List
 
 import pytest
 
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.prompts import ChatPromptTemplate
 
 from opik.evaluation.models.langchain.message_converters import (
@@ -55,6 +55,93 @@ def test_convert_to_langchain_messages_supports_tool_role() -> None:
     assert len(converted) == 1
     assert converted[0].type == "tool"
     assert converted[0].content == "tool output"
+
+
+TOOL_CALL = {
+    "id": "call-1",
+    "type": "function",
+    "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'},
+}
+
+
+@pytest.mark.parametrize(
+    "content_fields, expected_content",
+    [({}, ""), ({"content": None}, ""), ({"content": "Checking"}, "Checking")],
+)
+def test_convert_to_langchain_messages__assistant_with_tool_calls__calls_are_kept(
+    content_fields, expected_content
+) -> None:
+    message = {"role": "assistant", "tool_calls": [TOOL_CALL], **content_fields}
+
+    (converted,) = convert_to_langchain_messages([message])
+
+    assert converted == AIMessage(
+        content=expected_content,
+        tool_calls=[{"id": "call-1", "name": "get_weather", "args": {"city": "Paris"}}],
+    )
+
+
+@pytest.mark.parametrize("arguments", ['{"city": "Par', '["Paris"]'])
+def test_convert_to_langchain_messages__arguments_not_a_json_object__call_is_kept_without_them(
+    arguments,
+) -> None:
+    call = {**TOOL_CALL, "function": {"name": "get_weather", "arguments": arguments}}
+
+    (converted,) = convert_to_langchain_messages(
+        [{"role": "assistant", "tool_calls": [call]}]
+    )
+
+    (converted_call,) = converted.tool_calls
+    assert converted_call["id"] == "call-1"
+    assert converted_call["name"] == "get_weather"
+    assert converted_call["args"] == {}
+
+
+def test_convert_to_langchain_messages__arguments_already_a_dict__arguments_are_kept() -> (
+    None
+):
+    function = {"name": "get_weather", "arguments": {"city": "Paris"}}
+
+    (converted,) = convert_to_langchain_messages(
+        [{"role": "assistant", "tool_calls": [{**TOOL_CALL, "function": function}]}]
+    )
+
+    assert converted.tool_calls[0]["args"] == {"city": "Paris"}
+
+
+def test_convert_to_langchain_messages__tool_call_without_id__call_is_kept() -> None:
+    call = {"type": "function", "function": TOOL_CALL["function"]}
+
+    (converted,) = convert_to_langchain_messages(
+        [{"role": "assistant", "content": "Checking", "tool_calls": [call]}]
+    )
+
+    assert converted.tool_calls[0]["name"] == "get_weather"
+    assert converted.tool_calls[0]["id"] is None
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        {"id": "call-1", "type": "custom", "custom": {"name": "run", "input": "ls"}},
+        {"id": "call-1", "type": "function", "function": {"arguments": "{}"}},
+    ],
+)
+def test_convert_to_langchain_messages__tool_call_without_function_name__raises(
+    call,
+) -> None:
+    with pytest.raises(ValueError, match="Tool calls must include a 'function'"):
+        convert_to_langchain_messages(
+            [{"role": "assistant", "content": "Checking", "tool_calls": [call]}]
+        )
+
+
+@pytest.mark.parametrize("content_fields", [{}, {"content": None}])
+def test_convert_to_langchain_messages__no_content_and_no_tool_calls__raises(
+    content_fields,
+) -> None:
+    with pytest.raises((ValueError, TypeError)):
+        convert_to_langchain_messages([{"role": "assistant", **content_fields}])
 
 
 def test_convert_to_langchain_messages_supports_function_role() -> None:
@@ -123,6 +210,19 @@ def test_convert_to_langchain_messages_accepts_langchain_message_objects() -> No
     assert converted[0].type == "system"
     assert converted[1].type == "human"
     assert converted[1].content == "Describe the weather in Paris."
+
+
+def test_convert_to_langchain_messages__messages_to_dict_with_tool_calls__calls_are_kept() -> (
+    None
+):
+    message = AIMessage(
+        content="",
+        tool_calls=[{"id": "call-1", "name": "get_weather", "args": {"city": "Paris"}}],
+    )
+
+    (converted,) = convert_to_langchain_messages(messages_to_dict([message]))
+
+    assert converted.tool_calls == message.tool_calls
 
 
 def test_convert_to_langchain_messages_handles_chat_prompt_template() -> None:
