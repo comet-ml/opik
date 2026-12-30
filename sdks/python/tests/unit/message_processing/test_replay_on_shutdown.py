@@ -10,6 +10,7 @@ server outage were deleted while `FlushResult` reported success.
 
 import datetime
 import logging
+import threading
 import time
 from typing import Optional, Tuple
 from unittest import mock
@@ -165,6 +166,55 @@ class TestReplayBeforeShutdownTeardown:
         assert flushed is True
         assert _delivered(processor) == PARKED_TRACE_IDS
 
+    def test_flush__messages_parked_during_uploads__returns_false(
+        self, streamer_stack, fake_file_upload_manager
+    ):
+        st, rm, _ = streamer_stack
+
+        def flush_uploads(timeout, sleep_time):
+            _park_failed(rm)
+            return True
+
+        with mock.patch.object(fake_file_upload_manager, "flush", flush_uploads):
+            assert st.flush(timeout=5) is False
+
+    def test_flush__concurrent_replay_queues_messages_during_final_check__returns_false(
+        self, streamer_stack, fake_file_upload_manager
+    ):
+        """The other replay holds the mutex when flush makes its final check, and
+        hands its messages to the queue only then. They are neither parked nor
+        delivered yet, so flush must not report success."""
+        st, rm, processor = streamer_stack
+        claimed = threading.Event()
+        send = threading.Event()
+        processor.process.side_effect = lambda message: send.wait(timeout=5)
+
+        def slow_put(message):
+            claimed.set()
+            time.sleep(0.2)
+            st.put(message)
+
+        replay = threading.Thread(
+            target=rm.database_manager.replay_failed_messages, args=(slow_put,)
+        )
+
+        def flush_uploads(timeout, sleep_time):
+            _park_failed(rm)
+            replay.start()
+            assert claimed.wait(timeout=2)
+            return True
+
+        try:
+            with mock.patch.object(fake_file_upload_manager, "flush", flush_uploads):
+                assert st.flush(timeout=3) is False
+            assert _delivered(processor) != PARKED_TRACE_IDS
+        finally:
+            send.set()
+            replay.join(timeout=5)
+
+        assert st.flush(timeout=5) is True
+        assert _delivered(processor) == PARKED_TRACE_IDS
+
     def test_close_flush__replays_parked_messages_before_teardown(self, streamer_stack):
         """`close(flush=True)` must replay, not destroy.
 
@@ -216,6 +266,16 @@ class TestShutdownWhileServerLooksUnreachable:
         yield build
         for st in built:
             st.close(flush=False)
+
+    def test_flush__server_still_unreachable__reports_parked_messages(
+        self, build_stack
+    ):
+        st, rm, processor, _ = build_stack(server_is_back=False)
+        _park_failed(rm)
+
+        assert st.flush(timeout=5) is False
+        assert rm.database_manager.failed_messages_count() == 3
+        assert _delivered(processor) == []
 
     def test_close_flush__server_still_unreachable__parked_messages_reported_as_dropped(
         self, build_stack

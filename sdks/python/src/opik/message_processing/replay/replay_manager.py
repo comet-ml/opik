@@ -1,7 +1,7 @@
 import logging
 import threading
 import time
-from typing import Iterator, Optional
+from typing import Callable, Iterator, Optional
 
 from opik.healthcheck import connection_monitor
 from . import db_manager, types
@@ -168,17 +168,39 @@ class ReplayManager(threading.Thread):
         self._stop_running.set()
 
     def flush(self, timeout: Optional[float] = None) -> bool:
-        """Force replay of failed messages to the server, stopping between
-        batches once ``timeout`` seconds have passed. Whatever is left stays
-        parked for the next flush.
+        """Force replay of parked failed messages, bounded by ``timeout``.
 
-        Returns False if messages are still parked because the time ran out."""
-        self._check_replay_callback()
-        start = time.monotonic()
-        self._replay_failed_messages(timeout)
-        if timeout is None or time.monotonic() - start < timeout:
-            return True
-        return self._db_manager.failed_messages_count() == 0
+        Returns True only when no failed messages remain afterwards. Returns
+        False if the replay raises an exception, is still in progress, the
+        timeout expires (including while waiting for a concurrent replay
+        that has claimed the last failed messages), or messages remain
+        parked in the DB.
+        """
+        deadline = None if timeout is None else time.monotonic() + timeout
+        if not self._replay_failed_messages(timeout, wait_for_replay=True):
+            return False
+        remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+        return self.has_no_failed_messages(timeout=remaining)
+
+    def has_no_failed_messages(
+        self,
+        timeout: Optional[float] = None,
+        queue_drained: Optional[Callable[[], bool]] = None,
+    ) -> bool:
+        """True when no failed messages remain, checked under the replay mutex.
+
+        The mutex-guarded check also waits out a concurrent replay that has
+        claimed the last failed messages, instead of seeing an empty DB and
+        reporting success while that replay may still fail. ``timeout``
+        bounds how long to wait for the mutex; expiry returns False.
+        ``queue_drained`` is checked under the same mutex, see
+        ``DBManager.has_no_failed_messages``.
+        """
+        if self._db_manager is None:
+            return queue_drained is None or queue_drained()
+        return self._db_manager.has_no_failed_messages(
+            timeout=timeout, queue_drained=queue_drained
+        )
 
     def _loop(self) -> None:
         sleep_time = self._next_tick_time - time.time()
@@ -208,21 +230,28 @@ class ReplayManager(threading.Thread):
                 "Replay callback must be set before starting the replay manager"
             )
 
-    def _replay_failed_messages(self, timeout: Optional[float] = None) -> None:
+    def _replay_failed_messages(
+        self, timeout: Optional[float] = None, *, wait_for_replay: bool = False
+    ) -> bool:
         self._check_replay_callback()
         try:
             # ignore MyPy check because already asserted above
             replayed = self._db_manager.replay_failed_messages(
                 self._replay_callback,  # type: ignore
                 timeout,
+                wait_for_replay=wait_for_replay,
             )
 
+            if replayed is None:
+                return False
             if replayed > 0:
                 LOGGER.info(
                     "Replayed %d message(s) that were not sent due to server connection issues",
                     replayed,
                 )
+            return True
         except Exception as ex:
             LOGGER.error(
                 "Failed to replay failed messages, reason: %s", ex, exc_info=True
             )
+            return False
