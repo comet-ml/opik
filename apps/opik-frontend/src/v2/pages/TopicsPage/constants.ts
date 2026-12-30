@@ -8,12 +8,11 @@ export const SORT_LABELS: Record<TOPICS_SORT, string> = {
   [TOPICS_SORT.growth]: "Growth",
 };
 
-export const TOPICS_HINT =
-  "Opik keeps up to 10 topics per project. Traces that fit none of them count as no topic.";
+export const TOPICS_HINT = "Opik keeps up to 10 topics per project.";
 // The backend's total_traces: every trace of the window with a topic row, no topic included. A trace the labelling has
 // not reached yet is not in it.
 export const SHARE_HINT =
-  "Share of the traces from the last 30 days that Opik has checked for topics, including traces with no topic.";
+  "Share of traces from the last 30 days checked for topics.";
 export const CHANGE_TITLE = "Share change: last 7 days vs the 7 days before";
 
 // The label of today's point, drawn only while a project has no full labelled day.
