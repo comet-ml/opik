@@ -102,6 +102,36 @@ def _build_failed_score_result(
     )
 
 
+def _build_failed_score_results(
+    metric: base_metric.BaseMetric, exception: Exception
+) -> List[score_result.ScoreResult]:
+    """Represent a metric error as failed score results.
+
+    A suite judge evaluates one assertion per score result. If it raises before
+    returning them, one generic failed score leaves the item without assertion
+    rows, and the server excludes the item from the pass rate. Emitting one
+    failed assertion per configured assertion keeps the SDK and server pass
+    rates aligned. Other metrics keep the single failed score.
+    """
+    if isinstance(metric, llm_judge.LLMJudge):
+        assertions = metric.assertions
+        if assertions:
+            error_info = {"error_info": error_info_collector.collect(exception)}
+            return [
+                score_result.ScoreResult(
+                    name=assertion,
+                    value=0.0,
+                    reason=str(exception),
+                    category_name="suite_assertion",
+                    metadata=dict(error_info),
+                    scoring_failed=True,
+                )
+                for assertion in assertions
+            ]
+
+    return [_build_failed_score_result(metric.name, exception)]
+
+
 def _describe_evaluator_error(exception: Exception) -> str:
     """Describe a failure to build an item evaluator without echoing its config.
 
@@ -336,7 +366,7 @@ def _compute_metric_scores(
                 metric.name,
                 exception,
             )
-            score_results.append(_build_failed_score_result(metric.name, exception))
+            score_results.extend(_build_failed_score_results(metric, exception))
         except Exception as exception:
             LOGGER.error(
                 "Failed to compute metric %s. Score result will be marked as failed.",
@@ -349,7 +379,7 @@ def _compute_metric_scores(
                     logging_messages.LLM_PROVIDER_RATE_LIMIT_ERROR_DETECTED_IN_EVALUATE_FUNCTION
                 )
 
-            score_results.append(_build_failed_score_result(metric.name, exception))
+            score_results.extend(_build_failed_score_results(metric, exception))
 
     return helpers.mark_invalid_score_values_as_failed(score_results)
 
