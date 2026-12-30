@@ -229,15 +229,15 @@ public class StatsMapper {
         }
 
         Long recentErrorCount = (Long) projectStats.get(RECENT_ERROR_COUNT);
-        Long partPeriodErrorCount = (Long) projectStats.get(PAST_PERIOD_ERROR_COUNT);
+        Long pastPeriodErrorCount = (Long) projectStats.get(PAST_PERIOD_ERROR_COUNT);
 
-        long recentErrorTotal = recentErrorCount + partPeriodErrorCount;
+        long recentErrorTotal = recentErrorCount + pastPeriodErrorCount;
 
         Long deviationPercentage = null;
-        if (partPeriodErrorCount > 0) {
+        if (pastPeriodErrorCount > 0) {
             // Calculate the percentage change between recent errors and historical errors
             deviationPercentage = Long
-                    .valueOf(Math.round((recentErrorCount - partPeriodErrorCount) * 100.0 / partPeriodErrorCount));
+                    .valueOf(Math.round((recentErrorCount - pastPeriodErrorCount) * 100.0 / pastPeriodErrorCount));
         }
 
         return ErrorCountWithDeviation.builder()
