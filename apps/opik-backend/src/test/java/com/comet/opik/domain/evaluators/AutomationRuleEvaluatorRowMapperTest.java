@@ -157,6 +157,12 @@ class AutomationRuleEvaluatorRowMapperTest {
         when(resultSet.getString("legacy_project_id")).thenReturn(null);
         when(resultSet.getString("type")).thenReturn(model.type().getType());
         when(resultSet.getString("code")).thenReturn(codeJson);
+        when(resultSet.getInt("version")).thenReturn(switch (model) {
+            case LlmAsJudgeAutomationRuleEvaluatorModel judge -> judge.version();
+            case TraceThreadLlmAsJudgeAutomationRuleEvaluatorModel judge -> judge.version();
+            case SpanLlmAsJudgeAutomationRuleEvaluatorModel judge -> judge.version();
+            default -> 1;
+        });
         return resultSet;
     }
 }
