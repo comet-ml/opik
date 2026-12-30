@@ -91,9 +91,9 @@ export class DatasetItem<T extends DatasetItemData = DatasetItemData> {
     // Use fast-json-stable-stringify for deterministic JSON
     const json = stringify(content);
 
-    // Use xxhash32 with a seed value for hashing
+    // 64 bits: with 32, large datasets hit collisions and lose distinct items
     const hashFn = await initHashApi();
-    const hash = hashFn.h32(json, 0xabcd).toString(16);
+    const hash = hashFn.h64ToString(json, BigInt(0xabcd));
 
     return hash;
   }

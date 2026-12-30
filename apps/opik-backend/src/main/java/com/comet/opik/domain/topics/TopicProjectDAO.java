@@ -34,8 +34,9 @@ import java.util.UUID;
  * pass, {@link TopicsNightPass}). A run moves {@code queued -> running -> saved | failed}, or through {@code cancelling} to
  * {@code failed}; every run statement is a compare-and-set on the project, the run id and the status it expects, so
  * one writer wins and a run that lost its row writes nothing. {@code failed_runs} counts
- * the failed discovery runs and nightly updates since the last saved one, and {@code last_failed_at} is when the last
- * of them failed: a labelling pass, a cancel that is not the run's fault and a stopped pod's requeue do not count. A row without {@code backfill_started_at} has no backfill yet; ClickHouse stays the only source of
+ * the failed discovery runs and nightly updates, and the discovery runs that found no topic, since the last save with
+ * topics. {@code last_failed_at} is when the last failed one ended; a run that found no topic does not change it. A
+ * labelling pass, a cancel that is not the run's fault and a stopped pod's requeue change neither. A row without {@code backfill_started_at} has no backfill yet; ClickHouse stays the only source of
  * which traces have no vector.
  */
 @RegisterArgumentFactory(UUIDArgumentFactory.class)
@@ -195,6 +196,19 @@ public interface TopicProjectDAO {
     int markSaved(@Bind("workspaceId") String workspaceId, @Bind("projectId") UUID projectId,
             @Bind("runId") UUID runId, @Bind("finishedAt") Instant finishedAt);
 
+    /**
+     * As {@link #markSaved}, for a discovery run that found no topic. It counts in {@code failed_runs}, so the next
+     * discovery run waits the retry delay: the project still has no list, and every plan would queue one otherwise.
+     */
+    @SqlUpdate("""
+            UPDATE topic_projects
+            SET failed_runs = failed_runs + 1, run_finished_at = :finishedAt, run_status = 'saved'
+            WHERE workspace_id = :workspaceId AND project_id = :projectId AND run_id = :runId
+            AND run_status = 'running'
+            """)
+    int markSavedWithoutTopics(@Bind("workspaceId") String workspaceId, @Bind("projectId") UUID projectId,
+            @Bind("runId") UUID runId, @Bind("finishedAt") Instant finishedAt);
+
     /** 0 when the run is no longer {@code running}: it ended, or was cancelled, abandoned or requeued. */
     @SqlUpdate("""
             UPDATE topic_projects
@@ -323,8 +337,9 @@ public interface TopicProjectDAO {
             @BindList("ended") Collection<TopicProject.RunStatus> ended);
 
     /**
-     * A nightly save that left no live topic: the project has no list again, and a later discovery run makes a new
-     * one. A compare-and-set on {@code list_run_id} as {@link #saveList}; the save still counts in {@code saved_runs}.
+     * A save with no live topic, a nightly update's or a discovery run's: the project has no list, and a later
+     * discovery run makes a new one. A compare-and-set on {@code list_run_id} as {@link #saveList}, null for a
+     * discovery run; the save still counts in {@code saved_runs}.
      */
     @SqlUpdate("""
             UPDATE topic_projects
@@ -333,7 +348,7 @@ public interface TopicProjectDAO {
             WHERE workspace_id = :workspaceId AND project_id = :projectId AND list_run_id <=> :expectedListRunId
             """)
     int clearList(@Bind("workspaceId") String workspaceId, @Bind("projectId") UUID projectId,
-            @Bind("expectedListRunId") UUID expectedListRunId, @Bind("savedAt") Instant savedAt);
+            @Nullable @Bind("expectedListRunId") UUID expectedListRunId, @Bind("savedAt") Instant savedAt);
 
     /**
      * Marks the labels of the project's saved list complete, by the labeller of {@code fingerprint}. Only while the row

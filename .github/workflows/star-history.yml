@@ -29,6 +29,7 @@ env:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       id-token: write # OIDC only
@@ -71,6 +72,7 @@ jobs:
   notify-slack:
     name: "Slack Notification"
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: publish
     # Main only, and the notifier comes from main: this step holds a webhook
     # secret and must not run code from a dispatched ref.

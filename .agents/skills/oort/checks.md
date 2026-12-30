@@ -82,4 +82,5 @@ These need reading the changed screen and its PR description. Each is a yes or n
 
 - Before relying on a new check, run `/oort-review` on the last ten merged frontend PRs. Reword or remove any check that is wrong more often than right.
 - Add a check when the same mistake comes up in two reviews, the same rule as `avoid.md`.
+- `apps/opik-frontend/REVIEW.md` repeats the judgment checks that can be decided from code, for review bots such as Baz. When you change one of them here, change it there too.
 - A new automatic check is a lint rule with the same name, in `apps/opik-frontend/scripts/oort-lint/plugin.mjs`.

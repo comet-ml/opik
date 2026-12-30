@@ -34,6 +34,7 @@ jobs:
   check_secrets:
     name: Check Secrets
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       has_anthropic_key: ${{ steps.check.outputs.has_anthropic_key }}
     steps:
