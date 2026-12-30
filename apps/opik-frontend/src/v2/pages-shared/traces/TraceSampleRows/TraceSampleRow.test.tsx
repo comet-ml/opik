@@ -9,7 +9,11 @@ import { TraceSampleRowsVariant } from "./styles";
 
 const SHORT_ID = "0190...abc";
 
-const renderRow = (input: unknown, variant: TraceSampleRowsVariant) =>
+const renderRow = (
+  input: unknown,
+  variant: TraceSampleRowsVariant,
+  summary: { summary?: string; isSummaryLoading?: boolean } = {},
+) =>
   render(
     <TooltipProvider>
       <TraceSampleRow
@@ -28,6 +32,7 @@ const renderRow = (input: unknown, variant: TraceSampleRowsVariant) =>
         isActive={false}
         onClick={vi.fn()}
         variant={variant}
+        {...summary}
       />
     </TooltipProvider>,
   );
@@ -37,6 +42,7 @@ const cut = (input: unknown) => JSON.stringify(input).slice(0, 10001);
 const LONG_TEXT = "Tulips like cold winters. ".repeat(500);
 const SYSTEM_MESSAGE = { role: "system", content: "You are a gardener." };
 const QUESTION = "When do I plant tulips?";
+const SUMMARY = "User asks when to plant tulip bulbs";
 
 describe("TraceSampleRow", () => {
   it.each([
@@ -171,8 +177,30 @@ describe("TraceSampleRow", () => {
     expect(screen.getByRole("button").textContent).toBe(`${SHORT_ID}1.9s$0.25`);
   });
 
+  it.each([
+    ["no input", undefined],
+    ["JSON without a message", { page: 2, filters: { status: "open" } }],
+    ["a cut input", cut({ context: LONG_TEXT })],
+  ])("shows the summary instead of the trace id: %s", (_, input) => {
+    renderRow(input, "compact", { summary: SUMMARY });
+    expect(screen.getByRole("button").textContent).toBe(`${SUMMARY}1.9s$0.25`);
+  });
+
+  it("keeps a readable request over the summary, also while summaries load", () => {
+    renderRow({ question: QUESTION }, "compact", {
+      summary: SUMMARY,
+      isSummaryLoading: true,
+    });
+    expect(screen.getByRole("button").textContent).toBe(`${QUESTION}1.9s$0.25`);
+  });
+
+  it("shows no trace id while the summary loads", () => {
+    renderRow(undefined, "compact", { isSummaryLoading: true });
+    expect(screen.getByRole("button").textContent).toBe("1.9s$0.25");
+  });
+
   it("keeps the trace id and every cell in the default row", () => {
-    renderRow({ question: QUESTION }, "default");
+    renderRow({ question: QUESTION }, "default", { summary: SUMMARY });
     const updatedAt = formatDate("2026-10-06T10:00:02Z");
     expect(screen.getByRole("button").textContent).toBe(
       `${SHORT_ID}1.9s6$0.25OpenAI${updatedAt}`,

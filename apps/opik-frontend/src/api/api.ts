@@ -120,6 +120,7 @@ export const AGENT_INSIGHTS_ISSUES_KEY = "agent-insights-issues";
 export const AGENT_INSIGHTS_ISSUE_KEY = "agent-insights-issue";
 export const AGENT_INSIGHTS_JOB_KEY = "agent-insights-job";
 export const PROJECT_TOPICS_KEY = "project-topics";
+export const TRACE_SUMMARIES_KEY = "trace-summaries";
 export const OLLIE_CREDITS_KEY = "ollie-credits";
 export const GUARDRAILS_ENABLED_KEY = "guardrails-enabled";
 export const GUARDRAIL_POLICIES_KEY = "guardrail-policies";

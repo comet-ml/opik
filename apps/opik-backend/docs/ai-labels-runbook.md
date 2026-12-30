@@ -263,6 +263,13 @@ row as it is.
   `CACHE_MANAGER_TOPICS_VECTOR_COUNTS_DURATION` (default 1 minute, one vectors tick). The MySQL reads, `too_large` and
   errors are not cached.
 
+### Trace summaries
+
+`GET /v1/private/topics/trace-summaries?project_id=<project_id>&trace_ids=["<trace_id>"]` returns the stored
+`trace_summary` text of up to 20 traces of the project (`topic_vectors.text`, the highest live task version). The UI
+calls it for the sample traces of an open topic whose input has no readable request. It needs the same permission as
+the read above. A trace without a vector is left out, and a `disabled` workspace gets an empty list.
+
 ### Reading a project by hand
 
 First check the config: a workspace outside `AI_LABELS_ENABLED_WORKSPACES`, or not in `TOPICS_ENABLED_WORKSPACES` with no
@@ -424,6 +431,8 @@ cache runs no query. No alert reads these metrics.
 | `TOPICS_ENABLED` | `false` | Off: the endpoint answers 501. It also stops the vectors and the runs. |
 | `RATE_LIMIT_GET_PROJECT_TOPICS_PER_WORKSPACE_LIMIT` | `60` | Requests per workspace in one time bucket. |
 | `RATE_LIMIT_GET_PROJECT_TOPICS_DURATION_IN_SEC` | `60` | The time bucket, in seconds. |
+| `RATE_LIMIT_GET_TRACE_SUMMARIES_PER_WORKSPACE_LIMIT` | `60` | Trace summaries requests per workspace in one time bucket. |
+| `RATE_LIMIT_GET_TRACE_SUMMARIES_DURATION_IN_SEC` | `60` | The time bucket, in seconds. |
 | `CACHE_MANAGER_TOPICS_DAY_COUNTS_DURATION` | `PT5M` | How long the counts of a `ready` project stay in Redis. |
 
 The endpoint has no deployment-wide switch of its own. The rollback is `TOPICS_ENABLED=false` and a restart; stored
