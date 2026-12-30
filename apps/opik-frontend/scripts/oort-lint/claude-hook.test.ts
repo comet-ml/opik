@@ -530,6 +530,24 @@ exec "${realGit}" "$@"
     expect(hook("stop", input).output).toBeNull();
   });
 
+  it("says at the start when it can't save its notes, and still checks edits", () => {
+    const session = randomUUID();
+    writeFileSync(path.join(home, ".cache"), "a file, not a folder");
+    const file = write(
+      "apps/opik-frontend/src/pages/A.tsx",
+      'export const A = "#123456";\n',
+    );
+    const input = { session_id: session, hook_event_name: "PostToolUse" };
+
+    expect(hook("session-start", input).output.systemMessage).toContain(
+      "made from the terminal are not checked",
+    );
+    expect(hook("after-command", input)).toEqual({ status: 0, output: null });
+    expect(hook("after-edit", edit(session, file)).output.reason).toContain(
+      "A.tsx:1:",
+    );
+  });
+
   it("keeps its notes in the user's own folder and removes old ones", () => {
     const notes = path.join(home, ".cache/oort-claude-hooks");
     hook("session-start", { session_id: "old" });

@@ -117,7 +117,7 @@ function readState(sessionId) {
 // notes since this one started. Read them again and change only what is new.
 function updateState(sessionId, { files, ...changes }) {
   const state = readState(sessionId);
-  writeState(sessionId, {
+  return writeState(sessionId, {
     ...state,
     ...changes,
     files: { ...state.files, ...files },
@@ -130,8 +130,9 @@ function writeState(sessionId, state) {
     const partial = `${statePath(sessionId)}.${process.pid}`;
     writeFileSync(partial, JSON.stringify(state));
     renameSync(partial, statePath(sessionId));
-  } catch {
-    return;
+    return null;
+  } catch (error) {
+    return error.message;
   }
 }
 
@@ -267,7 +268,13 @@ function needsReminder(input, state) {
 // A resumed session keeps its id, and its earlier edits still count.
 export function sessionStart(input) {
   if (readState(input.session_id).startedAt) return null;
-  updateState(input.session_id, { startedAt: Date.now() });
+  const failure = updateState(input.session_id, { startedAt: Date.now() });
+  if (failure)
+    return {
+      systemMessage:
+        `The Oort hooks can't save their notes in ${STATE_DIR}, so changes ` +
+        `made from the terminal are not checked in this session.\n${failure}`,
+    };
   removeOldStates();
   return null;
 }
@@ -302,7 +309,10 @@ export function afterEdit(input) {
 
 export function afterCommand(input) {
   const state = readState(input.session_id);
-  if (!state.startedAt) return sessionStart(input);
+  if (!state.startedAt) {
+    sessionStart(input);
+    return null;
+  }
   const found = changedSinceStart(state);
   const changed = found.files.filter(
     (file) => state.files[file] !== modifiedAt(file),
