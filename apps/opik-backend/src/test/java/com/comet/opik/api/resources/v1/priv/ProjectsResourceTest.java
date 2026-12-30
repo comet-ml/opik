@@ -2091,10 +2091,19 @@ class ProjectsResourceTest {
                 })
                 .count();
 
+        Instant previousWeekStart = lastWeekStart.minus(7, ChronoUnit.DAYS);
+        long previousWeekErrorCount = traces.stream()
+                .filter(trace -> trace.errorInfo() != null)
+                .filter(trace -> {
+                    Instant traceTime = RetentionUtils.extractInstant(trace.id());
+                    return !traceTime.isBefore(previousWeekStart) && traceTime.isBefore(lastWeekStart);
+                })
+                .count();
+
         long errorCount = recentErrorCount + pastPeriodErrorCount;
-        Long deviationPercentage = pastPeriodErrorCount > 0
-                ? Long.valueOf(
-                        Math.round(((recentErrorCount - pastPeriodErrorCount) / (double) pastPeriodErrorCount) * 100))
+        Long deviationPercentage = previousWeekErrorCount > 0
+                ? Long.valueOf(Math.round(
+                        ((recentErrorCount - previousWeekErrorCount) / (double) previousWeekErrorCount) * 100))
                 : null;
 
         return ErrorCountWithDeviation.builder()
@@ -2617,6 +2626,9 @@ class ProjectsResourceTest {
         /**
          * Errors are bucketed by the instant in each trace's UUIDv7 id, not by its start time, so a past-period error
          * needs a backdated id. Ingestion rejects ids outside a 24h window (OPIK-6888), hence the direct insert.
+         * <p>
+         * The 20-day-old error belongs to the past period, so it counts in the total, but it is older than the
+         * previous week, so it must not change the percentage.
          */
         @Test
         @DisplayName("when project has errors in both periods, then the deviation percentage is the week-over-week change")
@@ -2632,8 +2644,8 @@ class ProjectsResourceTest {
             var projectId = createProject(project, apiKey, workspaceName);
 
             createTracesWithSpecificErrors(project.name(), workspaceName, apiKey, 3, 0);
-            IntStream.range(0, 4).forEach(i -> {
-                var eventTime = Instant.now().minus(8 + i, ChronoUnit.DAYS);
+            Stream.of(8, 9, 10, 11, 20).forEach(daysAgo -> {
+                var eventTime = Instant.now().minus(daysAgo, ChronoUnit.DAYS);
                 var pastTrace = createTraceWithError(project.name(), eventTime).toBuilder()
                         .id(idGenerator.generateId(eventTime))
                         .projectId(projectId)
@@ -2648,7 +2660,7 @@ class ProjectsResourceTest {
 
             assertThat(actualProjectsSummary.content().getFirst().errorCount())
                     .isEqualTo(ErrorCountWithDeviation.builder()
-                            .count(7)
+                            .count(8)
                             .deviation(3)
                             .deviationPercentage(-25L)
                             .build());

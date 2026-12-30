@@ -23,24 +23,30 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class StatsMapperTest {
 
-    @ParameterizedTest(name = "recent={0}, past={1} -> {2}%")
+    // The past period is everything before this week; only its first week is compared with this week.
+    @ParameterizedTest(name = "recent={0}, previous week={1}, older={2} -> {3}%")
     @CsvSource(nullValues = "null", value = {
-            "3, 4, -25",
-            "5, 4, 25",
-            "4, 4, 0",
-            "8, 4, 100",
-            "1, 3, -67",
-            "2, 3, -33",
-            "0, 4, -100",
-            "3, 0, null",
-            "0, 0, null"})
-    void getStatsErrorCount_returnsWeekOverWeekPercentChange(long recent, long past, Long expectedPercentage) {
+            "3, 4, 0, -25",
+            "5, 4, 0, 25",
+            "4, 4, 0, 0",
+            "8, 4, 0, 100",
+            "1, 3, 0, -67",
+            "2, 3, 0, -33",
+            "0, 4, 0, -100",
+            "3, 0, 0, null",
+            "0, 0, 0, null",
+            "3, 4, 10, -25",
+            "7, 7, 15, 0",
+            "3, 0, 10, null"})
+    void getStatsErrorCount_returnsWeekOverWeekPercentChange(long recent, long previousWeek, long older,
+            Long expectedPercentage) {
         var stats = Map.<String, Object>of(
                 StatsMapper.RECENT_ERROR_COUNT, recent,
-                StatsMapper.PAST_PERIOD_ERROR_COUNT, past);
+                StatsMapper.PAST_PERIOD_ERROR_COUNT, previousWeek + older,
+                StatsMapper.PREVIOUS_WEEK_ERROR_COUNT, previousWeek);
 
         assertThat(StatsMapper.getStatsErrorCount(stats)).isEqualTo(ErrorCountWithDeviation.builder()
-                .count(recent + past)
+                .count(recent + previousWeek + older)
                 .deviation(recent)
                 .deviationPercentage(expectedPercentage)
                 .build());

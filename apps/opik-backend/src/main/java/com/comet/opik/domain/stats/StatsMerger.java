@@ -14,6 +14,7 @@ import java.util.UUID;
 import static com.comet.opik.domain.stats.StatsMapper.ERROR_COUNT;
 import static com.comet.opik.domain.stats.StatsMapper.GUARDRAILS_FAILED_COUNT;
 import static com.comet.opik.domain.stats.StatsMapper.PAST_PERIOD_ERROR_COUNT;
+import static com.comet.opik.domain.stats.StatsMapper.PREVIOUS_WEEK_ERROR_COUNT;
 import static com.comet.opik.domain.stats.StatsMapper.RECENT_ERROR_COUNT;
 import static java.util.stream.Collectors.toMap;
 
@@ -66,7 +67,8 @@ public class StatsMerger {
     }
 
     private static final Set<String> TRAILING_STATS = Set.of(
-            GUARDRAILS_FAILED_COUNT, RECENT_ERROR_COUNT, PAST_PERIOD_ERROR_COUNT, ERROR_COUNT);
+            GUARDRAILS_FAILED_COUNT, RECENT_ERROR_COUNT, PAST_PERIOD_ERROR_COUNT, PREVIOUS_WEEK_ERROR_COUNT,
+            ERROR_COUNT);
 
     // When aggregates is empty, return empty — feedback alone is never surfaced (matches the
     // traces-driven scope of the map overload).
