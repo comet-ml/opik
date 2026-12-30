@@ -1,9 +1,8 @@
 import dayjs from "dayjs";
-import isNil from "lodash/isNil";
 import round from "lodash/round";
 import { KpiMetric, KpiMetricType } from "@/api/projects/useProjectKpiCards";
 import { formatDuration } from "@/lib/date";
-import { formatCost } from "@/lib/money";
+import { formatCost, formatExactCost } from "@/lib/money";
 import { calcFormatterAwarePercentage } from "@/lib/percentage";
 
 const WEEK_DAYS = 7;
@@ -30,10 +29,15 @@ export const formatErrorRate = (percent: number) => {
     : "100%";
 };
 
-export type TopicKpiType = Exclude<KpiMetricType, "count">;
+// The average, not the total: a total also rises when the topic only gets more traces.
+export type TopicKpiType =
+  | Exclude<KpiMetricType, "count" | "total_cost">
+  | "avg_cost";
 
 type KpiFormat = {
   format: (value: number) => string;
+  // For a tooltip, when `format` hides digits. Two weeks are compared by it too, so a change below a cent still shows.
+  formatExact?: (value: number) => string;
   // Errors are a percentage already, so they change in points; the others change in percent.
   unit: "pp" | "%";
   precision: number;
@@ -42,8 +46,9 @@ type KpiFormat = {
 const KPI_FORMATS: Record<TopicKpiType, KpiFormat> = {
   errors: { format: formatErrorRate, unit: "pp", precision: 1 },
   avg_duration: { format: formatDuration, unit: "%", precision: 0 },
-  total_cost: {
+  avg_cost: {
     format: (value) => formatCost(value, { noValue: "$0" }),
+    formatExact: formatExactCost,
     unit: "%",
     precision: 0,
   },
@@ -64,6 +69,8 @@ export type TopicKpiChange = {
 export type TopicKpi = {
   // null when the topic has no traces in the last 7 days, or none with this value.
   value: string | null;
+  // Only when `value` hides digits.
+  exactValue?: string;
   // null when there is nothing to compare with.
   change: TopicKpiChange | null;
 };
@@ -71,16 +78,36 @@ export type TopicKpi = {
 const getChange = (
   current: number,
   previous: number,
-  { format, unit, precision }: KpiFormat,
+  { format, formatExact = format, unit, precision }: KpiFormat,
 ): TopicKpiChange | null => {
   const change =
     unit === "pp"
       ? current - previous
-      : calcFormatterAwarePercentage(current, previous, format);
+      : calcFormatterAwarePercentage(current, previous, formatExact);
   // A rise from 0 has no percentage.
   if (change === undefined || !Number.isFinite(change)) return null;
   const value = round(change, precision);
   return { value, text: `${getSign(value)}${Math.abs(value)}${unit}` };
+};
+
+const getExactValue = (value: number, { format, formatExact }: KpiFormat) => {
+  const exact = value ? formatExact?.(value) : undefined;
+  return exact === format(value) ? undefined : exact;
+};
+
+const getPeriodValue = (
+  stats: KpiMetric[],
+  type: TopicKpiType,
+  period: "current_value" | "previous_value",
+): number | null => {
+  const read = (metricType: KpiMetricType) =>
+    stats.find((metric) => metric.type === metricType)?.[period] ?? null;
+  const count = read("count");
+  // The API sends 0, not null, for the error rate and the cost of a period with no traces.
+  if (!count) return null;
+  if (type !== "avg_cost") return read(type);
+  const totalCost = read("total_cost");
+  return totalCost === null ? null : totalCost / count;
 };
 
 // `canCompare` is false when the 7 days before are not a full week of topics, or have too few traces.
@@ -88,30 +115,24 @@ export const getTopicKpis = (
   stats: KpiMetric[],
   canCompare: boolean,
 ): Record<TopicKpiType, TopicKpi> => {
-  const find = (type: KpiMetricType) =>
-    stats.find((metric) => metric.type === type);
-  const count = find("count");
-  // The API sends 0, not null, for the error rate and the cost of a period with no traces.
-  const hasTraces = Boolean(count?.current_value);
-  const hasTracesBefore = Boolean(count?.previous_value);
-
   const getKpi = (type: TopicKpiType): TopicKpi => {
-    const metric = find(type);
-    const current = metric?.current_value;
-    const previous = metric?.previous_value;
-    if (!hasTraces || isNil(current)) return { value: null, change: null };
+    const current = getPeriodValue(stats, type, "current_value");
+    if (current === null) return { value: null, change: null };
+    const previous = canCompare
+      ? getPeriodValue(stats, type, "previous_value")
+      : null;
+    const kpiFormat = KPI_FORMATS[type];
     return {
-      value: KPI_FORMATS[type].format(current),
+      value: kpiFormat.format(current),
+      exactValue: getExactValue(current, kpiFormat),
       change:
-        canCompare && hasTracesBefore && !isNil(previous)
-          ? getChange(current, previous, KPI_FORMATS[type])
-          : null,
+        previous === null ? null : getChange(current, previous, kpiFormat),
     };
   };
 
   return {
     errors: getKpi("errors"),
     avg_duration: getKpi("avg_duration"),
-    total_cost: getKpi("total_cost"),
+    avg_cost: getKpi("avg_cost"),
   };
 };

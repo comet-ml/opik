@@ -8,6 +8,7 @@ import {
   getTrendConfig,
   TREND_COLOR_CLASS,
 } from "@/shared/PercentageTrend/PercentageTrend";
+import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { Button } from "@/ui/button";
 import { Skeleton } from "@/ui/skeleton";
 import TopicSection from "@/v2/pages/TopicsPage/TopicPanel/TopicSection";
@@ -29,7 +30,7 @@ type KpiColumn = {
 const KPI_COLUMNS: KpiColumn[] = [
   { type: "errors", title: "Technical errors" },
   { type: "avg_duration", title: "Avg duration" },
-  { type: "total_cost", title: "Total cost" },
+  { type: "avg_cost", title: "Avg cost" },
 ];
 
 // A rise is worse for all three numbers.
@@ -88,9 +89,11 @@ const TopicKpis: React.FC<TopicKpisProps> = ({ topic, trend, projectId }) => {
               <dd className="flex min-w-0 flex-wrap items-center gap-x-1.5">
                 {kpis ? (
                   <>
-                    <span className="comet-body-s text-foreground">
-                      {kpis[type].value ?? "-"}
-                    </span>
+                    <TooltipWrapper content={kpis[type].exactValue}>
+                      <span className="comet-body-s text-foreground">
+                        {kpis[type].value ?? "-"}
+                      </span>
+                    </TooltipWrapper>
                     {kpis[type].change && (
                       <KpiChange change={kpis[type].change} />
                     )}

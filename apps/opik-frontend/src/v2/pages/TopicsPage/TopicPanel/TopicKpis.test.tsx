@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { KpiCardResponse } from "@/api/projects/useProjectKpiCards";
 import { Filter } from "@/types/filters";
 import { LOGS_SOURCE } from "@/types/traces";
+import { TooltipProvider } from "@/ui/tooltip";
 import { makeTopic } from "@/v2/pages/TopicsPage/__fixtures__/topics";
 import {
   NO_CHANGE_REASON,
@@ -39,7 +40,7 @@ const DATA: KpiCardResponse = {
     { type: "count", current_value: 60, previous_value: 50 },
     { type: "errors", current_value: 12.5, previous_value: 2.5 },
     { type: "avg_duration", current_value: 1500, previous_value: 2000 },
-    { type: "total_cost", current_value: 2, previous_value: 2 },
+    { type: "total_cost", current_value: 2.4, previous_value: 2 },
   ],
 };
 
@@ -47,7 +48,9 @@ const COMPARABLE: TopicTrend = { sharePoints: 3, noChange: null };
 
 const renderKpis = (trend: TopicTrend = COMPARABLE) =>
   render(
-    <TopicKpis topic={makeTopic({ id: "t1" })} trend={trend} projectId="p1" />,
+    <TooltipProvider>
+      <TopicKpis topic={makeTopic({ id: "t1" })} trend={trend} projectId="p1" />
+    </TooltipProvider>,
   );
 
 const getColumn = (title: string) => screen.getByText(title).closest("div")!;
@@ -82,7 +85,7 @@ describe("TopicKpis", () => {
     ).toBeInTheDocument();
     expect(getColumn("Technical errors")).toHaveTextContent(/12\.5%\+10pp$/);
     expect(getColumn("Avg duration")).toHaveTextContent(/1\.5s−25%$/);
-    expect(getColumn("Total cost")).toHaveTextContent(/\$2\.00±0%$/);
+    expect(getColumn("Avg cost")).toHaveTextContent(/\$0\.04±0%$/);
     expect(screen.queryByText("60")).not.toBeInTheDocument();
   });
 
@@ -97,7 +100,7 @@ describe("TopicKpis", () => {
       "lucide-trending-down",
       "text-[var(--color-green-bright)]",
     );
-    expect(getIcon("Total cost")).toHaveClass("lucide-move-right");
+    expect(getIcon("Avg cost")).toHaveClass("lucide-move-right");
   });
 
   it("shows no change when the panel cannot compare the weeks", () => {

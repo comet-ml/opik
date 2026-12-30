@@ -27,7 +27,7 @@ const makeStats = (current: Period, previous: Period): KpiMetric[] => {
     metric("count", "count", 100),
     metric("errors", "errors", 5),
     metric("avg_duration", "duration", 2000),
-    metric("total_cost", "cost", 1),
+    metric("total_cost", "cost", 100),
   ];
 };
 
@@ -66,30 +66,47 @@ describe("formatErrorRate", () => {
 
 describe("getTopicKpis", () => {
   it("shows each value with its unit", () => {
-    const kpis = getKpis({ errors: 18.81, duration: 8124.7, cost: 4.21 });
+    const kpis = getKpis({ errors: 18.81, duration: 8124.7, cost: 421 });
     expect(kpis.errors.value).toBe("18.8%");
     expect(kpis.avg_duration.value).toBe("8.1s");
-    expect(kpis.total_cost.value).toBe("$4.21");
+    expect(kpis.avg_cost.value).toBe("$4.21");
   });
 
   it("changes the error rate in points, time and cost in percent", () => {
     const kpis = getKpis(
-      { errors: 7.5, duration: 3000, cost: 0.5 },
-      { errors: 5.1, duration: 2000, cost: 2 },
+      { errors: 7.5, duration: 3000, cost: 50 },
+      { errors: 5.1, duration: 2000, cost: 200 },
     );
     expect(kpis.errors.change).toEqual({ value: 2.4, text: "+2.4pp" });
     expect(kpis.avg_duration.change).toEqual({ value: 50, text: "+50%" });
-    expect(kpis.total_cost.change).toEqual({ value: -75, text: "−75%" });
+    expect(kpis.avg_cost.change).toEqual({ value: -75, text: "−75%" });
+  });
+
+  it("divides the cost by the traces, so more traffic alone does not change it", () => {
+    const kpis = getKpis({ count: 140, cost: 2.8 }, { count: 98, cost: 1.96 });
+    expect(kpis.avg_cost).toEqual({
+      value: "$0.02",
+      change: { value: 0, text: "±0%" },
+    });
+  });
+
+  it("shows a change below a cent, with the exact cost", () => {
+    const kpis = getKpis({ cost: 0.6 }, { cost: 0.2 });
+    expect(kpis.avg_cost).toEqual({
+      value: "<$0.01",
+      exactValue: "$0.006",
+      change: { value: 200, text: "+200%" },
+    });
   });
 
   it("has no change when both weeks show the same value", () => {
     const kpis = getKpis(
-      { errors: 5.02, duration: 1804, cost: 1.001 },
-      { errors: 5, duration: 1801, cost: 1 },
+      { errors: 5.02, duration: 1804, cost: 100.1 },
+      { errors: 5, duration: 1801, cost: 100 },
     );
     expect(kpis.errors.change?.text).toBe("±0pp");
     expect(kpis.avg_duration.change?.text).toBe("±0%");
-    expect(kpis.total_cost.change?.text).toBe("±0%");
+    expect(kpis.avg_cost.change?.text).toBe("±0%");
   });
 
   it("has no values without traces in the last 7 days, though the API sends 0", () => {
@@ -98,7 +115,7 @@ describe("getTopicKpis", () => {
     expect(kpis).toEqual({
       errors: none,
       avg_duration: none,
-      total_cost: none,
+      avg_cost: none,
     });
   });
 
@@ -115,7 +132,10 @@ describe("getTopicKpis", () => {
       value: "0%",
       change: { value: 0, text: "±0pp" },
     });
-    expect(kpis.total_cost.value).toBe("$0");
+    expect(kpis.avg_cost).toEqual({
+      value: "$0",
+      change: { value: 0, text: "±0%" },
+    });
   });
 
   it.each([
@@ -129,12 +149,12 @@ describe("getTopicKpis", () => {
     const kpis = getKpis({}, previous, canCompare);
     expect(kpis.errors).toEqual({ value: "5%", change: null });
     expect(kpis.avg_duration).toEqual({ value: "2s", change: null });
-    expect(kpis.total_cost).toEqual({ value: "$1.00", change: null });
+    expect(kpis.avg_cost).toEqual({ value: "$1.00", change: null });
   });
 
   it("has no percentage for a rise from 0, or for a value missing the week before", () => {
     const kpis = getKpis({}, { duration: null, cost: 0 });
     expect(kpis.avg_duration.change).toBeNull();
-    expect(kpis.total_cost.change).toBeNull();
+    expect(kpis.avg_cost.change).toBeNull();
   });
 });
