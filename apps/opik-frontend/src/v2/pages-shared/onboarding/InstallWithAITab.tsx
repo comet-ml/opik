@@ -1,8 +1,8 @@
 import React from "react";
 import { useActiveWorkspaceName } from "@/store/AppStore";
 import { useUserApiKeyState } from "@/api/auth/useUserApiKey";
-import { Button } from "@/ui/button";
 import { Skeleton } from "@/ui/skeleton";
+import ApiKeyLoadError from "@/shared/ApiKeyLoadError/ApiKeyLoadError";
 import { buildDocsUrl } from "@/v2/lib/utils";
 import TimelineStep from "@/shared/TimelineStep/TimelineStep";
 import CodeSnippet from "@/shared/CodeSnippet/CodeSnippet";
@@ -75,14 +75,7 @@ const InstallWithAITab: React.FC<InstallWithAITabProps> = ({
               )}
             </div>
             {isLoading && <Skeleton className="h-32 w-full" />}
-            {isError && (
-              <div className="comet-body-xs flex items-center gap-1 text-muted-slate">
-                Couldn&apos;t load your API key.
-                <Button variant="link" size="3xs" onClick={retry}>
-                  Try again
-                </Button>
-              </div>
-            )}
+            {isError && <ApiKeyLoadError retry={retry} />}
             {isPromptReady && (
               <CodeSnippet
                 title="Prompt"

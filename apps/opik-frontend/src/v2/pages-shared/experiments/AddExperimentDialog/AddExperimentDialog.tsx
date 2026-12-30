@@ -21,6 +21,7 @@ import useProjectById from "@/api/projects/useProjectById";
 import { ExternalLink } from "lucide-react";
 import { Button } from "@/ui/button";
 import { Skeleton } from "@/ui/skeleton";
+import ApiKeyLoadError from "@/shared/ApiKeyLoadError/ApiKeyLoadError";
 import ExplainerDescription from "@/shared/ExplainerDescription/ExplainerDescription";
 import { useIsPhone } from "@/hooks/useIsPhone";
 import {
@@ -463,12 +464,7 @@ eval_results = evaluate(
       {isApiKeyLoading ? (
         <Skeleton className="h-64 w-full" />
       ) : isApiKeyError ? (
-        <div className="comet-body-xs flex items-center gap-1 text-muted-slate">
-          Couldn&apos;t load your API key.
-          <Button variant="link" size="3xs" onClick={retryApiKey}>
-            Try again
-          </Button>
-        </div>
+        <ApiKeyLoadError retry={retryApiKey} />
       ) : isPhonePortrait ? (
         <CodeBlockWithHeader title="Python" copyText={codeWithConfigToCopy}>
           <CodeHighlighter
