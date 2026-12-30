@@ -35,6 +35,7 @@ describe("track() with generators", () => {
 
   const sentSpans = () =>
     createSpansSpy.mock.calls.flatMap((c) => c?.[0]?.spans ?? []);
+  const sentSpan = (name: string) => sentSpans().find((s) => s.name === name);
 
   it("records the yielded chunks of an async generator as the span output", async () => {
     const gen = track({ name: "agen" }, async function* () {
@@ -103,7 +104,9 @@ describe("track() with generators", () => {
     const spans = sentSpans();
     const outer = spans.find((s) => s.name === "outer-gen");
     const child = spans.find((s) => s.name === "inner");
-    expect(child?.parentSpanId).toBe(outer?.id);
+    expect(outer).toBeDefined();
+    expect(child).toBeDefined();
+    expect(child!.parentSpanId).toBe(outer!.id);
   });
 
   it("still returns an array unchanged (arrays are not treated as streams)", async () => {
@@ -140,5 +143,132 @@ describe("track() with generators", () => {
     const stream = new SdkStream();
     const fn = track({ name: "sdk-stream" }, () => stream);
     expect(fn()).toBe(stream);
+  });
+
+  it("keeps next(), return() and throw() callable on the returned async generator", async () => {
+    const gen = track({ name: "agen-direct" }, async function* () {
+      yield 1;
+      yield 2;
+    });
+
+    const it = gen();
+    expect(it[Symbol.asyncIterator]()).toBe(it);
+    expect(await it.next()).toEqual({ value: 1, done: false });
+    expect(await it.return(undefined)).toEqual({ value: undefined, done: true });
+    await client.flush();
+
+    expect(sentSpan("agen-direct")?.output).toEqual({ result: [1] });
+  });
+
+  it("keeps next() callable on the returned sync generator", async () => {
+    const gen = track({ name: "sgen-direct" }, function* () {
+      yield "a";
+    });
+
+    const it = gen();
+    expect(it[Symbol.iterator]()).toBe(it);
+    expect(it.next()).toEqual({ value: "a", done: false });
+    expect(it.next()).toEqual({ value: undefined, done: true });
+  });
+
+  it("closes the span with the error when enrichSpan throws at the end of the stream", async () => {
+    const gen = track(
+      {
+        name: "agen-enrich",
+        enrichSpan: () => {
+          throw new Error("enrich failed");
+        },
+      },
+      async function* () {
+        yield { n: 1 };
+      }
+    );
+
+    await expect(async () => {
+      for await (const _ of gen()) void _;
+    }).rejects.toThrow("enrich failed");
+    await client.flush();
+
+    const span = sentSpan("agen-enrich");
+    expect(span?.errorInfo?.message).toBe("enrich failed");
+    expect(span?.endTime).toBeInstanceOf(Date);
+  });
+
+  it("runs the generator's cleanup inside its span when the caller stops early", async () => {
+    const cleanup = track({ name: "cleanup" }, () => ({ cleaned: true }));
+    let cleanedUp = false;
+    const gen = track({ name: "agen-cleanup" }, async function* () {
+      try {
+        yield 1;
+        yield 2;
+      } finally {
+        cleanup();
+        cleanedUp = true;
+      }
+    });
+
+    for await (const _ of gen()) break;
+    await client.flush();
+
+    expect(cleanedUp).toBe(true);
+    const spans = sentSpans();
+    const outer = spans.find((s) => s.name === "agen-cleanup");
+    const child = spans.find((s) => s.name === "cleanup");
+    expect(outer).toBeDefined();
+    expect(child).toBeDefined();
+    expect(child!.parentSpanId).toBe(outer!.id);
+    expect(outer!.errorInfo).toBeUndefined();
+  });
+
+  it("records an error thrown by the generator's cleanup", async () => {
+    const gen = track({ name: "agen-bad-cleanup" }, async function* () {
+      try {
+        yield 1;
+      } finally {
+        // eslint-disable-next-line no-unsafe-finally
+        throw new Error("cleanup failed");
+      }
+    });
+
+    await expect(async () => {
+      for await (const _ of gen()) break;
+    }).rejects.toThrow("cleanup failed");
+    await client.flush();
+
+    expect(sentSpan("agen-bad-cleanup")?.errorInfo?.message).toBe("cleanup failed");
+  });
+
+  it("does not record a failure when the generator recovers from an injected error", async () => {
+    const gen = track({ name: "agen-recover" }, async function* () {
+      try {
+        yield "first";
+      } catch {
+        yield "recovered";
+      }
+    });
+
+    const it = gen();
+    await it.next();
+    expect(await it.throw(new Error("injected"))).toEqual({
+      value: "recovered",
+      done: false,
+    });
+    expect(await it.next()).toEqual({ value: undefined, done: true });
+    await client.flush();
+
+    const span = sentSpan("agen-recover");
+    expect(span?.errorInfo).toBeUndefined();
+    expect(span?.output).toEqual({ result: ["first", "recovered"] });
+  });
+
+  it("returns an object that only claims to be a generator unchanged", () => {
+    const fake = {
+      [Symbol.toStringTag]: "AsyncGenerator",
+      tee() {
+        return [this, this];
+      },
+    };
+    const fn = track({ name: "fake-gen" }, () => fake);
+    expect(fn()).toBe(fake);
   });
 });
