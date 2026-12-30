@@ -1,0 +1,87 @@
+import React from "react";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { Trace } from "@/types/traces";
+import { formatDate } from "@/lib/date";
+import { TooltipProvider } from "@/ui/tooltip";
+import TraceSampleRow from "./TraceSampleRow";
+import { TraceSampleRowsVariant } from "./styles";
+
+const SHORT_ID = "0190...abc";
+
+const renderRow = (input: unknown, variant: TraceSampleRowsVariant) =>
+  render(
+    <TooltipProvider>
+      <TraceSampleRow
+        trace={
+          {
+            id: "0190aaaa-0000-7000-8000-000000000abc",
+            input,
+            duration: 1900,
+            span_count: 6,
+            total_estimated_cost: 0.25,
+            providers: ["openai"],
+            start_time: "2026-10-06T10:00:00Z",
+            last_updated_at: "2026-10-06T10:00:02Z",
+          } as unknown as Trace
+        }
+        isActive={false}
+        onClick={vi.fn()}
+        variant={variant}
+      />
+    </TooltipProvider>,
+  );
+
+// The API cuts a long input at a fixed length and sends the rest as a string.
+const cut = (input: object) => JSON.stringify(input).slice(0, 10001);
+const LONG_TEXT = "Tulips like cold winters. ".repeat(500);
+const SYSTEM_MESSAGE = { role: "system", content: "You are a gardener." };
+const QUESTION = "When do I plant tulips?";
+
+describe("TraceSampleRow", () => {
+  it.each([
+    ["a field", { question: QUESTION }, QUESTION],
+    [
+      "the last user message",
+      {
+        messages: [SYSTEM_MESSAGE, { role: "user", content: QUESTION }],
+      },
+      QUESTION,
+    ],
+    ["a plain string", QUESTION, QUESTION],
+    [
+      "a text that starts with a bracket",
+      { question: "[urgent] My tulips are late" },
+      "[urgent] My tulips are late",
+    ],
+  ])("leads the compact row with the request text: %s", (_, input, text) => {
+    renderRow(input, "compact");
+    expect(screen.getByRole("button").textContent).toBe(`${text}1.9s$0.25`);
+  });
+
+  it.each([
+    ["no input", undefined],
+    ["an empty object", {}],
+    ["a blank text", { question: "  " }],
+    ["JSON without a message", { page: 2, filters: { status: "open" } }],
+    ["JSON inside a field", { question: '{"page":2,"size":10}' }],
+    ["a cut input with no complete text", cut({ context: LONG_TEXT })],
+    [
+      "a cut chat, where the first complete text is the system prompt",
+      cut({
+        messages: [SYSTEM_MESSAGE, { role: "user", content: LONG_TEXT }],
+      }),
+    ],
+  ])("falls back to the trace id in the compact row: %s", (_, input) => {
+    renderRow(input, "compact");
+    expect(screen.getByRole("button").textContent).toBe(`${SHORT_ID}1.9s$0.25`);
+  });
+
+  it("keeps the trace id and every cell in the default row", () => {
+    renderRow({ question: QUESTION }, "default");
+    const updatedAt = formatDate("2026-10-06T10:00:02Z");
+    expect(screen.getByRole("button").textContent).toBe(
+      `${SHORT_ID}1.9s6$0.25OpenAI${updatedAt}`,
+    );
+  });
+});

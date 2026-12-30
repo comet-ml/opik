@@ -1,14 +1,17 @@
+import isString from "lodash/isString";
 import { Trace } from "@/types/traces";
-import { formatDate, formatRelativeDateTime } from "@/lib/date";
-import { TraceSampleRowsVariant } from "@/v2/pages-shared/traces/TraceSampleRows/styles";
+import { prettifyMessage } from "@/lib/traces";
 
-// Two-digit hour, as in the Topics design ("Yesterday, 09:45 AM").
-const COMPACT_TIME_FORMAT = "hh:mm A";
+// Matches cut JSON too, but not a message such as "[urgent] Where is my order?".
+const JSON_START_REGEX = /^\s*(\{\s*["}]|\[\s*["[{\]])/;
 
-export const getTraceSampleDate = (
-  trace: Trace,
-  variant: TraceSampleRowsVariant,
-) =>
-  variant === "compact"
-    ? formatRelativeDateTime(trace.start_time, true, COMPACT_TIME_FORMAT)
-    : formatDate(trace.last_updated_at);
+// What the person wrote, or undefined when the input has no readable text.
+export const getTraceRequestText = ({ input }: Trace): string | undefined => {
+  // The API sends a long input as a string cut mid-JSON. The text prettifyMessage finds in it can be the system prompt
+  // or a document instead of the request.
+  if (isString(input) && JSON_START_REGEX.test(input)) return undefined;
+
+  const { message } = prettifyMessage(input);
+  if (!isString(message) || JSON_START_REGEX.test(message)) return undefined;
+  return message.trim() || undefined;
+};
