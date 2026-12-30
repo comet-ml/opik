@@ -46,7 +46,6 @@ import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import reactor.core.publisher.Mono;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
-import java.io.UncheckedIOException;
 import java.sql.SQLIntegrityConstraintViolationException;
 import java.util.Collections;
 import java.util.List;
@@ -364,7 +363,10 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
                     }
                 };
 
-                boolean isNewVersion = isVersioned(modelUpdate.type(), workspaceId)
+                // A judge that has versions keeps getting them without judge alignment. Otherwise its version would
+                // stand for two configs once the workspace has judge alignment again.
+                boolean isNewVersion = (isVersioned(modelUpdate.type(), workspaceId)
+                        || versionDAO.hasVersions(id, workspaceId))
                         && isCodeChanged(dao, dao.lockCode(id).orElseThrow(this::newNotFoundException),
                                 modelUpdate.code());
                 if (isNewVersion) {
@@ -509,19 +511,23 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
         }
     }
 
-    /** Only judge alignment uses the versions, so without it a judge stays at version 1 and has no copies. */
+    /** Only judge alignment uses the versions, so without it a judge doesn't start having them. */
     private boolean isVersioned(AutomationRuleEvaluatorType type, String workspaceId) {
         return LLM_JUDGE_TYPES.contains(type) && opikConfiguration.getJudgeAlignment().isEnabled(workspaceId);
     }
 
-    /** The stored config is read as the new one's type, so a field added since it was stored doesn't count as a change. */
+    /**
+     * The stored config is read as the new one's type, so a field added since it was stored doesn't count as a change.
+     * One that can't be read does, for the new one to replace it.
+     */
     private static boolean isCodeChanged(AutomationRuleEvaluatorDAO dao, String storedCode, Object newCode) {
         var mapper = AutomationRuleEvaluatorRowMapper.OBJECT_MAPPER;
         try {
             Object stored = mapper.readValue(storedCode, newCode.getClass());
             return !dao.isSameJson(mapper.writeValueAsString(stored), mapper.writeValueAsString(newCode));
         } catch (JsonProcessingException exception) {
-            throw new UncheckedIOException("Failed to compare the configs of an LLM judge", exception);
+            log.warn("The stored config of an LLM judge can't be read, taking it as changed");
+            return true;
         }
     }
 

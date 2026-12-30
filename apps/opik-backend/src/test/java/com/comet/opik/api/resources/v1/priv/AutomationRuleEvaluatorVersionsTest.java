@@ -56,11 +56,15 @@ import uk.co.jemos.podam.api.PodamFactory;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -206,7 +210,9 @@ class AutomationRuleEvaluatorVersionsTest {
                 code -> code.toBuilder().model(code.model().toBuilder().temperature(0.123).build()).build(),
                 code -> code.toBuilder().model(code.model().toBuilder().seed(-1).build()).build(),
                 code -> code.toBuilder().model(code.model().toBuilder()
-                        .customParameters(JsonUtils.getJsonNodeFromString("{\"top_p\": 0.5}")).build()).build());
+                        .customParameters(JsonUtils.getJsonNodeFromString("""
+                                {"top_p": 0.5}
+                                """)).build()).build());
     }
 
     @ParameterizedTest
@@ -225,8 +231,13 @@ class AutomationRuleEvaluatorVersionsTest {
     @Test
     void savingTheSameCustomParametersKeepsTheVersion() {
         var judge = traceJudge();
-        var parameters = JsonUtils.getJsonNodeFromString(
-                "{\"b\": 1.0, \"a\": 0.9617610501920453, \"nested\": {\"max\": 12345678901, \"none\": null, \"list\": [1, 2.50]}}");
+        var parameters = JsonUtils.getJsonNodeFromString("""
+                {
+                  "b": 1.0,
+                  "a": 0.9617610501920453,
+                  "nested": {"max": 12345678901, "none": null, "list": [1, 2.50]}
+                }
+                """);
         for (var customParameters : new JsonNode[]{parameters, null}) {
             var evaluator = (AutomationRuleEvaluatorLlmAsJudge) judge.evaluator();
             var code = evaluator.getCode().toBuilder()
@@ -248,10 +259,14 @@ class AutomationRuleEvaluatorVersionsTest {
     void savingAWholeNumberWithoutItsDecimalsKeepsTheVersion() {
         var judge = traceJudge();
         var evaluator = (AutomationRuleEvaluatorLlmAsJudge) judge.evaluator();
-        var id = create(evaluator.toBuilder().code(withParameters(evaluator, "{\"top_p\": 1.0}")).build());
+        var id = create(evaluator.toBuilder().code(withParameters(evaluator, """
+                {"top_p": 1.0}
+                """)).build());
 
         update(id, ((AutomationRuleEvaluatorUpdateLlmAsJudge) judge.sameConfig()).toBuilder()
-                .code(withParameters(evaluator, "{\"top_p\": 1}")).build(), API_KEY);
+                .code(withParameters(evaluator, """
+                        {"top_p": 1}
+                        """)).build(), API_KEY);
 
         assertThat(currentVersion(id)).isEqualTo(1);
     }
@@ -286,14 +301,28 @@ class AutomationRuleEvaluatorVersionsTest {
     }
 
     @Test
-    void simultaneousEditsGetDifferentVersions() {
+    void anUnreadableStoredConfigIsReplaced() {
+        var judge = traceJudge();
+        var id = create(judge.evaluator());
+        execute("""
+                UPDATE automation_rule_evaluators
+                SET code = JSON_SET(code, '$.messages', 'unreadable')
+                WHERE id = :id
+                """, id);
+
+        update(id, judge.sameConfig(), API_KEY);
+
+        assertThat(currentVersion(id)).isEqualTo(2);
+        assertThat(versions(id).getLast().code()).isEqualTo(storedCode(id));
+    }
+
+    @Test
+    void simultaneousEditsGetDifferentVersions() throws Exception {
         var judge = traceJudge();
         var id = create(judge.evaluator());
         var edits = IntStream.range(0, 5).mapToObj(i -> newConfig(judge)).toList();
 
-        CompletableFuture.allOf(edits.stream()
-                .map(edit -> CompletableFuture.runAsync(() -> update(id, edit, API_KEY)))
-                .toArray(CompletableFuture[]::new)).join();
+        updateAtOnce(id, edits);
 
         assertThat(currentVersion(id)).isEqualTo(6);
         var actualVersions = versions(id);
@@ -303,14 +332,12 @@ class AutomationRuleEvaluatorVersionsTest {
     }
 
     @Test
-    void simultaneousSavesOfOneConfigGetOneVersion() {
+    void simultaneousSavesOfOneConfigGetOneVersion() throws Exception {
         var judge = traceJudge();
         var id = create(judge.evaluator());
         var edit = newConfig(judge);
 
-        CompletableFuture.allOf(IntStream.range(0, 5)
-                .mapToObj(i -> CompletableFuture.runAsync(() -> update(id, edit, API_KEY)))
-                .toArray(CompletableFuture[]::new)).join();
+        updateAtOnce(id, Collections.nCopies(5, edit));
 
         assertThat(currentVersion(id)).isEqualTo(2);
         assertThat(versions(id)).hasSize(2);
@@ -340,7 +367,7 @@ class AutomationRuleEvaluatorVersionsTest {
     }
 
     @Test
-    void aSavedVersionKeepsItsConfigWhenTheJudgeIsEditedWithoutJudgeAlignment() {
+    void aJudgeWithVersionsKeepsGettingThemWithoutJudgeAlignment() {
         var judge = traceJudge();
         var id = create(judge.evaluator());
         var firstVersion = versions(id).getFirst();
@@ -351,8 +378,7 @@ class AutomationRuleEvaluatorVersionsTest {
             judgeAlignment.setEnabledWorkspaces(Set.of(WORKSPACE_ID));
         }
 
-        update(id, newConfig(judge), OTHER_API_KEY);
-
+        assertThat(currentVersion(id)).isEqualTo(2);
         assertThat(versions(id)).containsExactly(firstVersion, new Version(2, storedCode(id), OTHER_USER));
     }
 
@@ -403,9 +429,30 @@ class AutomationRuleEvaluatorVersionsTest {
     }
 
     private void update(UUID id, AutomationRuleEvaluatorUpdate<?, ?> update, String apiKey) {
-        evaluatorClient.updateEvaluator(id, WORKSPACE_NAME,
-                update.toBuilder().projectIds(Set.of(createProject())).build(), apiKey, HttpStatus.SC_NO_CONTENT)
-                .close();
+        sendUpdate(id, withNewProject(update), apiKey);
+    }
+
+    /** Sends the updates together, their projects already created. */
+    private void updateAtOnce(UUID id, List<? extends AutomationRuleEvaluatorUpdate<?, ?>> updates) throws Exception {
+        var barrier = new CyclicBarrier(updates.size());
+        var requests = updates.stream().map(this::withNewProject).map(update -> (Callable<Void>) () -> {
+            barrier.await(10, TimeUnit.SECONDS);
+            sendUpdate(id, update, API_KEY);
+            return null;
+        }).toList();
+        try (var executor = Executors.newFixedThreadPool(updates.size())) {
+            for (var request : executor.invokeAll(requests)) {
+                request.get();
+            }
+        }
+    }
+
+    private AutomationRuleEvaluatorUpdate<?, ?> withNewProject(AutomationRuleEvaluatorUpdate<?, ?> update) {
+        return update.toBuilder().projectIds(Set.of(createProject())).build();
+    }
+
+    private void sendUpdate(UUID id, AutomationRuleEvaluatorUpdate<?, ?> update, String apiKey) {
+        evaluatorClient.updateEvaluator(id, WORKSPACE_NAME, update, apiKey, HttpStatus.SC_NO_CONTENT).close();
     }
 
     private UUID createProject() {
