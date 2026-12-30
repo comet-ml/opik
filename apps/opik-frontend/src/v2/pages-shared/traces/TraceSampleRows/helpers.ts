@@ -63,7 +63,7 @@ const normalizeChatMessage = (message: unknown) => {
 
 // prettifyMessage shows the last user message only for { messages: [{ role, content }] }. OpenAI Agents and Responses
 // name the list "input", and there it joins all user messages.
-const normalizeChatInput = (input: Trace["input"]) => {
+const normalizeChatInput = (input: object) => {
   if (isChat(input)) return { messages: input.map(normalizeChatMessage) };
   for (const key of ["messages", "input"]) {
     const chat: unknown = get(input, key);
@@ -74,12 +74,22 @@ const normalizeChatInput = (input: Trace["input"]) => {
   return input;
 };
 
+// A string is the request itself, or a whole input sent as JSON text. prettifyMessage would search the string for the
+// first known field, which can be the system prompt.
+const getMessage = (input: unknown): unknown => {
+  const value =
+    isString(input) && isValidJsonObject(input) ? JSON.parse(input) : input;
+  return isObject(value)
+    ? prettifyMessage(normalizeChatInput(value)).message
+    : value;
+};
+
 // What the person wrote, or undefined when the input has no readable text.
 export const getTraceRequestText = ({ input }: Trace): string | undefined => {
-  // The text prettifyMessage finds in a cut input can be the system prompt or a document instead of the request.
+  // The first text in a cut input can be the system prompt or a document instead of the request.
   if (isString(input) && isCutJson(input)) return undefined;
 
-  const { message } = prettifyMessage(normalizeChatInput(input));
+  const message = getMessage(input);
   if (!isString(message) || isValidJsonObject(message)) return undefined;
   return truncate(message.trim(), { length: MAX_TEXT_LENGTH }) || undefined;
 };

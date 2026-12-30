@@ -108,6 +108,13 @@ describe("TraceSampleRow", () => {
       },
       QUESTION,
     ],
+    [
+      "the last user message of a chat sent as JSON text",
+      JSON.stringify({
+        messages: [SYSTEM_MESSAGE, { role: "user", content: QUESTION }],
+      }),
+      QUESTION,
+    ],
     ["a plain string", QUESTION, QUESTION],
     [
       "a text that starts with a bracket",
@@ -121,8 +128,8 @@ describe("TraceSampleRow", () => {
     ],
     [
       "a text that starts with JSON, as the whole input",
-      '["a", "b]"] which one is sorted?',
-      '["a", "b]"] which one is sorted?',
+      '{"text":"b]"} why does this fail?',
+      '{"text":"b]"} why does this fail?',
     ],
     [
       "a text that starts with a quote",
@@ -146,6 +153,7 @@ describe("TraceSampleRow", () => {
     ["an empty object", {}],
     ["a blank text", { question: "  " }],
     ["JSON without a message", { page: 2, filters: { status: "open" } }],
+    ["JSON text without a message", '{"page":2,"filters":{"size":10}}'],
     ["JSON inside a field", { question: '{"page":2,"size":10}' }],
     ["a chat with only a system prompt", [SYSTEM_MESSAGE]],
     ["a list that is not a chat", [["tulips", "roses"], "daisies"]],
