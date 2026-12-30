@@ -5,7 +5,7 @@
 The hooks run the Oort checks while Claude Code works, so Claude fixes a broken rule right after the edit that broke it, before anyone reviews the change.
 
 - **Before the first frontend edit of a session:** Claude is reminded to load the `oort` skill, unless it already has.
-- **After each change to a file in `apps/opik-frontend/src`,** with an edit tool or from the terminal, even if the command failed or already committed the file: the checks run on the lines your branch adds to that file. If something breaks a rule, Claude gets the list and fixes it. A clean change says nothing.
+- **After each change to a file in `apps/opik-frontend/src`,** with an edit tool or from the terminal, even if the command failed or already committed the file: the checks run on the lines your branch adds to that file. If something breaks a rule, Claude gets the list and fixes it. Warnings, such as a new component that may already exist, reach Claude the same way. A clean change says nothing.
 - **When Claude finishes:** every file it changed is checked once more. Anything left is reported once, so Claude can fix it or tell you why not.
 
 ### Turn them on

@@ -117,6 +117,23 @@ describe("addHooks and removeHooks", () => {
     expect(removeHooks(added)).toEqual(own);
     expect(removeHooks(addHooks({}))).toEqual({});
   });
+
+  it("keeps the user's command in one of its entries, or one that calls the script", () => {
+    const mine = {
+      type: "command",
+      command:
+        "node ~/wrap.mjs apps/opik-frontend/scripts/oort-lint/claude-hook.mjs",
+    };
+    const settings = addHooks({ hooks: { Stop: [{ hooks: [mine] }] } });
+    settings.hooks.PreToolUse[0].hooks.push(mine);
+
+    expect(removeHooks(settings)).toEqual({
+      hooks: {
+        PreToolUse: [{ matcher: "Edit|Write|MultiEdit", hooks: [mine] }],
+        Stop: [{ hooks: [mine] }],
+      },
+    });
+  });
 });
 
 describe("claude-hook.mjs on a git repository", { timeout: 30_000 }, () => {
@@ -482,6 +499,35 @@ exec "${realGit}" "$@"
     expect(output.systemMessage).toContain("oxlint failed");
     expect(hook("after-edit", edit(session, file)).output).toBeNull();
     expect(hook("stop", { session_id: session }).output).toBeNull();
+  });
+
+  it("tells the user once when there is no main branch to compare with", () => {
+    const session = randomUUID();
+    git("branch", "-m", "work");
+    const file = write(
+      "apps/opik-frontend/src/pages/A.tsx",
+      'export const A = "#123456";\n',
+    );
+
+    const { output } = hook("after-edit", edit(session, file));
+
+    expect(output.systemMessage).toContain("was not checked");
+    expect(output.systemMessage).toContain("Oort checks skipped");
+    expect(hook("after-edit", edit(session, file)).output).toBeNull();
+  });
+
+  it("tells the user once when git can't say what changed", () => {
+    const session = randomUUID();
+    const input = { session_id: session, hook_event_name: "PostToolUse" };
+    hook("session-start", input);
+    write(".git/index", "broken");
+
+    const { status, output } = hook("after-command", input);
+
+    expect(status).toBe(0);
+    expect(output.systemMessage).toContain("was not checked");
+    expect(output.systemMessage).toContain("index");
+    expect(hook("stop", input).output).toBeNull();
   });
 
   it("keeps its notes in the user's own folder and removes old ones", () => {

@@ -36,6 +36,8 @@ const LINT_TIMEOUT_MS = 20_000;
 const GIT_TIMEOUT_MS = 5_000;
 const HOOK_PATH = "apps/opik-frontend/scripts/oort-lint/claude-hook.mjs";
 const EDIT_TOOLS = "Edit|Write|MultiEdit";
+const LINT_BY_HAND = "npm run lint:oort in apps/opik-frontend";
+const COMMAND_START = `f="$CLAUDE_PROJECT_DIR/${HOOK_PATH}"; `;
 
 const USAGE = `Usage: node ${HOOK_PATH} <install|uninstall>
 
@@ -88,7 +90,7 @@ export function describeProblems(problems, intro) {
     );
   if (problems.length > MAX_SHOWN)
     shown.push(
-      `- and ${problems.length - MAX_SHOWN} more: run npm run lint:oort in apps/opik-frontend`,
+      `- and ${problems.length - MAX_SHOWN} more: run ${LINT_BY_HAND}`,
     );
   return [
     `${intro}: ${problems.length} Oort check ${problems.length === 1 ? "problem" : "problems"}` +
@@ -142,9 +144,12 @@ function removeOldStates() {
   }
 }
 
+function canCheck() {
+  return NEEDED.every((file) => existsSync(file));
+}
+
 export function lint(files) {
-  if (!files.length || !NEEDED.every((file) => existsSync(file)))
-    return { problems: [] };
+  if (!files.length || !canCheck()) return { problems: [] };
   const result = spawnSync(process.execPath, [LINT, "--json", ...files], {
     cwd: FRONTEND_DIR,
     encoding: "utf8",
@@ -152,6 +157,8 @@ export function lint(files) {
     env: { ...process.env, CI: "" },
   });
   if (result.error) return { problems: [], failure: result.error.message };
+  const skipped = /^Oort checks skipped.*/m.exec(result.stderr);
+  if (skipped) return { problems: [], failure: skipped[0] };
   try {
     return { problems: JSON.parse(result.stdout) };
   } catch {
@@ -169,7 +176,7 @@ function describeFailure(input, failure) {
   return {
     systemMessage:
       "The Oort checks couldn't run, so this change was not checked. " +
-      `To see why, run npm run lint:oort in apps/opik-frontend.\n${failure}`,
+      `To see why, run ${LINT_BY_HAND}.\n${failure}`,
   };
 }
 
@@ -196,7 +203,10 @@ function git(...args) {
     encoding: "utf8",
     timeout: GIT_TIMEOUT_MS,
   });
-  return result.error || result.status !== 0 ? "" : result.stdout;
+  if (result.error) throw result.error;
+  if (result.status !== 0)
+    throw new Error(result.stderr.trim() || `git ${args[0]} failed`);
+  return result.stdout;
 }
 
 function uncommittedFiles() {
@@ -231,15 +241,23 @@ function filesCommittedSince(startedAt) {
 }
 
 function changedSinceStart({ startedAt }) {
-  if (!startedAt) return [];
-  const files = new Set([
-    ...uncommittedFiles(),
-    ...filesCommittedSince(startedAt),
-  ]);
-  return [...files]
-    .filter(Boolean)
-    .map((file) => path.join(REPO_DIR, file))
-    .filter((file) => isFrontendSource(file) && modifiedAt(file) > startedAt);
+  if (!startedAt || !canCheck()) return { files: [] };
+  try {
+    const files = new Set([
+      ...uncommittedFiles(),
+      ...filesCommittedSince(startedAt),
+    ]);
+    return {
+      files: [...files]
+        .filter(Boolean)
+        .map((file) => path.join(REPO_DIR, file))
+        .filter(
+          (file) => isFrontendSource(file) && modifiedAt(file) > startedAt,
+        ),
+    };
+  } catch (error) {
+    return { files: [], failure: error.message.slice(0, MAX_FAILURE_LENGTH) };
+  }
 }
 
 function needsReminder(input, state) {
@@ -285,10 +303,11 @@ export function afterEdit(input) {
 export function afterCommand(input) {
   const state = readState(input.session_id);
   if (!state.startedAt) return sessionStart(input);
-  const changed = changedSinceStart(state).filter(
+  const found = changedSinceStart(state);
+  const changed = found.files.filter(
     (file) => state.files[file] !== modifiedAt(file),
   );
-  if (!changed.length) return null;
+  if (!changed.length) return describeFailure(input, found.failure);
   const remind = needsReminder(input, state);
   updateState(input.session_id, {
     reminded: true,
@@ -319,12 +338,13 @@ export function afterCommand(input) {
 export function beforeStop(input) {
   if (input.stop_hook_active) return null;
   const state = readState(input.session_id);
+  const found = changedSinceStart(state);
   const files = new Set([
     ...Object.keys(state.files).filter((file) => existsSync(file)),
-    ...changedSinceStart(state),
+    ...found.files,
   ]);
   const { problems, failure } = lint([...files]);
-  if (!problems.length) return describeFailure(input, failure);
+  if (!problems.length) return describeFailure(input, failure ?? found.failure);
   return {
     decision: "block",
     reason: describeProblems(problems, "Before you finish"),
@@ -332,7 +352,7 @@ export function beforeStop(input) {
 }
 
 function hookCommand(event) {
-  return `f="$CLAUDE_PROJECT_DIR/${HOOK_PATH}"; [ -f "$f" ] && node "$f" ${event} || true`;
+  return `${COMMAND_START}[ -f "$f" ] && node "$f" ${event} || true`;
 }
 
 const HOOKS = [
@@ -364,14 +384,20 @@ const HOOKS = [
   { name: "Stop", event: "stop", timeout: 60 },
 ];
 
-function isOurs(entry) {
-  return entry.hooks?.some((hook) => hook.command?.includes(HOOK_PATH));
+function isOurs(hook) {
+  return hook.command?.startsWith(COMMAND_START);
+}
+
+function withoutOurs(entry) {
+  if (!entry.hooks?.some(isOurs)) return [entry];
+  const own = entry.hooks.filter((hook) => !isOurs(hook));
+  return own.length ? [{ ...entry, hooks: own }] : [];
 }
 
 export function removeHooks(settings) {
   const hooks = { ...settings.hooks };
   for (const name of Object.keys(hooks)) {
-    hooks[name] = hooks[name].filter((entry) => !isOurs(entry));
+    hooks[name] = hooks[name].flatMap(withoutOurs);
     if (!hooks[name].length) delete hooks[name];
   }
   const result = { ...settings, hooks };
