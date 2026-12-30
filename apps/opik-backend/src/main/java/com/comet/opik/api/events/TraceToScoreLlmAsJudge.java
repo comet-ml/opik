@@ -28,7 +28,8 @@ public record TraceToScoreLlmAsJudge(
         @Nullable UUID experimentId,
         @Nullable String workspaceName,
         @Nullable List<String> judgeFallbackModels,
-        @Nullable String organizationId) implements OrganizationScopedMessage {
+        @Nullable String organizationId,
+        @Nullable Integer ruleVersion) implements OrganizationScopedMessage {
 
     public TraceToScoreLlmAsJudge {
         judgeFallbackModels = judgeFallbackModels == null ? null : List.copyOf(judgeFallbackModels);

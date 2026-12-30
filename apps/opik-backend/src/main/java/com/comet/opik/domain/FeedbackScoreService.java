@@ -9,6 +9,7 @@ import com.comet.opik.api.ScoreDestination;
 import com.comet.opik.api.Visibility;
 import com.comet.opik.api.events.FeedbackScoresCreated;
 import com.comet.opik.api.events.FeedbackScoresDeleted;
+import com.comet.opik.domain.evaluators.JudgeScoreVersionDAO;
 import com.comet.opik.domain.threads.TraceThreadService;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.WorkspaceUtils;
@@ -99,6 +100,7 @@ class FeedbackScoreServiceImpl implements FeedbackScoreService {
     private final @NonNull Provider<RequestContext> requestContext;
     private final @NonNull EventBus eventBus;
     private final @NonNull IdGenerator idGenerator;
+    private final @NonNull JudgeScoreVersionDAO judgeScoreVersionDAO;
 
     @Builder(toBuilder = true)
     record ProjectDto<T extends FeedbackScoreItem>(Project project, List<T> scores) {
@@ -330,8 +332,22 @@ class FeedbackScoreServiceImpl implements FeedbackScoreService {
                     // that project's scores. Unscoped when the entity can't be found.
                     .flatMap(projectId -> dao.deleteScoreFrom(entityType, entityId, score, projectId.orElse(null))
                             .doOnSuccess(__ -> eventBus.post(new FeedbackScoresDeleted(Set.of(entityId), entityType,
-                                    workspaceId, userName, projectId.orElse(null)))));
+                                    workspaceId, userName, projectId.orElse(null))))
+                            .then(Mono.defer(() -> deleteJudgeScoreVersions(entityType, entityId, score,
+                                    projectId.orElse(null)))));
         });
+    }
+
+    /**
+     * Last, so a failure here never keeps the visible score; the caller gets the error and can repeat the delete. Only
+     * trace judges have score versions. A delete for an annotation queue only removes what people scored in it, never a
+     * judge's score.
+     */
+    private Mono<Void> deleteJudgeScoreVersions(EntityType entityType, UUID entityId, DeleteFeedbackScore score,
+            UUID projectId) {
+        return entityType != EntityType.TRACE || score.sourceQueueId() != null
+                ? Mono.empty()
+                : judgeScoreVersionDAO.deleteByName(entityId, score.name(), score.author(), projectId);
     }
 
     private Mono<UUID> resolveProjectId(EntityType entityType, UUID entityId) {

@@ -8,6 +8,7 @@ import com.comet.opik.domain.SpanDAO;
 import com.comet.opik.domain.TraceDAO;
 import com.comet.opik.domain.ailabels.AiLabelStatusDAO;
 import com.comet.opik.domain.ailabels.AiLabelsDAO;
+import com.comet.opik.domain.evaluators.JudgeScoreVersionDAO;
 import com.comet.opik.domain.topics.TopicVectorsDAO;
 import com.comet.opik.domain.topics.TraceTopicsDAO;
 import com.comet.opik.infrastructure.RetentionConfig;
@@ -51,6 +52,7 @@ public class RetentionPolicyService {
     private final AiLabelStatusDAO aiLabelStatusDAO;
     private final TopicVectorsDAO topicVectorsDAO;
     private final TraceTopicsDAO traceTopicsDAO;
+    private final JudgeScoreVersionDAO judgeScoreVersionDAO;
     private final InstantToUUIDMapper uuidMapper;
     private final RetentionConfig config;
 
@@ -66,6 +68,7 @@ public class RetentionPolicyService {
             @NonNull AiLabelStatusDAO aiLabelStatusDAO,
             @NonNull TopicVectorsDAO topicVectorsDAO,
             @NonNull TraceTopicsDAO traceTopicsDAO,
+            @NonNull JudgeScoreVersionDAO judgeScoreVersionDAO,
             @NonNull InstantToUUIDMapper uuidMapper,
             @NonNull @Config("retention") RetentionConfig config) {
         this.template = template;
@@ -75,6 +78,7 @@ public class RetentionPolicyService {
         this.aiLabelStatusDAO = aiLabelStatusDAO;
         this.topicVectorsDAO = topicVectorsDAO;
         this.traceTopicsDAO = traceTopicsDAO;
+        this.judgeScoreVersionDAO = judgeScoreVersionDAO;
         this.uuidMapper = uuidMapper;
         this.config = config;
 
@@ -208,6 +212,8 @@ public class RetentionPolicyService {
                         .onErrorResume(e -> logAndSkip("topic_vectors", batch.size(), e)),
                 traceTopicsDAO.deleteForRetention(batch, cutoffId, lowerBound)
                         .onErrorResume(e -> logAndSkip("trace_topics", batch.size(), e)),
+                judgeScoreVersionDAO.deleteForRetention(batch, cutoffId, lowerBound)
+                        .onErrorResume(e -> logAndSkip("judge_score_versions", batch.size(), e)),
                 spanDAO.deleteForRetention(batch, cutoffId, lowerBound)
                         .onErrorResume(e -> logAndSkip("spans", batch.size(), e)),
                 traceDAO.deleteForRetention(batch, cutoffId, lowerBound)
@@ -259,6 +265,8 @@ public class RetentionPolicyService {
                                     .onErrorResume(e -> logAndSkip("topic_vectors", batch.size(), e)),
                             traceTopicsDAO.deleteForRetentionBounded(batch, cutoffId, lowerBound)
                                     .onErrorResume(e -> logAndSkip("trace_topics", batch.size(), e)),
+                            judgeScoreVersionDAO.deleteForRetentionBounded(batch, cutoffId, lowerBound)
+                                    .onErrorResume(e -> logAndSkip("judge_score_versions", batch.size(), e)),
                             spanDAO.deleteForRetentionBounded(batch, cutoffId, lowerBound)
                                     .onErrorResume(e -> logAndSkip("spans", batch.size(), e)),
                             traceDAO.deleteForRetentionBounded(batch, cutoffId, lowerBound)

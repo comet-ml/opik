@@ -23,6 +23,8 @@ import com.comet.opik.domain.attachment.AttachmentUtils;
 import com.comet.opik.domain.cost.ModelPriceService;
 import com.comet.opik.domain.evaluation.EvaluationRecorder;
 import com.comet.opik.domain.evaluation.OnlineEvaluationRecorder;
+import com.comet.opik.domain.evaluators.JudgeAnswer;
+import com.comet.opik.domain.evaluators.JudgeScoreVersionService;
 import com.comet.opik.domain.evaluators.OnlineScoringStatusService;
 import com.comet.opik.domain.evaluators.UserLog;
 import com.comet.opik.domain.llm.ChatCompletionService;
@@ -101,6 +103,7 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
     private final DecisionScoringService decisionScoringService;
     private final OnlineScoringStatusService scoringStatusService;
     private final ModelPriceService modelPriceService;
+    private final JudgeScoreVersionService judgeScoreVersionService;
     private final LongCounter routingDecisions;
 
     @Inject
@@ -122,11 +125,13 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
             @NonNull AttachmentService attachmentService,
             @NonNull DecisionScoringService decisionScoringService,
             @NonNull OnlineScoringStatusService scoringStatusService,
-            @NonNull ModelPriceService modelPriceService) {
+            @NonNull ModelPriceService modelPriceService,
+            @NonNull JudgeScoreVersionService judgeScoreVersionService) {
         super(config, redisson, feedbackScoreService, traceService, spanService,
                 LLM_AS_JUDGE, Constants.LLM_AS_JUDGE);
         this.templateConfig = templateConfig;
         this.modelPriceService = modelPriceService;
+        this.judgeScoreVersionService = judgeScoreVersionService;
         this.aiProxyService = aiProxyService;
         this.userFacingLogger = UserFacingLoggingFactory.getLogger(OnlineScoringLlmAsJudgeScorer.class);
         this.llmProviderFactory = llmProviderFactory;
@@ -334,6 +339,8 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                 .flatMap(scores -> (scores.isEmpty()
                         ? Mono.<Void>empty()
                         : storeScores(scores, trace, message.userName(), message.workspaceId())
+                                .flatMap(stored -> judgeScoreVersionService.save(JudgeAnswer.ofTrace(message, scores))
+                                        .thenReturn(stored))
                                 .doOnNext(withMdc(mdc, loggedScores -> userFacingLogger.info(
                                         "Scores for traceId '{}' stored successfully:\n\n{}", trace.id(),
                                         loggedScores)))

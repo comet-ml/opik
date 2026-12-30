@@ -75,6 +75,7 @@ public class AutomationRuleEvaluatorRowMapper implements RowMapper<AutomationRul
         // Parse type-specific code field
         AutomationRuleEvaluatorType type = AutomationRuleEvaluatorType.fromString(rs.getString("type"));
         String codeJson = rs.getString("code");
+        int version = rs.getInt("version");
 
         try {
             // Build the appropriate model type based on evaluator type
@@ -91,6 +92,7 @@ public class AutomationRuleEvaluatorRowMapper implements RowMapper<AutomationRul
                         .triggerScope(triggerScope)
                         .filters(filters)
                         .code(OBJECT_MAPPER.readValue(codeJson, LlmAsJudgeCode.class))
+                        .version(version)
                         .createdAt(createdAt)
                         .createdBy(createdBy)
                         .lastUpdatedAt(lastUpdatedAt)
@@ -127,6 +129,7 @@ public class AutomationRuleEvaluatorRowMapper implements RowMapper<AutomationRul
                         .triggerScope(triggerScope)
                         .filters(filters)
                         .code(OBJECT_MAPPER.readValue(codeJson, TraceThreadLlmAsJudgeCode.class))
+                        .version(version)
                         .createdAt(createdAt)
                         .createdBy(createdBy)
                         .lastUpdatedAt(lastUpdatedAt)
@@ -164,6 +167,7 @@ public class AutomationRuleEvaluatorRowMapper implements RowMapper<AutomationRul
                         .triggerScope(triggerScope)
                         .filters(filters)
                         .code(OBJECT_MAPPER.readValue(codeJson, SpanLlmAsJudgeCode.class))
+                        .version(version)
                         .createdAt(createdAt)
                         .createdBy(createdBy)
                         .lastUpdatedAt(lastUpdatedAt)

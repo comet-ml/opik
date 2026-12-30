@@ -8,6 +8,7 @@ import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.ailabels.AiLabelStatusDAO;
 import com.comet.opik.domain.ailabels.AiLabelsDAO;
 import com.comet.opik.domain.attachment.AttachmentService;
+import com.comet.opik.domain.evaluators.JudgeScoreVersionDAO;
 import com.comet.opik.domain.topics.TopicVectorsDAO;
 import com.comet.opik.domain.topics.TraceTopicsDAO;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -37,10 +38,11 @@ public class TraceDeletedListener {
     private final @NonNull AiLabelStatusDAO aiLabelStatusDAO;
     private final @NonNull TopicVectorsDAO topicVectorsDAO;
     private final @NonNull TraceTopicsDAO traceTopicsDAO;
+    private final @NonNull JudgeScoreVersionDAO judgeScoreVersionDAO;
 
     /**
      * Handles the TracesDeleted event by asynchronously deleting related entities.
-     * This includes feedback scores, comments, attachments, ai-labels, topic vectors, trace topics and spans associated with the deleted traces.
+     * This includes feedback scores, comments, attachments, ai-labels, topic vectors, trace topics, judge score versions and spans associated with the deleted traces.
      *
      * @param event the TracesDeleted event containing the trace IDs that were deleted
      */
@@ -110,6 +112,13 @@ public class TraceDeletedListener {
                                     + "count '{}'; they stay until a retention delete", workspaceId, projectId,
                                     traceIds.size(),
                                     error);
+                            return Mono.empty();
+                        })))
+                .then(Mono.defer(() -> judgeScoreVersionDAO.deleteByTraceIds(traceIds, projectId)
+                        .onErrorResume(error -> {
+                            log.warn("Failed to delete judge score versions for deleted traces, workspace '{}', "
+                                    + "project '{}', count '{}'; they stay until a retention delete", workspaceId,
+                                    projectId, traceIds.size(), error);
                             return Mono.empty();
                         })))
                 .then(Mono.defer(() -> spanService.deleteByTraceIds(traceIds, projectId)));

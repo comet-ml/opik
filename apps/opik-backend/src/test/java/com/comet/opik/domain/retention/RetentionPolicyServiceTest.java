@@ -1,6 +1,7 @@
 package com.comet.opik.domain.retention;
 
 import com.comet.opik.api.ExperimentItem;
+import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
@@ -17,6 +18,7 @@ import com.comet.opik.api.resources.utils.resources.RetentionRuleResourceClient;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.api.retention.RetentionPeriod;
+import com.comet.opik.domain.EntityType;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.SpanType;
 import com.comet.opik.domain.TraceDAO;
@@ -24,6 +26,8 @@ import com.comet.opik.domain.ailabels.AiLabel;
 import com.comet.opik.domain.ailabels.AiLabelStatus;
 import com.comet.opik.domain.ailabels.AiLabelStatusDAO;
 import com.comet.opik.domain.ailabels.AiLabelsDAO;
+import com.comet.opik.domain.evaluators.JudgeAnswer;
+import com.comet.opik.domain.evaluators.JudgeScoreVersionDAO;
 import com.comet.opik.domain.topics.TopicEmbedding;
 import com.comet.opik.domain.topics.TopicVector;
 import com.comet.opik.domain.topics.TopicVectorsDAO;
@@ -54,6 +58,7 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import ru.vyarus.dropwizard.guice.test.jupiter.param.Jit;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
+import java.math.BigDecimal;
 import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
@@ -137,13 +142,15 @@ class RetentionPolicyServiceTest {
     private AiLabelStatusDAO aiLabelStatusDAO;
     private TopicVectorsDAO topicVectorsDAO;
     private TraceTopicsDAO traceTopicsDAO;
+    private JudgeScoreVersionDAO judgeScoreVersionDAO;
 
     @BeforeAll
     void beforeAll(ClientSupport client, @Jit RetentionPolicyService retentionPolicyService,
             @Jit RetentionCatchUpService catchUpService, @Jit RetentionEstimationService estimationService,
             TransactionTemplateAsync templateAsync, IdGenerator idGenerator, @Jit AiLabelsDAO aiLabelsDAO,
             @Jit AiLabelStatusDAO aiLabelStatusDAO, @Jit TopicVectorsDAO topicVectorsDAO,
-            @Jit TraceTopicsDAO traceTopicsDAO) {
+            @Jit TraceTopicsDAO traceTopicsDAO,
+            @Jit JudgeScoreVersionDAO judgeScoreVersionDAO) {
         var baseURI = TestUtils.getBaseUrl(client);
         ClientSupportUtils.config(client);
 
@@ -156,6 +163,7 @@ class RetentionPolicyServiceTest {
         this.aiLabelStatusDAO = aiLabelStatusDAO;
         this.topicVectorsDAO = topicVectorsDAO;
         this.traceTopicsDAO = traceTopicsDAO;
+        this.judgeScoreVersionDAO = judgeScoreVersionDAO;
         this.retentionClient = new RetentionRuleResourceClient(client, baseURI);
         this.traceClient = new TraceResourceClient(client, baseURI);
         this.spanClient = new SpanResourceClient(client, baseURI);
@@ -992,11 +1000,22 @@ class RetentionPolicyServiceTest {
                 .source(TraceTopic.Source.RUN)
                 .runId(idGenerator.generateId())
                 .build())).block();
+        judgeScoreVersionDAO.insert(JudgeAnswer.builder()
+                .workspaceId(workspaceId)
+                .userName("user")
+                .projectId(projectId)
+                .ruleId(UUID.randomUUID())
+                .ruleVersion(1)
+                .entityType(EntityType.TRACE)
+                .entityId(traceId)
+                .traceId(traceId)
+                .scores(List.of(FeedbackScoreBatchItem.builder().name("score").value(BigDecimal.ONE).build()))
+                .build()).block();
     }
 
     private void assertAiLabelRows(String workspaceId, UUID traceId, long expected) {
         for (var table : List.of("ai_labels", "ai_label_status", "topic_vectors", "topic_vector_status",
-                "trace_topics")) {
+                "trace_topics", "judge_score_versions")) {
             var actual = templateAsync.nonTransaction(connection -> Mono
                     .from(connection.createStatement(
                             "SELECT count() AS cnt FROM %s WHERE workspace_id = :workspace_id AND trace_id = :trace_id"

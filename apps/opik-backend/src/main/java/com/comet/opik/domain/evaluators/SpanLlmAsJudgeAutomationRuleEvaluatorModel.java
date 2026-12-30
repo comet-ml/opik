@@ -28,6 +28,7 @@ public record SpanLlmAsJudgeAutomationRuleEvaluatorModel(
         EvalTriggerScope triggerScope,
         String filters,
         @Json SpanLlmAsJudgeCode code,
+        Integer version,
         Instant createdAt,
         String createdBy,
         Instant lastUpdatedAt,

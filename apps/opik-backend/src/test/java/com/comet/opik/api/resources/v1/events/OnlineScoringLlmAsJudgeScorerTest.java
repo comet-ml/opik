@@ -34,6 +34,7 @@ import com.comet.opik.domain.cost.ModelPriceService;
 import com.comet.opik.domain.cost.PriceLayers;
 import com.comet.opik.domain.evaluation.EvaluationRecorder;
 import com.comet.opik.domain.evaluation.OnlineEvaluationRecorder;
+import com.comet.opik.domain.evaluators.JudgeScoreVersionService;
 import com.comet.opik.domain.evaluators.OnlineScoringStatusService;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
@@ -148,6 +149,8 @@ class OnlineScoringLlmAsJudgeScorerTest {
     @Mock
     private FeedbackScoreService feedbackScoreService;
     @Mock
+    private JudgeScoreVersionService judgeScoreVersionService;
+    @Mock
     private ChatCompletionService aiProxyService;
     @Mock
     private TraceService traceService;
@@ -231,6 +234,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
 
         lenient().when(decisionsClient.provider()).thenReturn(LlmProvider.OPEN_ROUTER);
         lenient().when(openAiDecisionsClient.provider()).thenReturn(LlmProvider.OPEN_AI);
+        lenient().when(judgeScoreVersionService.save(any())).thenReturn(Mono.empty());
         scorer = new OnlineScoringLlmAsJudgeScorer(
                 onlineScoringConfig,
                 serviceTogglesConfig,
@@ -250,7 +254,8 @@ class OnlineScoringLlmAsJudgeScorerTest {
                 attachmentService,
                 new DecisionScoringService(Set.of(decisionsClient, openAiDecisionsClient), llmProviderFactory),
                 scoringStatusService,
-                modelPriceService);
+                modelPriceService,
+                judgeScoreVersionService);
     }
 
     @AfterEach
@@ -330,7 +335,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
                     PromptType.MUSTACHE,
                     hasExperimentId ? UUID.randomUUID() : null,
                     "ws-name-1",
-                    null, null);
+                    null, null, null);
         }
     }
 
@@ -872,7 +877,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
             var message = new TraceToScoreLlmAsJudge(
                     trace, UUID.randomUUID(), UUID.randomUUID().toString(), code,
                     UUID.randomUUID().toString(), UUID.randomUUID().toString(), null, Map.of(),
-                    PromptType.MUSTACHE, null, null, null, null);
+                    PromptType.MUSTACHE, null, null, null, null, null);
             var traceAttachment = com.comet.opik.api.attachment.AttachmentInfo.builder()
                     .entityId(trace.id())
                     .entityType(com.comet.opik.api.attachment.EntityType.TRACE)
@@ -1005,7 +1010,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
             return new TraceToScoreLlmAsJudge(
                     trace, UUID.randomUUID(), UUID.randomUUID().toString(), code,
                     UUID.randomUUID().toString(), UUID.randomUUID().toString(), null, Map.of(),
-                    PromptType.MUSTACHE, null, null, null, null);
+                    PromptType.MUSTACHE, null, null, null, null, null);
         }
     }
 
@@ -1288,7 +1293,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
             return new TraceToScoreLlmAsJudge(
                     trace, UUID.randomUUID(), UUID.randomUUID().toString(), code,
                     UUID.randomUUID().toString(), UUID.randomUUID().toString(), null, Map.of(),
-                    PromptType.MUSTACHE, null, null, null, null);
+                    PromptType.MUSTACHE, null, null, null, null, null);
         }
     }
 
@@ -1794,7 +1799,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
                 PromptType.MUSTACHE,
                 experimentId,
                 "ws-name-1",
-                null, null);
+                null, null, null);
     }
 
     /** Silences "unused import" on Span — used implicitly through Flux<Span>. */

@@ -29,6 +29,7 @@ public record LlmAsJudgeAutomationRuleEvaluatorModel(
         EvalTriggerScope triggerScope,
         String filters,
         @Json LlmAsJudgeCode code,
+        Integer version,
         Instant createdAt,
         String createdBy,
         Instant lastUpdatedAt,

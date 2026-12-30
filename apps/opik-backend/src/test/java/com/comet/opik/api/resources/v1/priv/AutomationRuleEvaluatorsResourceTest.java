@@ -166,7 +166,7 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 class AutomationRuleEvaluatorsResourceTest {
 
     private static final String[] AUTOMATION_RULE_EVALUATOR_IGNORED_FIELDS = {
-            "createdAt", "lastUpdatedAt", "projectId", "projectName", "projects", "projectIds"};
+            "createdAt", "lastUpdatedAt", "projectId", "projectName", "projects", "projectIds", "version"};
 
     private static final String MESSAGE_TO_TEST = "Summary: {{summary}}\\nInstruction: {{instruction}}\\n\\n";
     private static final String LLM_AS_A_JUDGE_EVALUATOR = """
