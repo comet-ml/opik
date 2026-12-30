@@ -48,6 +48,43 @@ describe("TraceSampleRow", () => {
       },
       QUESTION,
     ],
+    [
+      "the last user message of a bare list",
+      [
+        SYSTEM_MESSAGE,
+        { role: "user", content: "Hi" },
+        { role: "assistant", content: "Hello!" },
+        { role: "user", content: QUESTION },
+      ],
+      QUESTION,
+    ],
+    [
+      "the human message of a bare LangChain list",
+      [
+        { type: "system", content: "You are a gardener." },
+        { type: "human", content: QUESTION },
+      ],
+      QUESTION,
+    ],
+    [
+      "a [role, text] pair",
+      {
+        messages: [
+          ["system", "You are a gardener."],
+          ["user", QUESTION],
+        ],
+      },
+      QUESTION,
+    ],
+    ["a [human, text] pair", { messages: [["human", QUESTION]] }, QUESTION],
+    [
+      "a message with one content part",
+      {
+        messages: [{ role: "user", content: { type: "text", text: QUESTION } }],
+        maxTokens: 100,
+      },
+      QUESTION,
+    ],
     ["a plain string", QUESTION, QUESTION],
     [
       "a text that starts with a bracket",
@@ -65,6 +102,8 @@ describe("TraceSampleRow", () => {
     ["a blank text", { question: "  " }],
     ["JSON without a message", { page: 2, filters: { status: "open" } }],
     ["JSON inside a field", { question: '{"page":2,"size":10}' }],
+    ["a chat with only a system prompt", [SYSTEM_MESSAGE]],
+    ["a list that is not a chat", [["tulips", "roses"], "daisies"]],
     ["a cut input with no complete text", cut({ context: LONG_TEXT })],
     [
       "a cut chat, where the first complete text is the system prompt",
