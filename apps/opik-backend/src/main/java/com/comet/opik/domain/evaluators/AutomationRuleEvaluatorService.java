@@ -367,7 +367,7 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
                 // stand for two configs once the workspace has judge alignment again.
                 boolean isNewVersion = (isVersioned(modelUpdate.type(), workspaceId)
                         || versionDAO.hasVersions(id, workspaceId))
-                        && isCodeChanged(dao, dao.lockCode(id).orElseThrow(this::newNotFoundException),
+                        && isCodeChanged(dao, id, workspaceId, dao.lockCode(id).orElseThrow(this::newNotFoundException),
                                 modelUpdate.code());
                 if (isNewVersion) {
                     // The replaced config has no copy if it was saved before the workspace had judge alignment
@@ -520,13 +520,16 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
      * The stored config is read as the new one's type, so a field added since it was stored doesn't count as a change.
      * One that can't be read does, for the new one to replace it.
      */
-    private static boolean isCodeChanged(AutomationRuleEvaluatorDAO dao, String storedCode, Object newCode) {
+    private static boolean isCodeChanged(AutomationRuleEvaluatorDAO dao, UUID id, String workspaceId, String storedCode,
+            Object newCode) {
         var mapper = AutomationRuleEvaluatorRowMapper.OBJECT_MAPPER;
         try {
             Object stored = mapper.readValue(storedCode, newCode.getClass());
             return !dao.isSameJson(mapper.writeValueAsString(stored), mapper.writeValueAsString(newCode));
         } catch (JsonProcessingException exception) {
-            log.warn("The stored config of an LLM judge can't be read, taking it as changed");
+            // Only the error's type: its message can quote the prompt
+            log.warn("Unreadable stored config of LLM judge, taking it as changed: ruleId '{}', workspaceId '{}', "
+                    + "error '{}'", id, workspaceId, exception.getClass().getSimpleName());
             return true;
         }
     }
