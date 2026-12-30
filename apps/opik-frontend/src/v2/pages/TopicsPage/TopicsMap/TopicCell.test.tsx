@@ -37,6 +37,16 @@ const renderCell = (
 };
 
 describe("TopicCell", () => {
+  it("shows the name and the share, not when the topic was created", () => {
+    const { button } = renderCell({ topic: makeTopic({ is_new: true }) });
+    expect(button).toHaveTextContent(
+      /^2Plan a garden layout30% share \(↑12pp\)$/,
+    );
+    expect(button).toHaveAccessibleName(
+      "2. Plan a garden layout, 30% share, share up 12 points in the last 7 days",
+    );
+  });
+
   it("marks the selected topic, points at the panel and selects on click", () => {
     const { button, onSelect } = renderCell({ selected: true });
     expect(button).toHaveAttribute("aria-current", "true");

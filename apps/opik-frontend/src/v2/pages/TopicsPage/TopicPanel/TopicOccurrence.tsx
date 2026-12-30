@@ -4,6 +4,7 @@ import { ChartConfig } from "@/ui/chart";
 import { ChartTooltipRenderHeaderArguments } from "@/shared/Charts/ChartTooltipContent/ChartTooltipContent";
 import LineChart from "@/shared/Charts/LineChart/LineChart";
 import {
+  formatOccurrenceYTick,
   renderOccurrenceTooltipHeader,
   renderOccurrenceXTick,
   XTickProps,
@@ -81,7 +82,8 @@ const TopicOccurrence: React.FC<TopicOccurrenceProps> = ({
           xAxisKey="day"
           renderTooltipHeader={renderTooltipHeader}
           showLegend={false}
-          showYAxis={false}
+          evenYTicks
+          customYTickFormatter={formatOccurrenceYTick}
           areaFill={AREA_FILL}
           xAxisProps={xAxisProps}
           className="h-[95px] w-full"

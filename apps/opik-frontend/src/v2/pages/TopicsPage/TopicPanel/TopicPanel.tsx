@@ -1,5 +1,5 @@
 import React from "react";
-import { ChartNoAxesColumn, Eye } from "lucide-react";
+import { ChartNoAxesColumn, Clock } from "lucide-react";
 import { TopicStats } from "@/types/topics";
 import { cn } from "@/lib/utils";
 import TopicChanges from "@/v2/pages/TopicsPage/TopicPanel/TopicChanges";
@@ -54,8 +54,8 @@ const TopicPanel: React.FC<TopicPanelProps> = ({
           <TopicMetaChip icon={ChartNoAxesColumn}>
             {`#${position} by ${SORT_LABELS[sort].toLowerCase()}`}
           </TopicMetaChip>
-          <TopicMetaChip icon={Eye}>
-            {`First seen ${formatTopicDate(topic.born)}`}
+          <TopicMetaChip icon={Clock}>
+            {`Topic created ${formatTopicDate(topic.born)}`}
           </TopicMetaChip>
         </div>
         <TopicChanges topic={topic} trend={trend} />

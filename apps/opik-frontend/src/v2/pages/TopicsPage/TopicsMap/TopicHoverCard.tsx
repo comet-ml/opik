@@ -1,7 +1,6 @@
 import React from "react";
-import { ChartPie, Eye, ListTree } from "lucide-react";
+import { ChartPie, Clock, ListTree } from "lucide-react";
 import { TopicStats } from "@/types/topics";
-import NewTag from "@/v2/pages/TopicsPage/Topic/NewTag";
 import RankBadge from "@/v2/pages/TopicsPage/Topic/RankBadge";
 import TopicMetric from "@/v2/pages/TopicsPage/TopicsMap/TopicMetric";
 import TopicSparkline from "@/v2/pages/TopicsPage/TopicsMap/TopicSparkline";
@@ -43,11 +42,6 @@ const TopicHoverCard: React.FC<TopicHoverCardProps> = ({
         <span className="comet-body-xs-accented min-w-0 break-words py-0.5 text-foreground-secondary">
           {topic.name}
         </span>
-        {topic.is_new && (
-          <span className="pt-0.5">
-            <NewTag />
-          </span>
-        )}
       </div>
       <div className="p-1">
         <div className="h-px bg-border" />
@@ -63,8 +57,8 @@ const TopicHoverCard: React.FC<TopicHoverCardProps> = ({
             )}
           </TopicMetric>
           <TopicMetric icon={ListTree}>{formatTraces(topic.count)}</TopicMetric>
-          <TopicMetric icon={Eye} title="First seen">
-            {formatTopicDate(topic.born)}
+          <TopicMetric icon={Clock}>
+            {`Topic created ${formatTopicDate(topic.born)}`}
           </TopicMetric>
         </div>
         {hasLine && (

@@ -7,7 +7,7 @@ export const MAP_HEIGHT = 506;
 // On a small screen the map takes the page's width, so it is a little taller.
 export const SMALL_MAP_HEIGHT = 560;
 export const MAP_GAP = 4;
-// Every cell has room for its badge, name and chips.
+// Every cell has room for its badge, name and share.
 export const MIN_CELL_AREA = (FULL_WIDTH + MAP_GAP) * (FULL_HEIGHT + MAP_GAP);
 
 export const getMapHeight = (isWide: boolean) =>

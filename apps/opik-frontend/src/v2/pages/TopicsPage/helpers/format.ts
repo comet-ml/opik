@@ -93,10 +93,8 @@ export const describeTopicTile = (
   const change = getTileChangePoints(trend);
   return compact([
     `${position}. ${topic.name}`,
-    topic.is_new && "new",
     `${formatShareChip(topic.share)} share`,
     change &&
       `share ${change > 0 ? "up" : "down"} ${Math.abs(change)} points in the last 7 days`,
-    `first seen ${formatTopicDate(topic.born)}`,
   ]).join(", ");
 };

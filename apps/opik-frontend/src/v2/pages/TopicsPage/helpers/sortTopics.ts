@@ -26,14 +26,9 @@ const byGrowth: Comparator = (a, b, trends) => {
   return byRank(a, b);
 };
 
-// First seen, newest first. Topics born on the same day follow by rank.
-const byFirstSeen: Comparator = (a, b) =>
-  b.born.localeCompare(a.born) || byRank(a, b);
-
 const COMPARATORS: Record<TOPICS_SORT, Comparator> = {
   [TOPICS_SORT.volume]: byRank,
   [TOPICS_SORT.growth]: byGrowth,
-  [TOPICS_SORT.firstSeen]: byFirstSeen,
 };
 
 export const sortTopics = (
