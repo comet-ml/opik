@@ -31,6 +31,21 @@ def test_llm_juries_judge_average_scores():
     assert result.value == pytest.approx(0.5)
 
 
+def test_llm_juries_judge__positional_output__reaches_judges_that_ignore_extra_keys():
+    class LengthJudge(PromptInjection):
+        def __init__(self) -> None:
+            super().__init__(track=False)
+
+        def score(self, output: str) -> ScoreResult:
+            return ScoreResult(name="length", value=len(output) / 10)
+
+    llm_juries = LLMJuriesJudge(judges=[LengthJudge()], track=False)
+
+    result = llm_juries.score("hello", input="a key LengthJudge does not declare")
+
+    assert result.value == pytest.approx(0.5)
+
+
 class NamedJudge(PromptInjection):
     """A model-free judge that emits one score under a chosen score name."""
 

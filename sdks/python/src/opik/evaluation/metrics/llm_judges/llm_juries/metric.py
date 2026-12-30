@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Optional
 
+from opik.evaluation import types as evaluation_types
+from opik.evaluation.metrics import arguments_helpers, arguments_validator
 from opik.evaluation.metrics.base_metric import BaseMetric
 from opik.evaluation.metrics.score_result import ScoreResult
 import opik.exceptions as exceptions
@@ -31,7 +33,7 @@ def _attribute_scores(scores: List[ScoreResult]) -> Dict[str, float]:
     return attributed
 
 
-class LLMJuriesJudge(BaseMetric):
+class LLMJuriesJudge(BaseMetric, arguments_validator.ScoreArgumentsValidator):
     """
     Aggregate multiple judge metrics into a consensus score.
 
@@ -82,7 +84,20 @@ class LLMJuriesJudge(BaseMetric):
             if precomputed is not None and judge in precomputed:
                 raw_result: Any = precomputed[judge]
             else:
-                raw_result = judge.score(*args, **kwargs)
+                # The jury accepts `**kwargs`, so it is offered every dataset key.
+                # Narrow them per judge, as `AggregatedMetric` does, or a judge that
+                # declares only what it needs fails with an `unexpected keyword
+                # argument` TypeError.
+                positional_arguments, keyword_arguments = (
+                    arguments_helpers.select_score_arguments(
+                        score_function=judge.score,
+                        kwargs=kwargs,
+                        score_name=judge.name,
+                    )
+                )
+                raw_result = judge.score(
+                    *args, *positional_arguments, **keyword_arguments
+                )
             judge_results = raw_result if isinstance(raw_result, list) else [raw_result]
 
             for result in judge_results:
@@ -112,3 +127,17 @@ class LLMJuriesJudge(BaseMetric):
         return ScoreResult(
             value=average, name=self.name, reason=reason, metadata=metadata
         )
+
+    def validate_score_arguments(
+        self,
+        score_kwargs: Dict[str, Any],
+        key_mapping: Optional[evaluation_types.ScoringKeyMappingType],
+    ) -> None:
+        # Runs before any judge is called, so a key that one judge is missing is
+        # reported by name without paying for the judges ahead of it.
+        for judge in self._judges:
+            arguments_validator.validate_score_arguments(
+                metric=judge,
+                kwargs=score_kwargs,
+                scoring_key_mapping=key_mapping,
+            )

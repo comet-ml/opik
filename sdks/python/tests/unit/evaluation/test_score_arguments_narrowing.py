@@ -226,3 +226,83 @@ def test_evaluate__aggregated_metric__narrows_arguments_for_each_wrapped_metric(
     score = result.test_results[0].score_results[0]
     assert score.scoring_failed is False
     assert score.value == 1.0
+
+
+class CountingJudge(base_metric.BaseMetric):
+    def __init__(self) -> None:
+        super().__init__(name="counting_judge", track=False)
+        self.calls = 0
+
+    def score(self, output: str, **ignored: Any) -> score_result.ScoreResult:
+        self.calls += 1
+        return score_result.ScoreResult(name=self.name, value=0.5)
+
+
+@pytest.mark.parametrize("track", [False, True])
+def test_evaluate__llm_juries_judge__narrows_arguments_for_each_judge(
+    fake_backend, track
+):
+    # LLMJuriesJudge declares **kwargs too, so its judges must be narrowed in turn.
+    from opik.evaluation.metrics import LLMJuriesJudge
+
+    jury = LLMJuriesJudge(
+        judges=[
+            CountingJudge(),
+            NarrowSignature(track=track),
+            PositionalOnlySignature(),
+        ],
+        track=track,
+    )
+
+    result = _run_evaluation([jury])
+
+    score = result.test_results[0].score_results[0]
+    assert score.scoring_failed is False
+    assert score.metadata["judge_scores"] == {
+        "counting_judge": 0.5,
+        "narrow_metric": 1.0,
+        "positional_only_metric": 0.1,
+    }
+
+
+def test_evaluate__llm_juries_judge__judge_with_kwargs_still_receives_everything(
+    fake_backend,
+):
+    from opik.evaluation.metrics import LLMJuriesJudge
+
+    received = {}
+
+    class RecordingJudge(base_metric.BaseMetric):
+        def __init__(self) -> None:
+            super().__init__(name="recording_judge", track=False)
+
+        def score(self, output: str, **kwargs: Any) -> score_result.ScoreResult:
+            received.update(kwargs)
+            return score_result.ScoreResult(name=self.name, value=1.0)
+
+    _run_evaluation([LLMJuriesJudge(judges=[RecordingJudge()], track=False)])
+
+    assert sorted(received) == ["expected_label", "id", "input"]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_evaluate__llm_juries_judge__missing_argument_raises_before_any_judge_runs(
+    fake_backend, nested
+):
+    from opik.evaluation.metrics import LLMJuriesJudge
+
+    counting_judge = CountingJudge()
+    narrow_judge = NarrowSignature()
+    if nested:
+        narrow_judge = LLMJuriesJudge(judges=[narrow_judge], track=False)
+    items = [dataset_item.DatasetItem(id="dataset-item-id-1", input="q", output="a")]
+
+    with pytest.raises(
+        exceptions.ScoreMethodMissingArguments, match="narrow_metric.*expected_label"
+    ):
+        _run_evaluation(
+            [LLMJuriesJudge(judges=[counting_judge, narrow_judge], track=False)],
+            items=items,
+        )
+
+    assert counting_judge.calls == 0
