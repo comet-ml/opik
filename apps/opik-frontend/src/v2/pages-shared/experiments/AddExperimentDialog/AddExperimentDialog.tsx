@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { keepPreviousData } from "@tanstack/react-query";
 import useAppStore from "@/store/AppStore";
-import useUserApiKey from "@/api/auth/useUserApiKey";
+import { useUserApiKeyState } from "@/api/auth/useUserApiKey";
 import { DropdownOption } from "@/types/shared";
 import { Checkbox } from "@/ui/checkbox";
 import CodeHighlighter from "@/shared/CodeHighlighter/CodeHighlighter";
@@ -20,6 +20,7 @@ import { buildDocsUrl } from "@/v2/lib/utils";
 import useProjectById from "@/api/projects/useProjectById";
 import { ExternalLink } from "lucide-react";
 import { Button } from "@/ui/button";
+import { Skeleton } from "@/ui/skeleton";
 import ExplainerDescription from "@/shared/ExplainerDescription/ExplainerDescription";
 import { useIsPhone } from "@/hooks/useIsPhone";
 import {
@@ -195,7 +196,13 @@ const AddExperimentDialog: React.FunctionComponent<
   } = usePermissions();
 
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
-  const apiKey = useUserApiKey({ enabled: open });
+  // The code carries the key, so it waits for the key rather than going out without it.
+  const {
+    apiKey,
+    isLoading: isApiKeyLoading,
+    isError: isApiKeyError,
+    retry: retryApiKey,
+  } = useUserApiKeyState({ enabled: open });
   const { isPhonePortrait } = useIsPhone();
   const { data: projectData } = useProjectById(
     { projectId: projectId! },
@@ -453,7 +460,16 @@ eval_results = evaluate(
   const renderExperimentCodeSection = () => (
     <div>
       <CodeSectionTitle>3. Create an Experiment</CodeSectionTitle>
-      {isPhonePortrait ? (
+      {isApiKeyLoading ? (
+        <Skeleton className="h-64 w-full" />
+      ) : isApiKeyError ? (
+        <div className="comet-body-xs flex items-center gap-1 text-muted-slate">
+          Couldn&apos;t load your API key.
+          <Button variant="link" size="3xs" onClick={retryApiKey}>
+            Try again
+          </Button>
+        </div>
+      ) : isPhonePortrait ? (
         <CodeBlockWithHeader title="Python" copyText={codeWithConfigToCopy}>
           <CodeHighlighter
             data={codeWithConfig}

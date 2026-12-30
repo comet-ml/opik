@@ -8,11 +8,21 @@ vi.mock("@/store/AppStore", () => ({
     selector({ activeWorkspaceName: "test-workspace" }),
 }));
 
-const mockUseUserApiKey = vi.fn((options?: { enabled?: boolean }) =>
-  options?.enabled === false ? "" : "test-api-key",
+const mockRetry = vi.fn();
+let mockKeyState = {
+  apiKey: "test-api-key",
+  isLoading: false,
+  isError: false,
+  retry: mockRetry,
+};
+const mockUseUserApiKeyState = vi.fn((options?: { enabled?: boolean }) =>
+  options?.enabled === false
+    ? { ...mockKeyState, apiKey: "", isLoading: false, isError: false }
+    : mockKeyState,
 );
 vi.mock("@/api/auth/useUserApiKey", () => ({
-  default: (options?: { enabled?: boolean }) => mockUseUserApiKey(options),
+  useUserApiKeyState: (options?: { enabled?: boolean }) =>
+    mockUseUserApiKeyState(options),
 }));
 
 vi.mock("@/contexts/PermissionsContext", () => ({
@@ -106,6 +116,13 @@ const renderDialog = () =>
 describe("AddExperimentDialog", () => {
   beforeEach(() => {
     mockIsPhone = false;
+    mockRetry.mockClear();
+    mockKeyState = {
+      apiKey: "test-api-key",
+      isLoading: false,
+      isError: false,
+      retry: mockRetry,
+    };
   });
 
   it("loads the API key only while it is open", () => {
@@ -116,12 +133,31 @@ describe("AddExperimentDialog", () => {
         projectId="project-1"
       />,
     );
-    expect(mockUseUserApiKey).toHaveBeenLastCalledWith({ enabled: false });
+    expect(mockUseUserApiKeyState).toHaveBeenLastCalledWith({ enabled: false });
 
     rerender(
       <AddExperimentDialog open setOpen={vi.fn()} projectId="project-1" />,
     );
-    expect(mockUseUserApiKey).toHaveBeenLastCalledWith({ enabled: true });
+    expect(mockUseUserApiKeyState).toHaveBeenLastCalledWith({ enabled: true });
+  });
+
+  it("holds the experiment code back while the API key loads", () => {
+    mockKeyState = { ...mockKeyState, apiKey: "", isLoading: true };
+    renderDialog();
+
+    expect(screen.queryByTestId("experiment-code")).not.toBeInTheDocument();
+  });
+
+  it("says the API key couldn't load and retries on request", () => {
+    mockKeyState = { ...mockKeyState, apiKey: "", isError: true };
+    renderDialog();
+
+    expect(screen.queryByTestId("experiment-code")).not.toBeInTheDocument();
+    expect(screen.getByText("Couldn't load your API key.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(mockRetry).toHaveBeenCalledOnce();
   });
 
   it("orders evaluators in the snippet by the explanation list, not by click order", () => {
