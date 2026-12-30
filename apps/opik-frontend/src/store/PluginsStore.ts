@@ -53,6 +53,7 @@ type PluginStore = {
   getGuardrailsEnabled:
     | ((workspaceName: string, signal?: AbortSignal) => Promise<boolean>)
     | null;
+  getUserApiKey: ((signal?: AbortSignal) => Promise<string>) | null;
   init: unknown;
   collectRoutes: (parents: PluginRouteParents) => AnyRoute[];
   sidebarSections: PluginSidebarSection[];
@@ -84,6 +85,7 @@ const PLUGIN_NAMES = [
   "sendOnboardingEmail",
   "getOllieCredits",
   "getGuardrailsEnabled",
+  "getUserApiKey",
   "init",
 ];
 
@@ -133,6 +135,7 @@ const usePluginsStore = create<PluginStore>((set) => ({
   sendOnboardingEmail: null,
   getOllieCredits: null,
   getGuardrailsEnabled: null,
+  getUserApiKey: null,
   init: null,
   collectRoutes: (parents) =>
     ACTIVE_MANIFESTS.flatMap((manifest) => manifest.routes?.(parents) ?? []),

@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { keepPreviousData } from "@tanstack/react-query";
-import useAppStore, { useUserApiKey } from "@/store/AppStore";
+import useAppStore from "@/store/AppStore";
+import { useUserApiKeyState } from "@/api/auth/useUserApiKey";
 import { DropdownOption } from "@/types/shared";
 import { Checkbox } from "@/ui/checkbox";
 import CodeHighlighter from "@/shared/CodeHighlighter/CodeHighlighter";
@@ -19,6 +20,8 @@ import { buildDocsUrl } from "@/v2/lib/utils";
 import useProjectById from "@/api/projects/useProjectById";
 import { ExternalLink } from "lucide-react";
 import { Button } from "@/ui/button";
+import { Skeleton } from "@/ui/skeleton";
+import ApiKeyLoadError from "@/shared/ApiKeyLoadError/ApiKeyLoadError";
 import ExplainerDescription from "@/shared/ExplainerDescription/ExplainerDescription";
 import { useIsPhone } from "@/hooks/useIsPhone";
 import {
@@ -194,7 +197,13 @@ const AddExperimentDialog: React.FunctionComponent<
   } = usePermissions();
 
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
-  const apiKey = useUserApiKey();
+  // The code carries the key, so it waits for the key rather than going out without it.
+  const {
+    apiKey,
+    isLoading: isApiKeyLoading,
+    isError: isApiKeyError,
+    retry: retryApiKey,
+  } = useUserApiKeyState({ enabled: open });
   const { isPhonePortrait } = useIsPhone();
   const { data: projectData } = useProjectById(
     { projectId: projectId! },
@@ -452,7 +461,11 @@ eval_results = evaluate(
   const renderExperimentCodeSection = () => (
     <div>
       <CodeSectionTitle>3. Create an Experiment</CodeSectionTitle>
-      {isPhonePortrait ? (
+      {isApiKeyLoading ? (
+        <Skeleton className="h-64 w-full" />
+      ) : isApiKeyError ? (
+        <ApiKeyLoadError retry={retryApiKey} />
+      ) : isPhonePortrait ? (
         <CodeBlockWithHeader title="Python" copyText={codeWithConfigToCopy}>
           <CodeHighlighter
             data={codeWithConfig}

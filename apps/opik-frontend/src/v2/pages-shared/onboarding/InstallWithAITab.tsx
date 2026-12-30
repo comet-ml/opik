@@ -1,5 +1,8 @@
 import React from "react";
-import { useUserApiKey, useActiveWorkspaceName } from "@/store/AppStore";
+import { useActiveWorkspaceName } from "@/store/AppStore";
+import { useUserApiKeyState } from "@/api/auth/useUserApiKey";
+import { Skeleton } from "@/ui/skeleton";
+import ApiKeyLoadError from "@/shared/ApiKeyLoadError/ApiKeyLoadError";
 import { buildDocsUrl } from "@/v2/lib/utils";
 import TimelineStep from "@/shared/TimelineStep/TimelineStep";
 import CodeSnippet from "@/shared/CodeSnippet/CodeSnippet";
@@ -28,7 +31,9 @@ const InstallWithAITab: React.FC<InstallWithAITabProps> = ({
   progress,
   onPromptAction,
 }) => {
-  const apiKey = useUserApiKey();
+  // The prompt carries the key, so it waits for the key rather than going out without it.
+  const { apiKey, isLoading, isError, retry } = useUserApiKeyState();
+  const isPromptReady = !isLoading && !isError;
   const workspaceName = useActiveWorkspaceName();
   const trackOnboardingEvent = useTrackOnboardingEvent();
 
@@ -63,16 +68,22 @@ const InstallWithAITab: React.FC<InstallWithAITabProps> = ({
               <h4 className="comet-body-s-accented">
                 Give this prompt to your coding agent
               </h4>
-              <div className="-my-1">
-                <OpenPromptButton prompt={prompt} onAction={onPromptAction} />
-              </div>
+              {isPromptReady && (
+                <div className="-my-1">
+                  <OpenPromptButton prompt={prompt} onAction={onPromptAction} />
+                </div>
+              )}
             </div>
-            <CodeSnippet
-              title="Prompt"
-              code={displayedPrompt}
-              copyText={prompt}
-              onCopy={handleSnippetCopy}
-            />
+            {isLoading && <Skeleton className="h-32 w-full" />}
+            {isError && <ApiKeyLoadError retry={retry} />}
+            {isPromptReady && (
+              <CodeSnippet
+                title="Prompt"
+                code={displayedPrompt}
+                copyText={prompt}
+                onCopy={handleSnippetCopy}
+              />
+            )}
           </div>
         </TimelineStep>
 

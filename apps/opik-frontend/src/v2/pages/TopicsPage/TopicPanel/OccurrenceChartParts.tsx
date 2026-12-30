@@ -1,7 +1,10 @@
 import React from "react";
 import { ChartTooltipRenderHeaderArguments } from "@/shared/Charts/ChartTooltipContent/ChartTooltipContent";
 import { TODAY_SO_FAR } from "@/v2/pages/TopicsPage/constants";
-import { formatTopicDate } from "@/v2/pages/TopicsPage/helpers/format";
+import {
+  formatTopicDate,
+  formatTraceCount,
+} from "@/v2/pages/TopicsPage/helpers/format";
 
 export type XTickProps = {
   x?: number;
@@ -44,6 +47,11 @@ export const renderOccurrenceXTick = ({
     {payload ? formatOccurrenceDay(payload.value, todayDay) : null}
   </text>
 );
+
+// A low maximum splits the axis into fractions, and a count has none: only the whole ticks get a label. The default
+// format rounds them, so a topic with one trace a day would read 0, 0, 1, 1, 1.
+export const formatOccurrenceYTick = (value: number) =>
+  Number.isInteger(value) ? formatTraceCount(value) : "";
 
 // The tooltip names the day as the x-axis does, not as the raw YYYY-MM-DD.
 export const renderOccurrenceTooltipHeader = ({

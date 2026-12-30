@@ -23,9 +23,24 @@ let isPhone = false;
 let canLogTraceSpanThread = true;
 let projectQuery: { data?: { name: string }; isPending: boolean };
 let flags: Record<string, string | undefined> = {};
+let apiKey = "test-api-key";
 
 vi.mock("posthog-js/react", () => ({
   useFeatureFlagVariantKey: (key: string) => flags[key],
+}));
+
+let keyState = { isLoading: false, isError: false };
+const retryApiKey = vi.fn();
+const useUserApiKeyState = vi.fn((_options: { enabled?: boolean }) => ({
+  apiKey,
+  ...keyState,
+  retry: retryApiKey,
+}));
+
+vi.mock("@/api/auth/useUserApiKey", () => ({
+  default: () => apiKey,
+  useUserApiKeyState: (options: { enabled?: boolean }) =>
+    useUserApiKeyState(options),
 }));
 
 vi.mock("@/hooks/useIsPhone", () => ({
@@ -115,8 +130,9 @@ describe("IntegrationDetailsDialog", () => {
     useAppStore.setState({
       activeProjectId: "test-project-id",
       activeWorkspaceName: "test-workspace",
-      user: { ...useAppStore.getState().user, apiKey: "test-api-key" },
     });
+    apiKey = "test-api-key";
+    keyState = { isLoading: false, isError: false };
   });
 
   afterEach(() => {
@@ -144,9 +160,7 @@ describe("IntegrationDetailsDialog", () => {
   );
 
   it("hides Run without an API key", () => {
-    useAppStore.setState({
-      user: { ...useAppStore.getState().user, apiKey: "" },
-    });
+    apiKey = "";
     renderDialog("openai");
     expect(queryRunButton()).not.toBeInTheDocument();
   });
@@ -164,10 +178,8 @@ describe("IntegrationDetailsDialog", () => {
 
   it.each(["test-api-key", ""])(
     "copies code that logs to the user's project and never holds the API key (%j)",
-    (apiKey) => {
-      useAppStore.setState({
-        user: { ...useAppStore.getState().user, apiKey },
-      });
+    (key) => {
+      apiKey = key;
       for (const { id } of INTEGRATIONS.filter(({ code }) => code)) {
         vi.mocked(copy).mockClear();
         const { unmount } = renderDialog(id);
@@ -201,9 +213,7 @@ describe("IntegrationDetailsDialog", () => {
   });
 
   it("doesn't mention an API key when the user has none", () => {
-    useAppStore.setState({
-      user: { ...useAppStore.getState().user, apiKey: "" },
-    });
+    apiKey = "";
     renderDialog("gemini");
     expect(screen.queryByText(/API key/)).not.toBeInTheDocument();
     expect(
@@ -236,6 +246,52 @@ describe("IntegrationDetailsDialog", () => {
     expect(
       screen.queryByRole("button", { name: "Open in Claude" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("loads the API key only while an integration is open", () => {
+    renderDialog("gemini");
+    expect(useUserApiKeyState).toHaveBeenLastCalledWith({ enabled: true });
+
+    cleanup();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <IntegrationDetailsDialog onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(useUserApiKeyState).toHaveBeenLastCalledWith({ enabled: false });
+  });
+
+  it("holds the coding agent prompt and the code back while the API key loads", () => {
+    keyState = { isLoading: true, isError: false };
+    renderDialog("gemini");
+
+    expect(
+      screen.queryByRole("button", { name: "Open in Claude" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Copy code" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Run the following code to get started/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Couldn't load your API key."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers one retry instead of the prompt and the code when the API key fails to load", () => {
+    keyState = { isLoading: false, isError: true };
+    renderDialog("gemini");
+
+    expect(
+      screen.queryByRole("button", { name: "Open in Claude" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Run the following code to get started/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("Couldn't load your API key.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retryApiKey).toHaveBeenCalledOnce();
   });
 
   it.each([EXAMPLE_RUNS.openai, EXAMPLE_RUNS.anthropic])(

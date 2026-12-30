@@ -1,7 +1,7 @@
 import { APIWorkspaceMember } from "@/plugins/comet/useWorkspaceMembers";
 
 export interface User {
-  apiKeys: string[];
+  apiKeys?: string[];
   defaultWorkspace: string;
   email: string;
   emailVerificationRequired?: boolean;
