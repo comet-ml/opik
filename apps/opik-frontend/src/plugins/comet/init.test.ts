@@ -3,8 +3,9 @@ import * as Sentry from "@sentry/react";
 
 vi.mock("@sentry/react", () => ({
   init: vi.fn(),
-  browserTracingIntegration: vi.fn(),
+  tanstackRouterBrowserTracingIntegration: vi.fn(),
 }));
+vi.mock("@/v2/router", () => ({ router: {} }));
 vi.mock("@/plugins/comet/analytics/gtm", () => ({ initGTM: vi.fn() }));
 vi.mock("@/plugins/comet/analytics/reo", () => ({ initReo: vi.fn() }));
 vi.mock("@/plugins/comet/posthog", () => ({ initPosthog: vi.fn() }));

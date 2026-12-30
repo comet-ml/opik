@@ -1,5 +1,6 @@
 import React, { lazy } from "react";
 import * as Sentry from "@sentry/react";
+import posthog from "posthog-js";
 import {
   createRootRoute,
   createRoute,
@@ -795,5 +796,17 @@ export const router = createRouter({
     });
   },
 });
+
+// PostHog starts after the router, too late to see its page changes, so the router reports them.
+let reportedPathname = window.location.pathname;
+router.history.subscribe(() =>
+  // The router updates the address in a microtask of its own, queued just before this one.
+  queueMicrotask(() => {
+    const { pathname } = window.location;
+    if (pathname === reportedPathname) return;
+    reportedPathname = pathname;
+    if (posthog.__loaded) posthog.capture("$pageview");
+  }),
+);
 
 export type AppRouter = typeof router;

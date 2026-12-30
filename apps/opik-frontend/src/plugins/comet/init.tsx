@@ -2,6 +2,7 @@
 
 import * as Sentry from "@sentry/react";
 import { APP_VERSION } from "@/constants/app";
+import { router } from "@/v2/router";
 import { initGTM } from "@/plugins/comet/analytics/gtm";
 import { initReo } from "@/plugins/comet/analytics/reo";
 import { initPosthog } from "@/plugins/comet/posthog";
@@ -34,7 +35,7 @@ loadScript(location.origin + `/config.js?version=${new Date().getTime()}`).then(
     if (sentryDsn && isProduction() && !isOnPremise()) {
       Sentry.init({
         dsn: sentryDsn,
-        integrations: [Sentry.browserTracingIntegration()],
+        integrations: [Sentry.tanstackRouterBrowserTracingIntegration(router)],
         tracesSampleRate: 1.0,
         release: APP_VERSION,
       });
