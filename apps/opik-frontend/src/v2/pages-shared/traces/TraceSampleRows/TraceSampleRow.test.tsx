@@ -33,7 +33,7 @@ const renderRow = (input: unknown, variant: TraceSampleRowsVariant) =>
   );
 
 // The API cuts a long input at a fixed length and sends the rest as a string.
-const cut = (input: object) => JSON.stringify(input).slice(0, 10001);
+const cut = (input: unknown) => JSON.stringify(input).slice(0, 10001);
 const LONG_TEXT = "Tulips like cold winters. ".repeat(500);
 const SYSTEM_MESSAGE = { role: "system", content: "You are a gardener." };
 const QUESTION = "When do I plant tulips?";
@@ -85,11 +85,49 @@ describe("TraceSampleRow", () => {
       },
       QUESTION,
     ],
+    [
+      "the last user message of an OpenAI Agents input",
+      {
+        input: [
+          { role: "user", content: "Hi" },
+          { role: "assistant", content: "Hello!" },
+          { role: "user", content: QUESTION },
+        ],
+      },
+      QUESTION,
+    ],
+    [
+      "the last user message of an OpenAI Responses input with content parts",
+      {
+        model: "gpt-5",
+        input: [
+          { role: "user", content: "Hi" },
+          { role: "assistant", content: "Hello!" },
+          { role: "user", content: [{ type: "input_text", text: QUESTION }] },
+        ],
+      },
+      QUESTION,
+    ],
     ["a plain string", QUESTION, QUESTION],
     [
       "a text that starts with a bracket",
       { question: "[urgent] My tulips are late" },
       "[urgent] My tulips are late",
+    ],
+    [
+      "a text that starts with JSON, in a field",
+      { question: '{"order": 12} why does this fail?' },
+      '{"order": 12} why does this fail?',
+    ],
+    [
+      "a text that starts with JSON, as the whole input",
+      '["a", "b]"] which one is sorted?',
+      '["a", "b]"] which one is sorted?',
+    ],
+    [
+      "a text that starts with a quote",
+      '"Cold" tulips: when do I plant them?',
+      '"Cold" tulips: when do I plant them?',
     ],
   ])("leads the compact row with the request text: %s", (_, input, text) => {
     renderRow(input, "compact");
@@ -112,6 +150,8 @@ describe("TraceSampleRow", () => {
     ["a chat with only a system prompt", [SYSTEM_MESSAGE]],
     ["a list that is not a chat", [["tulips", "roses"], "daisies"]],
     ["a cut input with no complete text", cut({ context: LONG_TEXT })],
+    ["a cut plain text", cut(`Tulips like "cold".\n${LONG_TEXT}`)],
+    ["a cut list of numbers", cut(Array(5000).fill(123456))],
     [
       "a cut chat, where the first complete text is the system prompt",
       cut({
