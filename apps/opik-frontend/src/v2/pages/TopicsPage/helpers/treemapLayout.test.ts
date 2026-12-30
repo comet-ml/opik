@@ -26,7 +26,7 @@ const overlap = (a: TreemapRect, b: TreemapRect) => {
 
 const WEIGHTS = [228, 71, 64, 58, 55, 30, 12, 8, 5, 2];
 
-// The map's own minimum: room for a cell's chips.
+// The map's own minimum: room for a cell's share.
 const MAP_MIN_AREA = (FULL_WIDTH + GAP) * (FULL_HEIGHT + GAP);
 // The top 10 topics of a project, by traces.
 const TEN = [2374, 1781, 1632, 1187, 1039, 890, 742, 594, 593, 445];
@@ -78,9 +78,9 @@ describe("treemapLayout", () => {
   });
 
   it.each([544, 1100])(
-    "leaves room under a two-line name for the chips, at %i px",
+    "leaves room under a three-line name for the share, at %i px",
     (width) => {
-      // Badge, a two-line name and two lines of chips need 104 px.
+      // Badge, a three-line name and the share need 104 px.
       mapLayout(TEN, width).forEach((r) =>
         expect(r.height + EPS).toBeGreaterThanOrEqual(104),
       );

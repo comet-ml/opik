@@ -1,6 +1,5 @@
 import React from "react";
 import { TopicStats } from "@/types/topics";
-import NewTag from "@/v2/pages/TopicsPage/Topic/NewTag";
 import RankBadge from "@/v2/pages/TopicsPage/Topic/RankBadge";
 
 type TopicPanelHeaderProps = {
@@ -21,7 +20,6 @@ const TopicPanelHeader: React.FC<TopicPanelHeaderProps> = ({
       >
         {topic.name}
       </h2>
-      {topic.is_new && <NewTag />}
     </div>
   </div>
 );

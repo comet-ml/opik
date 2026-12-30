@@ -14,7 +14,7 @@ import {
 // Ten made-up weights, laid out as the map lays out real topics.
 const TILE_WEIGHTS = [30, 18, 14, 10, 8, 6, 5, 4, 3, 2];
 
-// The map's tiles with a badge and, where they fit, name and chip lines.
+// The map's tiles with a badge and, where they fit, name and share lines.
 const TopicsMapSkeleton: React.FC<{ height: number }> = ({ height }) => {
   const [width, setWidth] = useState(0);
   const { ref } = useObserveResizeNode<HTMLDivElement>(
