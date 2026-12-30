@@ -44,7 +44,7 @@ export const formatTraceCount = (count: number) =>
 export const formatTraces = (count: number) =>
   `${formatTraceCount(count)} ${count === 1 ? "trace" : "traces"}`;
 
-const getPointsSign = (rounded: number) => {
+export const getPointsSign = (rounded: number) => {
   if (rounded > 0) return "+";
   if (rounded < 0) return "−";
   return "±";

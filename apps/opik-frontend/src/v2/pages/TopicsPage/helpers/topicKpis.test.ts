@@ -31,8 +31,8 @@ const makeStats = (current: Period, previous: Period): KpiMetric[] => {
   ];
 };
 
-const getKpis = (current: Period, previous: Period = {}, canCompare = true) =>
-  getTopicKpis(makeStats(current, previous), canCompare);
+const getKpis = (current: Period, previous: Period = {}, hasTrend = true) =>
+  getTopicKpis(makeStats(current, previous), hasTrend);
 
 describe("getLastWeekInterval", () => {
   it("is the 7 full UTC days before today", () => {
@@ -126,16 +126,25 @@ describe("getTopicKpis", () => {
     });
   });
 
-  it("keeps 0 as a value when there are traces", () => {
-    const kpis = getKpis({ errors: 0, cost: 0 }, { errors: 0, cost: 0 });
-    expect(kpis.errors).toEqual({
+  it("keeps an error rate of 0 as a value when there are traces", () => {
+    expect(getKpis({ errors: 0 }, { errors: 0 }).errors).toEqual({
       value: "0%",
       change: { value: 0, text: "±0pp" },
     });
-    expect(kpis.avg_cost).toEqual({
-      value: "$0",
-      change: { value: 0, text: "±0%" },
+  });
+
+  it("has no cost when the API sends 0, as for a model with no known price", () => {
+    expect(getKpis({ cost: 0 }).avg_cost).toEqual({
+      value: null,
+      change: null,
     });
+  });
+
+  it("compares two weeks of 10 traces each", () => {
+    const kpis = getKpis({ count: 10 }, { count: 10 });
+    expect(kpis.errors.change).not.toBeNull();
+    expect(kpis.avg_duration.change).not.toBeNull();
+    expect(kpis.avg_cost.change).not.toBeNull();
   });
 
   it.each([
@@ -144,9 +153,17 @@ describe("getTopicKpis", () => {
       { count: 0, errors: 0, duration: null, cost: 0 },
       true,
     ],
+    ["9 traces in the 7 days before", { count: 9 }, true],
     ["weeks that cannot be compared", {}, false],
-  ])("shows values without a change with %s", (_, previous, canCompare) => {
-    const kpis = getKpis({}, previous, canCompare);
+  ])("shows values without a change with %s", (_, previous, hasTrend) => {
+    const kpis = getKpis({}, previous, hasTrend);
+    expect(kpis.errors).toEqual({ value: "5%", change: null });
+    expect(kpis.avg_duration).toEqual({ value: "2s", change: null });
+    expect(kpis.avg_cost).toEqual({ value: "$1.00", change: null });
+  });
+
+  it("shows values without a change with 9 traces in the last 7 days", () => {
+    const kpis = getKpis({ count: 9, cost: 9 });
     expect(kpis.errors).toEqual({ value: "5%", change: null });
     expect(kpis.avg_duration).toEqual({ value: "2s", change: null });
     expect(kpis.avg_cost).toEqual({ value: "$1.00", change: null });

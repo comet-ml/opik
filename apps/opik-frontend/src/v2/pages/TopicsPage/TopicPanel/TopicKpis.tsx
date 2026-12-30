@@ -64,7 +64,7 @@ const TopicKpis: React.FC<TopicKpisProps> = ({ topic, trend, projectId }) => {
     },
     { staleTime: TOPICS_STALE_TIME, refetchOnWindowFocus: false },
   );
-  // The Weekly change card already says why two weeks cannot be compared.
+  // The Weekly change card already says why the topic has no trend.
   const kpis = data && getTopicKpis(data.stats, trend?.noChange === null);
 
   return (
