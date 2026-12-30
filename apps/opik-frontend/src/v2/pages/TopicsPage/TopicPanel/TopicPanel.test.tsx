@@ -13,6 +13,10 @@ vi.mock("@/v2/pages/TopicsPage/TopicPanel/TopicSampleTraces", () => ({
   default: () => null,
 }));
 
+vi.mock("@/v2/pages/TopicsPage/TopicPanel/TopicKpis", () => ({
+  default: () => null,
+}));
+
 import TopicPanel from "./TopicPanel";
 
 const renderPanel = (
