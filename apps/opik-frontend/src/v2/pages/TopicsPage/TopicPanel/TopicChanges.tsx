@@ -1,6 +1,8 @@
 import React from "react";
 import { ChartPie, TrendingUpDown } from "lucide-react";
 import { TopicStats } from "@/types/topics";
+import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
+import { SHARE_HINT } from "@/v2/pages/TopicsPage/constants";
 import {
   formatPoints,
   formatShareChip,
@@ -23,9 +25,13 @@ type TopicChangesProps = {
 const TopicChanges: React.FC<TopicChangesProps> = ({ topic, trend }) => (
   <dl className="grid grid-cols-2 gap-2">
     <TopicStatCard icon={ChartPie} title="Traffic">
-      <span className={VALUE_CLASS}>{`${formatShareChip(
-        topic.share,
-      )} share`}</span>
+      <TooltipWrapper content={SHARE_HINT}>
+        <span
+          tabIndex={0}
+          aria-description={SHARE_HINT}
+          className={VALUE_CLASS}
+        >{`${formatShareChip(topic.share)} share`}</span>
+      </TooltipWrapper>
       <span className={NOTE_CLASS}>{formatTraces(topic.count)}</span>
     </TopicStatCard>
     <TopicStatCard icon={TrendingUpDown} title="Weekly change">

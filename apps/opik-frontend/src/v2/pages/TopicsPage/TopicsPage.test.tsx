@@ -5,6 +5,7 @@ import { AxiosError, AxiosResponse } from "axios";
 import { QueryParamProvider } from "use-query-params";
 import { WindowHistoryAdapter } from "use-query-params/adapters/window";
 import { THEME_MODE } from "@/constants/theme";
+import { TooltipProvider } from "@/ui/tooltip";
 import {
   PROJECT_TOPICS_STATUS,
   ProjectTopics,
@@ -177,6 +178,7 @@ const renderPage = (search = "") => {
     <QueryParamProvider adapter={WindowHistoryAdapter}>
       <TopicsPage />
     </QueryParamProvider>,
+    { wrapper: TooltipProvider },
   );
 };
 

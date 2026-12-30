@@ -4,6 +4,7 @@ import useTopicsSeen from "@/hooks/useTopicsSeen";
 import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import { ProjectTopics } from "@/types/topics";
 import { useActiveWorkspaceName } from "@/store/AppStore";
+import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import PageBodyScrollContainer from "@/v2/layout/PageBodyScrollContainer/PageBodyScrollContainer";
 import TopicsFirstRun from "@/v2/pages/TopicsPage/FirstRun/TopicsFirstRun";
 import TopicsPageSkeleton from "@/v2/pages/TopicsPage/TopicsPageSkeleton";
@@ -14,6 +15,7 @@ import TopicsEmptyWindow from "@/v2/pages/TopicsPage/states/TopicsEmptyWindow";
 import TopicsLoadError from "@/v2/pages/TopicsPage/states/TopicsLoadError";
 import TopicsNotFound from "@/v2/pages/TopicsPage/states/TopicsNotFound";
 import TopicsTooLarge from "@/v2/pages/TopicsPage/states/TopicsTooLarge";
+import { TOPICS_HINT } from "@/v2/pages/TopicsPage/constants";
 import { getFirstBuild } from "@/v2/pages/TopicsPage/helpers/firstBuild";
 import {
   getTopicsPageState,
@@ -124,9 +126,15 @@ const TopicsPage: React.FC = () => {
   return (
     <PageBodyScrollContainer className="flex flex-col">
       <div className="flex shrink-0 flex-col gap-1 px-4 pb-4 pt-3">
-        <h1 className="comet-body-accented truncate break-words leading-5 text-foreground-secondary">
-          Topics
-        </h1>
+        <TooltipWrapper content={TOPICS_HINT}>
+          <h1
+            tabIndex={0}
+            aria-description={TOPICS_HINT}
+            className="comet-body-accented self-start leading-5 text-foreground-secondary"
+          >
+            Topics
+          </h1>
+        </TooltipWrapper>
         {isRetrying && (
           <p className="comet-body-s text-muted-slate" role="status">
             Topics are busy. Retrying…

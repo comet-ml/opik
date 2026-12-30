@@ -1,6 +1,7 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { TooltipProvider } from "@/ui/tooltip";
 import { makeTopic } from "@/v2/pages/TopicsPage/__fixtures__/topics";
 import { TOPICS_SORT } from "@/v2/pages/TopicsPage/constants";
 import { NO_CHANGE_REASON } from "@/v2/pages/TopicsPage/helpers/trend";
@@ -29,6 +30,7 @@ const renderPanel = (
       windowFrom="2026-10-06"
       {...overrides}
     />,
+    { wrapper: TooltipProvider },
   );
 
 describe("TopicPanel", () => {
