@@ -92,24 +92,41 @@ export type OpikEventName = OpikEventValues extends never
   ? string
   : OpikEventValues;
 
+type EventProperties = Record<string, unknown>;
+
+// A page can open before Segment starts, so its first events wait here. Installs without Segment never
+// send them, which is why the list has a limit.
+const MAX_WAITING_EVENTS = 50;
+const waitingEvents: Array<[OpikEventName, EventProperties]> = [];
+
+const sendEvent = (event: OpikEventName, properties: EventProperties) => {
+  const prefixedEvent = event.startsWith(EVENT_PREFIX)
+    ? event
+    : EVENT_PREFIX + event;
+  const environment =
+    window.environmentVariablesOverwrite?.OPIK_ANALYTICS_ENVIRONMENT;
+
+  window.analytics.track(prefixedEvent, { ...properties, environment });
+};
+
 export const trackEvent = (
   event: OpikEventName,
-  properties?: Record<string, unknown>,
+  properties?: EventProperties,
 ) => {
   try {
-    if (!window.analytics) return;
-
-    const prefixedEvent = event.startsWith(EVENT_PREFIX)
-      ? event
-      : EVENT_PREFIX + event;
-
-    const environment =
-      window.environmentVariablesOverwrite?.OPIK_ANALYTICS_ENVIRONMENT;
     const workspace = useAppStore.getState().activeWorkspaceName || undefined;
-    const enrichedProperties = { ...properties, workspace, environment };
+    const enrichedProperties = { ...properties, workspace };
 
-    window.analytics.track(prefixedEvent, enrichedProperties);
+    if (window.analytics) {
+      sendEvent(event, enrichedProperties);
+    } else if (waitingEvents.length < MAX_WAITING_EVENTS) {
+      waitingEvents.push([event, enrichedProperties]);
+    }
   } catch {
     // no-op when Segment isn't available
   }
+};
+
+export const sendWaitingEvents = () => {
+  waitingEvents.splice(0).forEach((waiting) => sendEvent(...waiting));
 };
