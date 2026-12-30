@@ -60,7 +60,8 @@ public class FreeModelServiceProvider implements LlmServiceProvider {
                 clientGenerator.newOpenAiClient(config, httpClientBuilders.builder()),
                 freeModelConfig.getActualModel(),
                 freeModelConfig.isReasoningModel(),
-                lowestCatalogEffort().orElse(FreeModelConfig.OPENAI_REASONING_MODEL_EFFORT));
+                lowestCatalogEffort().orElse(FreeModelConfig.OPENAI_REASONING_MODEL_EFFORT),
+                freeModelConfig);
     }
 
     @Override
@@ -113,6 +114,8 @@ public class FreeModelServiceProvider implements LlmServiceProvider {
                         ? Optional.of(FreeModelConfig.OPENAI_REASONING_MODEL_EFFORT)
                         : Optional.empty())
                 .ifPresent(builder::reasoningEffort);
+
+        Optional.ofNullable(freeModelConfig.capAnswerTokens(null)).ifPresent(builder::maxCompletionTokens);
 
         return builder.build();
     }

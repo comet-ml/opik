@@ -176,7 +176,9 @@ class FeedbackDefinitionServiceImpl implements FeedbackDefinitionService {
 
                 var dao = handle.attach(FeedbackDefinitionDAO.class);
 
-                dao.findById(id, workspaceId).orElseThrow(this::createNotFoundError);
+                if (dao.findById(id, workspaceId).isEmpty()) {
+                    throw createNotFoundError();
+                }
 
                 FeedbackDefinitionModel<?> model = switch (feedback) {
                     case FeedbackDefinition.NumericalFeedbackDefinition numerical ->

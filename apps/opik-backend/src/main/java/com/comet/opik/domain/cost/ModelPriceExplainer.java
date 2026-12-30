@@ -50,9 +50,10 @@ class ModelPriceExplainer {
     private CustomModelPriceResolution.CustomModelPriceResolutionBuilder withBreakdown(
             CustomModelPriceResolution.CustomModelPriceResolutionBuilder resolution,
             CustomModelPriceResolveRequest request, Map<String, Integer> usage, PriceLayers layers) {
-        Optional<ModelPriceResolver.PriceMatch> match = ModelPriceResolver.resolve(request.model(),
-                request.provider(), layers);
-        String provider = ProviderRegistry.resolve(request.provider(), request.model()).orElse(null);
+        Optional<String> resolvedProvider = ProviderRegistry.resolve(request.provider(), request.model());
+        Optional<ModelPriceResolver.PriceMatch> match = ModelPriceResolver.resolveForProvider(request.model(),
+                resolvedProvider, layers);
+        String provider = resolvedProvider.orElse(null);
         SpanUsage spanUsage = SpanUsageFactory.create(provider, usage);
         int tierBasis = SpanCostCalculator.tierBasis(spanUsage);
         CustomModelPriceMatch matched = match.map(ModelPriceExplainer::matchOf).orElse(null);

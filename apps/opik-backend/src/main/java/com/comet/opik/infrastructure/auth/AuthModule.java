@@ -6,6 +6,7 @@ import com.comet.opik.domain.WorkspacePermissionsService;
 import com.comet.opik.infrastructure.AuthenticationConfig;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.RetriableHttpClient;
+import com.comet.opik.infrastructure.llm.freemodel.FreeModelStore;
 import com.comet.opik.infrastructure.redaction.RedactionService;
 import com.comet.opik.utils.RetryUtils;
 import com.google.common.base.Preconditions;
@@ -35,7 +36,8 @@ public class AuthModule extends DropwizardAwareModule<OpikConfiguration> {
             @NonNull RetriableHttpClient retriableHttpClient,
             @NonNull RedactionService redactionService,
             @NonNull WorkspacePermissionsService workspacePermissionsService,
-            @NonNull CacheService cacheService) {
+            @NonNull CacheService cacheService,
+            @NonNull FreeModelStore freeModelStore) {
 
         if (!config.isEnabled()) {
             if (redactionService.isEnabled()) {
@@ -61,7 +63,7 @@ public class AuthModule extends DropwizardAwareModule<OpikConfiguration> {
         // answer cannot disagree: a deployment with the flag on but no rules redacts nothing, and must not pay
         // for permissions it will not use.
         return new RemoteAuthService(client, retriableHttpClient, config.getReactService(),
-                requestContext, cacheService,
+                requestContext, cacheService, freeModelStore,
                 config.getRequestTimeout().toJavaDuration(), config.getRequestMaxRetries(),
                 config.getRequestRetryMinBackoff().toJavaDuration(),
                 config.getRequestRetryMaxBackoff().toJavaDuration(),

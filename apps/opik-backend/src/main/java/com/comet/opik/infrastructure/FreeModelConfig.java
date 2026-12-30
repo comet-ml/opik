@@ -1,10 +1,16 @@
 package com.comet.opik.infrastructure;
 
+import com.comet.opik.utils.CommaSeparatedSetDeserializer;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
 
+import java.util.Set;
 import java.util.UUID;
 
 @Getter
@@ -67,6 +73,48 @@ public class FreeModelConfig {
     @JsonProperty
     @ToString.Exclude
     private String apiKey = "";
+
+    /**
+     * The most tokens one request can send, estimated from its length. 0 means no limit, also when an installation's
+     * own configuration file doesn't have the setting. The same goes for the daily limits.
+     */
+    @JsonProperty
+    @Min(0) @Max(10_000_000) private long maxTokensPerCall;
+
+    /** The most tokens of an answer, applied only while there is another limit. */
+    @JsonProperty
+    @Min(0) @Max(128_000) private int maxAnswerTokensPerCall;
+
+    /** The most tokens, as the provider reports them, the workspaces of a free plan organization use in a UTC day. */
+    @JsonProperty
+    @Min(0) @Max(10_000_000_000L) private long dailyTokensFreePlan;
+
+    /** Like {@link #dailyTokensFreePlan}, for every other organization. */
+    @JsonProperty
+    @Min(0) @Max(10_000_000_000L) private long dailyTokensPaidPlan;
+
+    /** The ids of the organizations without a daily limit nor {@link #maxTokensPerCall}. Their answers have a limit. */
+    @NotNull @JsonProperty
+    @JsonDeserialize(using = CommaSeparatedSetDeserializer.class)
+    private Set<String> unlimitedOrganizations = Set.of();
+
+    /** The most tokens of the answer to a request that asks for some, or null when nothing limits it. */
+    public Integer capAnswerTokens(Integer requested) {
+        if (!hasLimits() || maxAnswerTokensPerCall == 0) {
+            return requested;
+        }
+        return requested == null || requested <= 0
+                ? maxAnswerTokensPerCall
+                : Integer.valueOf(Math.min(requested, maxAnswerTokensPerCall));
+    }
+
+    public boolean hasLimits() {
+        return maxTokensPerCall > 0 || hasDailyLimit();
+    }
+
+    public boolean hasDailyLimit() {
+        return dailyTokensFreePlan > 0 || dailyTokensPaidPlan > 0;
+    }
 
     /**
      * Returns true if the free model provider is enabled AND all required fields are configured.

@@ -227,7 +227,7 @@ class OpenAIJudgeToolCallRouteTest {
     private void callTools(OpenAILlmServiceProvider serviceProvider, LlmProviderClientApiConfig key,
             LlmAsJudgeModelParameters judge, ModelParams.ToolsParam tools) {
         var model = serviceProvider.getToolCallingLanguageModel(key, judge, tools);
-        catchThrowable(() -> model.chat(TOOL_REQUEST));
+        var ignored = catchThrowable(() -> model.chat(TOOL_REQUEST));
     }
 
     private long requestsTo(String path) {

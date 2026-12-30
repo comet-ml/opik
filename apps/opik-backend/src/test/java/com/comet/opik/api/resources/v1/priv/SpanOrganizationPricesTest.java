@@ -1,10 +1,14 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.api.LlmProvider;
 import com.comet.opik.api.Source;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.SpanBatchUpdate;
 import com.comet.opik.api.SpanUpdate;
 import com.comet.opik.api.Trace;
+import com.comet.opik.api.evaluators.AutomationRuleEvaluatorLlmAsJudge;
+import com.comet.opik.api.evaluators.AutomationRuleEvaluatorLlmAsJudge.LlmAsJudgeCode;
+import com.comet.opik.api.evaluators.EvalTriggerScope;
 import com.comet.opik.api.modelprice.CustomModelPriceList;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
@@ -14,7 +18,9 @@ import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.SpanCostTestUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
+import com.comet.opik.api.resources.utils.resources.AutomationRuleEvaluatorResourceClient;
 import com.comet.opik.api.resources.utils.resources.OpenTelemetryResourceClient;
+import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.api.resources.utils.spans.SpanAssertions;
@@ -22,13 +28,21 @@ import com.comet.opik.domain.OpenTelemetryMapper;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.SpanType;
 import com.comet.opik.domain.cost.BuiltInPricedField;
+import com.comet.opik.domain.llm.LlmProviderFactory;
+import com.comet.opik.domain.llm.LlmProviderFactory.ResolvedModelInfo;
+import com.comet.opik.domain.llm.structuredoutput.InstructionStrategy;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.llm.LlmModule;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.inject.AbstractModule;
 import com.google.protobuf.ByteString;
 import com.redis.testcontainers.RedisContainer;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.output.TokenUsage;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.opentelemetry.proto.common.v1.AnyValue;
 import io.opentelemetry.proto.common.v1.KeyValue;
@@ -48,6 +62,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.Mockito;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -65,17 +80,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
+import static com.comet.opik.api.resources.utils.AutomationRuleEvaluatorTestUtils.answerEveryJudgeCall;
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.ONE_MILLION_EACH;
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.ONE_MILLION_IN_100K_OUT;
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.fixedPrice;
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.randomModelName;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.Mockito.when;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DropwizardAppExtensionProvider.class)
@@ -89,6 +108,14 @@ class SpanOrganizationPricesTest {
     // A real model, so the built-in price has a cache read rate the free row has to override.
     private static final String FREE_BUILT_IN_MODEL = "gpt-4.1-nano";
     private static final String WEB_SEARCHES = "web_search_requests";
+    private static final String JUDGE_CODE = """
+            {
+              "model": { "name": "%s", "temperature": 0.3 },
+              "messages": [{ "role": "USER", "content": "Score the answer: {{answer}}" }],
+              "variables": { "answer": "output.answer" },
+              "schema": [{ "name": "Relevance", "type": "INTEGER", "description": "Relevance of the answer" }]
+            }
+            """;
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
@@ -111,6 +138,14 @@ class SpanOrganizationPricesTest {
                         .jdbcUrl(MYSQL.getJdbcUrl())
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(REDIS.getRedisURI())
+                        .disableModules(List.of(LlmModule.class))
+                        .modules(List.of(new AbstractModule() {
+                            @Override
+                            public void configure() {
+                                bind(LlmProviderFactory.class).toInstance(
+                                        Mockito.mock(LlmProviderFactory.class, Mockito.RETURNS_DEEP_STUBS));
+                            }
+                        }))
                         .build());
     }
 
@@ -131,6 +166,8 @@ class SpanOrganizationPricesTest {
     private SpanResourceClient spanResourceClient;
     private OpenTelemetryResourceClient otelResourceClient;
     private TraceResourceClient traceResourceClient;
+    private ProjectResourceClient projectResourceClient;
+    private AutomationRuleEvaluatorResourceClient evaluatorsResourceClient;
 
     @BeforeAll
     void beforeAll(ClientSupport client) {
@@ -140,6 +177,8 @@ class SpanOrganizationPricesTest {
         this.spanResourceClient = new SpanResourceClient(client, baseURI);
         this.otelResourceClient = new OpenTelemetryResourceClient(client, baseURI);
         this.traceResourceClient = new TraceResourceClient(client, baseURI);
+        this.projectResourceClient = new ProjectResourceClient(client, baseURI, podamFactory);
+        this.evaluatorsResourceClient = new AutomationRuleEvaluatorResourceClient(client, baseURI);
 
         this.pricesUrl = PRICES_URL_TEMPLATE.formatted(baseURI);
         long expectedVersion;
@@ -412,20 +451,20 @@ class SpanOrganizationPricesTest {
         assertCost(span.id(), "0.30");
     }
 
-    // The playground and experiments log a custom provider's model by the id Opik routes it with, the online evaluation
-    // judge by the name the provider answers with.
+    // Opik's own features log a custom provider's model by the id Opik routes it with, an app calling the same server by
+    // its plain name.
     @ParameterizedTest
     @ValueSource(strings = {"", CUSTOM_LLM})
     void customProvidersModelIsPricedByARowWithItsPlainNameWhicheverFeatureLoggedIt(String rowProvider) {
         var model = randomModelName();
         savePricesWith(fixedPrice(model, rowProvider, "1.00", "2.00"));
         var playground = span("custom-llm/local/" + model, CUSTOM_LLM, ONE_MILLION_EACH);
-        var judge = span(model, CUSTOM_LLM, ONE_MILLION_EACH);
+        var app = span(model, CUSTOM_LLM, ONE_MILLION_EACH);
 
-        spanResourceClient.batchCreateSpans(List.of(playground, judge), API_KEY, WORKSPACE_NAME);
+        spanResourceClient.batchCreateSpans(List.of(playground, app), API_KEY, WORKSPACE_NAME);
 
         assertCost(playground.id(), "3.00");
-        assertCost(judge.id(), "3.00");
+        assertCost(app.id(), "3.00");
     }
 
     // A row named meta-llama/... with no provider is filed under meta-llama, so it names the custom provider instead.
@@ -438,13 +477,60 @@ class SpanOrganizationPricesTest {
         savePricesWith(fixedPrice(rowKeepsVendor ? model : name, rowProvider, "1.00", "2.00"));
         var named = span("custom-llm/vllm/" + model, CUSTOM_LLM, ONE_MILLION_EACH);
         var unnamed = span("custom-llm/" + model, CUSTOM_LLM, ONE_MILLION_EACH);
-        var judge = span(model, CUSTOM_LLM, ONE_MILLION_EACH);
+        var app = span(model, CUSTOM_LLM, ONE_MILLION_EACH);
 
-        spanResourceClient.batchCreateSpans(List.of(named, unnamed, judge), API_KEY, WORKSPACE_NAME);
+        spanResourceClient.batchCreateSpans(List.of(named, unnamed, app), API_KEY, WORKSPACE_NAME);
 
         assertCost(named.id(), "3.00");
         assertCost(unnamed.id(), "3.00");
-        assertCost(judge.id(), "3.00");
+        assertCost(app.id(), "3.00");
+    }
+
+    @Test
+    void judgeSpanIsPricedByTheRowOfTheRulesModelWhenTheProviderAnswersAsAnother(
+            LlmProviderFactory llmProviderFactory) {
+        var requestedModel = "gemini-3.5-flash";
+        var reportedModel = "gemini-3.6-flash";
+        savePricesWith(fixedPrice(requestedModel, "gemini", "2.22", "22.2"));
+        when(llmProviderFactory.getResolvedModelInfo(requestedModel))
+                .thenReturn(new ResolvedModelInfo(requestedModel, "gemini"));
+        when(llmProviderFactory.getStructuredOutputStrategy(requestedModel))
+                .thenReturn(InstructionStrategy.forProvider(LlmProvider.GEMINI));
+        answerEveryJudgeCall(llmProviderFactory, invocation -> ChatResponse.builder()
+                .aiMessage(AiMessage.from("{\"Relevance\": {\"score\": 4, \"reason\": \"on-topic\"}}"))
+                .modelName(reportedModel)
+                .tokenUsage(new TokenUsage(1_000_000, 100_000))
+                .build());
+        var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
+        var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+        evaluatorsResourceClient.createEvaluator(
+                podamFactory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
+                        .triggerScope(EvalTriggerScope.PRODUCTION)
+                        .code(JsonUtils.readValue(JUDGE_CODE.formatted(requestedModel), LlmAsJudgeCode.class))
+                        .samplingRate(1f)
+                        .enabled(true)
+                        .filters(List.of())
+                        .projectIds(Set.of(projectId))
+                        .build(),
+                WORKSPACE_NAME, API_KEY);
+
+        traceResourceClient.createTrace(podamFactory.manufacturePojo(Trace.class).toBuilder()
+                .projectName(projectName)
+                .source(null)
+                .threadId(null)
+                .feedbackScores(null)
+                .usage(null)
+                .build(), API_KEY, WORKSPACE_NAME);
+
+        var judgeSpan = await().atMost(60, TimeUnit.SECONDS).pollInterval(500, TimeUnit.MILLISECONDS)
+                .until(() -> spanResourceClient.findSpans(WORKSPACE_NAME, API_KEY, projectName, null, 1, 10, null,
+                        SpanType.llm, null, null, null).content(), spans -> !spans.isEmpty())
+                .getFirst();
+        assertThat(judgeSpan.model()).isEqualTo(requestedModel);
+        assertThat(judgeSpan.metadata()).isEqualTo(JsonUtils.valueToTree(
+                Map.of("provider", "gemini", "reported_model", reportedModel)));
+        // 1M*2.22e-6 + 100k*2.22e-5; the reported model's built-in price gives less
+        assertThat(judgeSpan.totalEstimatedCost()).isEqualByComparingTo("4.44");
     }
 
     @Test

@@ -48,16 +48,27 @@ export const CostSection: React.FC<CostSectionProps> = ({
 type CostModelTitleProps = {
   model: string;
   provider?: string;
+  reportedModel?: string;
 };
 
 export const CostModelTitle: React.FC<CostModelTitleProps> = ({
   model,
   provider,
+  reportedModel,
 }) => (
-  <span className="comet-body-xs flex min-w-0 items-baseline gap-2">
-    <span className="truncate">{model}</span>
-    {provider && <span className="truncate text-muted-slate">{provider}</span>}
-  </span>
+  <div className="comet-body-xs flex min-w-0 flex-col">
+    <span className="flex min-w-0 items-baseline gap-2">
+      <span className="truncate">{model}</span>
+      {provider && (
+        <span className="truncate text-muted-slate">{provider}</span>
+      )}
+    </span>
+    {reportedModel && (
+      <span className="truncate text-muted-slate">
+        {`Provider answered as ${reportedModel}`}
+      </span>
+    )}
+  </div>
 );
 
 type CostNoteProps = {
