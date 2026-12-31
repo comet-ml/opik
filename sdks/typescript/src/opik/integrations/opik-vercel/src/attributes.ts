@@ -195,6 +195,19 @@ const aiSdk = {
       usage.completion_tokens = Number(attributes["ai.usage.completionTokens"]);
     }
 
+    const cacheReadTokens =
+      attributes["ai.usage.inputTokenDetails.cacheReadTokens"] ??
+      attributes["ai.usage.cachedInputTokens"];
+    if (cacheReadTokens !== undefined) {
+      usage["original_usage.cache_read_input_tokens"] = Number(cacheReadTokens);
+    }
+
+    if ("ai.usage.inputTokenDetails.cacheWriteTokens" in attributes) {
+      usage["original_usage.cache_creation_input_tokens"] = Number(
+        attributes["ai.usage.inputTokenDetails.cacheWriteTokens"]
+      );
+    }
+
     return usage;
   },
 };
