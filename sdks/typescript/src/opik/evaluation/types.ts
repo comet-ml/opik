@@ -23,8 +23,9 @@ export type EvaluationResult = {
 
   /**
    * Test results for all evaluated items, including failed ones.
-   * Items whose task threw will have a synthetic score named
-   * {@link TASK_ERROR_SCORE_NAME} with `scoringFailed: true`.
+   * Items whose task threw, or that could not be saved to the experiment, will
+   * have a synthetic score named {@link TASK_ERROR_SCORE_NAME} with
+   * `scoringFailed: true`.
    */
   testResults: EvaluationTestResult[];
 
@@ -55,10 +56,10 @@ export type EvaluationError = {
 /**
  * Reserved score name injected into failed task runs.
  *
- * When a task throws, the engine adds a synthetic score with this name and
- * `scoringFailed: true` so failed items remain visible in experiment results.
- * Consumers can filter on this name to distinguish task-level failures from
- * real metric scores.
+ * When a task throws, or its item cannot be saved to the experiment, the engine
+ * adds a synthetic score with this name and `scoringFailed: true` so failed
+ * items remain visible in the results. Consumers can filter on this name to
+ * distinguish these failures from real metric scores.
  *
  * Note: coordinate with the Python SDK before renaming — picking a stable,
  * collision-resistant name (OPIK-6437).
@@ -79,7 +80,8 @@ export type EvaluationScoreResult = {
   reason?: string;
 
   /**
-   * Whether the score could not be computed. Set when the task threw (then
+   * Whether the score could not be computed. Set when the task threw or its
+   * item could not be saved to the experiment (then
    * `name` equals {@link TASK_ERROR_SCORE_NAME}, a reserved name user-defined
    * metrics should never produce) or when the metric itself failed (then
    * `name` is the metric's name and `reason` holds the error message).
