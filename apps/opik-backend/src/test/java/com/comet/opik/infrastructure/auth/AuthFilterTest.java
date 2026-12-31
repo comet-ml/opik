@@ -21,6 +21,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -104,6 +105,19 @@ class AuthFilterTest {
             assertAuthenticated(uriInfo);
             verify(uriInfo).getMatchedTemplates();
             verifyNoMoreInteractions(uriInfo);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/v1/private/projects", "/v1/session/redirect/projects"})
+        @DisplayName("prepares no audit entry when the audit log is off")
+        void noAuditEntry(String template) throws IOException {
+            var context = request(uriInfo(templates(template)));
+            // Only the private route reads it
+            lenient().when(context.getMethod()).thenReturn("GET");
+
+            filter.filter(context);
+
+            verify(context, never()).setProperty(any(), any());
         }
 
         @Test

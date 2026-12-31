@@ -26,8 +26,8 @@ import java.util.LinkedHashMap;
  * exception.
  * <p>
  * The user and the address are logged as they are, since finding the caller behind an address is what the line is for.
- * It has its own logger, not named after the class, so that a deployment can send it to a destination with its own
- * access and retention, and so that {@code OPIK_LOG_LEVEL} doesn't silence it.
+ * It has its own logger, not named after the class, so that a log store can tell its lines from the rest by logger name,
+ * and so that {@code OPIK_LOG_LEVEL} doesn't silence it.
  */
 @jakarta.ws.rs.ext.Provider
 @Singleton
@@ -48,8 +48,7 @@ public class AuthAuditListener implements ApplicationEventListener {
 
     @Override
     public RequestEventListener onRequest(RequestEvent requestEvent) {
-        var authentication = config.getAuthentication();
-        if (!authentication.isEnabled() || !authentication.isAuditLogEnabled()) {
+        if (!config.getAuthentication().auditsRequests()) {
             return null;
         }
         // Read now: a request may finish on another thread, outside the servlet request's scope.

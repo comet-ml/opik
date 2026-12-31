@@ -15,8 +15,8 @@ logging:
     dev.langchain4j.internal.RetryUtils: ERROR
     # Default: INFO
     # Description: the auth audit line (authentication.auditLogEnabled). Pinned so that raising GENERAL_LOG_LEVEL or
-    #   OPIK_LOG_LEVEL to cut noise can't silence it. Give the logger an appender of its own to separate it from the
-    #   other logs
+    #   OPIK_LOG_LEVEL to cut noise can't silence it. The lines go to the same output as the other logs: restrict
+    #   their access and set their retention in the log store, selecting them by this logger name
     opik.audit.auth: INFO
 
 # Description: state database configuration
@@ -463,7 +463,8 @@ authentication:
   # Default: false
   # Description: Whether to log one line per request that goes through authentication: the user, workspace and API key id
   #   next to the client IP, user agent, method, route and status. Never a credential. The lines hold personal data (user
-  #   names and IPs) and add one line per request, so agree on their retention, access and volume before enabling.
+  #   names and IPs) and add one line per request, so before enabling, agree on their volume and set their
+  #   retention and access in the log store, by the logger name opik.audit.auth: they share the other logs' output.
   #   Only applies when authentication is enabled.
   auditLogEnabled: false
 

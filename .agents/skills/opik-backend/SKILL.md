@@ -460,6 +460,10 @@ throw new DestinationGuardException("destination '%s' has no valid host".formatt
 - Throwable messages that can carry sensitive values: Redis and Redisson errors include the keys of the command. Log a
   sanitized class and message instead of the raw throwable.
 
+One exception, to this list and to the `info` rule in Levels: the opt-in `opik.audit.auth` logger (`AuthAuditListener`,
+off by default) writes the user name and client IP at `info`, once per authenticated request, since tying a caller to an
+address is its purpose. Credentials and emails stay banned there too, and no other logger gets the exception.
+
 ### Levels
 
 - `info`: a completed unit of work or a successful exit worth knowing about in production (job tick done, entity

@@ -21,6 +21,7 @@ class ClientIpResolverTest {
                 arguments("1.1.1.1, 2.2.2.2,  203.0.113.7 ", "203.0.113.7"),
                 arguments("1.1.1.1, 2001:db8::7", "2001:db8::7"),
                 arguments("1.1.1.1, ", REMOTE_ADDRESS),
+                arguments("1.1.1.1,", REMOTE_ADDRESS),
                 arguments(",", REMOTE_ADDRESS),
                 arguments(" ", REMOTE_ADDRESS),
                 arguments("", REMOTE_ADDRESS),
