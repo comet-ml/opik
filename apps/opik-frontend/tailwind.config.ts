@@ -1,5 +1,9 @@
 import { fontFamily } from "tailwindcss/defaultTheme";
 import { DS_COLORS } from "./src/constants/dsColors";
+import {
+  DS_BORDER_RADIUS,
+  DS_FONT_SIZE,
+} from "./src/constants/dsTypeAndRadius";
 
 /** @type {import("tailwindcss").Config} */
 module.exports = {
@@ -158,7 +162,9 @@ module.exports = {
         "template-icon-scratch": "var(--template-icon-scratch)",
       },
       ...DS_COLORS,
+      fontSize: DS_FONT_SIZE,
       borderRadius: {
+        ...DS_BORDER_RADIUS,
         xxl: "calc(var(--radius) + 4px)",
         xl: "calc(var(--radius) + 2px)",
         lg: "var(--radius)",

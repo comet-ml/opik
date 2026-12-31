@@ -404,6 +404,43 @@
     --ds-chart-warning: #ffab14;
     --ds-chart-success: #05df72;
     --ds-chart-grid: #efeff1;
+
+    /* DS 2.0 type: rem, so text still follows the browser's font size */
+    --ds-font-heading-1-size: 1.25rem;
+    --ds-font-heading-1-line-height: 1.75rem;
+    --ds-font-heading-1-weight: 600;
+    --ds-font-heading-2-size: 1rem;
+    --ds-font-heading-2-line-height: 1.5rem;
+    --ds-font-heading-2-weight: 600;
+    --ds-font-heading-3-size: 0.875rem;
+    --ds-font-heading-3-line-height: 1.25rem;
+    --ds-font-heading-3-weight: 600;
+    --ds-font-body-medium-size: 0.875rem;
+    --ds-font-body-medium-line-height: 1.25rem;
+    --ds-font-body-medium-weight: 400;
+    --ds-font-body-medium-strong-size: 0.875rem;
+    --ds-font-body-medium-strong-line-height: 1.25rem;
+    --ds-font-body-medium-strong-weight: 500;
+    --ds-font-body-small-size: 0.75rem;
+    --ds-font-body-small-line-height: 1rem;
+    --ds-font-body-small-weight: 400;
+    --ds-font-body-small-strong-size: 0.75rem;
+    --ds-font-body-small-strong-line-height: 1rem;
+    --ds-font-body-small-strong-weight: 500;
+    --ds-font-caption-size: 0.6875rem;
+    --ds-font-caption-line-height: 0.875rem;
+    --ds-font-caption-weight: 400;
+
+    /* DS 2.0 corners */
+    --ds-radius-0: 0;
+    --ds-radius-1: 1px;
+    --ds-radius-2: 2px;
+    --ds-radius-4: 4px;
+    --ds-radius-6: 6px;
+    --ds-radius-8: 8px;
+    --ds-radius-12: 12px;
+    --ds-radius-16: 16px;
+    --ds-radius-full: 9999px;
   }
 
   .dark {

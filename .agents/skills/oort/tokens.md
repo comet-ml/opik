@@ -33,27 +33,29 @@ Never turn an old class into a new one by adding `ds-`: `bg-primary` is the bran
 
 ## Type
 
-DS 2.0 type styles are designed but not in the code yet. Use the `comet-*` classes.
+The DS 2.0 type styles are in `main.scss`, but no screen uses them yet. Use the `comet-*` classes. The full list of new classes is in `src/constants/dsTypeAndRadius.ts`.
 
-| Job | Use today | DS 2.0 style |
-| --- | --- | --- |
-| UI text: buttons, filters, tags, column headers, table text, dates | `comet-body-xs` (12px) | `body-small` |
-| The selected item, such as the active nav item | `comet-body-xs-accented` | `body-small-strong` |
-| Long reading text: prompts, messages | `comet-body-s` (14px) | `body-medium` |
-| Page title | Copy the closest screen | `body-medium-strong` |
-| Numbers in tables: scores, costs, durations, tokens | The matching cell from `DataTableCells`, which formats them | `mono-small` |
-| Code | `comet-code` | Mono styles |
+A DS 2.0 type class sets the size, line height and weight, never the color. The mono and overline styles are not in the code yet.
+
+| Job | Use today | DS 2.0 style | DS 2.0 class |
+| --- | --- | --- | --- |
+| UI text: buttons, filters, tags, column headers, table text, dates | `comet-body-xs` (12px) | `body-small` | `text-ds-body-small` |
+| The selected item, such as the active nav item | `comet-body-xs-accented` | `body-small-strong` | `text-ds-body-small-strong` |
+| Long reading text: prompts, messages | `comet-body-s` (14px) | `body-medium` | `text-ds-body-medium` |
+| Page title | Copy the closest screen | `body-medium-strong` | `text-ds-body-medium-strong` |
+| Numbers in tables: scores, costs, durations, tokens | The matching cell from `DataTableCells`, which formats them | `mono-small` | Not in the code yet |
+| Code | `comet-code` | Mono styles | Not in the code yet |
 
 - Never go below `comet-body-xs`. If something seems to need smaller text, follow step 4 in `SKILL.md`.
 - Do not set a font size, weight or family by hand.
 
 ## Spacing, size, shape, icons and shadows
 
-These rules are not enforced yet, because the DS 2.0 scales are not in the code.
+These rules are not enforced yet. Of the DS 2.0 scales, only the corners are in the code, and no screen uses them yet.
 
 - **Spacing:** use Tailwind's spacing scale (`p-2`, `gap-3`). No arbitrary values.
 - **Sizes:** heights of buttons, inputs and table rows come from the component. Do not override them.
-- **Corners:** use the component's radius. Do not add `rounded-*` to a component.
+- **Corners:** use the component's radius. Do not add `rounded-*` to a component. Design is still deciding which DS 2.0 corner goes where, so do not use `rounded-ds-*` yet.
 - **Icons:** `lucide-react`, at the size the component sets. Use the icon existing screens use for the same meaning. DS 2.0 moves icons to Material Symbols later.
 - **Shadows:** only the ones popovers, menus, side panels and dialogs already have. Pages, sections and cards inside cards have no shadow.
 
