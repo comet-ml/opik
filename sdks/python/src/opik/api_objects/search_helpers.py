@@ -1,10 +1,15 @@
-from typing import Optional, List, Callable, Any
+import logging
+from typing import Optional, List, Callable, Any, TypeVar
 
 from opik import synchronization
 from opik.api_objects import rest_helpers, rest_stream_parser
 from opik.api_objects.helpers import OptionalFilterParsedItemList
 from opik.rest_api import client as rest_api_client
 from opik.rest_api.types import span_public, trace_public, trace_thread
+
+LOGGER = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 
 def search_spans_with_filters(
@@ -121,6 +126,17 @@ def search_threads_with_filters(
         max_endpoint_batch_size=max_batch_size,
     )
     return threads
+
+
+def warn_if_limit_reached(results: List[T], max_results: Optional[int]) -> List[T]:
+    if max_results and len(results) >= max_results:
+        LOGGER.warning(
+            "The search returned max_results=%d results, the newest ones. There may be "
+            "more: raise max_results to read them.",
+            max_results,
+            extra={"skip_error_tracking": True},
+        )
+    return results
 
 
 def search_and_wait_for_done(

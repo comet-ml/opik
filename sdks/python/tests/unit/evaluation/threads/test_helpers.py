@@ -1,6 +1,9 @@
 import datetime
 from unittest import mock
 
+import pytest
+
+from opik.api_objects import opik_client
 from opik.api_objects.conversation import conversation_thread
 from opik.api_objects.threads import threads_client
 from opik.evaluation.threads import evaluation_result, helpers
@@ -102,7 +105,9 @@ def test_load_conversation_thread():
         ),
     ]
     mock_opik_client = mock.MagicMock()
-    mock_opik_client.search_traces.return_value = mock_traces
+    mock_opik_client.__internal_api__search_traces__ = mock.Mock(
+        return_value=mock_traces
+    )
 
     # Mock transform functions
     def input_transform(json_input):
@@ -134,7 +139,7 @@ def test_load_conversation_thread():
     assert result.discussion[1].content == "assistant output"
 
     # Verify the search_traces call
-    mock_opik_client.search_traces.assert_called_once_with(
+    mock_opik_client.__internal_api__search_traces__.assert_called_once_with(
         project_name=project_name,
         filter_string=f'thread_id = "{thread.id}"',
         max_results=10,
@@ -151,7 +156,7 @@ def test_load_conversation_thread__thread_id_with_double_quote__filter_stays_sco
     literal as one quote character.
     """
     mock_opik_client = mock.MagicMock()
-    mock_opik_client.search_traces.return_value = []
+    mock_opik_client.__internal_api__search_traces__ = mock.Mock(return_value=[])
 
     thread = TraceThread(id='thread"123')
     helpers.load_conversation_thread(
@@ -163,7 +168,7 @@ def test_load_conversation_thread__thread_id_with_double_quote__filter_stays_sco
         client=mock_opik_client,
     )
 
-    call_kwargs = mock_opik_client.search_traces.call_args[1]
+    call_kwargs = mock_opik_client.__internal_api__search_traces__.call_args[1]
     assert call_kwargs["filter_string"] == 'thread_id = "thread""123"'
 
     # The generated filter must parse back to the original thread id.
@@ -179,15 +184,17 @@ def _load_thread_with_traces(trace_count, max_results, count_known=True):
     start = datetime.datetime(2026, 1, 1)
     mock_opik_client = mock.MagicMock()
     # Newest first and cut at max_results, like the backend.
-    mock_opik_client.search_traces.return_value = [
-        TracePublic(
-            id=f"trace_{i}",
-            input={"content": f"user input {i}"},
-            output={"content": f"assistant output {i}"},
-            start_time=start + datetime.timedelta(minutes=i),
-        )
-        for i in reversed(range(trace_count))
-    ][:max_results]
+    mock_opik_client.__internal_api__search_traces__ = mock.Mock(
+        return_value=[
+            TracePublic(
+                id=f"trace_{i}",
+                input={"content": f"user input {i}"},
+                output={"content": f"assistant output {i}"},
+                start_time=start + datetime.timedelta(minutes=i),
+            )
+            for i in reversed(range(trace_count))
+        ][:max_results]
+    )
     return helpers.load_conversation_thread(
         thread=TraceThread(
             id="thread_1",
@@ -252,3 +259,35 @@ def test_load_conversation_thread__fewer_traces_than_max_results__no_warning(cap
 
     assert len(result.discussion) == 2
     assert _warnings(caplog) == []
+
+
+@pytest.mark.parametrize("number_of_messages,warnings_count", [(4, 0), (6, 1)])
+def test_load_conversation_thread__real_client__only_thread_warning_logged(
+    number_of_messages, warnings_count, capture_log
+):
+    traces = [
+        TracePublic(
+            id=f"trace_{i}",
+            input={"content": "user input"},
+            output={"content": "assistant output"},
+            start_time=datetime.datetime(2026, 1, 1),
+        )
+        for i in range(2)
+    ]
+
+    with mock.patch(
+        "opik.api_objects.search_helpers.search_traces_with_filters",
+        return_value=traces,
+    ):
+        helpers.load_conversation_thread(
+            thread=TraceThread(id="thread_1", number_of_messages=number_of_messages),
+            trace_input_transform=lambda x: x["content"],
+            trace_output_transform=lambda x: x["content"],
+            max_results=2,
+            project_name="test_project",
+            client=opik_client.Opik(project_name="test_project"),
+        )
+
+    warnings = [m for m in _warnings(capture_log) if "max_" in m]
+    assert len(warnings) == warnings_count
+    assert all("max_traces_per_thread=2" in message for message in warnings)

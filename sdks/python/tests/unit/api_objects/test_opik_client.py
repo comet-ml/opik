@@ -1472,6 +1472,28 @@ def test_opik_client__search_traces__exclude_defaults_to_none():
     assert mock_search.call_args.kwargs["exclude"] is None
 
 
+@pytest.mark.parametrize("entity_name", ["traces", "spans"])
+@pytest.mark.parametrize("wait_for_at_least", [None, 1])
+@pytest.mark.parametrize("found,warnings_count", [(1, 0), (2, 1)])
+def test_opik_client__search__warns_once_when_max_results_is_reached(
+    entity_name, wait_for_at_least, found, warnings_count, capture_log
+):
+    client = opik_client.Opik(project_name="test-project")
+    rows = [Mock() for _ in range(found)]
+
+    with patch(
+        f"opik.api_objects.search_helpers.search_{entity_name}_with_filters",
+        return_value=rows,
+    ):
+        result = getattr(client, f"search_{entity_name}")(
+            max_results=2, wait_for_at_least=wait_for_at_least
+        )
+
+    assert result == rows
+    messages = [record.getMessage() for record in capture_log.records]
+    assert sum("max_results=2" in message for message in messages) == warnings_count
+
+
 def test_opik_client__log_assertion_results__happy_path():
     client = opik_client.Opik(project_name="test-project")
     mock_streamer = MagicMock()
