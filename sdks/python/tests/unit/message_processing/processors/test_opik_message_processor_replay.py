@@ -4,7 +4,7 @@ Unit tests for OpikMessageProcessor interaction with ReplayManager.
 Tests the three replay-related code paths in OpikMessageProcessor.process():
 - register_message: called before every handler invocation
 - unregister_message: called after successful handler execution
-- message_sent_failed: called on httpx.ConnectError / httpx.TimeoutException
+- message_sent_failed: called on httpx connection errors and timeouts
 """
 
 import datetime
@@ -429,7 +429,12 @@ class TestUnregisterMessage:
 class TestMessageSentFailed:
     @pytest.mark.parametrize(
         "connection_error",
-        [httpx.ConnectError("connection refused"), httpx.ReadTimeout("read timed out")],
+        [
+            httpx.ConnectError("connection refused"),
+            httpx.ReadTimeout("read timed out"),
+            httpx.ReadError("connection reset"),
+            httpx.RemoteProtocolError("server disconnected"),
+        ],
     )
     def test_process__connection_error__marks_message_as_failed(
         self,
@@ -689,16 +694,24 @@ class TestAttachmentUploadCallbacks:
 
         mock_replay.unregister_message.assert_any_call(60)
 
-    def test_process__attachment__failed_callback_connect_error__marks_failed(
+    @pytest.mark.parametrize(
+        "error",
+        [
+            httpx.ConnectError("connection refused"),
+            httpx.ReadError("connection reset"),
+            httpx.RemoteProtocolError("server disconnected"),
+        ],
+    )
+    def test_process__attachment__failed_callback_connection_error__marks_failed(
         self,
         processor: OpikMessageProcessor,
         mock_replay: mock.MagicMock,
         mock_file_uploader: mock.MagicMock,
+        error: Exception,
     ):
-        """When on_upload_failed fires with httpx.ConnectError, it should call
+        """When on_upload_failed fires with a connection error, it should call
         message_sent_failed."""
         msg = _create_attachment_message(message_id=70)
-        error = httpx.ConnectError("connection refused")
 
         def fake_upload(message, on_upload_success=None, on_upload_failed=None):
             on_upload_failed(error)
