@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { ChatCompletionStream } from "openai/lib/ChatCompletionStream";
 import { ResponseStream } from "openai/lib/responses/ResponseStream";
+import type { RunnableToolFunctionWithParse } from "openai/lib/RunnableFunction";
 import { Stream } from "openai/streaming";
 import type { Opik } from "opik";
 import { trackOpenAI } from "../src";
@@ -823,5 +824,235 @@ describe("trackOpenAI web searches", () => {
 
     expect(parent.span).toHaveBeenCalledTimes(1);
     expect(parent.span.mock.calls[0][0].usage).toEqual(usageWithOneSearch);
+  });
+});
+
+describe("trackOpenAI runTools", () => {
+  const toolCall = {
+    id: "call_1",
+    type: "function" as const,
+    function: { name: "getWeather", arguments: '{"city":"Paris"}' },
+  };
+  const toolCallMessage = {
+    role: "assistant",
+    content: null,
+    refusal: null,
+    tool_calls: [toolCall],
+  };
+  const answer = "Sunny in Paris";
+  const secondUsage = {
+    prompt_tokens: 13,
+    completion_tokens: 4,
+    total_tokens: 17,
+  };
+  const completion = (
+    message: Record<string, unknown>,
+    completionUsage: typeof usage
+  ) => ({
+    id: "chatcmpl-1",
+    object: "chat.completion",
+    created: 0,
+    model: "gpt-5.5",
+    choices: [{ index: 0, message, finish_reason: "stop", logprobs: null }],
+    usage: completionUsage,
+  });
+  const tools: RunnableToolFunctionWithParse<{ city: string }>[] = [
+    {
+      type: "function",
+      function: {
+        name: "getWeather",
+        description: "Weather in a city",
+        parameters: {
+          type: "object",
+          properties: { city: { type: "string" } },
+        },
+        function: ({ city }: { city: string }) => `sunny in ${city}`,
+        parse: JSON.parse,
+      },
+    },
+  ];
+  const toolResult = {
+    role: "tool",
+    tool_call_id: "call_1",
+    content: "sunny in Paris",
+  };
+
+  // one response per model call, in order
+  const runToolsClient = (responses: Response[]) => {
+    const trace = { span: vi.fn(), update: vi.fn(), end: vi.fn() };
+    const client = { flush: vi.fn(), trace: vi.fn(() => trace) };
+    const openai = new OpenAI({
+      apiKey: "test",
+      maxRetries: 0,
+      fetch: async () => responses.shift() as Response,
+    });
+    const tracked = trackOpenAI(openai, {
+      client: client as unknown as Opik,
+    });
+    return { tracked, trace, client };
+  };
+
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+
+  it("logs a span for each model call and ends the trace with the answer", async () => {
+    const { tracked, trace, client } = runToolsClient([
+      json(completion(toolCallMessage, usage)),
+      json(
+        completion(
+          { role: "assistant", content: answer, refusal: null },
+          secondUsage
+        )
+      ),
+    ]);
+
+    const runner = tracked.chat.completions.runTools({
+      model: "gpt-5.5",
+      messages,
+      tools,
+    });
+
+    expect(await runner.finalContent()).toBe(answer);
+    await vi.waitFor(() => expect(trace.update).toHaveBeenCalledTimes(1));
+    expect(client.trace).toHaveBeenCalledTimes(1);
+    expect(trace.span).toHaveBeenCalledTimes(2);
+    expect(trace.span.mock.calls[0][0]).toMatchObject({
+      name: "OpenAI.chat",
+      type: "llm",
+      model: "gpt-5.5",
+      input: { messages },
+      output: { tool_calls: [toolCall] },
+      usage,
+    });
+    expect(trace.span.mock.calls[1][0]).toMatchObject({
+      input: {
+        messages: [...messages, { tool_calls: [toolCall] }, toolResult],
+      },
+      output: { content: answer },
+      usage: secondUsage,
+    });
+    expect(trace.update.mock.calls[0][0]).toMatchObject({
+      output: { content: answer },
+      endTime: expect.any(Date),
+    });
+  });
+
+  it("starts the next model span after the tool has run", async () => {
+    const { tracked, trace } = runToolsClient([
+      json(completion(toolCallMessage, usage)),
+      json(
+        completion(
+          { role: "assistant", content: answer, refusal: null },
+          secondUsage
+        )
+      ),
+    ]);
+    let toolDoneAt = 0;
+    const slowTools = [
+      {
+        ...tools[0],
+        function: {
+          ...tools[0].function,
+          function: async ({ city }: { city: string }) => {
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            toolDoneAt = Date.now();
+            return `sunny in ${city}`;
+          },
+        },
+      },
+    ];
+
+    const runner = tracked.chat.completions.runTools({
+      model: "gpt-5.5",
+      messages,
+      tools: slowTools,
+    });
+    await runner.finalContent();
+    await vi.waitFor(() => expect(trace.update).toHaveBeenCalledTimes(1));
+
+    const secondStart = trace.span.mock.calls[1][0].startTime as Date;
+    expect(secondStart.getTime()).toBeGreaterThanOrEqual(toolDoneAt);
+  });
+
+  it("logs one span per model call of a streamed run", async () => {
+    const sse = (chunks: unknown[]) =>
+      new Response(
+        chunks
+          .map((item) => `data: ${JSON.stringify(item)}\n\n`)
+          .concat("data: [DONE]\n\n")
+          .join(""),
+        { headers: { "content-type": "text/event-stream" } }
+      );
+    // the first chunk of each call carries the role
+    const roleChunk = (delta: Parameters<typeof chunk>[0]) => {
+      const first = chunk(delta);
+      return {
+        ...first,
+        choices: [
+          { ...first.choices[0], delta: { role: "assistant", ...delta } },
+        ],
+      };
+    };
+    const finish = {
+      ...chunk({}),
+      choices: [{ index: 0, delta: {}, finish_reason: "stop", logprobs: null }],
+    };
+    const { tracked, trace } = runToolsClient([
+      sse([roleChunk({ tool_calls: [{ index: 0, ...toolCall }] }), finish]),
+      sse([
+        roleChunk({ content: "Sunny " }),
+        chunk({ content: "in Paris" }),
+        finish,
+      ]),
+    ]);
+
+    const runner = tracked.chat.completions.runTools({
+      model: "gpt-5.5",
+      messages,
+      tools,
+      stream: true,
+    });
+    for await (const item of runner) {
+      expect(item.object).toBe("chat.completion.chunk");
+    }
+
+    await vi.waitFor(() => expect(trace.update).toHaveBeenCalledTimes(1));
+    expect(trace.span).toHaveBeenCalledTimes(2);
+    expect(trace.span.mock.calls[0][0]).toMatchObject({
+      input: { messages },
+      output: { tool_calls: [toolCall] },
+    });
+    expect(trace.span.mock.calls[1][0]).toMatchObject({
+      output: { content: answer },
+    });
+    expect(trace.update.mock.calls[0][0]).toMatchObject({
+      output: { content: answer },
+    });
+  });
+
+  it("records the error and ends the trace when a model call fails", async () => {
+    const { tracked, trace } = runToolsClient([
+      json(completion(toolCallMessage, usage)),
+      json({ error: { message: "server error" } }, 500),
+    ]);
+
+    const runner = tracked.chat.completions.runTools({
+      model: "gpt-5.5",
+      messages,
+      tools,
+    });
+
+    await expect(runner.finalContent()).rejects.toMatchObject({
+      status: 500,
+    });
+    await vi.waitFor(() => expect(trace.end).toHaveBeenCalledTimes(1));
+    expect(trace.span).toHaveBeenCalledTimes(2);
+    expect(trace.span.mock.calls[1][0]).toMatchObject({
+      errorInfo: { message: "500 server error" },
+    });
+    expect(trace.update).not.toHaveBeenCalled();
   });
 });

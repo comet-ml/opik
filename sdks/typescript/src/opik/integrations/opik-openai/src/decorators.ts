@@ -91,6 +91,15 @@ const wrapMethod = <T extends GenericMethod>(
   try {
     const res = tracedMethod(...args);
 
+    if (isToolRunner(res)) {
+      return traceToolRunner(
+        res,
+        rootTracer,
+        hasUserProvidedParent,
+        observationData
+      ) as ReturnType<T>;
+    }
+
     const chunkEvent = getChunkEvent(res);
     if (chunkEvent) {
       return traceEventStream(
@@ -428,4 +437,98 @@ const traceEventStream = (
     tracer.finish();
   });
   return stream;
+};
+
+type ToolRunner = EventStream & {
+  messages: unknown[];
+};
+
+// `chat.completions.runTools()` returns a ChatCompletionRunner (or a
+// ChatCompletionStreamingRunner with `stream: true`). It is not a Promise, and
+// it makes its model calls through the untracked client, so it is traced from
+// its events. Only the runner classes have a static `runTools`.
+const isToolRunner = (res: unknown): res is ToolRunner => {
+  if (res == null || typeof res !== "object") return false;
+
+  const runner = res as Record<string, unknown>;
+  return (
+    typeof runner.on === "function" &&
+    typeof runner.done === "function" &&
+    Array.isArray(runner.messages) &&
+    typeof (res.constructor as { runTools?: unknown })?.runTools === "function"
+  );
+};
+
+// Logs one LLM span per model call the runner makes, then ends the trace with
+// the last answer.
+const traceToolRunner = (
+  runner: ToolRunner,
+  rootTracer: OpikParent,
+  hasUserProvidedParent: boolean | undefined,
+  observationData: ObservationData
+): ToolRunner => {
+  let startTime = observationData.startTime;
+  let lastOutput: Record<string, unknown> | undefined;
+
+  runner.on("chatCompletion", (completion) => {
+    const output = parseCompletionOutput(completion);
+    const usage = parseUsage(completion);
+    const { model: modelFromResponse, metadata: metadataFromResponse } =
+      parseModelDataFromResponse(completion);
+    const model = modelFromResponse || observationData.model;
+
+    rootTracer.span({
+      ...observationData,
+      // `messages` holds what this call sent: the reply is added after the event.
+      input: { ...observationData.input, messages: [...runner.messages] },
+      output,
+      startTime,
+      endTime: new Date(),
+      usage,
+      model,
+      type: OpikSpanType.Llm,
+      metadata: {
+        ...observationData.metadata,
+        ...metadataFromResponse,
+        usage,
+        model,
+      },
+    });
+
+    lastOutput = output;
+  });
+
+  // The next model call starts once the last tool result is in, so the time
+  // a tool takes is not counted as model latency.
+  runner.on("message", (message) => {
+    if ((message as { role?: string }).role === "tool") {
+      startTime = new Date();
+    }
+  });
+
+  runner.on("end", () => {
+    // Same as traceEventStream: read a failure from `done()` so it still
+    // surfaces when the caller has no error handler.
+    if (runner.errored && !runner.aborted) {
+      runner.done().catch((error) =>
+        handleError(
+          error as Error,
+          rootTracer,
+          {
+            ...observationData,
+            input: { ...observationData.input, messages: [...runner.messages] },
+            startTime,
+          },
+          { hasUserProvidedParent }
+        )
+      );
+      return;
+    }
+
+    if (!hasUserProvidedParent) {
+      rootTracer.update({ output: lastOutput, endTime: new Date() });
+    }
+  });
+
+  return runner;
 };
