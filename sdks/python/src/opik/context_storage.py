@@ -394,6 +394,27 @@ def temporary_trace_only_context(
 
 
 @contextlib.contextmanager
+def resumed_span_stack(
+    suspended_spans: List[span.SpanData],
+) -> Generator[None, None, None]:
+    """Make the spans a generator left open at its last `yield` current again.
+
+    Spans still open when the block exits are kept in `suspended_spans` for the
+    next resume and removed from the stack, so the caller never sees them.
+    """
+    caller_stack = _context_storage._spans_data_stack_context.get()
+    _context_storage._spans_data_stack_context.set(
+        caller_stack + tuple(suspended_spans)
+    )
+    try:
+        yield
+    finally:
+        stack = _context_storage._spans_data_stack_context.get()
+        suspended_spans[:] = stack[len(caller_stack) :]
+        _context_storage._spans_data_stack_context.set(caller_stack)
+
+
+@contextlib.contextmanager
 def temporary_context(
     span_data: span.SpanData, trace_data: Optional[trace.TraceData]
 ) -> Generator[None, None, None]:
