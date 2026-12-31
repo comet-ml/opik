@@ -13,6 +13,7 @@ const background = {
   "ds-secondary": color("background-secondary"),
   "ds-secondary-hover": color("background-secondary-hover"),
   "ds-secondary-active": color("background-secondary-active"),
+  "ds-tertiary": color("background-tertiary"),
   "ds-subtle": color("background-subtle"),
   "ds-inverse": color("background-inverse"),
 };

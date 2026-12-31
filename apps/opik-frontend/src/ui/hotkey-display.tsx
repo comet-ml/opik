@@ -1,7 +1,9 @@
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 
+import { useNewDesign } from "@/contexts/new-design";
 import { cn } from "@/lib/utils";
+import { newDesignHotkeyClass } from "@/ui/hotkey-display-new-design";
 
 const hotkeyDisplayVariants = cva(
   "inline-flex items-center justify-center rounded-md opacity-90",
@@ -31,14 +33,21 @@ export interface HotkeyDisplayProps
   extends
     React.HTMLAttributes<HTMLSpanElement>,
     VariantProps<typeof hotkeyDisplayVariants> {
-  hotkey: string;
+  hotkey: React.ReactNode;
 }
 
 const HotkeyDisplay = React.forwardRef<HTMLSpanElement, HotkeyDisplayProps>(
   ({ className, variant, size, hotkey, ...props }, ref) => {
+    const isNewDesign = useNewDesign();
+
     return (
       <span
-        className={cn(hotkeyDisplayVariants({ variant, size, className }))}
+        className={cn(
+          isNewDesign
+            ? newDesignHotkeyClass
+            : hotkeyDisplayVariants({ variant, size }),
+          className,
+        )}
         ref={ref}
         {...props}
       >

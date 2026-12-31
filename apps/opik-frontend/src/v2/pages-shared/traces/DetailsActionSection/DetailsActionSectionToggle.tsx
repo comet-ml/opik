@@ -1,5 +1,7 @@
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
+import { useNewDesign } from "@/contexts/new-design";
 import { Button, ButtonProps } from "@/ui/button";
+import { newDesignHotkeyClass } from "@/ui/hotkey-display-new-design";
 import { DetailsActionSectionValue, DetailsActionSection } from "./types";
 import { MessageSquareMore, PenLine, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -62,6 +64,7 @@ const DetailsActionSectionToggle: React.FC<DetailsActionSectionToggleProps> = ({
   hotkey,
   buttonSize = "sm",
 }) => {
+  const isNewDesign = useNewDesign();
   const showFullActionLabel = isLargeLayout(layoutSize);
 
   return (
@@ -83,7 +86,13 @@ const DetailsActionSectionToggle: React.FC<DetailsActionSectionToggleProps> = ({
           )}
           {Boolean(count) && <div>{formatCounter(layoutSize, count)}</div>}
           {hotkey && (
-            <kbd className="flex h-5 min-w-5 items-center justify-center rounded-sm border bg-background px-1 text-xs text-muted-foreground">
+            <kbd
+              className={
+                isNewDesign
+                  ? newDesignHotkeyClass
+                  : "flex h-5 min-w-5 items-center justify-center rounded-sm border bg-background px-1 text-xs text-muted-foreground"
+              }
+            >
               {hotkey}
             </kbd>
           )}

@@ -2,8 +2,10 @@ import * as React from "react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { cva, type VariantProps } from "class-variance-authority";
 
+import { useNewDesign } from "@/contexts/new-design";
 import { cn } from "@/lib/utils";
 import { usePortalContainer } from "@/lib/portal-container";
+import { newDesignTooltipVariants } from "@/ui/tooltip-new-design";
 
 const TooltipProvider = TooltipPrimitive.Provider;
 
@@ -63,12 +65,13 @@ const TooltipContent = React.forwardRef<
   TooltipContentProps
 >(({ className, variant, sideOffset = 4, ...props }, ref) => {
   const container = usePortalContainer();
+  const variants = useNewDesign() ? newDesignTooltipVariants : tooltipVariants;
   return (
     <TooltipPrimitive.Content
       ref={ref}
       sideOffset={sideOffset}
       collisionBoundary={container ?? undefined}
-      className={cn(tooltipVariants({ variant, className }))}
+      className={cn(variants({ variant, className }))}
       {...props}
     />
   );
