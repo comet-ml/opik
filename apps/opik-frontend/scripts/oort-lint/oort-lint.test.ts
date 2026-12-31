@@ -807,6 +807,11 @@ describe("the base the added lines are measured from", () => {
       expect(result.status).toBe(0);
       expect(result.stdout).toContain("skipped");
       expect(result.stdout).toContain("--base");
+
+      const json = lone.run(["--json"]);
+
+      expect(JSON.parse(json.stdout)).toEqual([]);
+      expect(json.stderr).toContain("skipped");
     } finally {
       lone.cleanup();
     }

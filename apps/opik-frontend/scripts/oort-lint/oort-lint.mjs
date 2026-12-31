@@ -503,6 +503,7 @@ function report({ problems, ignored = 0, skipped }, options, repoRoot) {
         2,
       ),
     );
+    if (skipped) console.error(`Oort checks skipped: ${skipped}.`);
     return;
   }
   if (skipped) {
