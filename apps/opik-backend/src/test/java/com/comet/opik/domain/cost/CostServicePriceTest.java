@@ -1,5 +1,6 @@
 package com.comet.opik.domain.cost;
 
+import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -126,6 +127,101 @@ class CostServicePriceTest {
     }
 
     private record PricingInput(String modelName, String provider, Map<String, Integer> usage, JsonNode metadata) {
+    }
+
+    private static JsonNode openRouterMetadata(String usage) {
+        return JsonUtils.getJsonNodeFromString("{\"usage\": %s}".formatted(usage));
+    }
+
+    private static Stream<Arguments> costsOpenRouterReports() {
+        return Stream.of(
+                Arguments.of("the charged amount", "openai/gpt-4o-mini", "openrouter",
+                        """
+                                {"cost": 0.0321, "is_byok": false, "cost_details": {"upstream_inference_cost": 0.0321}}""",
+                        "0.0321"),
+                Arguments.of("no word on whose key it was", "openai/gpt-4o-mini", "openrouter",
+                        """
+                                {"cost": 0.0321}""", "0.0321"),
+                Arguments.of("the API host as the provider", "openai/gpt-4o-mini", "openrouter.ai",
+                        """
+                                {"cost": 0.0321}""", "0.0321"),
+                Arguments.of("the provider only in the model's name", "openrouter/openai/gpt-4o-mini", null,
+                        """
+                                {"cost": 0.0321}""", "0.0321"),
+                Arguments.of("a model without a price", "acme/" + customName(), "openrouter",
+                        """
+                                {"cost": 0.0321}""", "0.0321"),
+                Arguments.of("a very small amount", "openai/gpt-4o-mini", "openrouter",
+                        """
+                                {"cost": 2E-8}""", "0.00000002"),
+                Arguments.of("the customer's own provider key: the fee and the provider's bill", "openai/gpt-4o-mini",
+                        "openrouter",
+                        """
+                                {"cost": 0.002, "is_byok": true, "cost_details": {"upstream_inference_cost": 0.04}}""",
+                        "0.042"),
+                Arguments.of("the customer's own provider key without a fee", "openai/gpt-4o-mini", "openrouter",
+                        """
+                                {"cost": 0, "is_byok": true, "cost_details": {"upstream_inference_cost": 0.04}}""",
+                        "0.04"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("costsOpenRouterReports")
+    void priceUsesTheCostOpenRouterReports(String description, String modelName, String provider, String usage,
+            String expectedCost) {
+        var priced = CostService.price(modelName, provider, usage(1000, 0, 500), openRouterMetadata(usage),
+                PriceLayers.BUILT_IN_ONLY, PriceLookupCaller.SPAN);
+
+        assertThat(priced.cost()).isEqualByComparingTo(expectedCost);
+        assertThat(priced.source()).isEqualTo(CostSource.METADATA);
+    }
+
+    @Test
+    void priceIsZeroWhenOpenRouterReportsAFreeCall() {
+        var priced = CostService.price("openai/gpt-4o-mini", "openrouter", usage(1000, 0, 500),
+                openRouterMetadata("{\"cost\": 0}"), PriceLayers.BUILT_IN_ONLY, PriceLookupCaller.SPAN);
+
+        assertThat(priced.cost()).isZero();
+        assertThat(priced.source()).isEqualTo(CostSource.METADATA);
+    }
+
+    private static Stream<Arguments> metadataWithoutACostOpenRouterReports() {
+        return Stream.of(
+                Arguments.of("another provider", "groq", "{\"cost\": 0.0321}"),
+                Arguments.of("no cost", "openrouter", "{\"prompt_tokens\": 1000}"),
+                Arguments.of("a null cost", "openrouter", "{\"cost\": null}"),
+                Arguments.of("a cost that isn't a number", "openrouter", "{\"cost\": \"0.0321\"}"),
+                Arguments.of("a negative cost", "openrouter", "{\"cost\": -1}"),
+                Arguments.of("usage that isn't an object", "openrouter", "[1]"),
+                Arguments.of("only the fee of a call with the customer's own key", "openrouter",
+                        "{\"cost\": 0.002, \"is_byok\": true}"),
+                Arguments.of("an empty provider's bill on a call with the customer's own key", "openrouter",
+                        """
+                                {"cost": 0.002, "is_byok": true, "cost_details": {"upstream_inference_cost": 0}}"""));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("metadataWithoutACostOpenRouterReports")
+    void priceUsesTheListedPriceWithoutACostFromOpenRouter(String description, String provider, String usage) {
+        var expected = CostService.price("openai/gpt-4o-mini", provider, usage(1000, 0, 500), null,
+                PriceLayers.BUILT_IN_ONLY, PriceLookupCaller.SPAN);
+
+        var priced = CostService.price("openai/gpt-4o-mini", provider, usage(1000, 0, 500), openRouterMetadata(usage),
+                PriceLayers.BUILT_IN_ONLY, PriceLookupCaller.SPAN);
+
+        assertThat(priced).isEqualTo(expected);
+        assertThat(priced.source()).isEqualTo(CostSource.BUILT_IN);
+    }
+
+    @Test
+    void theOrganizationsRowWinsOverTheCostOpenRouterReports() {
+        var priced = CostService.price("openai/gpt-4o-mini", "openrouter", usage(1000, 0, 500),
+                openRouterMetadata("{\"cost\": 0.0321}"),
+                layers(fixed("openai/gpt-4o-mini", "openrouter", "1.00", "2.00")), PriceLookupCaller.SPAN);
+
+        // 1000*1e-6 + 500*2e-6
+        assertThat(priced.cost()).isEqualByComparingTo("0.002");
+        assertThat(priced.source()).isEqualTo(CostSource.ORGANIZATION);
     }
 
     @Test

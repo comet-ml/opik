@@ -121,7 +121,8 @@ public class SpanDAO {
     /** Each metadata key pricing reads, by the column {@link #SELECT_PRICING_INPUTS_BY_IDS} extracts it into. */
     static final Map<String, String> PRICING_METADATA_COLUMNS = Map.of(
             CostService.METADATA_MODEL_KEY, "metadata_model",
-            CostService.METADATA_COST_KEY, "metadata_cost");
+            CostService.METADATA_COST_KEY, "metadata_cost",
+            CostService.METADATA_USAGE_KEY, "metadata_usage");
 
     private static final String SPAN_SEARCH_CLAUSE = """
             (ilike(id, :search_text)
@@ -2085,6 +2086,7 @@ public class SpanDAO {
                 usage,
                 JSONExtractRaw(metadata, 'model') AS metadata_model,
                 JSONExtractRaw(metadata, 'cost') AS metadata_cost,
+                JSONExtractRaw(metadata, 'usage') AS metadata_usage,
                 total_estimated_cost,
                 total_estimated_cost_version
             FROM spans
@@ -3098,9 +3100,10 @@ public class SpanDAO {
         return new SpanCost(priced.cost(), CostVersion.of(priced, pricer.layers(), span.usage()));
     }
 
-    // An update recomputes the cost only for a span whose cost the client never set, and only when the new cost is
-    // positive or the organization's rows set it, so a missing price never wipes a cost already stored. When the
-    // organization's prices failed to load, a span with usage still gets the 1.1;fb mark, so it can be found later.
+    // An update recomputes the cost only for a span whose cost the client never set, and writes a cost of 0 only when
+    // the organization's rows or OpenRouter say the call is free, so a missing price never wipes a cost already stored.
+    // When the organization's prices failed to load, a span with usage still gets the 1.1;fb mark, so it can be found
+    // later.
     static Optional<SpanCost> costToWrite(SpanUpdate spanUpdate, boolean manualCostExists, PriceLayers priceLayers) {
         return costToWrite(spanUpdate, manualCostExists, CostService.batchPricer(priceLayers, PriceLookupCaller.SPAN));
     }
@@ -3116,7 +3119,7 @@ public class SpanDAO {
         var priced = pricer.price(modelToPrice(spanUpdate.model(), spanUpdate.metadata()), spanUpdate.provider(),
                 spanUpdate.usage(), spanUpdate.metadata());
         var version = CostVersion.of(priced, pricer.layers(), spanUpdate.usage());
-        if (priced.cost().signum() > 0 || priced.source() == CostSource.ORGANIZATION) {
+        if (priced.cost().signum() >= 0 && priced.source() != CostSource.NONE) {
             return Optional.of(new SpanCost(priced.cost(), version));
         }
         if (CostVersion.isLoadFailed(version)) {

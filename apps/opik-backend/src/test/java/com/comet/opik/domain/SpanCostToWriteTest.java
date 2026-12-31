@@ -4,8 +4,11 @@ import com.comet.opik.api.SpanUpdate;
 import com.comet.opik.domain.cost.CostService;
 import com.comet.opik.domain.cost.PriceLayers;
 import com.comet.opik.domain.cost.PriceLookupCaller;
+import com.comet.opik.utils.JsonUtils;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 import java.util.Map;
@@ -55,5 +58,27 @@ class SpanCostToWriteTest {
     void costToWriteWhenNothingPricesTheModelWritesNothing() {
         assertThat(SpanDAO.costToWrite(usageUpdate(unpricedModel(), USAGE), false, PriceLayers.NO_ORGANIZATION))
                 .isEmpty();
+    }
+
+    @Test
+    void costToWriteWhenOpenRouterReportsAFreeCallWritesZero() {
+        var update = usageUpdate("openai/gpt-4o", USAGE).toBuilder()
+                .provider("openrouter")
+                .metadata(JsonUtils.getJsonNodeFromString("{\"usage\": {\"cost\": 0}}"))
+                .build();
+
+        assertThat(SpanDAO.costToWrite(update, false, PriceLayers.NO_ORGANIZATION))
+                .contains(new SpanDAO.SpanCost(BigDecimal.ZERO, ""));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1"})
+    void costToWriteWhenTheMetadataCostIsNotPositiveWritesNothing(String totalCost) {
+        var update = usageUpdate(unpricedModel(), USAGE).toBuilder()
+                .metadata(JsonUtils.getJsonNodeFromString(
+                        "{\"cost\": {\"currency\": \"USD\", \"total_cost\": %s}}".formatted(totalCost)))
+                .build();
+
+        assertThat(SpanDAO.costToWrite(update, false, PriceLayers.NO_ORGANIZATION)).isEmpty();
     }
 }

@@ -43,7 +43,7 @@ class ModelPriceResolver {
     private static final Pattern DATE_SUFFIX_PATTERN = Pattern
             .compile("-\\d{4}-?(0[1-9]|1[0-2])-?(0[1-9]|[12]\\d|3[01])$");
     private static final Pattern VERSION_SUFFIX_PATTERN = Pattern.compile(":\\d+$");
-    private static final String OPENROUTER_PROVIDER = "openrouter";
+    static final String OPENROUTER_PROVIDER = "openrouter";
 
     enum NameForm {
         EXACT,

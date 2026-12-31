@@ -34,10 +34,13 @@ public class CostService {
     // (SpanDAO.PRICING_METADATA_COLUMNS), so a key pricing starts reading goes here too.
     public static final String METADATA_MODEL_KEY = "model";
     public static final String METADATA_COST_KEY = "cost";
-    public static final Set<String> PRICING_METADATA_KEYS = Set.of(METADATA_MODEL_KEY, METADATA_COST_KEY);
+    public static final String METADATA_USAGE_KEY = "usage";
+    public static final Set<String> PRICING_METADATA_KEYS = Set.of(METADATA_MODEL_KEY, METADATA_COST_KEY,
+            METADATA_USAGE_KEY);
 
     @Builder(toBuilder = true)
-    private record Estimate(@NonNull BigDecimal cost, boolean fromOrganization, boolean pricedOnlyByFullName) {
+    private record Estimate(@NonNull BigDecimal cost, boolean fromOrganization, boolean pricedOnlyByFullName,
+            boolean onOpenRouter) {
     }
 
     /** Prices the usage as its provider's format reads it; the usage itself isn't changed. */
@@ -67,6 +70,13 @@ public class CostService {
         Estimate estimate = estimateCost(modelName, provider, usage, pricer);
         if (estimate.fromOrganization() && hasUsage(usage)) {
             return PricedCost.builder().cost(estimate.cost()).source(CostSource.ORGANIZATION).build();
+        }
+        // OpenRouter picks a provider for each call, so what it says it charged is closer to the bill than any listed price.
+        Optional<BigDecimal> reportedCost = estimate.onOpenRouter()
+                ? OpenRouterReportedCost.of(metadata)
+                : Optional.empty();
+        if (reportedCost.isPresent()) {
+            return PricedCost.builder().cost(reportedCost.get()).source(CostSource.METADATA).build();
         }
         BigDecimal metadataCost = getCostFromMetadata(metadata);
         // A price that only the full name has just fills an empty cost, so the cost the client sent in the metadata stays.
@@ -102,6 +112,7 @@ public class CostService {
                             .add(SpanCostCalculator.unitRatesCost(modelPrice, spanUsage)))
                     .fromOrganization(fromOrganization)
                     .pricedOnlyByFullName(match.map(ModelPriceResolver.PriceMatch::pricedOnlyByFullName).orElse(false))
+                    .onOpenRouter(resolvedProvider.filter(ModelPriceResolver.OPENROUTER_PROVIDER::equals).isPresent())
                     .build();
         } catch (RuntimeException exception) {
             log.warn("Failed to estimate the cost of model '{}', provider '{}'", modelName, provider, exception);
