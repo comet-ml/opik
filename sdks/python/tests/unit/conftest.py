@@ -110,6 +110,27 @@ def capture_log_debug(caplog):
 
 
 @pytest.fixture
+def temp_home(tmp_path_factory, monkeypatch):
+    """Point the user's home folder at an empty temp folder for one test.
+
+    HOME is what ``Path.home()`` reads on Linux and macOS, USERPROFILE on Windows.
+    Paths the SDK builds from the home folder at import time don't follow the
+    variable, so they are moved here too.
+    """
+    from opik.cli import account_identity
+    from opik.runner import pid_file
+
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setattr(pid_file, "_RUNNERS_DIR", home / ".opik" / "runners")
+    monkeypatch.setattr(
+        account_identity, "_MCP_INSTALL_ID_PATH", home / ".opik-mcp" / "install-id"
+    )
+    return home
+
+
+@pytest.fixture
 def files_to_remove():
     """Helper to clean up temporary files that was created during tests."""
     created_files = []
