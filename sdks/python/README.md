@@ -61,6 +61,28 @@ opik.configure(
 
 Refer to the [Python SDK documentation](https://www.comet.com/docs/opik/python-sdk-reference/) for more configuration options.
 
+#### Export traces to a Hugging Face Bucket
+
+Install the optional exporter dependencies and configure an existing Bucket URI. The exporter stages compressed Parquet files locally, then uploads them in the background. Files use unique names under date partitions so later exports do not overwrite earlier files.
+
+```bash
+pip install 'opik[hf]'
+hf auth login
+export OPIK_HF_BUCKET_URI='hf://buckets/your-org/opik-observability'
+```
+
+```python
+import opik
+
+client = opik.Opik()
+# ... create traces and spans ...
+client.flush()  # Also waits for staged Bucket files to upload.
+```
+
+Trace, span, and trace/span feedback batches are exported to separate `traces/`, `spans/`, and `feedback/` paths. If an upload fails, staged files remain available for a later retry.
+
+Set `OPIK_HF_BUCKET_TOKEN` to pass a token directly; otherwise the exporter uses the token saved by `hf auth login`. Optional settings are `OPIK_HF_BUCKET_SYNC_INTERVAL_SECONDS` (defaults to `30`) and `OPIK_HF_BUCKET_STAGING_DIR` (defaults to `~/.opik/hf-export`). These are standard environment-backed SDK settings; `opik.configure()` remains for the SDK's interactive server and credential setup.
+
 ### Dynamic Tracing Control
 
 Control tracing behavior at runtime without code changes:

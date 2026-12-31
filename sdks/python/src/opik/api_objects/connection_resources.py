@@ -185,6 +185,10 @@ def create_connection_resources(
         ),
         data_loss_tracker=data_loss_tracker,
         max_payload_size_mb=config.max_payload_size_mb,
+        hf_bucket_uri=config.hf_bucket_uri,
+        hf_bucket_token=config.hf_bucket_token,
+        hf_bucket_staging_dir=config.hf_bucket_staging_dir,
+        hf_bucket_sync_interval_seconds=config.hf_bucket_sync_interval_seconds,
     )
     streamer_ = streamer_constructors.construct_online_streamer(
         file_uploader=file_uploader,

@@ -37,6 +37,9 @@ CONFIG_FILE_PATH_DEFAULT: Final[str] = "~/.opik.config"
 
 ANALYTICS_URL_DEFAULT: Final[str] = "https://stats.comet.com/notify/event/"
 
+HF_BUCKET_SYNC_INTERVAL_SECONDS_DEFAULT: Final[float] = 30.0
+HF_BUCKET_STAGING_DIR_DEFAULT: Final[str] = "~/.opik/hf-export"
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -133,6 +136,18 @@ class OpikConfig(pydantic_settings.BaseSettings):
 
     api_key: Optional[str] = None
     """Opik API key. This is not required if you are running against open source Opik installation"""
+
+    hf_bucket_uri: Optional[str] = None
+    """Optional Hugging Face Bucket URI for exporting traces, spans, and feedback."""
+
+    hf_bucket_token: Optional[str] = None
+    """Hugging Face token for Bucket uploads. Defaults to the locally stored token."""
+
+    hf_bucket_sync_interval_seconds: float = HF_BUCKET_SYNC_INTERVAL_SECONDS_DEFAULT
+    """Interval between background Hugging Face Bucket synchronization attempts."""
+
+    hf_bucket_staging_dir: str = HF_BUCKET_STAGING_DIR_DEFAULT
+    """Local staging directory for Hugging Face Bucket Parquet exports."""
 
     default_flush_timeout: Optional[int] = None
     """
