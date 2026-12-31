@@ -12,7 +12,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import copy from "clipboard-copy";
 import api from "@/api/api";
 import { TooltipProvider } from "@/ui/tooltip";
-import { INTEGRATIONS } from "@/constants/integrations";
+import {
+  INTEGRATIONS,
+  TYPESCRIPT_INTEGRATIONS,
+} from "@/constants/integrations";
+import usePluginsStore from "@/store/PluginsStore";
 import { EXAMPLE_PROMPT, EXAMPLE_RUNS } from "@/integrations/example-runs";
 import { trackEvent } from "@/lib/analytics/tracking";
 import useAppStore from "@/store/AppStore";
@@ -91,7 +95,9 @@ const setFlags = (runButton?: string, guidedMobile?: string) => {
 };
 
 const renderDialog = (id: string) => {
-  const integration = INTEGRATIONS.find((item) => item.id === id)!;
+  const integration = [...INTEGRATIONS, ...TYPESCRIPT_INTEGRATIONS].find(
+    (item) => item.id === id,
+  )!;
   const queryClient = new QueryClient();
   const getUi = () => (
     <QueryClientProvider client={queryClient}>
@@ -210,6 +216,17 @@ describe("IntegrationDetailsDialog", () => {
         integration: "gemini",
       }),
     );
+  });
+
+  it.each([
+    ["with sign-in", async () => "key", "npx opik-ts configure"],
+    ["without sign-in", null, "npx opik-ts configure --use-local"],
+  ])("sets up TypeScript on an Opik %s", (_, getUserApiKey, command) => {
+    usePluginsStore.setState({ getUserApiKey });
+    renderDialog("typescript-sdk");
+
+    expect(screen.getByText(command)).toBeInTheDocument();
+    usePluginsStore.setState({ getUserApiKey: null });
   });
 
   it("doesn't mention an API key when the user has none", () => {

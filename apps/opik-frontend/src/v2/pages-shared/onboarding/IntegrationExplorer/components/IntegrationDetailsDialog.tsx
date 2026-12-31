@@ -36,6 +36,7 @@ import { useTheme } from "@/contexts/theme-provider";
 import { THEME_MODE } from "@/constants/theme";
 import { usePermissions } from "@/contexts/PermissionsContext";
 import { useIsPhone } from "@/hooks/useIsPhone";
+import useHasApiKeys from "@/hooks/useHasApiKeys";
 import {
   GUIDED_MOBILE_ONBOARDING_FLOW_FEATURE_FLAG_KEY,
   GUIDED_MOBILE_ONBOARDING_VARIANTS,
@@ -44,11 +45,13 @@ import {
 type IntegrationDetailsDialogProps = {
   selectedIntegration?: Integration;
   onClose: () => void;
+  // Keeps the help links in view while the steps scroll.
+  pinHelp?: boolean;
 };
 
 const IntegrationDetailsDialog: React.FunctionComponent<
   IntegrationDetailsDialogProps
-> = ({ selectedIntegration, onClose }) => {
+> = ({ selectedIntegration, onClose, pinHelp = false }) => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
   // Loaded only while an integration is open; the agent prompt waits for it.
   const {
@@ -72,6 +75,7 @@ const IntegrationDetailsDialog: React.FunctionComponent<
   const { projectName, isLoading: isProjectNameLoading } =
     useActiveProjectNameQuery();
   const { themeMode } = useTheme();
+  const hasApiKeys = useHasApiKeys();
   const trackOnboardingEvent = useTrackOnboardingEvent();
   const {
     permissions: { canLogTraceSpanThread },
@@ -95,7 +99,11 @@ const IntegrationDetailsDialog: React.FunctionComponent<
     projectName,
   });
 
-  const { exampleRun } = selectedIntegration;
+  const { exampleRun, localInstallCommand } = selectedIntegration;
+  const installCommand =
+    !hasApiKeys && localInstallCommand
+      ? localInstallCommand
+      : selectedIntegration.installCommand;
   const canShowCodeExecutor =
     Boolean(apiKey) &&
     canLogTraceSpanThread &&
@@ -106,6 +114,19 @@ const IntegrationDetailsDialog: React.FunctionComponent<
       onClose();
     }
   };
+
+  const helpLinks = (
+    <HelpLinks
+      onCloseParentDialog={onClose}
+      title="Need some help?"
+      description="Get help from your team or ours. Choose the option that works best for you."
+      compact={pinHelp}
+    >
+      <HelpLinks.InviteDev />
+      <HelpLinks.Slack />
+      <HelpLinks.WatchTutorial />
+    </HelpLinks>
+  );
 
   return (
     <Dialog open={!!selectedIntegration} onOpenChange={handleOpenChange}>
@@ -171,7 +192,7 @@ const IntegrationDetailsDialog: React.FunctionComponent<
           >
             <div className="min-h-7">
               <CodeHighlighter
-                data={selectedIntegration.installCommand}
+                data={installCommand}
                 onCopy={() =>
                   trackOnboardingEvent(OpikEvent.ONBOARDING_INSTALL_COPIED, {
                     integration: selectedIntegration.id,
@@ -241,18 +262,14 @@ const IntegrationDetailsDialog: React.FunctionComponent<
             </IntegrationStep>
           )}
 
-          <Separator className="my-6" />
-
-          <HelpLinks
-            onCloseParentDialog={onClose}
-            title="Need some help?"
-            description="Get help from your team or ours. Choose the option that works best for you."
-          >
-            <HelpLinks.InviteDev />
-            <HelpLinks.Slack />
-            <HelpLinks.WatchTutorial />
-          </HelpLinks>
+          {!pinHelp && (
+            <>
+              <Separator className="my-6" />
+              {helpLinks}
+            </>
+          )}
         </DialogAutoScrollBody>
+        {pinHelp && <div className="border-t pt-4">{helpLinks}</div>}
       </DialogContent>
     </Dialog>
   );

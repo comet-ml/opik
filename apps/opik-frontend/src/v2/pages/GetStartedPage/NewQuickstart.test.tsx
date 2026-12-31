@@ -1,6 +1,7 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
+import { useFeatureFlagVariantKey } from "posthog-js/react";
 import NewQuickstart from "./NewQuickstart";
 
 // ── mutable state shared between tests and mock factories ──────────────────
@@ -9,6 +10,8 @@ const localStorageSetters: Record<string, ReturnType<typeof vi.fn>> = {};
 
 let mockVariant: string | null = "manual";
 let mockMobileVariant: string | null | undefined = undefined;
+let mockFirstTraceVariant: string | undefined;
+let mockFlagsReady = true;
 let mockIsPhone = false;
 let mockHasTraces = false;
 let mockPollExpired = false;
@@ -19,10 +22,14 @@ let mockDemoDataEnabled = true;
 // ──────────────────────────────────────────────────────────────────────────
 
 vi.mock("posthog-js/react", () => ({
-  useFeatureFlagVariantKey: vi.fn((key: string) =>
-    key === "guided-mobile-onboarding-flow" ? mockMobileVariant : mockVariant,
-  ),
+  useFeatureFlagVariantKey: vi.fn((key: string) => {
+    if (key === "guided-mobile-onboarding-flow") return mockMobileVariant;
+    if (key === "onboarding-first-trace") return mockFirstTraceVariant;
+    return mockVariant;
+  }),
 }));
+
+vi.mock("./useFeatureFlagsReady", () => ({ default: () => mockFlagsReady }));
 
 vi.mock("@/hooks/useIsPhone", () => ({
   useIsPhone: vi.fn(() => ({
@@ -118,11 +125,14 @@ vi.mock(
     default: ({
       banner,
       onSkip,
+      showFirstTrace,
     }: {
       banner?: React.ReactNode;
       onSkip?: () => void;
+      showFirstTrace?: boolean;
     }) => (
       <div data-testid="onboarding-integrations-page">
+        {showFirstTrace && <div data-testid="first-trace" />}
         {banner && <div data-testid="banner">{banner}</div>}
         {onSkip && (
           <button data-testid="skip-btn" onClick={onSkip}>
@@ -219,6 +229,44 @@ describe("NewQuickstart — manual variant", () => {
     mockPollExpired = false;
     mockFirstTraceProjectId = null;
     mockDemoDataEnabled = true;
+  });
+
+  it.each([
+    ["test", false, true],
+    ["control", false, false],
+    [undefined, false, false],
+    ["test", true, false],
+  ])(
+    "with the first trace flag %s and phone %s, shows the section: %s",
+    (flag, isPhone, shown) => {
+      mockFirstTraceVariant = flag;
+      mockIsPhone = isPhone;
+      render(<NewQuickstart />);
+
+      expect(screen.queryAllByTestId("first-trace")).toHaveLength(
+        shown ? 1 : 0,
+      );
+      expect(screen.getByTestId("banner")).toBeInTheDocument();
+      const flagsRead = vi
+        .mocked(useFeatureFlagVariantKey)
+        .mock.calls.map(([key]) => key);
+      expect(flagsRead.includes("onboarding-first-trace")).toBe(!isPhone);
+
+      mockFirstTraceVariant = undefined;
+      mockIsPhone = false;
+    },
+  );
+
+  it("shows neither layout until the first trace flag is known", () => {
+    mockFlagsReady = false;
+    const { rerender } = render(<NewQuickstart />);
+    const queryPage = () =>
+      screen.queryByTestId("onboarding-integrations-page");
+    expect(queryPage()).not.toBeInTheDocument();
+
+    mockFlagsReady = true;
+    rerender(<NewQuickstart />);
+    expect(queryPage()).toBeInTheDocument();
   });
 
   it("redirects to home when onboarding was already done at mount", () => {

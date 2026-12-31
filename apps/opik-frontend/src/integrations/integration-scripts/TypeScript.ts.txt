@@ -1,0 +1,14 @@
+// Save as first-trace.ts and run:
+// npx tsx --env-file-if-exists=.env.local first-trace.ts
+import { Opik } from "opik";
+
+const client = new Opik({ projectName: "PROJECT_NAME_PLACEHOLDER" });
+
+const trace = client.trace({
+  name: "my-first-trace",
+  input: { question: "What is Opik?" },
+  output: { answer: "It shows what my app does." },
+});
+trace.end();
+
+client.flush();

@@ -1,3 +1,7 @@
+import typescriptLogoUrl from "@/icons/ts-logo.svg";
+import vercelAILogoUrl from "/images/integrations/vercel-ai.png";
+import typescriptCode from "@/integrations/integration-scripts/TypeScript.ts.txt?raw";
+import vercelAITypeScriptCode from "@/integrations/integration-scripts/VercelAI.ts.txt?raw";
 import pythonLogoUrl from "/images/integrations/python.png";
 import openAILogoUrl from "/images/integrations/openai.png";
 import openAIWhiteLogoUrl from "/images/integrations/openai-white.png";
@@ -87,6 +91,8 @@ export type Integration = {
   code: string;
   tag?: string;
   installCommand: string;
+  // For open-source Opik, when the command asks for an API key by default.
+  localInstallCommand?: string;
   installTitle?: string;
   installDescription?: string;
   codeLanguage?: SUPPORTED_LANGUAGE;
@@ -481,11 +487,65 @@ export const INTEGRATIONS: Integration[] = [
   // },
 ];
 
-export const getIntegrationsByCategory = (category: string): Integration[] => {
+const VERCEL_AI_INSTALL =
+  "npm install opik-vercel ai @ai-sdk/openai @ai-sdk/otel @opentelemetry/sdk-node";
+
+// Shown only in the test variant of Get started, until the test ends.
+export const TYPESCRIPT_INTEGRATIONS: Integration[] = [
+  {
+    id: "typescript-sdk",
+    title: "TypeScript SDK",
+    category: INTEGRATION_CATEGORIES.ALL,
+    icon: typescriptLogoUrl,
+    code: typescriptCode,
+    codeLanguage: SUPPORTED_LANGUAGE.typescript,
+    installCommand: "npx opik-ts configure",
+    localInstallCommand: "npx opik-ts configure --use-local",
+    installTitle: "1. Install and configure Opik",
+    installDescription: "Run this in the folder of your app.",
+    docsLink: buildDocsUrl("/reference/typescript-sdk/overview"),
+  },
+  {
+    id: "vercel-ai-sdk",
+    title: "Vercel AI SDK",
+    description: "Frameworks & tools",
+    category: INTEGRATION_CATEGORIES.FRAMEWORKS_TOOLS,
+    icon: vercelAILogoUrl,
+    code: vercelAITypeScriptCode,
+    codeLanguage: SUPPORTED_LANGUAGE.typescript,
+    installCommand: `npx opik-ts configure\n${VERCEL_AI_INSTALL}`,
+    localInstallCommand: `npx opik-ts configure --use-local\n${VERCEL_AI_INSTALL}`,
+    installTitle: "1. Install and configure Opik",
+    installDescription: "Run this in the folder of your app.",
+    docsLink: buildDocsUrl("/integrations/vercel-ai-sdk"),
+  },
+];
+
+const ANTHROPIC_INDEX = INTEGRATIONS.findIndex(({ id }) => id === "anthropic");
+
+// Next to the most used tools, in the first rows of the page.
+const INTEGRATIONS_WITH_TYPESCRIPT = [
+  ...INTEGRATIONS.slice(0, ANTHROPIC_INDEX + 1).map((integration) =>
+    integration.id === "function-decorators"
+      ? { ...integration, title: "Python SDK" }
+      : integration,
+  ),
+  ...TYPESCRIPT_INTEGRATIONS,
+  ...INTEGRATIONS.slice(ANTHROPIC_INDEX + 1),
+];
+
+export const getIntegrationsByCategory = (
+  category: string,
+  withTypeScript = false,
+): Integration[] => {
+  const integrations = withTypeScript
+    ? INTEGRATIONS_WITH_TYPESCRIPT
+    : INTEGRATIONS;
+
   if (category === INTEGRATION_CATEGORIES.ALL) {
-    return INTEGRATIONS;
+    return integrations;
   }
-  return INTEGRATIONS.filter(
+  return integrations.filter(
     (integration) => integration.category === category,
   );
 };
