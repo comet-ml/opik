@@ -93,10 +93,16 @@ export async function parseNdjsonStreamToArray<T>(
       }
     }
   } catch (err) {
+    // A failure here is a stream read error (e.g. a connection reset mid-response),
+    // not a per-record parse error (those are skipped above). Swallowing it let
+    // callers treat a truncated read as a complete, shorter result: getItems() and
+    // evaluate() would silently run on a subset, and insert()/syncHashes() would
+    // re-add items that only looked absent. Propagate so the caller sees the failure.
     logger.error(
       "Error processing stream:",
       err instanceof Error ? err.message : String(err)
     );
+    throw err instanceof Error ? err : new Error(String(err));
   } finally {
     reader.releaseLock();
   }
