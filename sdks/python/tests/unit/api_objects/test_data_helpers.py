@@ -98,3 +98,16 @@ def test_merge_metadata__pydantic_metadata_with_prompts__merged():
     )
 
     assert result == {"existing": "kept", "key": "value", "opik_prompts": prompts}
+
+
+def test_merge_metadata__caller_mutates_nested_dict_after_merge__result_keeps_original_values():
+    new_metadata = {"retrieval": {"top_k": 1}}
+
+    result = data_helpers.merge_metadata(None, new_metadata)
+
+    new_metadata["retrieval"]["top_k"] = 99
+    new_metadata["extra"] = True
+
+    assert result == {"retrieval": {"top_k": 1}}
+    assert result is not new_metadata
+    assert result["retrieval"] is not new_metadata["retrieval"]

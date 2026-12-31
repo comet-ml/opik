@@ -3,6 +3,7 @@ from typing import Optional, Any, Dict, List, Union
 import pydantic
 
 from opik import dict_utils
+from opik.message_processing import arguments_utils
 
 
 def merge_tags(
@@ -39,7 +40,12 @@ def merge_metadata(
             new_metadata = new_metadata.model_dump()
         new_metadata = {**(new_metadata or {}), "opik_prompts": prompts}
 
-    return _merge_dictionary_with_data(existing_metadata, new_data=new_metadata)
+    merged = _merge_dictionary_with_data(existing_metadata, new_data=new_metadata)
+    if merged is None:
+        return None
+    # Snapshot nested containers so later caller mutations cannot rewrite
+    # metadata already stored on a span or trace.
+    return arguments_utils.recursive_shallow_copy(merged)
 
 
 def merge_inputs(
