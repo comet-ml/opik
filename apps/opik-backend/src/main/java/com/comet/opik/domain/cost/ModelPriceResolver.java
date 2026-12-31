@@ -285,11 +285,11 @@ class ModelPriceResolver {
                                 .orElse(vendorMatch)));
     }
 
-    // OpenRouter sends a call to one of many providers, each at its own price, and lists the price of one of them, often
-    // the cheapest, so the vendor's price is closer to the bill. A gateway that charges the vendor's input and output
-    // rates can leave out others it charges too: gmi's gpt-4o has no cache rate. A dated name the vendor prices exactly
-    // keeps that price over the gateway's undated row. Token rates would bill a model priced per character or per second
-    // for tokens its spans never log.
+    // OpenRouter sends a call to one of many providers, each at its own price, and lists the price of one of them, which
+    // can be the cheapest and far below the bill. A gateway that charges the vendor's input and output rates can leave
+    // out others it charges too: gmi's gpt-4o has no cache rate. A dated name the vendor prices exactly keeps that price
+    // over the gateway's undated row. Token rates would bill a model priced per character or per second for tokens its
+    // spans never log.
     boolean replacesVendorPrice(@NonNull PriceMatch ownMatch, @NonNull PriceMatch vendorMatch) {
         if (OPENROUTER_PROVIDER.equals(ownMatch.provider())) {
             return false;
