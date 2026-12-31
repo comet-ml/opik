@@ -9,6 +9,7 @@ import types
 from deap import creator as _creator
 
 from opik_optimizer.utils.display import display_message
+from .. import helpers
 from ..types import CrossoverResponse
 from ....core import llm_calls as _llm_calls
 from ....core.llm_calls import StructuredOutputParsingError
@@ -113,6 +114,21 @@ def _crossover_messages(
     return messages_1_result, messages_2_result
 
 
+def _restore_disallowed_roles(
+    parent: dict[str, list[dict[str, Any]]],
+    child_data: dict[str, list[dict[str, Any]]],
+    optimizer: Any | None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Keep the parent's messages for roles `optimize_prompts` does not allow."""
+    allowed_roles = getattr(optimizer, "_optimizable_roles", None)
+    return {
+        name: helpers.restore_disallowed_roles(parent[name], messages, allowed_roles)
+        if name in parent
+        else messages
+        for name, messages in child_data.items()
+    }
+
+
 def deap_crossover(
     ind1: Any,
     ind2: Any,
@@ -158,6 +174,9 @@ def deap_crossover(
         if prompt_name not in ind1:
             child1_data[prompt_name] = copy.deepcopy(ind2[prompt_name])
             child2_data[prompt_name] = copy.deepcopy(ind2[prompt_name])
+
+    child1_data = _restore_disallowed_roles(ind1, child1_data, optimizer)
+    child2_data = _restore_disallowed_roles(ind2, child2_data, optimizer)
 
     child1 = creator.Individual(child1_data)  # type: ignore[attr-defined]
     child2 = creator.Individual(child2_data)  # type: ignore[attr-defined]
@@ -296,6 +315,11 @@ def llm_deap_crossover(
     Applies LLM crossover to ALL prompts in the dict.
     Falls back to deap_crossover on failure.
     """
+    allowed_roles = getattr(optimizer, "_optimizable_roles", None)
+    if allowed_roles is not None and not allowed_roles:
+        # No prompt text may change, so there is nothing for the LLM to blend.
+        return deap_crossover(ind1, ind2, optimizer=optimizer, verbose=verbose, rng=rng)
+
     reporting.display_message(
         "      Recombining prompts using an LLM.", verbose=verbose
     )
@@ -374,6 +398,9 @@ def llm_deap_crossover(
             if prompt_name not in ind1:
                 child1_data[prompt_name] = copy.deepcopy(ind2[prompt_name])
                 child2_data[prompt_name] = copy.deepcopy(ind2[prompt_name])
+
+        child1_data = _restore_disallowed_roles(ind1, child1_data, optimizer)
+        child2_data = _restore_disallowed_roles(ind2, child2_data, optimizer)
 
         child1 = creator.Individual(child1_data)  # type: ignore[attr-defined]
         child2 = creator.Individual(child2_data)  # type: ignore[attr-defined]

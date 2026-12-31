@@ -25,7 +25,7 @@ from opik_optimizer.utils.prompt_library import PromptOverrides
 from opik_optimizer import constants
 from ...api_objects import chat_prompt
 
-from . import prompts as evo_prompts
+from . import helpers, prompts as evo_prompts
 from .ops import generation_ops, mutation_ops, result_ops
 
 logger = logging.getLogger(__name__)
@@ -458,7 +458,9 @@ class EvolutionaryOptimizer(BaseOptimizer):
             hof = tools.ParetoFront()
         else:
             # Single-objective
-            hof = tools.HallOfFame(self.DEFAULT_HALL_OF_FAME_SIZE)
+            hof = tools.HallOfFame(
+                self.DEFAULT_HALL_OF_FAME_SIZE, similar=helpers.is_same_candidate
+            )
 
         best_primary_score_overall, best_prompts_overall = (
             generation_ops.evaluate_initial_population(
