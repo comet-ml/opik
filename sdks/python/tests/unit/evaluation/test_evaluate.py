@@ -13,6 +13,7 @@ from opik.api_objects import opik_client, prompt
 from opik.api_objects.dataset import dataset_item
 from opik.api_objects.experiment import experiment
 from opik.evaluation import (
+    evaluation_result,
     evaluator as evaluator_module,
     helpers as helpers_module,
     metrics,
@@ -1833,11 +1834,9 @@ def langchain_model():
         yield LangchainChatModel(engine, track=False)
 
 
-@pytest.mark.parametrize("model_fixture", ["anthropic_model", "langchain_model"])
-def test_evaluate_prompt__response_without_choices__model_text_is_scored(
-    fake_backend, request, model_fixture
-):
-    model: OpikBaseModel = request.getfixturevalue(model_fixture)
+def evaluate_prompt_on_one_item(
+    model: OpikBaseModel,
+) -> evaluation_result.EvaluationResult:
     mock_dataset = create_mock_dataset(
         items=[
             dataset_item.DatasetItem(
@@ -1852,7 +1851,7 @@ def test_evaluate_prompt__response_without_choices__model_text_is_scored(
     with patch_evaluation_dependencies(
         mock_create_experiment, mock_get_experiment_url_by_id
     ):
-        result = evaluation.evaluate_prompt(
+        return evaluation.evaluate_prompt(
             dataset=mock_dataset,
             messages=[{"role": "user", "content": "LLM response: {{question}}"}],
             model=model,
@@ -1860,6 +1859,13 @@ def test_evaluate_prompt__response_without_choices__model_text_is_scored(
             scoring_metrics=[metrics.Equals()],
             task_threads=1,
         )
+
+
+@pytest.mark.parametrize("model_fixture", ["anthropic_model", "langchain_model"])
+def test_evaluate_prompt__response_without_choices__model_text_is_scored(
+    fake_backend, request, model_fixture
+):
+    result = evaluate_prompt_on_one_item(request.getfixturevalue(model_fixture))
 
     test_result = result.test_results[0]
     assert test_result.test_case.task_output == {
@@ -1869,29 +1875,25 @@ def test_evaluate_prompt__response_without_choices__model_text_is_scored(
     assert test_result.score_results[0].value == 1.0
 
 
-def test_build_prompt_evaluation_task__reply_has_only_tool_calls__output_is_none(
-    langchain_model,
+def test_evaluate_prompt__reply_has_only_tool_calls__output_is_none(
+    fake_backend, langchain_model
 ):
     langchain_model._engine.invoke.return_value = types.SimpleNamespace(
         content=None, tool_calls=[{"name": "search", "args": {}, "id": "call-1"}]
     )
-    messages = [{"role": "user", "content": "Hello, world!"}]
 
-    task = _build_prompt_evaluation_task(model=langchain_model, messages=messages)
+    result = evaluate_prompt_on_one_item(langchain_model)
 
-    assert task({}) == {"input": messages, "output": None}
+    assert result.test_results[0].test_case.task_output["output"] is None
 
 
-def test_build_prompt_evaluation_task__provider_fails__base_llm_error_raised(
-    langchain_model,
+def test_evaluate_prompt__provider_fails__base_llm_error_raised(
+    fake_backend, langchain_model
 ):
     langchain_model._engine.invoke.side_effect = RuntimeError("provider is down")
-    messages = [{"role": "user", "content": "Hello, world!"}]
-
-    task = _build_prompt_evaluation_task(model=langchain_model, messages=messages)
 
     with pytest.raises(exceptions.BaseLLMError, match="provider is down"):
-        task({})
+        evaluate_prompt_on_one_item(langchain_model)
 
 
 def test_evaluate__aggregated_metric__happy_flow(
