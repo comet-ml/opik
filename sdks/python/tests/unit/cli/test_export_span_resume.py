@@ -2,11 +2,11 @@ import json
 import sqlite3
 from unittest import mock
 
-from click.testing import CliRunner
+import click.testing
 
 from opik.cli.exports import project
-from opik.cli.main import cli
-from opik.rest_api.core.api_error import ApiError
+from opik.cli import main
+from opik.rest_api.core import api_error
 
 
 def _page(items, total=1):
@@ -41,7 +41,7 @@ def test_cli_export__failed_span_page__resume_fetches_missing_span(tmp_path):
     span = _item("span-1", trace.id)
     client.rest_client.traces.get_traces_by_project.return_value = _page([trace])
     span_api = client.rest_client.spans.get_spans_by_project
-    span_api.side_effect = ApiError(status_code=503)
+    span_api.side_effect = api_error.ApiError(status_code=503)
     args = [
         "export",
         "workspace",
@@ -63,7 +63,7 @@ def test_cli_export__failed_span_page__resume_fetches_missing_span(tmp_path):
         mock.patch.object(project._fetch_spans_page.retry, "sleep"),
         mock.patch.object(project.time, "sleep"),
     ):
-        first = CliRunner().invoke(cli, args)
+        first = click.testing.CliRunner().invoke(main.cli, args)
         first_state = _state(directory)
         first_spans = (
             json.loads(trace_file.read_text())["spans"] if trace_file.exists() else None
@@ -71,7 +71,7 @@ def test_cli_export__failed_span_page__resume_fetches_missing_span(tmp_path):
         calls_after_failure = span_api.call_count
         span_api.side_effect = None
         span_api.return_value = _page([span])
-        second = CliRunner().invoke(cli, args)
+        second = click.testing.CliRunner().invoke(main.cli, args)
         second_state = _state(directory)
         second_spans = json.loads(trace_file.read_text())["spans"]
 
@@ -108,7 +108,7 @@ def test_cli_export__middle_span_page_fails__reuses_only_complete_chunks(tmp_pat
         if phase == "first" and scans == 1:
             return _page([spans[0]])
         if phase == "first" and page == 2:
-            raise ApiError(status_code=503)
+            raise api_error.ApiError(status_code=503)
         if page == 1:
             return _page(spans[1:])
         return _page([])
@@ -135,11 +135,11 @@ def test_cli_export__middle_span_page_fails__reuses_only_complete_chunks(tmp_pat
         mock.patch.object(project._fetch_spans_page.retry, "sleep"),
         mock.patch.object(project.time, "sleep"),
     ):
-        first = CliRunner().invoke(cli, args)
+        first = click.testing.CliRunner().invoke(main.cli, args)
         first_state = _state(directory)
         saved = {p.name: p.read_bytes() for p in directory.glob("trace_*.json")}
         phase = "resume"
-        second = CliRunner().invoke(cli, args)
+        second = click.testing.CliRunner().invoke(main.cli, args)
         second_state = _state(directory)
 
     assert "completed with errors" in first.output
@@ -177,9 +177,9 @@ def test_export__attachment_download_fails__resume_retries(tmp_path):
             return_value="project-id",
         ),
     ):
-        first = CliRunner().invoke(cli, args)
+        first = click.testing.CliRunner().invoke(main.cli, args)
         first_state = _state(directory)
-        second = CliRunner().invoke(cli, args)
+        second = click.testing.CliRunner().invoke(main.cli, args)
         second_state = _state(directory)
 
     assert "completed with errors" in first.output
