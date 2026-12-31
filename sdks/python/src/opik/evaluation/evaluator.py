@@ -1041,7 +1041,7 @@ def _build_prompt_evaluation_task(
             message = model.generate_chat_completion(
                 messages=cast(List[base_model.ConversationDict], processed_messages)
             )
-            return {"input": processed_messages, "output": message["content"]}
+            return {"input": processed_messages, "output": message.get("content")}
 
         with base_model.get_provider_response(
             model_provider=model, messages=processed_messages

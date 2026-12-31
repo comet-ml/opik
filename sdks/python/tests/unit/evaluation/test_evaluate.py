@@ -1869,6 +1869,31 @@ def test_evaluate_prompt__response_without_choices__model_text_is_scored(
     assert test_result.score_results[0].value == 1.0
 
 
+def test_build_prompt_evaluation_task__reply_has_only_tool_calls__output_is_none(
+    langchain_model,
+):
+    langchain_model._engine.invoke.return_value = types.SimpleNamespace(
+        content=None, tool_calls=[{"name": "search", "args": {}, "id": "call-1"}]
+    )
+    messages = [{"role": "user", "content": "Hello, world!"}]
+
+    task = _build_prompt_evaluation_task(model=langchain_model, messages=messages)
+
+    assert task({}) == {"input": messages, "output": None}
+
+
+def test_build_prompt_evaluation_task__provider_fails__base_llm_error_raised(
+    langchain_model,
+):
+    langchain_model._engine.invoke.side_effect = RuntimeError("provider is down")
+    messages = [{"role": "user", "content": "Hello, world!"}]
+
+    task = _build_prompt_evaluation_task(model=langchain_model, messages=messages)
+
+    with pytest.raises(exceptions.BaseLLMError, match="provider is down"):
+        task({})
+
+
 def test_evaluate__aggregated_metric__happy_flow(
     fake_backend,
 ):
