@@ -5,11 +5,13 @@ import logging
 import os
 import sys
 import pathlib
+import typing
 import urllib.parse
 from typing import Any, Dict, Final, List, Literal, Optional, Tuple, Type, Union
 
 import pydantic
 import pydantic_settings
+from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, InitSettingsSource
 from pydantic_settings.sources import ConfigFileSourceMixin
 
@@ -46,6 +48,43 @@ def _resolve_config_file_path() -> str:
     if raw is None or not raw.strip():
         return CONFIG_FILE_PATH_DEFAULT
     return raw.strip()
+
+
+# Telemetry switches still reject an empty value: their default is "on", so
+# falling back to it would start reporting for someone who meant "off".
+_SETTINGS_REJECTING_EMPTY_ENV_VALUE: Final = frozenset(
+    {"analytics_enable", "sentry_enable"}
+)
+
+
+def _empty_env_value_means_unset(name: str, field: Optional[FieldInfo]) -> bool:
+    if field is None or name in _SETTINGS_REJECTING_EMPTY_ENV_VALUE:
+        return False
+    annotation = field.annotation
+    return annotation is not str and str not in typing.get_args(annotation)
+
+
+class EnvSettingsSourceSkippingEmptyValues(pydantic_settings.EnvSettingsSource):
+    """
+    Treats an empty or whitespace-only OPIK_* variable as unset for settings
+    that cannot hold text (numbers, flags, log levels), so
+    ``OPIK_TRACK_DISABLE=`` falls back to the config file or the default
+    instead of failing validation. Empty text
+    settings keep their meaning: an empty ``OPIK_ANALYTICS_URL`` or
+    ``OPIK_SENTRY_DSN`` still turns reporting off.
+    """
+
+    def __call__(self) -> Dict[str, Any]:
+        fields = self.settings_cls.model_fields
+        return {
+            name: value
+            for name, value in super().__call__().items()
+            if not (
+                isinstance(value, str)
+                and not value.strip()
+                and _empty_env_value_means_unset(name, fields.get(name))
+            )
+        }
 
 
 class IniConfigSettingsSource(InitSettingsSource, ConfigFileSourceMixin):
@@ -113,7 +152,7 @@ class OpikConfig(pydantic_settings.BaseSettings):
             pydantic_settings.InitSettingsSource(
                 pydantic_settings.BaseSettings, _SESSION_CACHE_DICT
             ),
-            env_settings,
+            EnvSettingsSourceSkippingEmptyValues(settings_cls),
             IniConfigSettingsSource(settings_cls=cls),
         )
 
