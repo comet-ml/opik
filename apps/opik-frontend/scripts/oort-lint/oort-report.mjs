@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   FRONTEND_DIR,
+  GIT_ENV,
   duplicateSeverity,
   inScope,
   isIgnored,
@@ -430,6 +431,7 @@ export function toMarkdown(report) {
 function git(args) {
   const result = spawnSync("git", args, {
     cwd: FRONTEND_DIR,
+    env: GIT_ENV,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
   });
