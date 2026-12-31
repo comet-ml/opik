@@ -40,7 +40,7 @@ This workflow will:
 - **BE summary**: Extracted from PR description (looks for backend/Java/BE mentions) or prompted if not found
 - **Python summary**: Extracted from PR description (looks for Python/Python SDK mentions) or prompted if not found
 - **TypeScript summary**: Extracted from PR description (looks for TypeScript/TypeScript SDK/TS mentions) or prompted if not found
-- **Baz approved status**: Extracted from PR status checks (optional, may not be available)
+- **Baz status**: Extracted from the PR's Baz review threads and the `Baz Reviewer` check (optional, may not be available)
 
 ### Configuration
 
@@ -86,11 +86,31 @@ This workflow will:
   - Validate format and store
   - **Build Jira URL**: Construct Jira link as `https://comet-ml.atlassian.net/browse/{TICKET}` (e.g., `https://comet-ml.atlassian.net/browse/OPIK-1234`)
 
-- **Extract Baz approved status (optional)**:
-  - Fetch the PR's checks with `gh pr checks <number>`
-  - Look for status checks or CI checks that might indicate "Baz approved" or similar approval status
-  - If found, store the status (e.g., "Baz approved: ✅" or "Baz status: pending")
-  - If not found or unavailable, skip this field (it's optional)
+- **Extract Baz status (optional)**:
+  - Baz reviews with two bots: `baz-reviewer[bot]` posts the review comments, and `baz-app[bot]` approves the PR seconds later whether or not the comments were addressed. So the approval does not tell you the comments were addressed; the review threads do.
+  - List the PR's review threads, with whether each is resolved and who opened it:
+
+    ```bash
+    gh api graphql -F number={pr_number} -f query='
+      query($number: Int!) {
+        repository(owner: "comet-ml", name: "opik") {
+          pullRequest(number: $number) {
+            reviewThreads(first: 100) {
+              nodes { isResolved comments(first: 1) { nodes { author { login } } } }
+            }
+          }
+        }
+      }' --jq '[.data.repository.pullRequest.reviewThreads.nodes[]
+              | select(.comments.nodes[0].author.login | test("baz"; "i"))]
+              | {total: length, open: map(select(.isResolved | not)) | length}'
+    ```
+
+  - Check whether Baz is still reviewing with `gh pr checks <number>` (the `Baz Reviewer` check).
+  - Store the Baz line, lowercase like the other labels:
+    - `Baz Reviewer` check still running: `:bazavatar: baz: review in progress`
+    - Some Baz threads unresolved: `:bazavatar: baz: {open} of {total} comments open`
+    - Every Baz thread resolved, or Baz finished without comments: `:bazavatar: baz: :approved:`
+    - No `Baz Reviewer` check and no Baz threads: skip this field (it's optional)
 
 - **Extract PR size**: Follow the shared steps in `.agents/docs/PR_SIZE_EXTRACTION.md` (read the `size/*` label; fall back to changed lines using the workflow's own ignore list + thresholds). Store the bucket as `{emoji} {BUCKET}` (e.g. `🟠 L`).
 
@@ -167,7 +187,7 @@ This workflow will:
   :github: pr link: {{PR_link}}
   :straight_ruler: pr size: {{pr_size}}
   :test_tube: test env link: {{test_env}}
-  {{baz_approved_status_if_available}}
+  {{baz_status_if_available}}
   :react: fe summary (optional): {{description_in_one_line}}
   :java: be summary (optional): {{description_in_one_line}}
   :python: python summary (optional): {{description_in_one_line}}
@@ -181,7 +201,7 @@ This workflow will:
   - **PR link**: Include GitHub PR URL
   - **PR size**: Include the size bucket extracted in Step 3 (e.g., `🟠 L`). Always included — size is always available from GitHub.
   - **Test env link**: Include test environment URL
-  - **Baz approved status**: Only include if extracted from PR status checks (optional field)
+  - **Baz status**: Only include if extracted in Step 3 (optional field). Use `:bazavatar:` and `:approved:`, never ✅
   - **Component summaries**: Only include optional fields that were provided (skip empty ones)
 
 - **Format example**:
@@ -195,6 +215,7 @@ This workflow will:
   :github: pr link: https://github.com/comet-ml/opik/pull/1234
   :straight_ruler: pr size: 🟠 L
   :test_tube: test env link: https://test.opik.com
+  :bazavatar: baz: :approved:
   :react: fe summary (optional): Added new metrics dashboard UI
   :java: be summary (optional): Implemented metrics aggregation endpoint
   :typescript: typescript summary (optional): Added TypeScript SDK support for metrics
@@ -327,6 +348,7 @@ The command is successful when:
 # :github: pr link: https://github.com/comet-ml/opik/pull/1234
 # :straight_ruler: pr size: 🟠 L
 # :test_tube: test env link: https://test.opik.com
+# :bazavatar: baz: :approved:
 # :react: fe summary (optional): Added new metrics dashboard UI
 # :java: be summary (optional): Implemented metrics aggregation endpoint
 # :typescript: typescript summary (optional): Added TypeScript SDK support for metrics
