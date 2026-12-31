@@ -2321,6 +2321,30 @@ class Opik:
             (``sort="duration desc"``, ``since="24h"``).
             See https://www.comet.com/docs/opik/mcp-server
         """
+        traces = self.__internal_api__search_traces__(
+            project_name=project_name,
+            filter_string=filter_string,
+            max_results=max_results,
+            truncate=truncate,
+            exclude=exclude,
+            wait_for_at_least=wait_for_at_least,
+            wait_for_timeout=wait_for_timeout,
+            max_batch_size=max_batch_size,
+        )
+        return search_helpers.warn_if_limit_reached(traces, max_results)
+
+    def __internal_api__search_traces__(
+        self,
+        project_name: Optional[str] = None,
+        filter_string: Optional[str] = None,
+        max_results: int = 1000,
+        truncate: bool = True,
+        exclude: Optional[List[str]] = None,
+        wait_for_at_least: Optional[int] = None,
+        wait_for_timeout: int = httpx_client.READ_TIMEOUT_SECONDS,
+        max_batch_size: int = rest_stream_parser.MAX_ENDPOINT_BATCH_SIZE,
+    ) -> List[trace_public.TracePublic]:
+        # For callers that report a reached limit in their own words.
         analytics.track_event("client", "search_traces")
         filters_ = helpers.parse_filter_expressions(
             filter_string,
@@ -2342,7 +2366,7 @@ class Opik:
         )
 
         if wait_for_at_least is None:
-            return search_helpers.warn_if_limit_reached(search_functor(), max_results)
+            return search_functor()
 
         # do synchronization with backend if wait_for_at_least is provided until a specific number of traces are found
         result = search_helpers.search_and_wait_for_done(
@@ -2356,7 +2380,7 @@ class Opik:
                 f"Timeout after {wait_for_timeout} seconds: expected {wait_for_at_least} traces, but only {len(result)} were found."
             )
 
-        return search_helpers.warn_if_limit_reached(result, max_results)
+        return result
 
     def search_spans(
         self,

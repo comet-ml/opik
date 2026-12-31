@@ -134,6 +134,7 @@ def warn_if_limit_reached(results: List[T], max_results: Optional[int]) -> List[
             "The search returned max_results=%d results, the newest ones. There may be "
             "more: raise max_results to read them.",
             max_results,
+            extra={"skip_error_tracking": True},
         )
     return results
 
