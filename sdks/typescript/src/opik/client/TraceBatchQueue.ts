@@ -2,6 +2,7 @@ import { SavedTrace } from "@/tracer/Trace";
 import { BatchQueue } from "./BatchQueue";
 import { OpikApiClientTemp } from "@/client/OpikApiClientTemp";
 import { truncatePayloadIfNeeded } from "./payloadTruncation";
+import { copyLoggedFields } from "@/utils/recursiveShallowCopy";
 import { DEFAULT_CONFIG } from "@/config/Config";
 import {
   extractAndUploadAttachments,
@@ -27,6 +28,10 @@ export class TraceBatchQueue extends BatchQueue<SavedTrace> {
 
   protected getId(entity: SavedTrace) {
     return entity.id;
+  }
+
+  protected snapshot<T extends Partial<SavedTrace>>(entity: T): T {
+    return copyLoggedFields(entity);
   }
 
   private async extractAttachments<T extends AttachmentPayload>(

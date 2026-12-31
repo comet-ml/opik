@@ -91,7 +91,7 @@ describe("SpanBatchQueue truncation wiring", () => {
 
     const [{ spans }] = createSpans.mock.calls[0] as [{ spans: SavedSpan[] }];
     expect(asMarker(spans[0].output).opik_truncated).toBeUndefined();
-    expect(spans[0].output).toBe(output);
+    expect(spans[0].output).toEqual(output);
   });
 
   it("defaults to the documented 20 MB cap when no limit is passed to the queue", async () => {

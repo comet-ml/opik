@@ -187,6 +187,12 @@ export abstract class BatchQueue<EntityData = object, EntityId = string> {
   protected abstract deleteEntities(ids: EntityId[]): Promise<void>;
   protected abstract getId(entity: EntityData): EntityId;
 
+  // Entries are sent after a delay. A queue whose entities carry caller-owned
+  // objects returns a copy here, so later changes to them are not sent.
+  protected snapshot<T extends Partial<EntityData>>(entity: T): T {
+    return entity;
+  }
+
   // For endpoints that take one entity per request: a failed request is logged and skipped, so it
   // doesn't drop the entities queued after it. Shared failures in a row end the batch, otherwise
   // flush() would sit through the timeout or retries of every entity left while the server is down.
@@ -212,7 +218,7 @@ export abstract class BatchQueue<EntityData = object, EntityId = string> {
 
   public create = (entity: EntityData) => {
     const id = this.getId(entity);
-    this.createQueue.add(id, entity);
+    this.createQueue.add(id, this.snapshot(entity));
   };
 
   public get = async (id: EntityId) => {
@@ -226,7 +232,8 @@ export abstract class BatchQueue<EntityData = object, EntityId = string> {
     return this.getEntity(id);
   };
 
-  public update = (id: EntityId, updates: Partial<EntityData>) => {
+  public update = (id: EntityId, partialUpdates: Partial<EntityData>) => {
+    const updates = this.snapshot(partialUpdates);
     const entity = this.createQueue.queue.get(id);
 
     if (entity) {

@@ -2,6 +2,7 @@ import { SavedSpan } from "@/tracer/Span";
 import { BatchQueue } from "./BatchQueue";
 import { OpikApiClientTemp } from "@/client/OpikApiClientTemp";
 import { truncatePayloadIfNeeded } from "./payloadTruncation";
+import { copyLoggedFields } from "@/utils/recursiveShallowCopy";
 import { DEFAULT_CONFIG } from "@/config/Config";
 import {
   extractAndUploadAttachments,
@@ -29,6 +30,10 @@ export class SpanBatchQueue extends BatchQueue<SavedSpan> {
 
   protected getId(entity: SavedSpan) {
     return entity.id;
+  }
+
+  protected snapshot<T extends Partial<SavedSpan>>(entity: T): T {
+    return copyLoggedFields(entity);
   }
 
   // Extract inline base64 attachments (when enabled) BEFORE truncation, so images become

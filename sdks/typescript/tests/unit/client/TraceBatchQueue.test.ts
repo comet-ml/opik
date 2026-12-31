@@ -85,7 +85,7 @@ describe("TraceBatchQueue truncation wiring", () => {
 
     const [{ traces }] = createTraces.mock.calls[0] as [{ traces: SavedTrace[] }];
     expect(asMarker(traces[0].output).opik_truncated).toBeUndefined();
-    expect(traces[0].output).toBe(output);
+    expect(traces[0].output).toEqual(output);
   });
 
   it("defaults to the documented 20 MB cap when no limit is passed to the queue", async () => {
