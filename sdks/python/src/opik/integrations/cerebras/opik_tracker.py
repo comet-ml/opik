@@ -67,4 +67,10 @@ def track_cerebras(
 
 
 def _extract_metadata_from_client(client: CerebrasClient) -> Dict[str, Any]:
-    return {"base_url": str(client.base_url)}
+    # Userinfo, query and fragment can carry credentials, and span metadata is
+    # sent to the backend. The path is kept because self-hosted deployments
+    # route on it. copy_with keeps the original percent-encoding.
+    url = client.base_url.copy_with(
+        username=None, password=None, query=None, fragment=None
+    )
+    return {"base_url": str(url)}
