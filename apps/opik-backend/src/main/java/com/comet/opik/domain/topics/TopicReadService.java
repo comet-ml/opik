@@ -1,6 +1,7 @@
 package com.comet.opik.domain.topics;
 
 import com.comet.opik.api.ProjectTopics;
+import com.comet.opik.api.TraceSummaries;
 import com.comet.opik.api.filter.Filter;
 import com.comet.opik.api.filter.TraceField;
 import com.comet.opik.domain.ProjectService;
@@ -10,6 +11,7 @@ import com.comet.opik.infrastructure.TopicsConfig;
 import com.comet.opik.infrastructure.TopicsStage;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.cache.Cacheable;
+import com.comet.opik.utils.Offload;
 import jakarta.annotation.Nullable;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -31,6 +33,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
+import static com.comet.opik.utils.AsyncUtils.makeMonoContextAware;
 
 /**
  * The topics read API: a project's topics over the window, the last {@code topics.run.windowDays} UTC days, today
@@ -56,6 +59,9 @@ import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONL
 @Singleton
 public class TopicReadService {
 
+    /** The most trace ids one {@link #findSummaries} call takes. */
+    public static final int SUMMARIES_MAX_SIZE = 20;
+
     static final String DAY_COUNTS_CACHE = "topics_day_counts";
     static final String VECTOR_COUNTS_CACHE = "topics_vector_counts";
     private static final Duration CLIENT_TIMEOUT_MARGIN = Duration.ofSeconds(2);
@@ -66,20 +72,22 @@ public class TopicReadService {
     private final ProjectService projectService;
     private final TopicWindowDAO windowDAO;
     private final TraceTopicsDAO traceTopicsDAO;
+    private final TopicVectorsDAO vectorsDAO;
     private final TopicsMetrics metrics;
     private final Clock clock;
 
     @Inject
     public TopicReadService(@NonNull @Config("topics") TopicsConfig config, @NonNull TransactionTemplate template,
             @NonNull TopicWorkspaceService workspaces, @NonNull ProjectService projectService,
-            @NonNull TopicWindowDAO windowDAO, @NonNull TraceTopicsDAO traceTopicsDAO, @NonNull TopicsMetrics metrics,
-            @NonNull Clock clock) {
+            @NonNull TopicWindowDAO windowDAO, @NonNull TraceTopicsDAO traceTopicsDAO,
+            @NonNull TopicVectorsDAO vectorsDAO, @NonNull TopicsMetrics metrics, @NonNull Clock clock) {
         this.config = config;
         this.template = template;
         this.workspaces = workspaces;
         this.projectService = projectService;
         this.windowDAO = windowDAO;
         this.traceTopicsDAO = traceTopicsDAO;
+        this.vectorsDAO = vectorsDAO;
         this.metrics = metrics;
         this.clock = clock;
     }
@@ -96,6 +104,26 @@ public class TopicReadService {
         } finally {
             metrics.apiRequest(status, Duration.ofNanos(System.nanoTime() - start));
         }
+    }
+
+    /**
+     * The stored summaries of the project's traces among {@code traceIds}, in the workspace of the Reactor context.
+     * None, with no ClickHouse read, for a workspace not eligible for topics. Fails with not found for a project of
+     * another workspace, and with {@link TopicsReadErrors#busy} on a {@link TopicsReadErrors#isLimit} trip.
+     */
+    public Mono<TraceSummaries> findSummaries(@NonNull UUID projectId, @NonNull Set<UUID> traceIds) {
+        return makeMonoContextAware((userName, workspaceId) -> Offload
+                .blocking(() -> projectService.get(projectId, workspaceId))
+                .filter(project -> workspaces.reaches(workspaceId, TopicsStage.UI))
+                .flatMapMany(project -> vectorsDAO.findSummaries(workspaceId, projectId, traceIds))
+                .collectList()
+                .timeout(clientTimeout())
+                .map(summaries -> TraceSummaries.builder().summaries(summaries).build())
+                .onErrorMap(TopicsReadErrors::isLimit, error -> {
+                    log.warn("Trace summaries read is busy, workspace_id '{}', project_id '{}'", workspaceId,
+                            projectId, error);
+                    return TopicsReadErrors.busy();
+                }));
     }
 
     /**

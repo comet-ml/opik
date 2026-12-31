@@ -3,8 +3,10 @@ import * as Sentry from "@sentry/react";
 
 vi.mock("@sentry/react", () => ({
   init: vi.fn(),
-  browserTracingIntegration: vi.fn(),
+  tanstackRouterBrowserTracingIntegration: (router: unknown) => ({ router }),
+  breadcrumbsIntegration: (options: unknown) => options,
 }));
+vi.mock("@/v2/router", () => ({ router: "the app router" }));
 vi.mock("@/plugins/comet/analytics/gtm", () => ({ initGTM: vi.fn() }));
 vi.mock("@/plugins/comet/analytics/reo", () => ({ initReo: vi.fn() }));
 vi.mock("@/plugins/comet/posthog", () => ({ initPosthog: vi.fn() }));
@@ -40,7 +42,10 @@ describe("Sentry startup", () => {
   it("starts on Comet Cloud", async () => {
     await startWithConfig({ PRODUCTION: true, OPIK_FE_SENTRY_DSN: DSN });
     expect(Sentry.init).toHaveBeenCalledWith(
-      expect.objectContaining({ dsn: DSN }),
+      expect.objectContaining({
+        dsn: DSN,
+        integrations: [{ router: "the app router" }, { history: false }],
+      }),
     );
   });
 
@@ -61,5 +66,25 @@ describe("Sentry startup", () => {
   it("does not start outside production", async () => {
     await startWithConfig({ PRODUCTION: false, OPIK_FE_SENTRY_DSN: DSN });
     expect(Sentry.init).not.toHaveBeenCalled();
+  });
+
+  it("says when the analytics tools have started", async () => {
+    const { default: store } = await import("./analytics/analyticsStore");
+    expect(store.getState().isReady).toBe(false);
+    await startWithConfig({ PRODUCTION: true });
+    expect(store.getState().isReady).toBe(true);
+  });
+
+  it("starts the other tools even if Sentry fails", async () => {
+    vi.mocked(Sentry.init).mockImplementationOnce(() => {
+      throw new Error("Sentry failed");
+    });
+    const { default: store } = await import("./analytics/analyticsStore");
+    const failure = new Promise((resolve) =>
+      process.once("unhandledRejection", resolve),
+    );
+    await startWithConfig({ PRODUCTION: true, OPIK_FE_SENTRY_DSN: DSN });
+    await failure;
+    expect(store.getState().isReady).toBe(true);
   });
 });

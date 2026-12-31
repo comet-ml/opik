@@ -20,6 +20,7 @@ jobs:
   other-labels:
     if: github.event_name == 'pull_request' && github.event.label.name != 'test-environment'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Skip
         run: |
@@ -28,6 +29,7 @@ jobs:
   start:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'test-environment'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     # Posts a "deployment started" PR comment; keep write off the default.
     permissions:
       contents: read
@@ -116,6 +118,7 @@ jobs:
     needs:
       - start
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     # Posts a PR comment on trigger failure; keep write off the default.
     permissions:
       contents: read
@@ -179,6 +182,7 @@ jobs:
       - build-apps
       - trigger-deploy-base-version
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     # Posts a PR comment on trigger failure; keep write off the default.
     permissions:
       contents: read

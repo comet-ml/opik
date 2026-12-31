@@ -1,6 +1,7 @@
 import CodeHighlighter from "@/shared/CodeHighlighter/CodeHighlighter";
 import { putConfigInCode } from "@/lib/formatCodeSnippets";
-import useAppStore, { useUserApiKey } from "@/store/AppStore";
+import useAppStore from "@/store/AppStore";
+import useUserApiKey from "@/api/auth/useUserApiKey";
 
 export type ConfiguredCodeHighlighterProps = {
   code: string;

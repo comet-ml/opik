@@ -65,8 +65,8 @@ public class TopicsReadErrors {
 
     /**
      * A time or memory limit, or the client timeout anywhere in the causal chain, of a query that is not the read
-     * API's: the traces list filtered by topic, where load can pass and a 503 with Retry-After fits. False for the rows
-     * and bytes limits.
+     * API's counts: the traces list filtered by topic and the trace summaries, where load can pass and a 503 with
+     * Retry-After fits. False for the rows and bytes limits.
      */
     static boolean isLimit(@NonNull Throwable error) {
         return hasCode(error, LIMIT_CODES) || Throwables.getCausalChain(error).stream()

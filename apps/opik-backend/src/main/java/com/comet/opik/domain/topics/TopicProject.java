@@ -50,8 +50,9 @@ import java.util.UUID;
  *        the attempt is recorded {@code abandoned}
  * @param cancelReason why the attempt was cancelled, null unless it was
  * @param runErrorCode why the attempt failed, null unless it did
- * @param failedRuns the failed attempts since the last saved one
- * @param lastFailedAt when the last of them failed; a labelling pass does not change it
+ * @param failedRuns the failed attempts, and the discovery runs that found no topic, since the last save with topics
+ * @param lastFailedAt when the last failed attempt since that save ended; a labelling pass and a run that found no
+ *        topic do not change it
  * @param lastNight the last night that looked at the project
  * @param notReachedNights the nights in a row whose budget ended before the project
  */

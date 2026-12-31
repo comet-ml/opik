@@ -31,8 +31,7 @@ import { extractChartValues, getEvenTicks } from "@/lib/charts";
 
 type ChartDataPoint = Record<string, number | string | null>;
 
-// Without a visible axis, as many grid lines as the visible axis aims for.
-const HIDDEN_AXIS_TICK_COUNT = 5;
+const EVEN_TICK_COUNT = 5;
 
 type AreaFill = {
   opacity: number;
@@ -57,7 +56,8 @@ interface LineChartProps {
   ) => React.ReactNode;
   showLegend?: boolean;
   showArea?: boolean;
-  showYAxis?: boolean;
+  // For counts: a fixed number of evenly spaced lines from 0, which keeps small series from looking flat.
+  evenYTicks?: boolean;
   areaFill?: AreaFill;
   connectNulls?: boolean;
   className?: string;
@@ -76,7 +76,7 @@ const LineChart: React.FunctionComponent<LineChartProps> = ({
   renderTooltipHeader,
   showLegend = true,
   showArea = true,
-  showYAxis = true,
+  evenYTicks = false,
   areaFill = DEFAULT_AREA_FILL,
   connectNulls = true,
   className = "h-[var(--chart-height)] w-full",
@@ -92,24 +92,23 @@ const LineChart: React.FunctionComponent<LineChartProps> = ({
     [data, config],
   );
 
+  const evenTicks = useMemo(
+    () =>
+      evenYTicks
+        ? getEvenTicks(Math.max(...values), EVEN_TICK_COUNT)
+        : undefined,
+    [evenYTicks, values],
+  );
+
   const {
     width: yTickWidth,
     ticks,
     domain,
     interval: yTickInterval,
     yTickFormatter,
-  } = useChartTickDefaultConfig(values, {
+  } = useChartTickDefaultConfig(evenTicks ?? values, {
     tickFormatter: customYTickFormatter,
   });
-
-  // The hidden axis starts at 0: it is for counts, where a 0-based scale keeps small series from looking flat.
-  const hiddenAxisTicks = useMemo(
-    () =>
-      showYAxis
-        ? []
-        : getEvenTicks(Math.max(...values), HIDDEN_AXIS_TICK_COUNT),
-    [showYAxis, values],
-  );
 
   const defaultTooltipHeader = useCallback(
     ({ payload }: ChartTooltipRenderHeaderArguments) => {
@@ -152,25 +151,16 @@ const LineChart: React.FunctionComponent<LineChartProps> = ({
           tickFormatter={xTickFormatter}
           {...xAxisProps}
         />
-        {showYAxis ? (
-          <YAxis
-            tick={DEFAULT_CHART_TICK}
-            axisLine={false}
-            width={yTickWidth}
-            tickLine={false}
-            tickFormatter={yTickFormatter}
-            ticks={ticks}
-            domain={domain}
-            interval={yTickInterval}
-          />
-        ) : (
-          <YAxis
-            hide
-            ticks={hiddenAxisTicks}
-            domain={[0, hiddenAxisTicks[hiddenAxisTicks.length - 1]]}
-            interval={0}
-          />
-        )}
+        <YAxis
+          tick={DEFAULT_CHART_TICK}
+          axisLine={false}
+          width={yTickWidth}
+          tickLine={false}
+          tickFormatter={yTickFormatter}
+          ticks={evenTicks ?? ticks}
+          domain={evenTicks ? [0, evenTicks[evenTicks.length - 1]] : domain}
+          interval={evenTicks ? 0 : yTickInterval}
+        />
         <ChartTooltip
           isAnimationActive={false}
           content={

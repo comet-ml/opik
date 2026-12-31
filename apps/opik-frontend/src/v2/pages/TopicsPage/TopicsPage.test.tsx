@@ -503,6 +503,12 @@ describe("TopicsPage", () => {
     expect(screen.getByTestId("map")).toHaveTextContent("growing,steady");
   });
 
+  it("opens a link with the removed first-seen sort in the default order", () => {
+    query.current = loaded(twoTopics());
+    renderPage("?sort=first_seen");
+    expect(screen.getByTestId("map")).toHaveTextContent("old,newest");
+  });
+
   // The window adapter doesn't re-render on a URL change; the test above covers the URL's topic in the panel.
   it("puts the clicked topic and sort in the URL", () => {
     query.current = loaded(twoTopics());

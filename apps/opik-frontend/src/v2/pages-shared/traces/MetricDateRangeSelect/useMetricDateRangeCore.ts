@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from "react";
+import dayjs from "dayjs";
 import { DateRangeValue, getRangePreset } from "@/shared/DateRangeSelect";
 import {
   calculateIntervalType,
@@ -8,8 +9,8 @@ import {
 } from "./utils";
 import { INTERVAL_TYPE } from "@/api/projects/useProjectMetric";
 import {
-  MIN_METRICS_DATE,
-  MAX_METRICS_DATE,
+  getMinMetricsDate,
+  getMaxMetricsDate,
   DATE_RANGE_PRESET_ALLTIME,
   DEFAULT_DATE_PRESET,
 } from "./constants";
@@ -32,12 +33,15 @@ export const useMetricDateRangeCore = ({
   value,
   setValue,
   defaultValue = DEFAULT_DATE_PRESET,
-  minDate = MIN_METRICS_DATE,
-  maxDate = MAX_METRICS_DATE,
+  minDate = getMinMetricsDate(),
+  maxDate = getMaxMetricsDate(),
 }: UseMetricDateRangeCoreProps) => {
+  // Ready-made ranges move on at midnight. Picked days stay until others are picked.
+  const day = value.includes(",") ? "" : dayjs().format("YYYY-MM-DD");
   const dateRange = useMemo(
     () => parseDateRangeFromState(value, minDate, maxDate, defaultValue),
-    [value, minDate, maxDate, defaultValue],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [value, defaultValue, day],
   );
 
   const handleDateRangeChange = useCallback(

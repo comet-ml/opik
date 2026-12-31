@@ -267,6 +267,21 @@ class TracesSearchPartitionPruningTest {
     }
 
     @Test
+    void searchWithAFirstPageThatIsNotFullRunsNoCount() {
+        var seeded = seed();
+
+        var actualPage = traceResourceClient.getTraces(seeded.projectName(), null, API_KEY, WORKSPACE_NAME, List.of(),
+                List.of(), PROJECT_MONDAYS.size() + 1, searchParams(seeded));
+
+        assertThat(actualPage.total()).isEqualTo(seeded.expected().size());
+        // The stats run after the list, so once they are in the query log, so is every query of the list.
+        traceResourceClient.getTraceStats(seeded.projectName(), null, API_KEY, WORKSPACE_NAME, null,
+                searchParams(seeded));
+        assertSearchScansReadOnlyProjectWeeks("get_trace_stats_traces_spans", seeded.token());
+        assertThat(loadPartitionsByStatement("count_traces_by_project", seeded.token(), "input")).isEmpty();
+    }
+
+    @Test
     @DisplayName("a thread search bounded to the project's own weeks still returns its threads in every week")
     void threadSearchBoundedToProjectWeeksReturnsEveryMatch() {
         var search = threadSearch();
@@ -431,7 +446,7 @@ class TracesSearchPartitionPruningTest {
         var seeded = seed();
         var params = searchParams(seeded);
         var page = traceResourceClient.getTraces(seeded.projectName(), null, API_KEY, WORKSPACE_NAME, List.of(),
-                List.of(), 10, params);
+                List.of(), PROJECT_MONDAYS.size(), params);
         var stats = traceResourceClient.getTraceStats(seeded.projectName(), null, API_KEY, WORKSPACE_NAME, null,
                 params);
         return Search.builder().token(seeded.token()).expected(seeded.expected()).page(page).stats(stats).build();

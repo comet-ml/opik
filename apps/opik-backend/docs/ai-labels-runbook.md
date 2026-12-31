@@ -229,7 +229,7 @@ A `collecting` body is one of these cases:
 |---|---|---|
 | none | none | Queued: no run yet. The discovery job runs the project once `vectors_in_window` reaches `min_vectors` and its vectors backfill allows it (see "Discovery runs and the vectors backfill"). |
 | `running` | none or set | A run is in progress. |
-| `failed` | none or set | The newest run failed. The job tries again 1 hour after the first failed discovery run, 6 hours after the second, and 1 day after each later one (see "Retries"). |
+| `failed` | none or set | The newest run failed. The job tries again 1 hour after the first discovery run that failed or found no topic, 6 hours after the second, and 1 day after each later one (see "Retries"). |
 | none | set | A run saved and left no live topic. |
 
 The housekeeping at the start of every discovery run fails a `running` row whose pod died, so the API shows the
@@ -262,6 +262,25 @@ row as it is.
   that time. A saved run, or a new UTC day, starts a new entry at once. The `collecting` vector count is kept for
   `CACHE_MANAGER_TOPICS_VECTOR_COUNTS_DURATION` (default 1 minute, one vectors tick). The MySQL reads, `too_large` and
   errors are not cached.
+
+### Trace summaries
+
+`GET /v1/private/topics/trace-summaries?project_id=<project_id>&trace_ids=["<trace_id>"]` returns the stored
+`trace_summary` text of up to 20 traces of the project (`topic_vectors.text`, the highest live task version). The UI
+calls it for the sample traces of an open topic whose input has no readable request. It needs the same permission as
+the read above. A trace without a vector is left out, and a `disabled` workspace gets an empty list.
+
+| Code | When |
+|---|---|
+| 501 | `TOPICS_ENABLED=false`. No body. |
+| 404 | The project is not in the workspace. |
+| 400 | No `project_id`, or `trace_ids` is missing, is not a JSON array of ids, or has more than 20. |
+| 503, `Topics are busy; retry shortly`, `Retry-After: 5` | The query hit its time (159, `TOPICS_READ_BUDGET`) or memory (241, `TOPICS_READ_MAX_MEMORY_USAGE`) guard, or ClickHouse did not answer within the budget and 2 s. The backend logs a WARN `Trace summaries read is busy` with the workspace and the project. The UI shows the trace ids and retries up to 3 times. |
+| 429 | More than `RATE_LIMIT_GET_TRACE_SUMMARIES_PER_WORKSPACE_LIMIT` (60) requests from one workspace in `RATE_LIMIT_GET_TRACE_SUMMARIES_DURATION_IN_SEC` (60 s). |
+| 500 | Any other error, the rows guard (158, `TOPICS_READ_MAX_ROWS_TO_READ`) included. |
+
+In ClickHouse `system.query_log`, the query's `log_comment` starts with `topics:find_summaries:` (filter
+`log_comment LIKE 'topics:find_summaries:%'`), then the workspace id, the project and the number of traces.
 
 ### Reading a project by hand
 
@@ -424,6 +443,8 @@ cache runs no query. No alert reads these metrics.
 | `TOPICS_ENABLED` | `false` | Off: the endpoint answers 501. It also stops the vectors and the runs. |
 | `RATE_LIMIT_GET_PROJECT_TOPICS_PER_WORKSPACE_LIMIT` | `60` | Requests per workspace in one time bucket. |
 | `RATE_LIMIT_GET_PROJECT_TOPICS_DURATION_IN_SEC` | `60` | The time bucket, in seconds. |
+| `RATE_LIMIT_GET_TRACE_SUMMARIES_PER_WORKSPACE_LIMIT` | `60` | Trace summaries requests per workspace in one time bucket. |
+| `RATE_LIMIT_GET_TRACE_SUMMARIES_DURATION_IN_SEC` | `60` | The time bucket, in seconds. |
 | `CACHE_MANAGER_TOPICS_DAY_COUNTS_DURATION` | `PT5M` | How long the counts of a `ready` project stay in Redis. |
 
 The endpoint has no deployment-wide switch of its own. The rollback is `TOPICS_ENABLED=false` and a restart; stored
@@ -451,7 +472,7 @@ writes:
 | Table | Database | What |
 |---|---|---|
 | `topics` | MySQL | One row per live topic: name, definition, `born` (the window's end date, or the run's day if that is later), `size` (traces the run read: the window, or its sample), and `vectors`, the prototype vectors traces are assigned by. |
-| `topic_projects` | MySQL | One row per project the topics jobs know, its current state only. The list columns: `saved_runs`, `list_run_id`, `window_until`, `labels_complete`, `other_vectors`. The run columns, for the current or last run: `run_id`, `run_mode`, `run_status`, `run_error_code`, `cancel_reason`, `run_queued_at`, `run_started_at`, `deadline_at`, `heartbeat_at`, `run_finished_at`, and `failed_runs` and `last_failed_at` for the failed discovery runs since the last saved one. The vectors tick writes the `backfill_*` columns. |
+| `topic_projects` | MySQL | One row per project the topics jobs know, its current state only. The list columns: `saved_runs`, `list_run_id`, `window_until`, `labels_complete`, `other_vectors`. The run columns, for the current or last run: `run_id`, `run_mode`, `run_status`, `run_error_code`, `cancel_reason`, `run_queued_at`, `run_started_at`, `deadline_at`, `heartbeat_at`, `run_finished_at`, `failed_runs` and `last_failed_at`. `failed_runs` counts the runs in a row that failed (discovery runs and nightly updates) or found no topic (discovery runs). `last_failed_at` is when the last failed one ended; a run that found no topic does not change it. The vectors tick writes the `backfill_*` columns. |
 | `trace_topics` | ClickHouse | One row per window trace and run (`source = 'run'`): its `topic_id`, the all-zeros id for Other. The latest row by `last_updated_at` wins, a `run` row first on a tie; a latest row with `is_deleted = 1` hides the trace. |
 
 ### How runs work
@@ -495,7 +516,7 @@ flowchart TD
   run: its row was cancelled or settled.
 - When a pod stops, it puts its running runs back to `queued` and publishes each again (`requeued and published
   again` in the logs). Another pod runs them at once. A shutdown does not count as a failure.
-- A saved discovery run queues its labelling pass as a run of its own (`run_mode = 'labels'`).
+- A discovery run that saved a list queues its labelling pass as a run of its own (`run_mode = 'labels'`).
 - A discovery run under 1,000 traces is saved with `"provisional": true` in its stats.
 
 The leader logs `Topics plan done` with the window end and the runs queued. Each run logs `claimed`, then its outcome
@@ -510,7 +531,7 @@ The leader logs `Topics plan done` with the window end and the runs queued. Each
 | `queued` | The planner or a run by hand queued it. No pod has claimed it yet. |
 | `running` | A pod claimed it. `deadline_at` and `heartbeat_at` are set. |
 | `cancelling` | Cancelled while running. Its pod stops at its next heartbeat and ends it `failed`. `cancel_reason` says why: `deadline`, `project_deleted` or `workspace_disabled`. |
-| `saved` | Ended well. For a discovery run, `list_run_id` is the run. |
+| `saved` | Ended well. For a discovery run, `list_run_id` is the run, or null when the run found no topic. |
 | `failed` | Ended badly. `run_error_code` says why (see below). |
 
 A cancelled run ends `failed` with `run_error_code = 'cancelled'`, or `timeout` when `cancel_reason = 'deadline'`.
@@ -570,9 +591,15 @@ its ai-labels summaries and its topic vectors (see "Opting workspaces in and out
 ### Retries
 
 A failed discovery run writes nothing but the run columns of its row. `failed_runs` grows by one, except for
-`cancelled`. The planner queues the project again 1 hour after its first failed discovery run, 6 hours after its second,
-and 24 hours after each later one (`topics.discovery.retryDelays`). It waits from `run_finished_at`. A run by hand
-does not wait. A failed labelling pass waits the first delay, 1 hour, and does not count in `failed_runs`.
+`cancelled`.
+
+A discovery run can find no topic, for example when the LLM marks every group as not a real request. It ends `saved`,
+but it saves no list and writes no `trace_topics` row. `failed_runs` grows by one, and `last_failed_at` does not change.
+
+After either run the project has no list, so the planner queues it again: 1 hour after the first such run in a row, 6
+hours after the second, and 24 hours after each later one (`topics.discovery.retryDelays`). It waits from
+`run_finished_at`. A run by hand does not wait. A failed labelling pass waits the first delay, 1 hour, and does not
+count in `failed_runs`.
 
 ### Saving and labelling
 
@@ -592,8 +619,8 @@ outcome.
 
 The save writes `labels_complete = false`. A pass that reaches the end of the window sets it to true, but only while
 `list_run_id` still names its run. What is left is read from ClickHouse each time, so a pass that was cut or failed
-loses nothing. The planner queues a `labels` run for each project with `labels_complete = false`, the oldest save
-first. A pass cut by its deadline ends `saved`, and the next plan queues the rest.
+loses nothing. The planner queues a `labels` run for each project with a saved list and `labels_complete = false`,
+the oldest save first. A pass cut by its deadline ends `saved`, and the next plan queues the rest.
 
 To see the projects that wait:
 
@@ -776,6 +803,38 @@ What stays after a reset:
 After a deploy that fixes the author prompt, call the workspace reset for each opted-in workspace, and again for the
 projects the answer lists as in flight, once their runs end. The fixed prompt is a new prompt, so opik-inference's
 cache does not answer it with the old list.
+
+### Resetting empty lists
+
+Releases without commit `b9b8028e71` (#10884), such as 2.5.22, save an empty list when a discovery run finds no topic.
+Such a project has a `list_run_id` but no `topics` row. It gets no discovery run, because it has a list. Its nightly
+updates fail with `run_error_code = 'internal'`, because the list has no topic. Releases with the commit save no list in
+this case (see "Retries"), but they do not repair the lists saved before.
+
+```sql
+-- MySQL: the projects whose saved list has no topic. Deleted projects are left out
+SELECT s.workspace_id, s.project_id, s.list_run_id, s.last_success_at, s.run_mode, s.run_status, s.run_error_code,
+       s.run_finished_at, s.failed_runs
+FROM topic_projects s
+JOIN projects p ON p.workspace_id = s.workspace_id AND p.id = s.project_id
+WHERE s.list_run_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM topics t WHERE t.workspace_id = s.workspace_id AND t.project_id = s.project_id)
+ORDER BY s.workspace_id, s.project_id;
+```
+
+1. Deploy a release with the commit to every pod first (`git tag --contains b9b8028e71` lists them). A pod without it
+   can save an empty list again.
+2. Call the project reset (see "Running by hand") for each row. Do not call the workspace reset: it also forgets the
+   workspace's good lists. A project with a run in flight answers `409`. So does a project whose workspace is not opted
+   in at stage `build` or later: leave it for now, and reset it if the workspace is opted in again. Its empty list
+   stays, so opting in alone does not give it a discovery run.
+3. When the runs in flight have ended, run the query again and reset only the projects it still returns, except those
+   of workspaces that are not opted in. A project that was reset is not in it. A second reset would delete the list
+   built since the first one.
+
+The next plans then handle the project as any project with no list. The reset keeps `failed_runs`, so after failed
+nightly updates the project first waits its retry delay from `run_finished_at`, at most 24 hours by default (see
+"Retries"). To build it now, run it by hand.
 
 ### Discovery runs and the vectors backfill
 

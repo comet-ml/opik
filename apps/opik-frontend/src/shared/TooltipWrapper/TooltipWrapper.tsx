@@ -78,6 +78,7 @@ const TooltipWrapper: React.FunctionComponent<TooltipWrapperProps> = ({
 
   return (
     <Tooltip
+      disableHoverableContent={nonInteractive}
       {...(hoverOnly
         ? { open, onOpenChange: handleOpenChange }
         : { defaultOpen, delayDuration })}

@@ -2,9 +2,11 @@ import React, { useMemo } from "react";
 import { TopicStats } from "@/types/topics";
 import { LOGS_SOURCE } from "@/types/traces";
 import { TOPICS_STALE_TIME } from "@/constants/topics";
+import useTraceSummaries from "@/api/topics/useTraceSummaries";
 import useTracesList from "@/api/traces/useTracesList";
 import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import TraceSampleRows from "@/v2/pages-shared/traces/TraceSampleRows/TraceSampleRows";
+import { getTraceRequestText } from "@/v2/pages-shared/traces/TraceSampleRows/helpers";
 import TopicSection from "@/v2/pages/TopicsPage/TopicPanel/TopicSection";
 import TopicsLogsLink from "@/v2/pages/TopicsPage/TopicsLogsLink";
 import { formatTraceCount } from "@/v2/pages/TopicsPage/helpers/format";
@@ -44,6 +46,22 @@ const TopicSampleTraces: React.FC<TopicSampleTracesProps> = ({
     { staleTime: TOPICS_STALE_TIME, refetchOnWindowFocus: false },
   );
 
+  const traceIds = useMemo(
+    () =>
+      (data?.content ?? [])
+        .filter((trace) => !getTraceRequestText(trace))
+        .map(({ id }) => id),
+    [data?.content],
+  );
+  // isLoading, not isPending: with no ids the read is off and stays pending. A busy read is retried for a while, and
+  // the rows show their ids meanwhile.
+  const {
+    data: summaries,
+    isLoading,
+    failureCount,
+  } = useTraceSummaries({ projectId, traceIds });
+  const isSummariesLoading = isLoading && failureCount === 0;
+
   return (
     <TopicSection title="Sample traces" className="py-2">
       {isError ? (
@@ -56,6 +74,8 @@ const TopicSampleTraces: React.FC<TopicSampleTracesProps> = ({
           projectId={projectId}
           isPending={isPending}
           pendingRows={SAMPLE_SIZE}
+          summaries={summaries}
+          isSummariesLoading={isSummariesLoading}
           variant="compact"
           onRowOpen={() =>
             trackEvent(OpikEvent.TOPICS_SAMPLE_TRACE_OPENED, {

@@ -1,0 +1,6 @@
+# arbitre (https://github.com/jdx/arbitre) settings for the `arbitre-timeouts` pre-commit hook.
+# The hook selects only the two timeout rules with --select; this file only sets
+# the cap, since timeout-too-long reports nothing without `max`.
+rules:
+  timeout-too-long:
+    max: 60

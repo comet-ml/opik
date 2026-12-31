@@ -74,6 +74,8 @@ jobs:
         needs: discover-tests
         name: ${{ matrix.name }}
         runs-on: ubuntu-latest
+        # Set by .github/scripts/discover-backend-tests.sh (UNIT_TIMEOUT, INTEGRATION_TIMEOUT). The arbitre-timeouts
+        # pre-commit hook doesn't check expressions, so keep both at most 60 there.
         timeout-minutes: ${{ matrix.timeout }}
         # Only the "Publish Test Report" step needs these; keep them off the
         # workflow-level default (least privilege).

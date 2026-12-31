@@ -2,6 +2,8 @@
 set -euo pipefail
 
 NUM_GROUPS=16
+# Job timeouts in minutes, used by backend_tests.yml. Keep them at most 60, the cap the arbitre-timeouts
+# pre-commit hook enforces on literal values: it can't see these.
 UNIT_TIMEOUT=15
 INTEGRATION_TIMEOUT=25
 # Per-test timeout handed to JUnit, overriding the default in junit-platform.properties.

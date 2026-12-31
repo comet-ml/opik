@@ -74,13 +74,13 @@ const placeStrip = (areas: number[], strip: Strip, box: TreemapRect) => {
 };
 
 // How bad a layout is, compared in order: cells without their metrics (a cell without its name counts far more), then
-// cells where a two-line name would push the chips past the bottom edge, then how far the cells are from square, weighted by area.
+// cells where a three-line name would push the share past the bottom edge, then how far the cells are from square, weighted by area.
 type Cost = { content: number; aspect: number };
 
 // Float noise in the cost sums, so equal costs compare as equal.
 const EPSILON = 1e-9;
 
-// A cell that shows everything but has no room for a two-line name.
+// A cell that shows everything but has no room for a three-line name.
 const CROWDED = 0.01;
 
 const CONTENT_COST: Record<CELL_CONTENT, number> = {

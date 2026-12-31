@@ -1,20 +1,20 @@
-// The size a cell needs for its chips too, on two lines: border and padding (18), the badge (16), a one-line name (20)
-// and the chips (34).
+// The size a cell needs for its share too: border and padding (18), the badge (16), a two-line name (36) and the
+// share (18).
 export const FULL_WIDTH = 120;
 export const FULL_HEIGHT = 88;
 
 const NAME_WIDTH = 72;
 const NAME_HEIGHT = 44;
 
-// The height a cell needs to show a two-line name with its chips: border and padding (18), the badge (16), the name
-// (36) and two lines of chips (34). FULL_HEIGHT assumes a one-line name.
+// The height a cell needs to show a three-line name with its share: border and padding (18), the badge (16), the name
+// (52) and the share (18). FULL_HEIGHT assumes a two-line name.
 export const ROOMY_HEIGHT = 104;
 
 // Below this width a two-line name cuts most names after a word or two, so the name gets a third line when the cell is
 // tall enough for it. A wider cell fits names like "Medical Equipment Requests" in two.
 export const THREE_LINE_NAME_MAX_WIDTH = 140;
-// Border and padding (18), the badge (16), the name row's top padding (4), three name lines (48) and the chip row's
-// padding, which stays when both chips are dropped (4). A shorter cell has no chip left to drop for the third line.
+// Border and padding (18), the badge (16), the name row's top padding (4), three name lines (48) and the share
+// row's padding, which stays when the share is dropped (4). A shorter cell has nothing left to drop for the third line.
 export const THREE_LINE_NAME_MIN_HEIGHT = 90;
 
 export const getNameLines = ({
@@ -34,7 +34,7 @@ export enum CELL_CONTENT {
   badge = "badge",
 }
 
-// What fits in a cell: badge, name and chips; badge and name; or the badge alone.
+// What fits in a cell: badge, name and share; badge and name; or the badge alone.
 export const getCellContent = ({
   width,
   height,

@@ -2,6 +2,7 @@ import React from "react";
 import { describe, expect, it } from "vitest";
 import { render } from "@testing-library/react";
 import {
+  formatOccurrenceYTick,
   renderOccurrenceTooltipHeader,
   renderOccurrenceXTick,
 } from "./OccurrenceChartParts";
@@ -27,5 +28,16 @@ describe("OccurrenceChartParts", () => {
   it("labels the tick of today's point as today, so far", () => {
     expect(tickOf("2026-11-03")).toBe("Nov 03");
     expect(tickOf("2026-11-04", "2026-11-04")).toBe("Today, so far");
+  });
+
+  it("labels the y-axis with whole trace counts only", () => {
+    expect([0, 0.25, 0.5, 0.75, 1].map(formatOccurrenceYTick)).toEqual([
+      "0",
+      "",
+      "",
+      "",
+      "1",
+    ]);
+    expect(formatOccurrenceYTick(1500)).toBe("1,500");
   });
 });

@@ -13,7 +13,7 @@ import {
 } from "./quickstart-integrations";
 import IntegrationListLayout from "../IntegrationListLayout/IntegrationListLayout";
 import IntegrationTabs from "../IntegrationTabs/IntegrationTabs";
-import { useUserApiKey } from "@/store/AppStore";
+import useUserApiKey from "@/api/auth/useUserApiKey";
 import { useIsPhone } from "@/hooks/useIsPhone";
 import useActiveProjectName from "@/hooks/useActiveProjectName";
 import {
