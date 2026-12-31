@@ -436,8 +436,11 @@ def should_restart_population(
 ) -> tuple[bool, int, list[float]]:
     """Update internal counters and decide if we should trigger a population restart."""
     if best_primary_score_history:
-        threshold = best_primary_score_history[-1] * (1 + default_restart_threshold)
-        if curr_best < threshold:
+        previous_best = best_primary_score_history[-1]
+        # The absolute value keeps the threshold above a negative score. At a score
+        # of 0 there is no relative step, so an equal score is not an improvement.
+        threshold = previous_best + abs(previous_best) * default_restart_threshold
+        if curr_best <= previous_best or curr_best < threshold:
             gens_since_pop_improvement += 1
         else:
             gens_since_pop_improvement = 0  # type: ignore[attr-defined]
