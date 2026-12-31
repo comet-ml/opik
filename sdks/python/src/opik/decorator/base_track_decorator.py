@@ -1,4 +1,5 @@
 import abc
+import asyncio
 import functools
 import inspect
 import logging
@@ -416,7 +417,7 @@ class BaseTrackDecorator(abc.ABC):
             func_exception = None
             try:
                 result = await func(*args, **kwargs)
-            except Exception as exception:
+            except (Exception, asyncio.CancelledError) as exception:
                 LOGGER.debug(
                     logging_messages.EXCEPTION_RAISED_FROM_TRACKED_FUNCTION,
                     inspect_helpers.get_function_name(func),

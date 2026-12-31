@@ -529,6 +529,207 @@ def test_track__one_async_function__error_raised__trace_and_span_finished_correc
     assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
 
 
+_CANCELLED_ERROR_INFO = {
+    "exception_type": "CancelledError",
+    "message": "deadline",
+    "traceback": ANY_STRING,
+}
+
+
+async def _cancel_current_task(message):
+    asyncio.current_task().cancel(message)
+    await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "create_duplicate_root_span,expected_spans",
+    [
+        (
+            True,
+            [
+                SpanModel(
+                    id=ANY_BUT_NONE,
+                    name="async_f",
+                    input={"x": "the-input"},
+                    output=None,
+                    start_time=ANY_BUT_NONE,
+                    end_time=ANY_BUT_NONE,
+                    error_info=_CANCELLED_ERROR_INFO,
+                    spans=[],
+                    source="sdk",
+                )
+            ],
+        ),
+        (False, []),
+    ],
+    ids=["duplicate_root_span", "no_duplicate_root_span"],
+)
+async def test_track__one_async_function__cancelled__trace_and_span_finished_with_error_info__context_cleared(
+    fake_backend, create_duplicate_root_span, expected_spans
+):
+    @tracker.track(create_duplicate_root_span=create_duplicate_root_span)
+    async def async_f(x):
+        await _cancel_current_task("deadline")
+
+    with pytest.raises(asyncio.CancelledError, match="deadline"):
+        await async_f("the-input")
+
+    assert opik_context.get_current_trace_data() is None
+    assert opik_context.get_current_span_data() is None
+
+    tracker.flush_tracker()
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="async_f",
+        input={"x": "the-input"},
+        output=None,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        error_info=_CANCELLED_ERROR_INFO,
+        spans=expected_spans,
+        source="sdk",
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "parent_catches_cancellation,expected_outcome,expected_trace_tree",
+    [
+        (
+            True,
+            contextlib.nullcontext(),
+            TraceModel(
+                id=ANY_BUT_NONE,
+                name="async_f_outer",
+                input={"x": "outer-input"},
+                output={"output": "outer-output"},
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                last_updated_at=ANY_BUT_NONE,
+                spans=[
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        name="async_f_outer",
+                        input={"x": "outer-input"},
+                        output={"output": "outer-output"},
+                        start_time=ANY_BUT_NONE,
+                        end_time=ANY_BUT_NONE,
+                        spans=[
+                            SpanModel(
+                                id=ANY_BUT_NONE,
+                                name="async_f_inner",
+                                input={"y": "inner-input"},
+                                output=None,
+                                start_time=ANY_BUT_NONE,
+                                end_time=ANY_BUT_NONE,
+                                error_info=_CANCELLED_ERROR_INFO,
+                                spans=[],
+                                source="sdk",
+                            ),
+                            SpanModel(
+                                id=ANY_BUT_NONE,
+                                name="async_f_next",
+                                input={"z": "next-input"},
+                                output={"output": "next-output"},
+                                start_time=ANY_BUT_NONE,
+                                end_time=ANY_BUT_NONE,
+                                spans=[],
+                                source="sdk",
+                            ),
+                        ],
+                        source="sdk",
+                    )
+                ],
+                source="sdk",
+            ),
+        ),
+        (
+            False,
+            pytest.raises(asyncio.CancelledError, match="deadline"),
+            TraceModel(
+                id=ANY_BUT_NONE,
+                name="async_f_outer",
+                input={"x": "outer-input"},
+                output=None,
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                last_updated_at=ANY_BUT_NONE,
+                error_info=_CANCELLED_ERROR_INFO,
+                spans=[
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        name="async_f_outer",
+                        input={"x": "outer-input"},
+                        output=None,
+                        start_time=ANY_BUT_NONE,
+                        end_time=ANY_BUT_NONE,
+                        error_info=_CANCELLED_ERROR_INFO,
+                        spans=[
+                            SpanModel(
+                                id=ANY_BUT_NONE,
+                                name="async_f_inner",
+                                input={"y": "inner-input"},
+                                output=None,
+                                start_time=ANY_BUT_NONE,
+                                end_time=ANY_BUT_NONE,
+                                error_info=_CANCELLED_ERROR_INFO,
+                                spans=[],
+                                source="sdk",
+                            )
+                        ],
+                        source="sdk",
+                    )
+                ],
+                source="sdk",
+            ),
+        ),
+    ],
+    ids=["caught_by_parent", "propagated"],
+)
+async def test_track__nested_async_function__inner_cancelled__inner_span_finished_with_error_info__context_restored(
+    fake_backend,
+    parent_catches_cancellation,
+    expected_outcome,
+    expected_trace_tree,
+):
+    @tracker.track
+    async def async_f_inner(y):
+        await _cancel_current_task("deadline")
+
+    @tracker.track
+    async def async_f_next(z):
+        return "next-output"
+
+    @tracker.track
+    async def async_f_outer(x):
+        try:
+            await async_f_inner("inner-input")
+        except asyncio.CancelledError:
+            if not parent_catches_cancellation:
+                raise
+        await async_f_next("next-input")
+        return "outer-output"
+
+    with expected_outcome:
+        await async_f_outer("outer-input")
+
+    assert opik_context.get_current_trace_data() is None
+    assert opik_context.get_current_span_data() is None
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+
+    assert_equal(expected_trace_tree, fake_backend.trace_trees[0])
+
+
 def test_track__nested_calls_in_separate_threads__3_traces_in_result(fake_backend):
     ID_STORAGE: Dict[str, str] = {}
 
