@@ -4640,6 +4640,57 @@ class GetTracesByProjectResourceTest {
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class FindTraces {
 
+        private Stream<Arguments> totalCases() {
+            var noMatch = TraceFilter.builder()
+                    .field(TraceField.NAME)
+                    .operator(Operator.EQUAL)
+                    .value(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .build();
+            var noLlmSpans = TraceFilter.builder()
+                    .field(TraceField.LLM_SPAN_COUNT)
+                    .operator(Operator.EQUAL)
+                    .value("0")
+                    .build();
+            return Stream.of(
+                    arguments(List.of(), 2),
+                    arguments(List.of(noMatch), 0),
+                    arguments(List.of(noLlmSpans), 2))
+                    .flatMap(testCase -> Stream.of(1, 10)
+                            .map(size -> arguments(testCase.get()[0], size, testCase.get()[1])));
+        }
+
+        @ParameterizedTest
+        @MethodSource("totalCases")
+        void whenFirstPageIsFullOrNot__thenTotalCountsEachTraceOnce(List<TraceFilter> filters, int size,
+                long expectedTotal) {
+            var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var traces = Stream.generate(() -> createTrace().toBuilder().projectName(projectName).build())
+                    .limit(2)
+                    .toList();
+            traceResourceClient.batchCreateTraces(traces, API_KEY, TEST_WORKSPACE);
+            var traceInTwoExperiments = traces.getFirst();
+            var nonLlmSpan = factory.manufacturePojo(Span.class).toBuilder()
+                    .projectName(projectName)
+                    .traceId(traceInTwoExperiments.id())
+                    .type(SpanType.general)
+                    .build();
+            spanResourceClient.batchCreateSpans(List.of(nonLlmSpan), API_KEY, TEST_WORKSPACE);
+            var items = Stream.generate(() -> experimentResourceClient.create(
+                    experimentResourceClient.createPartialExperiment().build(), API_KEY, TEST_WORKSPACE))
+                    .limit(2)
+                    .map(experimentId -> factory.manufacturePojo(ExperimentItem.class).toBuilder()
+                            .experimentId(experimentId)
+                            .traceId(traceInTwoExperiments.id())
+                            .build())
+                    .collect(Collectors.toSet());
+            experimentResourceClient.createExperimentItem(items, API_KEY, TEST_WORKSPACE);
+
+            var actualPage = traceResourceClient.getTraces(projectName, null, API_KEY, TEST_WORKSPACE, filters, null,
+                    size, Map.of());
+
+            assertThat(actualPage.total()).isEqualTo(expectedTotal);
+        }
+
         @ParameterizedTest
         @MethodSource("com.comet.opik.api.resources.utils.ImageTruncationArgProvider#provideTestArguments")
         void findWithImageTruncation(JsonNode original, JsonNode expected, boolean truncate) {

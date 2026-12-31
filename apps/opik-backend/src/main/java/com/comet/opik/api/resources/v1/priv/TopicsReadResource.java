@@ -2,13 +2,16 @@ package com.comet.opik.api.resources.v1.priv;
 
 import com.codahale.metrics.annotation.Timed;
 import com.comet.opik.api.ProjectTopics;
+import com.comet.opik.api.TraceSummaries;
 import com.comet.opik.api.error.ErrorMessage;
+import com.comet.opik.api.resources.v1.priv.validate.ParamsValidator;
 import com.comet.opik.domain.topics.TopicReadService;
 import com.comet.opik.infrastructure.TopicsConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.Offload;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -30,6 +33,8 @@ import lombok.extern.slf4j.Slf4j;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.util.UUID;
+
+import static com.comet.opik.utils.AsyncUtils.setRequestContext;
 
 @Path("/v1/private/topics")
 @Produces(MediaType.APPLICATION_JSON)
@@ -63,5 +68,37 @@ public class TopicsReadResource {
         log.info("Getting project topics, project_id '{}', workspace_id '{}'", projectId, context.getWorkspaceId());
         var topics = service.get(context.getWorkspaceId(), projectId);
         return Response.ok(topics).build();
+    }
+
+    @GET
+    @Path("/trace-summaries")
+    @Operation(operationId = "getTraceSummaries", summary = "Get trace summaries", description = "The stored one-sentence summaries of a project's traces, the texts their topics were chosen by. A trace without one is left out: not summarized yet, deleted, or of another project. Empty when the workspace is not opted in to topics", responses = {
+            @ApiResponse(responseCode = "200", description = "The traces' summaries", content = @Content(schema = @Schema(implementation = TraceSummaries.class))),
+            @ApiResponse(responseCode = "400", description = "No project_id, or no, invalid or too many trace_ids", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "403", description = "Access forbidden", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "404", description = "The project is not in the workspace", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "429", description = "Too many requests", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "501", description = "Topics are off"),
+            @ApiResponse(responseCode = "503", description = "ClickHouse is busy; retry after Retry-After", headers = @Header(name = "Retry-After", description = "Seconds to wait before retrying", schema = @Schema(type = "integer")), content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
+    @RateLimited(value = "getTraceSummaries:{workspaceId}", shouldAffectWorkspaceLimit = false, shouldAffectUserGeneralLimit = false)
+    public Response getTraceSummaries(@QueryParam("project_id") @NotNull UUID projectId,
+            @QueryParam("trace_ids") @NotNull @Schema(description = "JSON array of trace ids, at most "
+                    + TopicReadService.SUMMARIES_MAX_SIZE) String traceIdsQueryParam) {
+        if (!config.isEnabled()) {
+            return Response.status(Response.Status.NOT_IMPLEMENTED).build();
+        }
+        var traceIds = ParamsValidator.getIds(traceIdsQueryParam, TopicReadService.SUMMARIES_MAX_SIZE, "trace_ids");
+        var workspaceId = requestContext.get().getWorkspaceId();
+        log.info("Getting '{}' trace summaries, project_id '{}', workspace_id '{}'", traceIds.size(), projectId,
+                workspaceId);
+        var summaries = service.findSummaries(projectId, traceIds)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> setRequestContext(ctx, requestContext))
+                .block();
+        log.info("Got '{}' trace summaries, project_id '{}', workspace_id '{}'", summaries.summaries().size(),
+                projectId, workspaceId);
+        return Response.ok(summaries).build();
     }
 }

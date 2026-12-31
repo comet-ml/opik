@@ -56,6 +56,7 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.tuple.Pair;
 import org.reactivestreams.Publisher;
@@ -117,7 +118,7 @@ public interface TraceDAO {
 
     Flux<Trace> findByIds(List<UUID> ids, Connection connection);
 
-    Mono<TraceDetails> getTraceDetailsById(UUID id, Connection connection);
+    Mono<TraceDetails> getTraceDetailsById(UUID id, Set<String> workspaceIds, Connection connection);
 
     Mono<TracePage> find(int size, int page, TraceSearchCriteria traceSearchCriteria, Connection connection);
 
@@ -541,6 +542,9 @@ class TraceDAOImpl implements TraceDAO {
      * {@code experiments_agg} is keyed on {@code trace_id} only, because {@code experiment_items.project_id} holds
      * the project the item named, which can differ from the trace's project.
      */
+    // join_algorithm='hash': the default parallel_hash preallocates a hash table per thread; on these joins a single hash
+    // table uses a fraction of the memory and less CPU (OPIK-9795). Trade-off: the planner no longer moves the filtered
+    // span-level authored scores to the build side, so batches and very large traces read and build all target_spans.
     private static final String SELECT_BY_IDS = """
             WITH <if(spans_partitioned)>trace_span_weeks AS (
                 <if(span_weeks_bound)>
@@ -969,7 +973,7 @@ class TraceDAOImpl implements TraceDAO {
                 )
                 GROUP BY workspace_id, project_id, entity_type, entity_id
             ) AS gr ON t.id = gr.entity_id AND t.project_id = gr.project_id
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', join_algorithm = 'hash'
             ;
             """;
 
@@ -979,7 +983,8 @@ class TraceDAOImpl implements TraceDAO {
                 workspace_id,
                 project_id
             FROM traces
-            WHERE id = :id
+            WHERE workspace_id IN :workspace_ids
+            AND id = :id
             <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
             ORDER BY workspace_id DESC, project_id DESC
             LIMIT 1
@@ -1837,7 +1842,7 @@ class TraceDAOImpl implements TraceDAO {
      * <li>{@code guardrails_agg} is joined only under {@code guardrails_filters}, matching the other filter-side
      * joins in this class. Nothing else in the count reads {@code gagg.guardrails_result}, and the join is also what
      * makes {@code trace_id_prefilter} referenced - so leaving it in costs a second full scan of the project on
-     * every page load (measured 15.9M read rows on a 7.9M-row project). The gate cannot silently return a wrong
+     * every count (measured 15.9M read rows on a 7.9M-row project). The gate cannot silently return a wrong
      * count: {@code FilterUtils} sets {@code guardrails_filters} in exactly the cases that render the {@code gagg}
      * alias into {@code filters}, so a mismatch fails to parse (see {@link #canDedupByArgMax}).</li>
      * <li>The {@code ORDER BY} + {@code LIMIT 1 BY id} dedup of {@code ReplacingMergeTree} versions is kept only
@@ -3230,7 +3235,8 @@ class TraceDAOImpl implements TraceDAO {
                 sum(g.failed_count) AS guardrails_failed_count,
                 <if(project_stats)>
                 countIf(t.error_info != '' AND toDateTime64(UUIDv7ToDateTime(toUUID(t.id)), 0, 'UTC') BETWEEN toStartOfDay(subtractDays(now(), 7)) AND now64(9)) AS recent_error_count,
-                countIf(t.error_info != '' AND toDateTime64(UUIDv7ToDateTime(toUUID(t.id)), 0, 'UTC') \\< toStartOfDay(subtractDays(now(), 7))) AS past_period_error_count
+                countIf(t.error_info != '' AND toDateTime64(UUIDv7ToDateTime(toUUID(t.id)), 0, 'UTC') \\< toStartOfDay(subtractDays(now(), 7))) AS past_period_error_count,
+                countIf(t.error_info != '' AND toDateTime64(UUIDv7ToDateTime(toUUID(t.id)), 0, 'UTC') >= toStartOfDay(subtractDays(now(), 14)) AND toDateTime64(UUIDv7ToDateTime(toUUID(t.id)), 0, 'UTC') \\< toStartOfDay(subtractDays(now(), 7))) AS previous_week_error_count
                 <else>
                 countIf(t.error_info, t.error_info != '') AS error_count
                 <endif>
@@ -4229,13 +4235,14 @@ class TraceDAOImpl implements TraceDAO {
         return template;
     }
 
-    private Flux<? extends Result> getDetailsById(UUID id, Connection connection) {
+    private Flux<? extends Result> getDetailsById(UUID id, Set<String> workspaceIds, Connection connection) {
         var template = getSTWithLogComment(SELECT_DETAILS_BY_ID, "get_trace_details_by_id", "", "", "");
 
         var idWeeks = idWeeks(List.of(id));
         idWeeks.ifPresent(_ -> template.add("id_weeks", true));
 
         var statement = connection.createStatement(template.render())
+                .bind("workspace_ids", workspaceIds.toArray(String[]::new))
                 .bind("id", id);
         idWeeks.ifPresent(weeks -> statement.bind("id_weeks", weeks));
 
@@ -4444,8 +4451,10 @@ class TraceDAOImpl implements TraceDAO {
     }
 
     @Override
-    public Mono<TraceDetails> getTraceDetailsById(@NonNull UUID id, @NonNull Connection connection) {
-        return getDetailsById(id, connection)
+    public Mono<TraceDetails> getTraceDetailsById(@NonNull UUID id, @NonNull Set<String> workspaceIds,
+            @NonNull Connection connection) {
+        Preconditions.checkArgument(!workspaceIds.isEmpty(), "Argument 'workspaceIds' must not be empty");
+        return getDetailsById(id, workspaceIds, connection)
                 .flatMap(this::mapToTraceDetails)
                 .singleOrEmpty();
     }
@@ -4672,12 +4681,26 @@ class TraceDAOImpl implements TraceDAO {
     @WithSpan
     public Mono<TracePage> find(
             int size, int page, @NonNull TraceSearchCriteria traceSearchCriteria, @NonNull Connection connection) {
-        return countTotal(traceSearchCriteria, connection)
-                .flatMap(result -> Mono.from(result.map((row, rowMetadata) -> row.get("count", Long.class))))
-                .flatMap(total -> findPage(size, page, traceSearchCriteria, //Get count then pagination
+        var count = countTotal(traceSearchCriteria, connection)
+                .flatMap(result -> Mono.from(result.map((row, rowMetadata) -> row.get("count", Long.class))));
+        // With only filters that both queries apply alike, a first page that isn't full holds every trace, so its ids
+        // give the total, once each: a trace in several experiments has several rows. The page picks its ids before it
+        // reads their rows: a trace deleted in between, or not yet on the replica that serves them, shortens it.
+        var pageFirst = page == 1 && traceSearchCriteria.topicScope() == null
+                && traceSearchCriteria.annotationQueueId() == null
+                && ListUtils.emptyIfNull(traceSearchCriteria.filters()).stream().allMatch(filter -> FilterQueryBuilder
+                        .toAnalyticsDbFilters(List.of(filter), FilterStrategy.TRACE).isPresent());
+        var pageAndTotal = pageFirst
+                ? findPage(size, page, traceSearchCriteria, List.of(), connection)
+                        .zipWhen(traces -> traces.size() < size
+                                ? Mono.just(traces.stream().map(Trace::id).distinct().count())
+                                : count)
+                : count.flatMap(total -> findPage(size, page, traceSearchCriteria,
                         TopicPageWindows.lowerBounds(traceSearchCriteria, size, page, total, Instant.now()), connection)
-                        .map(traces -> new TracePage(page, traces.size(), total, traces,
-                                sortingFactory.getSortableFields())))
+                        .zipWith(Mono.just(total)));
+        return pageAndTotal
+                .map(result -> new TracePage(page, result.getT1().size(), result.getT2(), result.getT1(),
+                        sortingFactory.getSortableFields()))
                 .onErrorResume(e -> ErrorUtils.handleMalformedJsonPath(e,
                         TracePage.empty(page, sortingFactory.getSortableFields())));
     }

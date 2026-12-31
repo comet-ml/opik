@@ -76,6 +76,21 @@ public class ChatCompletionsClient {
         }
     }
 
+    public ErrorMessage createWithSession(String sessionToken, String workspaceName, ChatCompletionRequest request,
+            int expectedStatusCode) {
+        try (var response = clientSupport.target(getCreateUrl())
+                .request()
+                .accept(MediaType.APPLICATION_JSON_TYPE)
+                .cookie(RequestContext.SESSION_COOKIE, sessionToken)
+                .header(RequestContext.WORKSPACE_HEADER, workspaceName)
+                .post(Entity.json(request))) {
+
+            assertThat(response.getStatusInfo().getStatusCode()).isEqualTo(expectedStatusCode);
+
+            return response.readEntity(ErrorMessage.class);
+        }
+    }
+
     public List<ChatCompletionResponse> createAndStream(
             String apiKey, String workspaceName, ChatCompletionRequest request) {
         assertThat(request.stream()).isTrue();

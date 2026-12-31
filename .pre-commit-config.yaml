@@ -216,6 +216,22 @@ repos:
         stages: [manual]
 
   # ---------------------------------------------------------------------------
+  # Backend (Java) — Error Prone static analysis on main and test sources. It
+  # needs a full test-compile, so it is CI-only like swagger-resolve. The
+  # analysis lives in the pom's opt-in "errorprone" profile, so every other
+  # build (tests, swagger:resolve, the image) compiles without it.
+  # ---------------------------------------------------------------------------
+  - repo: local
+    hooks:
+      - id: errorprone
+        name: ☕ errorprone — java backend static analysis
+        entry: mvn -B -ntp -q -f apps/opik-backend/pom.xml test-compile -Perrorprone -Dspotless.skip=true -Dresolve.skip=true
+        language: system
+        files: ^apps/opik-backend/(src/(main|test)/java/|pom\.xml$|lombok\.config$)
+        pass_filenames: false
+        stages: [manual]
+
+  # ---------------------------------------------------------------------------
   # Self-check: smoke-test the pre-commit wrapper scripts when any of them change,
   # so a broken wrapper (regex/routing/flags) is caught before it ships.
   # ---------------------------------------------------------------------------
@@ -304,6 +320,13 @@ repos:
         language: system
         files: ^apps/opik-frontend/src/.*\.(ts|tsx)$
         pass_filenames: false
+      # Design's automatic checks (.agents/skills/oort/checks.md), reported only on
+      # the lines the branch adds; CI passes the PR base in OORT_LINT_BASE.
+      - id: fe-oort-lint
+        name: 🌐 Oort design checks — frontend
+        entry: node apps/opik-frontend/scripts/oort-lint/oort-lint.mjs
+        language: system
+        files: ^apps/opik-frontend/src/.*\.(ts|tsx|js|jsx|css|scss|sass)$
 
   # ---------------------------------------------------------------------------
   # Generative UI engine (sdks/genui) — oxlint --fix + oxfmt on changed files;
@@ -452,6 +475,29 @@ repos:
         # workflow / composite action to this leg by path. Covers both workflows
         # and composite `action.yml`/`action.yaml` files (zizmor audits both).
         files: (^\.github/workflows/.+\.(yml|yaml)$)|((^|/)action\.(yml|yaml)$)
+
+  # ---------------------------------------------------------------------------
+  # GitHub Actions workflows — job timeouts, with arbitre (an actionlint fork).
+  # Only two rules: `missing-timeout` (a job with `runs-on:` and no
+  # `timeout-minutes`, which gets GitHub's 360-minute default) and
+  # `timeout-too-long` (above the `max: 60` in .github/arbitre.yaml, which
+  # arbitre finds on its own). Reusable-workflow call jobs (`uses:`) can't set a
+  # timeout and aren't flagged; expression timeouts (`${{ matrix.timeout }}`)
+  # aren't checked. Offline: no `--online`, so no GitHub API calls.
+  #
+  # `--select` must stay: without it arbitre also runs its default profile,
+  # which overlaps actionlint and zizmor. arbitre publishes no
+  # .pre-commit-hooks.yaml since v3, hence the local hook on the pinned PyPI
+  # package. Bump the pin by hand. See OPIK-10054.
+  # ---------------------------------------------------------------------------
+  - repo: local
+    hooks:
+      - id: arbitre-timeouts
+        name: ⏱️ arbitre — github workflows timeouts
+        entry: arbitre --select missing-timeout,timeout-too-long
+        language: python
+        additional_dependencies: ["arbitre==3.2.0"]
+        files: ^\.github/workflows/.+\.(yml|yaml)$
 
   - repo: local
     hooks:

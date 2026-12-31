@@ -7,6 +7,7 @@ import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -15,6 +16,7 @@ import com.comet.opik.api.resources.utils.resources.EnvironmentsResourceClient;
 import com.comet.opik.domain.EnvironmentService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.redis.testcontainers.RedisContainer;
@@ -47,6 +49,7 @@ import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.EnvironmentAssertionUtils.IGNORED_FIELDS_ENVIRONMENT;
 import static com.comet.opik.api.resources.utils.EnvironmentAssertionUtils.assertEnvironment;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.ENVIRONMENT_UPDATE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -504,6 +507,49 @@ class EnvironmentsResourceTest {
             try (var response = environmentsClient.callGet(id, API_KEY, WORKSPACE_NAME)) {
                 assertThat(response.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
             }
+        }
+    }
+
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    @DisplayName("Required permissions")
+    class RequiredPermissionsTest {
+
+        private String baseURI;
+        private ClientSupport client;
+
+        @BeforeAll
+        void setUpAll(ClientSupport client) {
+            this.baseURI = TestUtils.getBaseUrl(client);
+            this.client = client;
+        }
+
+        static Stream<ProtectedEndpoint> protectedEndpoints() {
+            var base = "/v1/private/environments";
+            var id = UUID.randomUUID();
+            return Stream.of(
+                    ProtectedEndpoint.post(base, ENVIRONMENT_UPDATE),
+                    ProtectedEndpoint.patch(base + "/" + id, ENVIRONMENT_UPDATE),
+                    ProtectedEndpoint.post(base + "/delete", ENVIRONMENT_UPDATE));
+        }
+
+        static Stream<Arguments> permissionDenials() {
+            return ProtectedEndpoint.permissionDenials(protectedEndpoints());
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("protectedEndpoints")
+        @DisplayName("Endpoint passes exactly its required permissions to the auth endpoint")
+        void endpointPassesExactlyItsRequiredPermissions(ProtectedEndpoint endpoint) {
+            endpoint.assertSendsRequiredPermissions(wireMock.server(), client, baseURI);
+        }
+
+        @ParameterizedTest(name = "{0} without {1}")
+        @MethodSource("permissionDenials")
+        @DisplayName("Endpoint returns 403 when a required permission is denied")
+        void endpointReturnsForbiddenWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
+                WorkspaceUserPermission deniedPermission) {
+            endpoint.assertForbiddenWhenDenied(wireMock.server(), client, baseURI, deniedPermission);
         }
     }
 }

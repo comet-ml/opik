@@ -7,7 +7,9 @@ import { FeatureToggleKeys } from "@/types/feature-toggles";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/ui/tabs";
 import Slack from "@/icons/slack.svg?react";
 import usePluginsStore from "@/store/PluginsStore";
-import { useUserApiKey } from "@/store/AppStore";
+import { useUserApiKeyState } from "@/api/auth/useUserApiKey";
+import { Skeleton } from "@/ui/skeleton";
+import ApiKeyLoadError from "@/shared/ApiKeyLoadError/ApiKeyLoadError";
 import useSandboxConnectionStatus from "@/api/agent-sandbox/useSandboxConnectionStatus";
 import { RunnerConnectionStatus } from "@/types/agent-sandbox";
 import { OpikEvent } from "@/lib/analytics/tracking";
@@ -36,7 +38,12 @@ const FIRST_TRACE_TRACKED_KEY = "agent-onboarding-first-trace-tracked";
 const ConnectAgentStep: React.FC = () => {
   const { goToStep, agentName } = useAgentOnboarding();
   const InviteDevButton = usePluginsStore((state) => state.InviteDevButton);
-  const apiKey = useUserApiKey();
+  const {
+    apiKey,
+    isLoading: isApiKeyLoading,
+    isError: isApiKeyError,
+    retry: retryApiKey,
+  } = useUserApiKeyState();
   const demoDataEnabled = useIsFeatureEnabled(
     FeatureToggleKeys.DEMO_DATA_ENABLED,
   );
@@ -46,9 +53,14 @@ const ConnectAgentStep: React.FC = () => {
     useOnboardingFlow() === OPIK_SKILLS_ONBOARDING_FLOW;
   const trackOnboardingEvent = useTrackOnboardingEvent();
   const showOllieTab = !!apiKey && !aiAssistedUsesOpikSkills;
+  // The Ollie variant keeps its tab while the key loads or fails to load, so
+  // these users never see the other variant; only a missing key switches it.
+  const isOllieKeyPending =
+    !aiAssistedUsesOpikSkills && (isApiKeyLoading || isApiKeyError);
+  const isOllieVariantTab = showOllieTab || isOllieKeyPending;
 
   const [activeTab, setActiveTab] = useState(
-    showOllieTab ? "connect-to-ollie" : "install-with-ai",
+    isOllieVariantTab ? "connect-to-ollie" : "install-with-ai",
   );
 
   const [manualCategory, setManualCategory] = useState<string | null>(null);
@@ -70,15 +82,15 @@ const ConnectAgentStep: React.FC = () => {
 
   useEffect(() => {
     setActiveTab((current) => {
-      if (showOllieTab && current === "install-with-ai") {
+      if (isOllieVariantTab && current === "install-with-ai") {
         return "connect-to-ollie";
       }
-      if (!showOllieTab && current === "connect-to-ollie") {
+      if (!isOllieVariantTab && current === "connect-to-ollie") {
         return "install-with-ai";
       }
       return current;
     });
-  }, [showOllieTab]);
+  }, [isOllieVariantTab]);
 
   useEffect(() => {
     if (firstTraceId && firstTraceId !== trackedTraceId) {
@@ -98,7 +110,9 @@ const ConnectAgentStep: React.FC = () => {
 
   const { data: runner } = useSandboxConnectionStatus(
     { projectId: projectId ?? "", runnerType: "connect" },
-    { enabled: !!projectId && activeTab === "connect-to-ollie" },
+    {
+      enabled: !!projectId && showOllieTab && activeTab === "connect-to-ollie",
+    },
   );
   const connected = runner?.status === RunnerConnectionStatus.CONNECTED;
 
@@ -132,11 +146,17 @@ const ConnectAgentStep: React.FC = () => {
 
   const tabs = useMemo(
     () => [
-      showOllieTab
+      isOllieVariantTab
         ? {
             value: "connect-to-ollie",
             label: "AI-assisted setup",
-            content: <ConnectToOllieTab connected={connected} />,
+            content: showOllieTab ? (
+              <ConnectToOllieTab connected={connected} />
+            ) : isApiKeyLoading ? (
+              <Skeleton className="h-64 w-full" />
+            ) : (
+              <ApiKeyLoadError retry={retryApiKey} />
+            ),
           }
         : {
             value: "install-with-ai",
@@ -166,6 +186,9 @@ const ConnectAgentStep: React.FC = () => {
     ],
     [
       showOllieTab,
+      isOllieVariantTab,
+      isApiKeyLoading,
+      retryApiKey,
       connected,
       traceReceived,
       manualCategory,

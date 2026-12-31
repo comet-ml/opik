@@ -3,6 +3,8 @@ package com.comet.opik.api.resources.utils;
 import com.comet.opik.api.ProjectTopics;
 import com.comet.opik.api.Source;
 import com.comet.opik.api.Trace;
+import com.comet.opik.api.TraceSummaries;
+import com.comet.opik.api.TraceSummary;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.domain.IdGenerator;
@@ -16,6 +18,7 @@ import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.TopicsStage;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.podam.PodamFactoryUtils;
+import com.comet.opik.utils.JsonUtils;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import jakarta.ws.rs.client.Invocation;
 import jakarta.ws.rs.core.HttpHeaders;
@@ -132,6 +135,24 @@ public class TopicsReadTestUtils {
                 .request()
                 .header(HttpHeaders.AUTHORIZATION, caller.apiKey())
                 .header(RequestContext.WORKSPACE_HEADER, caller.workspaceName());
+    }
+
+    /** {@code traceIds} is the raw {@code trace_ids} param. */
+    public Invocation.Builder summariesRequest(Caller caller, UUID projectId, String traceIds) {
+        return client.target(RESOURCE_PATH.formatted(baseUrl))
+                .path("trace-summaries")
+                .queryParam("project_id", projectId)
+                .queryParam("trace_ids", traceIds)
+                .request()
+                .header(HttpHeaders.AUTHORIZATION, caller.apiKey())
+                .header(RequestContext.WORKSPACE_HEADER, caller.workspaceName());
+    }
+
+    public List<TraceSummary> summaries(Caller caller, UUID projectId, List<UUID> traceIds) {
+        try (var response = summariesRequest(caller, projectId, JsonUtils.writeValueAsString(traceIds)).get()) {
+            assertThat(response.getStatus()).isEqualTo(Response.Status.OK.getStatusCode());
+            return response.readEntity(TraceSummaries.class).summaries();
+        }
     }
 
     public ProjectTopics get(Caller caller, UUID projectId) {

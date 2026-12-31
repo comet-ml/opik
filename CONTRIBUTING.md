@@ -31,6 +31,7 @@ Please review the CLA before contributing:
 - Frontend:
   - Docs: <https://www.comet.com/docs/opik/contributing/guides/frontend>
   - Source: `apps/opik-documentation/documentation/fern/docs-v2/contributing/guides/frontend.mdx`
+  - Design system: UI changes follow Oort, `.agents/skills/oort/SKILL.md`. It says which component to use for which job, which tokens and words to use, and which checks a UI change must pass.
 - Python SDK:
   - Docs: <https://www.comet.com/docs/opik/contributing/guides/python-sdk>
   - Source: `apps/opik-documentation/documentation/fern/docs-v2/contributing/guides/python-sdk.mdx`
@@ -76,6 +77,13 @@ Workflows are also scanned for **security** issues with [zizmor](https://github.
 - **Suppressing a finding** must be explicit and justified — never silent. Use an inline `# zizmor: ignore[<audit-id>]` comment with a short rationale (see the `pull_request_target` exemption in [`.github/workflows/labeler.yml`](.github/workflows/labeler.yml) for the pattern), or a scoped entry in `.github/zizmor.yml`.
 - **Fixing `template-injection`.** Don't interpolate `${{ … }}` directly into a `run:` shell body; hoist the expression into the step's `env:` block and reference it as a shell variable (`"${MY_VAR}"`, quoted). This keeps attacker-influenceable values (branch names, PR titles, usernames) out of the shell's parse phase.
 
+Every workflow job that has `runs-on:` must set `timeout-minutes`, at most 60. Without it a job gets GitHub's 360-minute default, so one hung step can hold a runner for 6 hours. The `⏱️ arbitre` hook checks this with two rules of [arbitre](https://github.com/jdx/arbitre), `missing-timeout` and `timeout-too-long`, in the same `🐙 Code Quality` workflow and locally via pre-commit. The pre-commit framework installs the pinned arbitre itself, and it runs offline.
+
+- **Sizing a timeout.** Use about twice the job's P95 run time from recent runs, and at least 5 minutes.
+- **The cap** is `max` in [`.github/arbitre.yaml`](.github/arbitre.yaml). Jobs that call a reusable workflow (`uses:` at job level) can't set a timeout and aren't checked. Timeouts set by an expression aren't checked either: keep their values at most 60 where they're defined.
+- **A job that really needs more than 60 minutes** gets a comment line with the reason, then `# arbitre ignore=timeout-too-long` on the line right above its `timeout-minutes`. That directive must be the whole comment: any text after it, such as the reason, makes arbitre ignore it.
+- **To run it yourself**, use `pre-commit run arbitre-timeouts --files <workflow>`, or `--all-files` for every workflow.
+
 ### E2E tests on pull requests from forks
 
 E2E workflows are skipped on pull requests opened from a fork, and their checks will show as **skipped** rather than passed or failed. This is expected and is not something your PR can fix.
@@ -115,6 +123,10 @@ Production Java under `apps/opik-backend/src/main/java/` is scanned with [semgre
 ## OpenAPI spec resolution (Java backend)
 
 Changes to the backend's main sources, resources or `pom.xml` run `swagger:resolve` (via `mvn compile`) as a hook in the unified `🐙 Code Quality` workflow, so a change that breaks OpenAPI spec generation fails the PR. It needs a full backend compile, so it is a CI-only hook (`stages: [manual]`) and does not run on `git commit`. To run it locally (needs the backend toolchain: JDK 25 and Maven, as for building the backend): `pre-commit run swagger-resolve --hook-stage manual --all-files`.
+
+## Static analysis (Java backend)
+
+Changes to the backend's sources or `pom.xml` are analyzed with [Error Prone](https://errorprone.info/), which runs as a hook in the unified `🐙 Code Quality` workflow on main and test sources, so a known bug pattern (an ignored return value, a broken `equals`, a format-string mismatch) fails the PR. Only Error Prone's ERROR-level checks fail it. The hook hides warnings; to see them, run `mvn test-compile -Perrorprone` in `apps/opik-backend` (javac prints at most 100 each for main and test sources). The analysis is in the backend `pom.xml`'s opt-in `errorprone` profile, so other builds don't run it. It needs a full backend compile, so it is a CI-only hook (`stages: [manual]`) and does not run on `git commit`. To run it locally (JDK 25 and Maven): `pre-commit run errorprone --hook-stage manual --all-files`, or `mvn test-compile -Perrorprone` in `apps/opik-backend`. A deliberate exception is a `@SuppressWarnings("<CheckName>")` on the narrowest element, with a comment giving the reason.
 
 ## Generated files (do not edit manually)
 

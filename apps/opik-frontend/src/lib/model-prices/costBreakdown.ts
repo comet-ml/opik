@@ -183,6 +183,12 @@ export const spanModelOf = (span: CostedSpan): string => {
   return typeof fromMetadata === "string" ? fromMetadata.trim() : "";
 };
 
+export const reportedModelOf = (span: CostedSpan): string | undefined => {
+  const reported = objectOf(span.metadata)?.reported_model;
+  const name = typeof reported === "string" ? reported.trim() : "";
+  return name && name !== spanModelOf(span) ? name : undefined;
+};
+
 const ratesOf = (resolution: Pick<ModelPriceResolution, "lines">) => {
   const rates: Record<string, string> = {};
   resolution.lines.forEach((line) => {

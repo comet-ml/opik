@@ -16,6 +16,7 @@ type CodeHighlighterProps = {
   language?: SUPPORTED_LANGUAGE;
   highlightedLines?: number[];
   hideCopy?: boolean;
+  onCopy?: () => void;
   /**
    * When true, the wrapper drops its `bg-primary-foreground` and the CodeMirror
    * editor uses a transparent background. Use this when the highlighter is
@@ -31,6 +32,7 @@ const CodeHighlighter: React.FunctionComponent<CodeHighlighterProps> = ({
   language = SUPPORTED_LANGUAGE.python,
   highlightedLines,
   hideCopy = false,
+  onCopy,
   transparent = false,
 }) => {
   const theme = useCodemirrorTheme({ transparent });
@@ -51,6 +53,7 @@ const CodeHighlighter: React.FunctionComponent<CodeHighlighterProps> = ({
             message="Successfully copied code"
             text={copyData || data}
             tooltipText="Copy code"
+            onCopy={onCopy}
           />
         </div>
       )}

@@ -160,7 +160,7 @@ class AlertResourceRateLimitTest {
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), workspace.apiKey(), workspace.name(), workspace.id(),
                 USER);
         // the webhook payload carries the workspace name, which the sender looks up by id
-        wireMock.server().stubFor(get(urlPathEqualTo("/workspaces/workspace-name"))
+        wireMock.server().stubFor(get(urlPathEqualTo("/internal/workspaces/workspace-name"))
                 .withQueryParam("id", equalTo(workspace.id()))
                 .willReturn(aResponse().withStatus(200).withBody(workspace.name())));
         return workspace;

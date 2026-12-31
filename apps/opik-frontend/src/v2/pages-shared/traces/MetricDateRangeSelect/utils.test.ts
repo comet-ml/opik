@@ -40,7 +40,7 @@ describe("calculateIntervalStartAndEnd", () => {
       expect(result.intervalStart).toBe(expectedStart.format());
     });
 
-    it("should use current time as end and calculate start based on difference for 1 day range", () => {
+    it("should have no end and calculate start based on difference for 1 day range", () => {
       const today = dayjs(mockCurrentDate).startOf("day").toDate();
       const yesterday = dayjs(mockCurrentDate)
         .subtract(1, "day")
@@ -53,8 +53,8 @@ describe("calculateIntervalStartAndEnd", () => {
 
       const result = calculateIntervalStartAndEnd(dateRange);
 
-      // Should use current time as end
-      expect(result.intervalEnd).toBe(dayjs(mockCurrentDate).utc().format());
+      // Yesterday and today are read as "Past 24 hours", which has no end
+      expect(result.intervalEnd).toBeUndefined();
 
       // Should subtract 1 day and start from hour (since daysDiff <= 1)
       const expectedStart = dayjs(mockCurrentDate)
@@ -204,8 +204,8 @@ describe("calculateIntervalStartAndEnd", () => {
 
       const result = calculateIntervalStartAndEnd(dateRange);
 
-      // Should use current time as end
-      expect(result.intervalEnd).toBe(dayjs(mockCurrentDate).utc().format());
+      // Yesterday and today are read as "Past 24 hours", which has no end
+      expect(result.intervalEnd).toBeUndefined();
 
       // Should use startOf("hour") since daysDiff = 1 <= 1
       const expectedStart = dayjs(mockCurrentDate)
@@ -262,8 +262,8 @@ describe("calculateIntervalStartAndEnd", () => {
 
       const result = calculateIntervalStartAndEnd(dateRange);
 
-      // Should use current time as end (since it's today)
-      expect(result.intervalEnd).toBe(dayjs(mockCurrentDate).utc().format());
+      // Yesterday and today are read as "Past 24 hours", which has no end
+      expect(result.intervalEnd).toBeUndefined();
 
       // Should subtract 1 day from current time and start from hour
       const expectedStart = dayjs(mockCurrentDate)

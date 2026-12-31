@@ -124,6 +124,37 @@ class AuthModuleCache2E2Test {
     }
 
     @Test
+    void authCache__whenAKeyIsOnlyAcceptedForAPermission__thenEndpointsRequiringNoneStayRefused() {
+        var apiKey = UUID.randomUUID().toString();
+        var workspaceName = UUID.randomUUID().toString();
+        // The platform's rule for a view-only service account: exactly this permission, never a request naming none.
+        wireMock.server().stubFor(WireMock.post(WireMock.urlEqualTo(AUTH_PATH)).atPriority(2)
+                .withHeader(HttpHeaders.AUTHORIZATION, WireMock.equalTo(apiKey))
+                .willReturn(WireMock.unauthorized()));
+        wireMock.server().stubFor(WireMock.post(WireMock.urlEqualTo(AUTH_PATH)).atPriority(1)
+                .withHeader(HttpHeaders.AUTHORIZATION, WireMock.equalTo(apiKey))
+                .withRequestBody(WireMock.matchingJsonPath("$.requiredPermissions",
+                        WireMock.equalToJson("[\"project_data_view\"]")))
+                .willReturn(WireMock.okJson(AuthTestUtils.newWorkspaceAuthResponse(USER, UUID.randomUUID().toString(),
+                        workspaceName, null))));
+
+        try (var allowed = call("/v1/private/projects", apiKey, workspaceName)) {
+            assertThat(allowed.getStatus()).isEqualTo(200);
+        }
+        try (var refused = call("/v1/private/feedback-definitions", apiKey, workspaceName)) {
+            assertThat(refused.getStatus()).isEqualTo(401);
+        }
+    }
+
+    private Response call(String path, String apiKey, String workspaceName) {
+        return client.target(baseURI + path)
+                .request()
+                .header(WORKSPACE_HEADER, workspaceName)
+                .header(HttpHeaders.AUTHORIZATION, apiKey)
+                .get();
+    }
+
+    @Test
     void testOrganizationResolver__whenAuthIsEnabled__thenAnswerNoOrganizationWithoutCallingComet(
             OrganizationResolver resolver) {
         assertThat(resolver).isExactlyInstanceOf(RemoteOrganizationResolver.class);

@@ -13,7 +13,7 @@ import {
 } from "./quickstart-integrations";
 import IntegrationListLayout from "../IntegrationListLayout/IntegrationListLayout";
 import IntegrationTabs from "../IntegrationTabs/IntegrationTabs";
-import { useUserApiKey } from "@/store/AppStore";
+import useUserApiKey from "@/api/auth/useUserApiKey";
 import { useIsPhone } from "@/hooks/useIsPhone";
 import useActiveProjectName from "@/hooks/useActiveProjectName";
 import {
@@ -26,11 +26,9 @@ import {
 
 export type FrameworkIntegrationsProps = {
   integrationList?: FrameworkIntegration[];
-  onRunCodeCallback?: () => void;
 };
 const FrameworkIntegrations: React.FC<FrameworkIntegrationsProps> = ({
   integrationList = QUICKSTART_INTEGRATIONS,
-  onRunCodeCallback,
 }) => {
   const [integrationIndex, setIntegrationIndex] = useState<number>(0);
   const integration = integrationList[integrationIndex];
@@ -126,10 +124,7 @@ const FrameworkIntegrations: React.FC<FrameworkIntegrationsProps> = ({
       <IntegrationTemplate
         code={integration.code}
         apiKey={apiKey}
-        executionUrl={integration.executionUrl}
-        executionLogs={integration.executionLogs}
         withLineHighlights
-        onRunCodeCallback={onRunCodeCallback}
         projectName={projectName}
       />
     </IntegrationListLayout>

@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryParamProvider } from "use-query-params";
 import { WindowHistoryAdapter } from "use-query-params/adapters/window";
 import { Filter } from "@/types/filters";
+import { TraceSummary } from "@/types/topics";
 import { makeTopic } from "@/v2/pages/TopicsPage/__fixtures__/topics";
 
 type TracesQuery = {
@@ -24,6 +25,22 @@ vi.mock("@/api/traces/useTracesList", () => ({
   },
 }));
 
+const summaries = vi.hoisted(() => ({
+  current: {} as {
+    data?: TraceSummary[];
+    isLoading: boolean;
+    failureCount: number;
+  },
+  traceIds: undefined as string[] | undefined,
+}));
+
+vi.mock("@/api/topics/useTraceSummaries", () => ({
+  default: ({ traceIds }: { traceIds: string[] }) => {
+    summaries.traceIds = traceIds;
+    return summaries.current;
+  },
+}));
+
 vi.mock("@/store/AppStore", () => ({
   useActiveProjectId: () => "p1",
 }));
@@ -33,8 +50,15 @@ vi.mock("@/lib/analytics/tracking", () => ({
   trackEvent: vi.fn(),
 }));
 
+const rows = vi.hoisted(() => ({
+  props: undefined as Record<string, unknown> | undefined,
+}));
+
 vi.mock("@/v2/pages-shared/traces/TraceSampleRows/TraceSampleRows", () => ({
-  default: () => <div data-testid="rows" />,
+  default: (props: Record<string, unknown>) => {
+    rows.props = props;
+    return <div data-testid="rows" />;
+  },
 }));
 
 import TopicSampleTraces from "./TopicSampleTraces";
@@ -63,7 +87,38 @@ describe("TopicSampleTraces", () => {
       isError: false,
     };
     traces.params = undefined;
+    summaries.current = { isLoading: false, failureCount: 0 };
+    summaries.traceIds = undefined;
     window.history.replaceState({}, "", "/topics");
+  });
+
+  it("asks for the summaries of only the traces with no readable request, and hands them to the rows", () => {
+    traces.current.data = {
+      content: [
+        { id: "readable", input: { question: "When do I plant tulips?" } },
+        { id: "json", input: { page: 2, size: 10 } },
+        { id: "empty" },
+      ],
+    };
+    const loaded = [{ trace_id: "json", summary: "User opens page 2" }];
+    summaries.current = { data: loaded, isLoading: false, failureCount: 0 };
+    renderSample();
+
+    expect(summaries.traceIds).toEqual(["json", "empty"]);
+    expect(rows.props).toMatchObject({
+      summaries: loaded,
+      isSummariesLoading: false,
+    });
+  });
+
+  it.each([
+    ["loading during the first read", 0, true],
+    ["not loading while a busy read is retried", 1, false],
+  ])("hands the summaries to the rows as %s", (_, failureCount, expected) => {
+    summaries.current = { isLoading: true, failureCount };
+    renderSample();
+
+    expect(rows.props).toMatchObject({ isSummariesLoading: expected });
   });
 
   it("opens the logs panel locked to the topic, with the sample's filter and the past 30 days", () => {

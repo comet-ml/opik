@@ -1,18 +1,20 @@
 /// <reference types="@types/segment-analytics" />
 
+import * as Sentry from "@sentry/react";
+import { APP_VERSION } from "@/constants/app";
+import { router } from "@/v2/router";
 import { initGTM } from "@/plugins/comet/analytics/gtm";
 import { initReo } from "@/plugins/comet/analytics/reo";
-import { initNewRelic } from "@/plugins/comet/newrelic";
 import { initPosthog } from "@/plugins/comet/posthog";
-import { loadScript } from "@/plugins/comet/utils";
+import { isOnPremise, isProduction, loadScript } from "@/plugins/comet/utils";
 import { initAnalytics } from "./analytics";
+import useAnalyticsStore from "./analytics/analyticsStore";
 
 type EnvironmentVariablesOverwrite = {
   OPIK_SEGMENT_ID?: string;
   OPIK_ANALYTICS_ID?: string;
   OPIK_REO_CLIENT_ID?: string;
-  OPIK_NEW_RELIC_LICENSE_KEY: string;
-  OPIK_NEW_RELIC_APP_ID: string;
+  OPIK_FE_SENTRY_DSN?: string;
   OPIK_POSTHOG_KEY: string;
   OPIK_POSTHOG_HOST: string;
   OPIK_ANALYTICS_ENVIRONMENT?: string;
@@ -37,9 +39,21 @@ loadScript(location.origin + `/config.js?version=${new Date().getTime()}`).then(
     initAnalytics(window.environmentVariablesOverwrite?.OPIK_SEGMENT_ID);
     initGTM(window.environmentVariablesOverwrite?.OPIK_ANALYTICS_ID);
     initReo(window.environmentVariablesOverwrite?.OPIK_REO_CLIENT_ID);
-    initNewRelic(
-      window.environmentVariablesOverwrite?.OPIK_NEW_RELIC_LICENSE_KEY,
-      window.environmentVariablesOverwrite?.OPIK_NEW_RELIC_APP_ID,
-    );
+    useAnalyticsStore.setState({ isReady: true });
+
+    // Last, so that a failure here does not stop the tools above
+    const sentryDsn = window.environmentVariablesOverwrite?.OPIK_FE_SENTRY_DSN;
+    if (sentryDsn && isProduction() && !isOnPremise()) {
+      Sentry.init({
+        dsn: sentryDsn,
+        integrations: [
+          Sentry.tanstackRouterBrowserTracingIntegration(router),
+          // The router reports its page changes itself
+          Sentry.breadcrumbsIntegration({ history: false }),
+        ],
+        tracesSampleRate: 1.0,
+        release: APP_VERSION,
+      });
+    }
   },
 );

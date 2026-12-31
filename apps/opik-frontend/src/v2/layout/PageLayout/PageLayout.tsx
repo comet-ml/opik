@@ -11,6 +11,7 @@ import {
 } from "@/store/AppStore";
 import WelcomeWizardDialog from "@/v2/pages-shared/WelcomeWizard/WelcomeWizardDialog";
 import useWelcomeWizardStatus from "@/api/welcome-wizard/useWelcomeWizardStatus";
+import { usePermissions } from "@/contexts/PermissionsContext";
 import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
 import { FeatureToggleKeys } from "@/types/feature-toggles";
 import LayoutDialogs from "@/v2/layout/LayoutDialogs";
@@ -47,9 +48,14 @@ const PageLayout = () => {
   const assistantSidebarWidth = useAssistantSidebarWidth();
   const setAssistantSidebarWidth = useSetAssistantSidebarWidth();
 
-  const welcomeWizardEnabled = useIsFeatureEnabled(
-    FeatureToggleKeys.WELCOME_WIZARD_ENABLED,
-  );
+  // Completing the wizard marks it done for the whole workspace, so only
+  // members who can create projects are asked to.
+  const {
+    permissions: { canCreateProjects },
+  } = usePermissions();
+  const welcomeWizardEnabled =
+    useIsFeatureEnabled(FeatureToggleKeys.WELCOME_WIZARD_ENABLED) &&
+    canCreateProjects;
   const ollieEnabled = useIsFeatureEnabled(FeatureToggleKeys.OLLIE_ENABLED);
 
   const { data: wizardStatus } = useWelcomeWizardStatus({

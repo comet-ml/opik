@@ -37,7 +37,7 @@ public class CostService {
     public static final Set<String> PRICING_METADATA_KEYS = Set.of(METADATA_MODEL_KEY, METADATA_COST_KEY);
 
     @Builder(toBuilder = true)
-    private record Estimate(@NonNull BigDecimal cost, boolean fromOrganization) {
+    private record Estimate(@NonNull BigDecimal cost, boolean fromOrganization, boolean foundByFullName) {
     }
 
     /** Prices the usage as its provider's format reads it; the usage itself isn't changed. */
@@ -68,14 +68,34 @@ public class CostService {
         if (estimate.fromOrganization() && hasUsage(usage)) {
             return PricedCost.builder().cost(estimate.cost()).source(CostSource.ORGANIZATION).build();
         }
-        if (estimate.cost().compareTo(BigDecimal.ZERO) > 0) {
+        BigDecimal metadataCost = getCostFromMetadata(metadata);
+        // A price found by the full name only fills an empty cost, so the cost the client sent in the metadata stays.
+        boolean metadataCostStays = estimate.foundByFullName() && metadataCost.signum() != 0;
+        if (estimate.cost().compareTo(BigDecimal.ZERO) > 0 && !metadataCostStays) {
             return PricedCost.builder().cost(estimate.cost()).source(CostSource.BUILT_IN).build();
         }
-        BigDecimal metadataCost = getCostFromMetadata(metadata);
         return PricedCost.builder()
                 .cost(metadataCost)
                 .source(metadataCost.signum() == 0 ? CostSource.NONE : CostSource.METADATA)
                 .build();
+    }
+
+    /**
+     * The name to log an LLM call under when the provider answered as another model than the one requested. The
+     * requested name, as that is the one the organization prices, unless only the reported name has a price: a router
+     * such as {@code openrouter/auto} or a proxy's own alias has none, and would lose the cost of the model it led to.
+     */
+    public static String pricedModelName(@NonNull String requestedModel, @NonNull String reportedModel,
+            @Nullable String provider, @NonNull PriceLayers layers) {
+        return !hasPrice(requestedModel, provider, layers) && hasPrice(reportedModel, provider, layers)
+                ? reportedModel
+                : requestedModel;
+    }
+
+    private static boolean hasPrice(String modelName, @Nullable String provider, PriceLayers layers) {
+        return ModelPriceResolver.resolve(modelName, provider, layers)
+                .filter(match -> match.customRow() != null || match.price().hasTokenPrices())
+                .isPresent();
     }
 
     static boolean hasUsage(@Nullable Map<String, Integer> usage) {
@@ -88,7 +108,8 @@ public class CostService {
         try {
             Optional<String> resolvedProvider = pricer.resolveProvider(provider, modelName);
             Optional<ModelPriceResolver.PriceMatch> match = PRICE_LOOKUPS.resolveForProvider(modelName,
-                    resolvedProvider, pricer.layers(), pricer.caller(), pricer.matches());
+                    resolvedProvider, pricer.layers(), pricer.caller(), pricer.matches())
+                    .filter(found -> pricer.allowsFullNamePrices() || !found.foundByFullName());
             ModelPrice modelPrice = match.map(ModelPriceResolver.PriceMatch::price).orElse(DEFAULT_COST);
             SpanUsage spanUsage = SpanUsageFactory.create(resolvedProvider.orElse(null), usage);
             spanUsage.warnings().forEach(warning -> USAGE_WARNINGS.add(1,
@@ -98,6 +119,7 @@ public class CostService {
                     .cost(modelPrice.calculator().apply(modelPrice, spanUsage)
                             .add(SpanCostCalculator.unitRatesCost(modelPrice, spanUsage)))
                     .fromOrganization(fromOrganization)
+                    .foundByFullName(match.map(ModelPriceResolver.PriceMatch::foundByFullName).orElse(false))
                     .build();
         } catch (RuntimeException exception) {
             log.warn("Failed to estimate the cost of model '{}', provider '{}'", modelName, provider, exception);

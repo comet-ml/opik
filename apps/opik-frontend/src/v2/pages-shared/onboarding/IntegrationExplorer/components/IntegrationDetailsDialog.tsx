@@ -14,8 +14,10 @@ import {
   INSTALL_OPIK_DEFAULT_TITLE,
 } from "@/constants/shared";
 import useAppStore from "@/store/AppStore";
-import { useUserApiKey } from "@/store/AppStore";
-import useActiveProjectName from "@/hooks/useActiveProjectName";
+import { useUserApiKeyState } from "@/api/auth/useUserApiKey";
+import { Skeleton } from "@/ui/skeleton";
+import ApiKeyLoadError from "@/shared/ApiKeyLoadError/ApiKeyLoadError";
+import { useActiveProjectNameQuery } from "@/hooks/useActiveProjectName";
 import { putConfigInCode } from "@/lib/formatCodeSnippets";
 import { Integration } from "@/constants/integrations";
 import HelpLinks from "./HelpLinks";
@@ -23,10 +25,16 @@ import { ExternalLink } from "lucide-react";
 import { IntegrationStep } from "./IntegrationStep";
 import AdditionalIntegrationSteps from "@/shared/OnboardingIntegrationsPage/AdditionalIntegrationSteps";
 import { useFeatureFlagVariantKey } from "posthog-js/react";
-import { CODE_EXECUTOR_SERVICE_URL } from "@/api/api";
 import CodeExecutor from "@/v2/pages-shared/onboarding/CodeExecutor/CodeExecutor";
+import CopyCodeButton from "@/v2/pages-shared/onboarding/CopyCodeButton";
+import OpenPromptButton from "@/v2/pages-shared/onboarding/OpenPromptButton";
+import { buildInstrumentPrompt } from "@/v2/pages-shared/onboarding/helpers";
+import { useTrackOnboardingEvent } from "@/v2/pages-shared/onboarding/useOnboardingFlow";
+import ApiKeyCopyButton from "@/shared/ApiKeyCopyButton/ApiKeyCopyButton";
+import { OpikEvent } from "@/lib/analytics/tracking";
 import { useTheme } from "@/contexts/theme-provider";
 import { THEME_MODE } from "@/constants/theme";
+import { usePermissions } from "@/contexts/PermissionsContext";
 import { useIsPhone } from "@/hooks/useIsPhone";
 import {
   GUIDED_MOBILE_ONBOARDING_FLOW_FEATURE_FLAG_KEY,
@@ -42,7 +50,13 @@ const IntegrationDetailsDialog: React.FunctionComponent<
   IntegrationDetailsDialogProps
 > = ({ selectedIntegration, onClose }) => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
-  const apiKey = useUserApiKey();
+  // Loaded only while an integration is open; the agent prompt waits for it.
+  const {
+    apiKey,
+    isLoading: isApiKeyLoading,
+    isError: isApiKeyError,
+    retry: retryApiKey,
+  } = useUserApiKeyState({ enabled: Boolean(selectedIntegration) });
   const variant = useFeatureFlagVariantKey("run-button-activation-test");
   // Group A (control) of the guided-mobile-onboarding A/B test (OPIK-7476) is
   // defined as the legacy onboarding flow *with* the Run button, so force the
@@ -55,8 +69,13 @@ const IntegrationDetailsDialog: React.FunctionComponent<
   const isGuidedMobileOnboardingControl =
     isPhone &&
     guidedMobileOnboardingVariant === GUIDED_MOBILE_ONBOARDING_VARIANTS.CONTROL;
-  const projectName = useActiveProjectName();
+  const { projectName, isLoading: isProjectNameLoading } =
+    useActiveProjectNameQuery();
   const { themeMode } = useTheme();
+  const trackOnboardingEvent = useTrackOnboardingEvent();
+  const {
+    permissions: { canLogTraceSpanThread },
+  } = usePermissions();
 
   if (!selectedIntegration) {
     return null;
@@ -76,22 +95,10 @@ const IntegrationDetailsDialog: React.FunctionComponent<
     projectName,
   });
 
-  const { code: codeWithConfigToCopy } = putConfigInCode({
-    code: selectedIntegration.code,
-    workspaceName,
-    apiKey,
-    withHighlight: true,
-    projectName,
-  });
-
-  const canExecuteCode =
-    selectedIntegration.executionUrl &&
-    selectedIntegration.executionLogs?.length &&
-    apiKey &&
-    Boolean(CODE_EXECUTOR_SERVICE_URL);
-
-  const shouldShowCodeExecutor =
-    Boolean(canExecuteCode) &&
+  const { exampleRun } = selectedIntegration;
+  const canShowCodeExecutor =
+    Boolean(apiKey) &&
+    canLogTraceSpanThread &&
     (variant === "test" || isGuidedMobileOnboardingControl);
 
   const handleOpenChange = (newOpen: boolean) => {
@@ -131,6 +138,27 @@ const IntegrationDetailsDialog: React.FunctionComponent<
             in our docs.
           </div>
 
+          {selectedIntegration.code && (
+            <IntegrationStep
+              title="Set up with your coding agent"
+              className="mb-6"
+            >
+              {isApiKeyLoading ? (
+                <Skeleton className="h-6 w-36" />
+              ) : isApiKeyError ? (
+                <ApiKeyLoadError retry={retryApiKey} />
+              ) : (
+                <OpenPromptButton
+                  prompt={buildInstrumentPrompt({
+                    workspaceName,
+                    projectName,
+                    apiKey,
+                  })}
+                  integration={selectedIntegration.id}
+                />
+              )}
+            </IntegrationStep>
+          )}
           <IntegrationStep
             title={
               selectedIntegration.installTitle ?? INSTALL_OPIK_DEFAULT_TITLE
@@ -142,7 +170,14 @@ const IntegrationDetailsDialog: React.FunctionComponent<
             className="mb-6"
           >
             <div className="min-h-7">
-              <CodeHighlighter data={selectedIntegration.installCommand} />
+              <CodeHighlighter
+                data={selectedIntegration.installCommand}
+                onCopy={() =>
+                  trackOnboardingEvent(OpikEvent.ONBOARDING_INSTALL_COPIED, {
+                    integration: selectedIntegration.id,
+                  })
+                }
+              />
             </div>
           </IntegrationStep>
           {selectedIntegration.additionalSteps && (
@@ -155,28 +190,53 @@ const IntegrationDetailsDialog: React.FunctionComponent<
               stepClassName="mb-6"
             />
           )}
-          {selectedIntegration.code && (
+          {/* On failure, the notice in the first step covers this one too. */}
+          {selectedIntegration.code && !isApiKeyError && (
             <IntegrationStep
               title={`2. Run the following code to get started with ${selectedIntegration.title}`}
               className="mb-6"
             >
-              {shouldShowCodeExecutor ? (
-                <CodeExecutor
-                  executionUrl={selectedIntegration.executionUrl!}
-                  executionLogs={selectedIntegration.executionLogs!}
-                  data={codeWithConfig}
-                  copyData={codeWithConfigToCopy}
-                  apiKey={apiKey}
-                  workspaceName={workspaceName}
-                  highlightedLines={lines}
-                />
+              {isApiKeyLoading ? (
+                <Skeleton className="h-64 w-full" />
               ) : (
-                <CodeHighlighter
-                  data={codeWithConfig}
-                  copyData={codeWithConfigToCopy}
-                  highlightedLines={lines}
-                  language={selectedIntegration.codeLanguage}
-                />
+                <>
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <CopyCodeButton
+                      code={codeWithConfig}
+                      integration={selectedIntegration.id}
+                    />
+                    <ApiKeyCopyButton
+                      id="copy-api-key-button-integration"
+                      size="xs"
+                      onCopy={() =>
+                        trackOnboardingEvent(
+                          OpikEvent.ONBOARDING_API_KEY_COPIED,
+                          {
+                            location: "integration-dialog",
+                            integration: selectedIntegration.id,
+                          },
+                        )
+                      }
+                    />
+                  </div>
+                  {exampleRun && canShowCodeExecutor ? (
+                    <CodeExecutor
+                      exampleRun={exampleRun}
+                      data={codeWithConfig}
+                      workspaceName={workspaceName}
+                      projectName={projectName}
+                      isProjectNameLoading={isProjectNameLoading}
+                      highlightedLines={lines}
+                    />
+                  ) : (
+                    <CodeHighlighter
+                      data={codeWithConfig}
+                      highlightedLines={lines}
+                      language={selectedIntegration.codeLanguage}
+                      hideCopy
+                    />
+                  )}
+                </>
               )}
             </IntegrationStep>
           )}

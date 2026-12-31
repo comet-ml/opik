@@ -19,6 +19,11 @@ const renderCard = (trend?: TopicTrend, labelledFrom?: string) =>
   );
 
 describe("TopicHoverCard", () => {
+  it("says the date is the day the topic was created", () => {
+    renderCard();
+    expect(screen.getByText("Topic created Oct 20")).toBeInTheDocument();
+  });
+
   it.each<[string, TopicTrend, string]>([
     [
       "a large change",

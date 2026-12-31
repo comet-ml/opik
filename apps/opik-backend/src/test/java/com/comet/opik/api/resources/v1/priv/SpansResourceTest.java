@@ -36,6 +36,7 @@ import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MinIOContainerUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PayloadCases;
+import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RandomTestUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -120,7 +121,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -155,6 +155,8 @@ import static com.comet.opik.domain.SpanService.TRACE_ID_MISMATCH;
 import static com.comet.opik.domain.cost.CostService.getCostFromMetadata;
 import static com.comet.opik.infrastructure.auth.RequestContext.SESSION_COOKIE;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.PROJECT_DATA_VIEW;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.TRACE_DELETE;
 import static com.comet.opik.utils.ValidationUtils.MAX_FEEDBACK_SCORE_VALUE;
 import static com.comet.opik.utils.ValidationUtils.MIN_FEEDBACK_SCORE_VALUE;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -551,6 +553,32 @@ class SpansResourceTest {
     @Nested
     @DisplayName("Required permissions")
     class RequiredPermissionsTest {
+
+        static Stream<ProtectedEndpoint> protectedEndpoints() {
+            var id = UUID.randomUUID();
+            return Stream.of(
+                    ProtectedEndpoint.delete("/v1/private/spans/" + id, TRACE_DELETE),
+                    ProtectedEndpoint.post("/v1/private/spans/search", PROJECT_DATA_VIEW));
+        }
+
+        static Stream<Arguments> permissionDenials() {
+            return ProtectedEndpoint.permissionDenials(protectedEndpoints());
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("protectedEndpoints")
+        @DisplayName("Endpoint passes exactly its required permissions to the auth endpoint")
+        void endpointPassesExactlyItsRequiredPermissions(ProtectedEndpoint endpoint) {
+            endpoint.assertSendsRequiredPermissions(wireMock.server(), client, baseURI);
+        }
+
+        @ParameterizedTest(name = "{0} without {1}")
+        @MethodSource("permissionDenials")
+        @DisplayName("Endpoint returns 403 when a required permission is denied")
+        void endpointReturnsForbiddenWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
+                WorkspaceUserPermission deniedPermission) {
+            endpoint.assertForbiddenWhenDenied(wireMock.server(), client, baseURI, deniedPermission);
+        }
 
         @Test
         @DisplayName("Create span passes required permissions to auth endpoint")
@@ -2315,11 +2343,7 @@ class SpansResourceTest {
 
             String projectName = UUID.randomUUID().toString();
 
-            Map<String, Integer> usage = new LinkedHashMap<>() {
-                {
-                    put("firstKey", 10);
-                }
-            };
+            Map<String, Integer> usage = Map.of("firstKey", 10);
 
             var expectedSpans = PodamFactoryUtils.manufacturePojoList(podamFactory, Span.class).stream()
                     .map(span -> span.toBuilder()
@@ -3070,6 +3094,34 @@ class SpansResourceTest {
                             newSpan.startTime(), spanUpdate.endTime()));
             SpanMapper.INSTANCE.updateSpanBuilder(expectedSpanBuilder, spanUpdate);
             getAndAssert(expectedSpanBuilder.build(), null, API_KEY, TEST_WORKSPACE);
+        }
+
+        @Test
+        @DisplayName("when the update is stored before the create, then the cost the create sends stays")
+        void when__spanUpdateIsStoredBeforeTheCreate__thenTheCostTheCreateSendsStays() {
+            var id = generator.generate();
+            // Only the provider's row for the full name prices this model
+            var spanUpdate = podamFactory.manufacturePojo(SpanUpdate.class).toBuilder()
+                    .projectId(null)
+                    .model("meta-llama/llama-3.3-70b-instruct")
+                    .provider("openrouter")
+                    .usage(Map.of("prompt_tokens", 1000, "completion_tokens", 200))
+                    .totalEstimatedCost(null)
+                    .build();
+            spanResourceClient.updateSpan(id, spanUpdate, API_KEY, TEST_WORKSPACE);
+
+            var newSpan = podamFactory.manufacturePojo(Span.class).toBuilder()
+                    .projectName(spanUpdate.projectName())
+                    .traceId(spanUpdate.traceId())
+                    .parentSpanId(spanUpdate.parentSpanId())
+                    .id(id)
+                    .feedbackScores(null)
+                    .totalEstimatedCost(new BigDecimal("0.25"))
+                    .build();
+            spanResourceClient.createSpan(newSpan, API_KEY, TEST_WORKSPACE);
+
+            var stored = spanResourceClient.getById(id, TEST_WORKSPACE, API_KEY);
+            assertThat(stored.totalEstimatedCost()).isEqualByComparingTo("0.25");
         }
 
         @ParameterizedTest

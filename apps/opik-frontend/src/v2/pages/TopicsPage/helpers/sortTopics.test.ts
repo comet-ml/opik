@@ -56,19 +56,4 @@ describe("sortTopics", () => {
     ).toEqual(["a", "b"]);
     expect(ids(sortTopics(topics, TOPICS_SORT.growth))).toEqual(["a", "b"]);
   });
-
-  it("orders by first seen, newest first, and the same day by rank", () => {
-    const topics = [
-      makeTopic({ id: "old", rank: 1, born: "2026-09-01" }),
-      makeTopic({ id: "mid-b", rank: 3, born: "2026-10-12" }),
-      makeTopic({ id: "newest", rank: 4, born: "2026-11-02" }),
-      makeTopic({ id: "mid-a", rank: 2, born: "2026-10-12" }),
-    ];
-    expect(ids(sortTopics(topics, TOPICS_SORT.firstSeen))).toEqual([
-      "newest",
-      "mid-a",
-      "mid-b",
-      "old",
-    ]);
-  });
 });

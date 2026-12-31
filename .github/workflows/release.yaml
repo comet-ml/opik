@@ -226,6 +226,7 @@ jobs:
       - release-genui
       - publish-helm-chart
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Create GitHub release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
@@ -358,7 +359,18 @@ jobs:
             echo "No changes to commit"
           else
             git commit -m "Update versions to ${{ needs.set-version.outputs.version }} and bump base version to ${{ steps.update_version.outputs.new_version }}"
-            git push origin main
+            # Everything is already published here, so one refused push must not fail the release.
+            # Rebase before each retry, in case main moved.
+            for attempt in 1 2 3 4; do
+              if git push origin main; then
+                break
+              elif [[ "${attempt}" -eq 4 ]]; then
+                echo "::error::Pushing the version bump to main failed ${attempt} times"
+                exit 1
+              fi
+              sleep $((5 * attempt))
+              git pull --rebase origin main
+            done
           fi
           
           echo "Version updated to ${{ steps.update_version.outputs.new_version }} on main" >> "$GITHUB_STEP_SUMMARY"

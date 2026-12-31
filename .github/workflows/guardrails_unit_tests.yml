@@ -74,6 +74,7 @@ jobs:
   notify-slack:
     name: "📢 Slack Notification"
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: unit-tests
     if: always() && needs.unit-tests.result == 'failure' && github.event_name != 'pull_request'
     steps:

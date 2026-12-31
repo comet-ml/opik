@@ -327,7 +327,8 @@ public class AuthCredentialsCacheServiceTest {
                 "authV4:ws:apikey:%s:%s".formatted(sha256Hex(apiKey), workspaceName),
                 "authV4:perm:apikey:%s:dashboard_view:%s".formatted(sha256Hex(apiKey), workspaceName),
                 "authV4:perm:apikey:%s:trace_delete:%s".formatted(sha256Hex(apiKey), workspaceName),
-                "authV4:ws:cipx:%s:%s".formatted(sha256Hex(token), workspaceName));
+                "authV4:ws:cipx:%s:%s".formatted(sha256Hex(token), workspaceName),
+                "authV4:perm:cipx:%s:-:%s".formatted(sha256Hex(token), workspaceName));
         assertThat(keys).noneMatch(key -> key.contains(apiKey) || key.contains(token));
         assertThat(keys).allSatisfy(key -> assertThat(redissonClient.getBucket(key).remainTimeToLive())
                 .isBetween(1L, CACHE_TTL_IN_SECONDS * 1000L));
@@ -382,6 +383,12 @@ public class AuthCredentialsCacheServiceTest {
                 (credential, workspace) -> arguments("permission entry read as a workspace entry",
                         API_KEY, credential, workspace, dashboardView,
                         API_KEY, credential, "dashboard_view:%s".formatted(workspace), none),
+                (credential, workspace) -> arguments("a permission granted, none required",
+                        API_KEY, credential, workspace, dashboardView,
+                        API_KEY, credential, workspace, none),
+                (credential, workspace) -> arguments("none required, a permission not granted",
+                        API_KEY, credential, workspace, none,
+                        API_KEY, credential, workspace, dashboardView),
                 (credential, workspace) -> arguments("a permission that was not granted",
                         API_KEY, credential, workspace, dashboardView,
                         API_KEY, credential, workspace, List.of("dashboard_view", "trace_delete")))
@@ -453,6 +460,8 @@ public class AuthCredentialsCacheServiceTest {
         String workspaceName = getRandomId();
         String userName = getRandomId();
         String workspaceId = getRandomId();
+        cacheService.cache(API_KEY, apiKey, workspaceName, List.of(),
+                CacheService.AuthCredentials.builder().userName(userName).workspaceId(workspaceId).build());
         // What a newer instance could write during a rolling upgrade.
         redisClient.getBucket("authV4:ws:apikey:%s:%s".formatted(sha256Hex(apiKey), workspaceName),
                 StringCodec.INSTANCE)

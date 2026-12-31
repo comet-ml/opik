@@ -37,7 +37,7 @@ class EncryptedAuthConfigTest {
         var garbage = EncryptedAuthConfig.fromCiphertext("not-even-base64!");
 
         assertThatCode(() -> {
-            garbage.toString();
+            assertThat(garbage.toString()).isNotNull();
             garbage.hashSource();
             garbage.ciphertextOrEncrypt();
         }).doesNotThrowAnyException();

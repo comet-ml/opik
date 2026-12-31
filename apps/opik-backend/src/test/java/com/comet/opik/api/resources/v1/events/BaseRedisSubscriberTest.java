@@ -7,6 +7,7 @@ import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.ParamResolver;
 import com.comet.opik.domain.llm.ProviderErrorMessageValidator;
 import com.comet.opik.infrastructure.LlmProviderClientConfig;
+import com.comet.opik.infrastructure.llm.freemodel.FreeModelLimiter;
 import com.comet.opik.infrastructure.redis.RedisStreamCodec;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
@@ -489,7 +490,7 @@ class BaseRedisSubscriberTest {
 
             var service = new ChatCompletionService(clientConfig, providerFactory,
                     new ParamResolver(providerFactory, bundledRegistry()),
-                    new ProviderErrorMessageValidator(clientConfig));
+                    new ProviderErrorMessageValidator(clientConfig), mock(FreeModelLimiter.class));
             var request = ChatRequest.builder().messages(UserMessage.from("seam")).build();
             var parameters = LlmAsJudgeModelParameters.builder().name("seam-test-model").build();
 

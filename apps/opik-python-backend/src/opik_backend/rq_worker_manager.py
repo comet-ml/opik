@@ -15,9 +15,11 @@ import sys
 import os
 import socket
 import threading
+import time
 from typing import List, Optional
 
 import redis.exceptions
+from opentelemetry import metrics
 from opik_backend.utils import redis_utils
 from rq import Queue, Worker
 from rq.serializers import JSONSerializer
@@ -37,6 +39,15 @@ DEFAULT_MAX_CONCURRENT_JOBS = 5
 RQ_WORKERS_SET_KEY = "rq:workers"
 RQ_WORKER_KEY_PREFIX = "rq:worker:"
 
+RESTART_BACKOFF_INITIAL_SECONDS = 1.0
+RESTART_BACKOFF_MAX_SECONDS = 30.0
+
+running_workers_counter = metrics.get_meter(__name__).create_up_down_counter(
+    name="rq_worker.workers.running",
+    description="Number of RQ workers currently running their work loop",
+    unit="1",
+)
+
 
 class WorkerThread:
     """
@@ -51,6 +62,7 @@ class WorkerThread:
         index: Unique identifier for this worker thread
         thread: The Python thread running the RQ worker
         worker: The RQ Worker instance (set after thread starts)
+        work_started_at: When the current work loop started (None during setup)
     """
 
     def __init__(self, index: int) -> None:
@@ -58,6 +70,7 @@ class WorkerThread:
         self.index: int = index
         self.thread: Optional[threading.Thread] = None
         self.worker: Optional[Worker] = None
+        self.work_started_at: Optional[float] = None
 
     def is_alive(self) -> bool:
         """Check if the thread is still running."""
@@ -183,10 +196,10 @@ class RqWorkerManager:
         rq_logger.propagate = False
 
     def _run_worker(self, worker_thread: WorkerThread) -> None:
-        """Run a single RQ worker thread.
+        """Keep an RQ worker running in this thread until a stop is requested.
 
-        Each worker thread operates independently and competes for jobs
-        from the shared queue(s). This enables parallel job processing.
+        RQ's work loop ends on Redis timeouts, failovers and other unexpected
+        errors, so it is started again with an exponential backoff.
 
         Args:
             worker_thread: The WorkerThread instance to populate with the RQ worker
@@ -194,11 +207,55 @@ class RqWorkerManager:
         thread_name = f"RqWorker-{worker_thread.index}"
         logger.info(f"Starting RQ worker thread: {thread_name}")
 
-        try:
-            # Use shared Redis client in binary mode for RQ
-            redis_client = redis_utils.get_redis_client()
-            redis_client.ping()
+        backoff = RESTART_BACKOFF_INITIAL_SECONDS
+        while not self.should_stop.is_set():
+            worker_thread.work_started_at = None
+            try:
+                self._run_worker_once(worker_thread, thread_name)
+            except Exception as e:
+                logger.error(
+                    f"[{thread_name}] Unexpected error in RQ worker: {e}", exc_info=True
+                )
 
+            if self.should_stop.is_set():
+                break
+
+            started_at = worker_thread.work_started_at
+            if (
+                started_at is not None
+                and time.monotonic() - started_at > RESTART_BACKOFF_MAX_SECONDS
+            ):
+                backoff = RESTART_BACKOFF_INITIAL_SECONDS
+            logger.warning(
+                f"[{thread_name}] RQ worker exited unexpectedly, restarting in {backoff:.0f}s"
+            )
+            self.should_stop.wait(backoff)
+            backoff = min(backoff * 2, RESTART_BACKOFF_MAX_SECONDS)
+
+        logger.info(f"[{thread_name}] RQ worker thread stopped")
+
+    def _run_worker_once(self, worker_thread: WorkerThread, thread_name: str) -> None:
+        """Run a single RQ worker until its work loop ends.
+
+        Each worker operates independently and competes for jobs
+        from the shared queue(s). This enables parallel job processing.
+
+        The worker gets its own Redis client: RQ raises the socket timeout above
+        its blocking dequeue only for connections opened after the worker is
+        created, so a connection already open in the shared client would time out.
+
+        A worker that loses Redis cannot register its death, and RQ refuses to start
+        another one with the same name until that registration expires, so any
+        registration left by a previous run is ended first.
+
+        Args:
+            worker_thread: The WorkerThread instance to populate with the RQ worker
+            thread_name: Name used in the log messages
+        """
+        redis_client = redis_utils.create_redis_client()
+        worker: Optional[Worker] = None
+
+        try:
             # Import custom worker class
             from opik_backend.rq_worker import MetricsWorker
 
@@ -227,19 +284,27 @@ class RqWorkerManager:
             # Monkey-patch _install_signal_handlers to do nothing
             worker._install_signal_handlers = lambda: None
 
+            worker.register_death()
+
+            if self.should_stop.is_set():
+                return
+
             logger.info(
                 f"[{thread_name}] RQ worker starting (hostname: {socket.gethostname()}, PID: {os.getpid()})"
             )
 
             # Run worker (blocks until stop requested or error)
-            worker.work(logging_level=logging.INFO, with_scheduler=False)
-
-        except Exception as e:
-            logger.error(
-                f"[{thread_name}] Unexpected error in RQ worker: {e}", exc_info=True
-            )
-
-        logger.info(f"[{thread_name}] RQ worker thread stopped")
+            worker_thread.work_started_at = time.monotonic()
+            running_workers_counter.add(1)
+            try:
+                worker.work(logging_level=logging.INFO, with_scheduler=False)
+            finally:
+                running_workers_counter.add(-1)
+        finally:
+            worker_thread.worker = None
+            if worker is not None and worker.pubsub_thread:
+                worker.pubsub_thread.stop()
+            redis_client.connection_pool.disconnect()
 
     def start(self) -> None:
         """Start multiple RQ worker threads for parallel job processing.

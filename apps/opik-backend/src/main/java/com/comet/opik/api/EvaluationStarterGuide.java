@@ -2,6 +2,7 @@ package com.comet.opik.api;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
@@ -31,7 +32,11 @@ public record EvaluationStarterGuide(
     @Builder(toBuilder = true)
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    public record Candidate(UUID traceId, Signal signal) {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Candidate(
+            UUID traceId,
+            Signal signal,
+            @Schema(description = "The conversation to read, only with signal later_turn. Each conversation is listed once, by its newest trace") String threadId) {
     }
 
     /** Why a trace is on the list. */

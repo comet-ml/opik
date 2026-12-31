@@ -28,6 +28,7 @@ vulture	Find dead code
 helm-docs	Regenerate Helm chart README
 actionlint	Lint GitHub Actions workflows
 zizmor	Security-scan GitHub Actions workflows
+arbitre	Require a job timeout of at most 60 minutes
 report secret check tests	Self-test the CI report secret check
 superseded bot PR closer tests	Self-test the script that closes replaced daily bot PRs
 backend test split tests	Self-test the script that splits the backend tests into CI groups
@@ -39,6 +40,8 @@ semgrep	Enforce the repo's own backend Java rules
 betterleaks	Block hardcoded secrets
 spotless	Format Java code
 swagger resolve	Resolve the backend OpenAPI spec
+Oort design checks	Design system checks on the lines a PR adds
+errorprone	Find bug patterns in backend Java
 oxlint	Lint + autofix and format JS/TS
 eslint	Lint + autofix JS/TS
 typecheck	Whole-project tsc type check

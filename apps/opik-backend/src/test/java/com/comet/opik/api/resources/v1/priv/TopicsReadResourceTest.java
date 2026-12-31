@@ -5,6 +5,7 @@ import com.comet.opik.api.ProjectTopics.DayCount;
 import com.comet.opik.api.ProjectTopics.OtherStats;
 import com.comet.opik.api.ProjectTopics.TopicStats;
 import com.comet.opik.api.Source;
+import com.comet.opik.api.TraceSummary;
 import com.comet.opik.api.VisibilityMode;
 import com.comet.opik.api.resources.utils.AiLabelsTestUtils;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
@@ -35,6 +36,7 @@ import com.comet.opik.domain.topics.TopicVectorsDAO;
 import com.comet.opik.domain.topics.TopicsMetricsReader;
 import com.comet.opik.domain.topics.TopicsTestClock;
 import com.comet.opik.domain.topics.TopicsTestContainers;
+import com.comet.opik.domain.topics.TopicsTestData;
 import com.comet.opik.domain.topics.TraceTopic;
 import com.comet.opik.domain.topics.TraceTopicsDAO;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
@@ -44,6 +46,7 @@ import com.comet.opik.infrastructure.TopicsStage;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.cache.CacheManager;
+import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -68,6 +71,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
@@ -100,9 +104,10 @@ import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * {@code GET /v1/private/topics} against real MySQL, ClickHouse and Redis, with the day-count caches on. The app's
- * clock is the test's: each test starts at the wall clock's now, so traces the API creates fall on its today, and a
- * test can move it to a day boundary. The app's Topics metrics record into {@link #metricReader}, read as deltas.
+ * {@code GET /v1/private/topics} and its {@code /trace-summaries} against real MySQL, ClickHouse and Redis, with the
+ * day-count caches on. The app's clock is the test's: each test starts at the wall clock's now, so traces the API
+ * creates fall on its today, and a test can move it to a day boundary. The app's Topics metrics record into
+ * {@link #metricReader}, read as deltas.
  * <p>
  * A saved list, its topics and the {@code trace_topics} rows come from fixtures: only a run writes them, through an LLM
  * call, and a past-day trace needs a {@code created_at} the API sets itself.
@@ -184,6 +189,7 @@ class TopicsReadResourceTest {
     private TransactionTemplate template;
     private TraceTopicsDAO traceTopicsDAO;
     private TopicVectorsDAO vectorsDAO;
+    private TopicsTestData data;
     private OpikConfiguration opikConfig;
     private final ConfigOverrides overrides = new ConfigOverrides();
     private ConnectionFactory connectionFactory;
@@ -196,6 +202,9 @@ class TopicsReadResourceTest {
         this.template = injector.getInstance(TransactionTemplate.class);
         this.traceTopicsDAO = injector.getInstance(TraceTopicsDAO.class);
         this.vectorsDAO = injector.getInstance(TopicVectorsDAO.class);
+        // Only for its tombstones, which need no seeded traces.
+        this.data = new TopicsTestData(template, injector.getInstance(TransactionTemplateAsync.class), vectorsDAO,
+                new TopicsTestData.Traces(List.of(), List.of(), new String[0], new float[0], Instant.now()));
         this.connectionFactory = injector.getInstance(ConnectionFactory.class);
         this.cacheManager = injector.getInstance(CacheManager.class);
         this.opikConfig = opikConfig;
@@ -731,6 +740,157 @@ class TopicsReadResourceTest {
         }
     }
 
+    @Test
+    @DisplayName("summaries: the stored text of each asked trace of the project, of its highest live task version; a "
+            + "trace not asked for, with no summary, deleted, or of another project, workspace or task is left out")
+    void traceSummaries() {
+        var caller = topics.caller();
+        var projectId = topics.project(caller);
+        topics.optIn(caller.workspaceId());
+        var labelledOnce = vector(caller.workspaceId(), projectId, today());
+        var labelledTwice = vector(caller.workspaceId(), projectId, today().minusDays(8));
+        var relabelled = otherText(labelledTwice).taskVersion(labelledTwice.taskVersion() + 1).build();
+        var oldestAsked = vector(caller.workspaceId(), projectId, today().minusDays(16));
+        var notAsked = vector(caller.workspaceId(), projectId, today());
+        var deleted = vector(caller.workspaceId(), projectId, today());
+        var otherProjects = vector(caller.workspaceId(), topics.project(caller), today());
+        var otherWorkspaces = vector(ID_GENERATOR.generateId().toString(), projectId, today());
+        var otherTasks = vector(caller.workspaceId(), projectId, today()).toBuilder()
+                .task(RandomStringUtils.secure().nextAlphanumeric(10)).build();
+        vectorsDAO.insert(List.of(labelledOnce, relabelled, labelledTwice, oldestAsked, notAsked, deleted,
+                otherProjects, otherWorkspaces, otherTasks)).block();
+        data.insertVectorTombstones(caller.workspaceId(), projectId, List.of(deleted.traceId()), 60);
+
+        var actual = topics.summaries(caller, projectId, Stream.concat(
+                Stream.of(labelledOnce, labelledTwice, oldestAsked, deleted, otherProjects, otherWorkspaces,
+                        otherTasks).map(TopicVector::traceId),
+                Stream.of(ID_GENERATOR.generateId())).toList());
+
+        assertThat(actual).containsExactlyInAnyOrder(summary(labelledOnce), summary(relabelled),
+                summary(oldestAsked));
+    }
+
+    @Test
+    @DisplayName("summaries: a vector written again under the same task version answers with its latest text")
+    void traceSummariesLatestRowWins() {
+        var caller = topics.caller();
+        var projectId = topics.project(caller);
+        topics.optIn(caller.workspaceId());
+        var first = vector(caller.workspaceId(), projectId, today());
+        var latest = otherText(first).build();
+        vectorsDAO.insert(List.of(first)).block();
+        vectorsDAO.insert(List.of(latest)).block();
+
+        assertThat(topics.summaries(caller, projectId, List.of(first.traceId()))).containsExactly(summary(latest));
+    }
+
+    @Test
+    @DisplayName("summaries: none for a workspace not at the ui stage, and for an empty list of ids")
+    void traceSummariesEmpty() {
+        var caller = topics.caller();
+        var projectId = topics.project(caller);
+        topics.optIn(caller.workspaceId(), TopicsStage.NIGHTLY);
+        var vector = vector(caller.workspaceId(), projectId, today());
+        vectorsDAO.insert(List.of(vector)).block();
+
+        assertThat(topics.summaries(caller, projectId, List.of(vector.traceId()))).isEmpty();
+        topics.optIn(caller.workspaceId());
+        assertThat(topics.summaries(caller, projectId, List.of())).isEmpty();
+        assertThat(topics.summaries(caller, projectId, List.of(vector.traceId()))).containsExactly(summary(vector));
+    }
+
+    @Test
+    @DisplayName("summaries: 503 with Retry-After when the read hits its memory limit")
+    void traceSummariesBusy() {
+        var caller = topics.caller();
+        var projectId = topics.project(caller);
+        topics.optIn(caller.workspaceId());
+        var vector = vector(caller.workspaceId(), projectId, today());
+        vectorsDAO.insert(List.of(vector)).block();
+        var read = opikConfig.getTopics().getRead();
+        overrides.set(read::getMaxMemoryUsage, read::setMaxMemoryUsage, 1L);
+
+        try (var response = topics.summariesRequest(caller, projectId,
+                JsonUtils.writeValueAsString(List.of(vector.traceId()))).get()) {
+            assertThat(response.getStatus()).isEqualTo(503);
+            assertThat(response.getHeaderString(HttpHeaders.RETRY_AFTER)).isEqualTo("5");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "tulips", "[\"tulips\"]", "[null]"})
+    @DisplayName("summaries: 400 for trace_ids that are not a JSON array of ids")
+    void traceSummariesInvalidIds(String traceIds) {
+        var caller = topics.caller();
+
+        try (var response = topics.summariesRequest(caller, topics.project(caller), traceIds).get()) {
+            assertThat(response.getStatus()).isEqualTo(400);
+        }
+    }
+
+    @Test
+    @DisplayName("summaries: 200 for 20 ids, 400 for 21")
+    void traceSummariesTooManyIds() {
+        var caller = topics.caller();
+        var projectId = topics.project(caller);
+        topics.optIn(caller.workspaceId());
+
+        try (var response = topics.summariesRequest(caller, projectId, traceIds(20)).get()) {
+            assertThat(response.getStatus()).isEqualTo(200);
+        }
+        try (var response = topics.summariesRequest(caller, projectId, traceIds(21)).get()) {
+            assertThat(response.getStatus()).isEqualTo(400);
+        }
+    }
+
+    @Test
+    @DisplayName("summaries: 404 for a project of another workspace")
+    void traceSummariesOtherWorkspacesProject() {
+        var caller = topics.caller();
+        topics.optIn(caller.workspaceId());
+
+        try (var response = topics.summariesRequest(caller, topics.project(topics.caller()), traceIds(1)).get()) {
+            assertThat(response.getStatus()).isEqualTo(404);
+        }
+    }
+
+    @Test
+    @DisplayName("summaries: 501 when topics are off")
+    void traceSummariesTopicsOff() {
+        var caller = topics.caller();
+        opikConfig.getTopics().setEnabled(false);
+
+        try (var response = topics.summariesRequest(caller, ID_GENERATOR.generateId(), traceIds(1)).get()) {
+            assertThat(response.getStatus()).isEqualTo(501);
+        }
+    }
+
+    @Test
+    @DisplayName("summaries: 403 without the project data view permission")
+    void traceSummariesForbidden() {
+        var caller = new Caller(RandomStringUtils.secure().nextAlphanumeric(32),
+                RandomStringUtils.secure().nextAlphanumeric(20), ID_GENERATOR.generateId().toString());
+        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), caller.apiKey(), caller.workspaceName(),
+                WorkspaceUserPermission.PROJECT_DATA_VIEW.getValue());
+
+        try (var response = topics.summariesRequest(caller, ID_GENERATOR.generateId(), traceIds(1)).get()) {
+            assertThat(response.getStatus()).isEqualTo(403);
+        }
+    }
+
+    /** {@code count} new trace ids as the {@code trace_ids} param. */
+    private static String traceIds(int count) {
+        return JsonUtils.writeValueAsString(Stream.generate(ID_GENERATOR::generateId).limit(count).toList());
+    }
+
+    private static TraceSummary summary(TopicVector vector) {
+        return TraceSummary.builder().traceId(vector.traceId()).summary(vector.text()).build();
+    }
+
+    private static TopicVector.TopicVectorBuilder otherText(TopicVector vector) {
+        return vector.toBuilder().text(RandomStringUtils.secure().nextAlphanumeric(20));
+    }
+
     /** A project's saved list: its run, when it saved, and its live topics. */
     private record LiveProject(UUID projectId, UUID runId, Instant savedAt, List<Topic> topics) {
     }
@@ -947,13 +1107,13 @@ class TopicsReadResourceTest {
                 .build();
     }
 
-    /** A vector of a trace of {@code day}: the read counts vectors, so their text and values do not matter. */
+    /** A vector of a trace of {@code day}, with a random text; its values do not matter to the reads. */
     private static TopicVector vector(String workspaceId, UUID projectId, LocalDate day) {
         return TopicVector.builder()
                 .workspaceId(workspaceId)
                 .projectId(projectId)
                 .task(TopicEmbedding.SUMMARY_TASK)
-                .traceId(ID_GENERATOR.generateId())
+                .traceId(ID_GENERATOR.generateId(noon(day)))
                 .traceCreatedAt(noon(day))
                 .taskVersion(1)
                 .embedModel(TopicEmbedding.MODEL)

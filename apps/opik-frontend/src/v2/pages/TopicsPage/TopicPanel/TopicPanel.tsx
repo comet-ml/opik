@@ -1,8 +1,9 @@
 import React from "react";
-import { ChartNoAxesColumn, Eye } from "lucide-react";
+import { ChartNoAxesColumn, Clock } from "lucide-react";
 import { TopicStats } from "@/types/topics";
 import { cn } from "@/lib/utils";
 import TopicChanges from "@/v2/pages/TopicsPage/TopicPanel/TopicChanges";
+import TopicKpis from "@/v2/pages/TopicsPage/TopicPanel/TopicKpis";
 import TopicMetaChip from "@/v2/pages/TopicsPage/TopicPanel/TopicMetaChip";
 import TopicOccurrence from "@/v2/pages/TopicsPage/TopicPanel/TopicOccurrence";
 import TopicPanelHeader from "@/v2/pages/TopicsPage/TopicPanel/TopicPanelHeader";
@@ -54,12 +55,13 @@ const TopicPanel: React.FC<TopicPanelProps> = ({
           <TopicMetaChip icon={ChartNoAxesColumn}>
             {`#${position} by ${SORT_LABELS[sort].toLowerCase()}`}
           </TopicMetaChip>
-          <TopicMetaChip icon={Eye}>
-            {`First seen ${formatTopicDate(topic.born)}`}
+          <TopicMetaChip icon={Clock}>
+            {`Topic created ${formatTopicDate(topic.born)}`}
           </TopicMetaChip>
         </div>
         <TopicChanges topic={topic} trend={trend} />
       </div>
+      <TopicKpis topic={topic} trend={trend} projectId={projectId} />
       <TopicSection title="Summary" className="pb-3 pt-2">
         <p className="comet-body-xs text-foreground">{topic.definition}</p>
       </TopicSection>

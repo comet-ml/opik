@@ -7,13 +7,18 @@ import vercelAICode from "@/integrations/integration-scripts/VercelAI.py?raw";
 import evaluatePromptsCode from "@/v2/pages-shared/onboarding/EvaluationExamples/evaluation-scripts/EvaluatePrompts.py?raw";
 import optimizationDialogCode from "@/v2/pages/OptimizationsPage/AddOptimizationDialog/AddOptimizationDialog.tsx?raw";
 import { INTEGRATIONS } from "./integrations";
+import { OPTIMIZATION_DEMO_TEMPLATES } from "./optimizations";
 
-// Checked against OpenAI's deprecations page on 2026-12-20.
+// Checked against OpenAI's deprecations page on 2026-12-28.
 const RETIRED_MODELS = [
   "gpt-3.5-turbo",
   "gpt-4o",
   "gpt-4o-mini",
   "gpt-4",
+  "gpt-4.1",
+  "gpt-4.1-mini",
+  "gpt-4.1-nano",
+  "gpt-5",
   "gpt-5-mini",
   "gpt-5-nano",
 ];
@@ -93,7 +98,13 @@ describe("published setup snippets", () => {
     });
   });
 
-  it.each(ALL_SNIPPETS)("%s should not name a retired model", (_, code) => {
+  it.each([
+    ...ALL_SNIPPETS,
+    ...OPTIMIZATION_DEMO_TEMPLATES.map((template): [string, string] => [
+      template.id,
+      JSON.stringify(template.studio_config),
+    ]),
+  ])("%s should not name a retired model", (_, code) => {
     RETIRED_MODELS.forEach((model) => {
       expect(code).not.toMatch(
         new RegExp(`(?<![\\w.-])${escapeRegExp(model)}(?![\\w.-])`),

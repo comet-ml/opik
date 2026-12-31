@@ -40,6 +40,12 @@ export interface OtherTopicStats {
   series: TopicDayCount[];
 }
 
+// What a trace is about, in one sentence written by a model when the trace was labelled.
+export interface TraceSummary {
+  trace_id: string;
+  summary: string;
+}
+
 export interface ProjectTopics {
   status: PROJECT_TOPICS_STATUS;
   today: string;

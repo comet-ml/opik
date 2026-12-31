@@ -1,4 +1,4 @@
-FROM maven:3.10.3-amazoncorretto-25-al2023@sha256:e2d94dc62db4617a16bef9253221b275b4d80666ec631562ead0e6ef9f7f9aed AS build
+FROM maven:3.10.3-amazoncorretto-25-al2023@sha256:7dce896182f9379fa1eb43eb7995ebf68daa725b94efcd7fb7468d966cb39463 AS build
 
 WORKDIR /opt/opik-backend
 

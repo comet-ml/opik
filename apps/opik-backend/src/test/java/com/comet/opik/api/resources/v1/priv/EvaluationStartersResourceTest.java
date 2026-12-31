@@ -34,6 +34,7 @@ import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
@@ -110,6 +111,8 @@ import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.DATASET_CREATE;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.PROJECT_DATA_VIEW;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
@@ -389,6 +392,10 @@ class EvaluationStartersResourceTest {
 
     private static Candidate candidate(Trace trace, Signal signal) {
         return Candidate.builder().traceId(trace.id()).signal(signal).build();
+    }
+
+    private static Candidate conversation(Trace newestTurn) {
+        return candidate(newestTurn, Signal.LATER_TURN).toBuilder().threadId(newestTurn.threadId()).build();
     }
 
     /** What a create left behind before the request's hash was kept. */
@@ -1682,8 +1689,9 @@ class EvaluationStartersResourceTest {
                     List.of(candidate(trace, Signal.RECENT))));
         }
 
-        @Test
-        void getGuideOfRightToolsListsFailedToolCallsFirst() {
+        @ParameterizedTest
+        @EnumSource(value = EvaluationStarter.class, names = {"RIGHT_TOOLS", "GROUNDED"})
+        void getGuideOfAStarterJudgedOnToolResultsListsFailedToolCallsFirst(EvaluationStarter starter) {
             var project = createProject();
             var traces = createTraces(project, 3);
             var failed = span(project, traces.get(0), SpanType.tool).toBuilder()
@@ -1696,17 +1704,18 @@ class EvaluationStartersResourceTest {
                     .build();
             spanResourceClient.batchCreateSpans(List.of(failed, called, llm), API_KEY, TEST_WORKSPACE);
 
-            var actualGuide = startersClient.getGuide(project.id(), EvaluationStarter.RIGHT_TOOLS, API_KEY,
+            var actualGuide = startersClient.getGuide(project.id(), starter, API_KEY,
                     TEST_WORKSPACE);
 
-            assertThat(actualGuide).isEqualTo(guide(EvaluationStarter.RIGHT_TOOLS, List.of(
+            assertThat(actualGuide).isEqualTo(guide(starter, List.of(
                     candidate(traces.get(0), Signal.FAILED_TOOL_CALL),
                     candidate(traces.get(1), Signal.TOOL_CALL),
                     candidate(traces.get(2), Signal.RECENT))));
         }
 
-        @Test
-        void getGuideOfRightToolsLeavesRoomForTracesWithoutAToolCall() {
+        @ParameterizedTest
+        @EnumSource(value = EvaluationStarter.class, names = {"RIGHT_TOOLS", "GROUNDED"})
+        void getGuideOfAStarterJudgedOnToolResultsLeavesRoomForTracesWithoutAToolCall(EvaluationStarter starter) {
             var project = createProject();
             var failing = createTraces(project, 11);
             var calling = createTraces(project, 11);
@@ -1719,7 +1728,7 @@ class EvaluationStartersResourceTest {
                     .toList();
             spanResourceClient.batchCreateSpans(spans, API_KEY, TEST_WORKSPACE);
 
-            var actualGuide = startersClient.getGuide(project.id(), EvaluationStarter.RIGHT_TOOLS, API_KEY,
+            var actualGuide = startersClient.getGuide(project.id(), starter, API_KEY,
                     TEST_WORKSPACE);
 
             var expectedCandidates = Stream.of(
@@ -1728,7 +1737,7 @@ class EvaluationStartersResourceTest {
                     newest(withoutCall, 10).map(trace -> candidate(trace, Signal.RECENT)))
                     .flatMap(candidates -> candidates)
                     .toList();
-            assertThat(actualGuide).isEqualTo(guide(EvaluationStarter.RIGHT_TOOLS, expectedCandidates));
+            assertThat(actualGuide).isEqualTo(guide(starter, expectedCandidates));
         }
 
         private Stream<Trace> newest(List<Trace> traces, int limit) {
@@ -1738,7 +1747,7 @@ class EvaluationStartersResourceTest {
         }
 
         @Test
-        void getGuideOfRemembersListsTheLastLaterTurnsOfEachThread() {
+        void getGuideOfRemembersListsEachConversationOnceWithItsThread() {
             var project = createProject();
             createTraces(project, 1);
             Instant base = Instant.now().minus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MILLIS);
@@ -1761,9 +1770,8 @@ class EvaluationStartersResourceTest {
                     TEST_WORKSPACE);
 
             assertThat(actualGuide.candidates()).containsExactlyInAnyOrder(
-                    candidate(threads.get(1).get(1), Signal.LATER_TURN),
-                    candidate(threads.get(2).get(2), Signal.LATER_TURN),
-                    candidate(threads.get(2).get(3), Signal.LATER_TURN));
+                    conversation(threads.get(1).getLast()),
+                    conversation(threads.get(2).getLast()));
         }
 
         @ParameterizedTest
@@ -2464,20 +2472,6 @@ class EvaluationStartersResourceTest {
         }
 
         @Test
-        void reportBuildWithoutProjectDataViewReturnsForbidden() {
-            var apiKey = UUID.randomUUID().toString();
-            var workspaceName = UUID.randomUUID().toString();
-            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                    WorkspaceUserPermission.PROJECT_DATA_VIEW.getValue());
-            var report = EvaluationStarterBuildReport.builder().status(EvaluationStarterBuildStatus.TOO_FEW).build();
-
-            try (var actualResponse = startersClient.callReportBuild(UUID.randomUUID(), report, apiKey,
-                    workspaceName)) {
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_FORBIDDEN);
-            }
-        }
-
-        @Test
         void startingAndReadingABuildWhenTheCallerIsShownMaskedDataReturnsForbidden() {
             var project = createProject();
             var build = startersClient.startBuild(starterBuild(project.id(), EvaluationStarter.GROUNDED), API_KEY,
@@ -2501,6 +2495,47 @@ class EvaluationStartersResourceTest {
             // The offer holds counts only, so it is still theirs to read.
             assertThat(startersClient.getOffer(project.id(), apiKey, TEST_WORKSPACE).projectId())
                     .isEqualTo(project.id());
+        }
+    }
+
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    @DisplayName("Required permissions")
+    class RequiredPermissionsTest {
+
+        private String baseURI;
+        private ClientSupport client;
+
+        @BeforeAll
+        void setUpAll(ClientSupport client) {
+            this.baseURI = TestUtils.getBaseUrl(client);
+            this.client = client;
+        }
+
+        static Stream<ProtectedEndpoint> protectedEndpoints() {
+            var id = UUID.randomUUID();
+            return Stream.of(
+                    ProtectedEndpoint.post("/v1/internal/evaluation-starters/builds/" + id + "/report", DATASET_CREATE,
+                            PROJECT_DATA_VIEW));
+        }
+
+        static Stream<Arguments> permissionDenials() {
+            return ProtectedEndpoint.permissionDenials(protectedEndpoints());
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("protectedEndpoints")
+        @DisplayName("Endpoint passes exactly its required permissions to the auth endpoint")
+        void endpointPassesExactlyItsRequiredPermissions(ProtectedEndpoint endpoint) {
+            endpoint.assertSendsRequiredPermissions(wireMock.server(), client, baseURI);
+        }
+
+        @ParameterizedTest(name = "{0} without {1}")
+        @MethodSource("permissionDenials")
+        @DisplayName("Endpoint returns 403 when a required permission is denied")
+        void endpointReturnsForbiddenWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
+                WorkspaceUserPermission deniedPermission) {
+            endpoint.assertForbiddenWhenDenied(wireMock.server(), client, baseURI, deniedPermission);
         }
     }
 }
