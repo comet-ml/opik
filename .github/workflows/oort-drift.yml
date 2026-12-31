@@ -66,6 +66,7 @@ jobs:
       - name: Post the change to Slack
         if: github.event_name != 'push'
         continue-on-error: true
+        timeout-minutes: 1
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.OORT_SLACK_WEBHOOK_URL }}
         run: |
