@@ -291,6 +291,27 @@ def test_opik_usage__from_unknown_usage_dict__invalid_token_values__total_is_non
     assert usage.total_tokens is None
 
 
+@pytest.mark.parametrize(
+    "usage_data,expected_prompt_tokens,expected_completion_tokens",
+    [
+        ({"prompt_tokens": float("inf"), "completion_tokens": 100}, None, 100),
+        ({"prompt_tokens": 200, "completion_tokens": float("-inf")}, 200, None),
+    ],
+)
+def test_opik_usage__from_unknown_usage_dict__non_finite_token_values__treated_as_missing(
+    usage_data, expected_prompt_tokens, expected_completion_tokens
+):
+    # int(float("inf")) raises OverflowError, not the ValueError a
+    # non-numeric string raises, so a non-finite count used to escape
+    # instead of being treated as missing like other invalid values --
+    # and through the unknown-provider factory it dropped the valid
+    # sibling field along with it.
+    usage = OpikUsage.from_unknown_usage_dict(usage_data)
+    assert usage.prompt_tokens == expected_prompt_tokens
+    assert usage.completion_tokens == expected_completion_tokens
+    assert usage.total_tokens is None
+
+
 def test_opik_usage__from_anthropic_dict__with_compaction_iterations__sums_all_iterations():
     # When compaction fires, top-level input/output_tokens reflect only the non-compaction
     # iterations (i.e. the message iterations). The compaction iteration is excluded from

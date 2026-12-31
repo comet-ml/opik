@@ -73,16 +73,20 @@ class OpikUsage(pydantic.BaseModel):
     def from_unknown_usage_dict(cls, usage: Dict[str, Any]) -> "OpikUsage":
         provider_usage = unknown_usage.UnknownUsage.from_original_usage_dict(usage)
 
+        # OverflowError covers a non-finite float count: int(float("inf"))
+        # raises it rather than the ValueError a non-numeric string raises,
+        # and a non-finite count is just as unusable, so it is treated as
+        # missing instead of escaping and dropping the valid sibling field.
         try:
             raw = usage.get("prompt_tokens")
             prompt_tokens: Optional[int] = int(raw) if raw is not None else None
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             prompt_tokens = None
 
         try:
             raw = usage.get("completion_tokens")
             completion_tokens: Optional[int] = int(raw) if raw is not None else None
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             completion_tokens = None
 
         total_tokens = None
