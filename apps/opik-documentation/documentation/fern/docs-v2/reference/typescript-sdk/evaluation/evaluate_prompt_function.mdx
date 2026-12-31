@@ -50,6 +50,9 @@ interface EvaluatePromptOptions extends Omit<EvaluateOptions, "task"> {
   projectName?: string;
   nbSamples?: number;
   scoringKeyMapping?: Record<string, string>;
+  tags?: string[];
+  taskThreads?: number;
+  blueprintId?: string;
 }
 ```
 
@@ -191,6 +194,30 @@ scoringKeyMapping: {
   expected: "reference_answer", // Map 'expected' param to 'reference_answer' field
 };
 ```
+
+#### tags
+
+- **Type**: `string[]`
+- **Description**: Tags to associate with the experiment.
+
+```typescript wordWrap
+tags: ["nightly", "translation"];
+```
+
+#### taskThreads
+
+- **Type**: `number`
+- **Default**: `16`
+- **Description**: Number of dataset items to evaluate at the same time. Lower it if your model provider limits the request rate.
+
+```typescript wordWrap
+taskThreads: 2;
+```
+
+#### blueprintId
+
+- **Type**: `string`
+- **Description**: ID of the agent configuration blueprint to link with the experiment.
 
 ## Return Value
 

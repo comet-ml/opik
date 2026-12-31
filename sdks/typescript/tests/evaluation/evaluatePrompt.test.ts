@@ -555,5 +555,69 @@ describe("evaluatePrompt", () => {
 
       expect(result).toBeDefined();
     });
+
+    it("should pass tags to the experiment", async () => {
+      await evaluatePrompt({
+        dataset: mockDataset,
+        messages: [{ role: "user", content: "{{question}}" }],
+        model: new MockModel(),
+        client: mockClient,
+        tags: ["nightly"],
+      });
+
+      expect(mockClient.createExperiment).toHaveBeenCalledWith(
+        expect.objectContaining({ tags: ["nightly"] })
+      );
+    });
+
+    it("should link the blueprint and keep the prompt config", async () => {
+      const getBlueprintById = vi.fn().mockResolvedValue({ name: "v3" });
+      Object.assign(mockClient, { api: { agentConfigs: { getBlueprintById } } });
+
+      await evaluatePrompt({
+        dataset: mockDataset,
+        messages: [{ role: "user", content: "{{question}}" }],
+        model: new MockModel("test-model-name"),
+        client: mockClient,
+        blueprintId: "blueprint-123",
+      });
+
+      expect(mockClient.createExperiment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          experimentConfig: expect.objectContaining({
+            model: "test-model-name",
+            agent_configuration: {
+              _blueprint_id: "blueprint-123",
+              blueprint_version: "v3",
+            },
+          }),
+        })
+      );
+    });
+
+    it("should run at most taskThreads model calls at once", async () => {
+      const mockModel = new MockModel();
+      let running = 0;
+      let maxRunning = 0;
+      vi.spyOn(mockModel, "generateProviderResponse").mockImplementation(
+        async () => {
+          running++;
+          maxRunning = Math.max(maxRunning, running);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          running--;
+          return { text: "answer" };
+        }
+      );
+
+      await evaluatePrompt({
+        dataset: mockDataset,
+        messages: [{ role: "user", content: "{{question}}" }],
+        model: mockModel,
+        client: mockClient,
+        taskThreads: 1,
+      });
+
+      expect(maxRunning).toBe(1);
+    });
   });
 });
