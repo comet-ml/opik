@@ -15,6 +15,7 @@ LOGGER = logging.getLogger(__name__)
 
 
 OPENAI_CANDIDATE_USAGE_KEYS = {"prompt_tokens", "completion_tokens", "total_tokens"}
+AZURE_OPENAI_LS_PROVIDER = "azure"
 
 
 class OpenAIUsageExtractor(
@@ -30,7 +31,7 @@ class OpenAIUsageExtractor(
             serialized_kwargs = run_dict["serialized"].get("kwargs", {})
             has_openai_key = "openai_api_key" in serialized_kwargs
 
-            return has_openai_key
+            return has_openai_key or _is_azure_openai_run(run_dict)
 
         except Exception:
             LOGGER.debug(
@@ -62,6 +63,17 @@ class OpenAIUsageExtractor(
                 provider = host
 
         return provider
+
+
+def _is_azure_openai_run(run_dict: Dict[str, Any]) -> bool:
+    """
+    Azure OpenAI models that sign in with Microsoft Entra ID carry a token or a
+    token provider instead of an API key. LangChain reports their provider as
+    "azure" whichever way they sign in.
+    """
+    ls_metadata = langchain_run_helpers.try_get_ls_metadata(run_dict)
+
+    return ls_metadata is not None and ls_metadata.provider == AZURE_OPENAI_LS_PROVIDER
 
 
 def _try_get_token_usage(run_dict: Dict[str, Any]) -> Optional[llm_usage.OpikUsage]:
