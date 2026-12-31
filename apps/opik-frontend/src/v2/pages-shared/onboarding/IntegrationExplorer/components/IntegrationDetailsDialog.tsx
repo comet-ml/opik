@@ -3,6 +3,7 @@ import React from "react";
 import {
   Dialog,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogAutoScrollBody,
@@ -36,7 +37,6 @@ import { useTheme } from "@/contexts/theme-provider";
 import { THEME_MODE } from "@/constants/theme";
 import { usePermissions } from "@/contexts/PermissionsContext";
 import { useIsPhone } from "@/hooks/useIsPhone";
-import useHasApiKeys from "@/hooks/useHasApiKeys";
 import {
   GUIDED_MOBILE_ONBOARDING_FLOW_FEATURE_FLAG_KEY,
   GUIDED_MOBILE_ONBOARDING_VARIANTS,
@@ -75,7 +75,6 @@ const IntegrationDetailsDialog: React.FunctionComponent<
   const { projectName, isLoading: isProjectNameLoading } =
     useActiveProjectNameQuery();
   const { themeMode } = useTheme();
-  const hasApiKeys = useHasApiKeys();
   const trackOnboardingEvent = useTrackOnboardingEvent();
   const {
     permissions: { canLogTraceSpanThread },
@@ -99,11 +98,7 @@ const IntegrationDetailsDialog: React.FunctionComponent<
     projectName,
   });
 
-  const { exampleRun, localInstallCommand } = selectedIntegration;
-  const installCommand =
-    !hasApiKeys && localInstallCommand
-      ? localInstallCommand
-      : selectedIntegration.installCommand;
+  const { exampleRun } = selectedIntegration;
   const canShowCodeExecutor =
     Boolean(apiKey) &&
     canLogTraceSpanThread &&
@@ -192,7 +187,7 @@ const IntegrationDetailsDialog: React.FunctionComponent<
           >
             <div className="min-h-7">
               <CodeHighlighter
-                data={installCommand}
+                data={selectedIntegration.installCommand}
                 onCopy={() =>
                   trackOnboardingEvent(OpikEvent.ONBOARDING_INSTALL_COPIED, {
                     integration: selectedIntegration.id,
@@ -269,7 +264,11 @@ const IntegrationDetailsDialog: React.FunctionComponent<
             </>
           )}
         </DialogAutoScrollBody>
-        {pinHelp && <div className="border-t pt-4">{helpLinks}</div>}
+        {pinHelp && (
+          <DialogFooter className="block border-t pt-4 sm:block">
+            {helpLinks}
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );

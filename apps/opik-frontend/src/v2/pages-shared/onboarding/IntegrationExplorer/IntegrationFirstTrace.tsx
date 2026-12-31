@@ -2,6 +2,7 @@ import React from "react";
 import { useActiveWorkspaceName } from "@/store/AppStore";
 import { useUserApiKeyState } from "@/api/auth/useUserApiKey";
 import useHasApiKeys from "@/hooks/useHasApiKeys";
+import { Card } from "@/ui/card";
 import { Skeleton } from "@/ui/skeleton";
 import ApiKeyLoadError from "@/shared/ApiKeyLoadError/ApiKeyLoadError";
 import ApiKeyCopyButton from "@/shared/ApiKeyCopyButton/ApiKeyCopyButton";
@@ -21,7 +22,7 @@ const IntegrationFirstTrace: React.FC = () => {
   const { isLoading, isError, retry } = useUserApiKeyState();
 
   return (
-    <section className="mb-6 rounded-lg border bg-background px-6 pt-5">
+    <Card className="mb-6 px-6 pt-5">
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
         <div className="min-w-0">
           <h2 className="comet-body-accented mb-4">Set up in your terminal</h2>
@@ -68,7 +69,7 @@ const IntegrationFirstTrace: React.FC = () => {
           <InstallWithAITab traceReceived={false} showTraceStep={false} />
         </div>
       </div>
-    </section>
+    </Card>
   );
 };
 

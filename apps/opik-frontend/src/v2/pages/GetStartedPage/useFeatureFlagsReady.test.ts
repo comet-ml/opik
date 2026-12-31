@@ -11,14 +11,20 @@ const posthog = {
     return vi.fn();
   }),
 };
+let hasApiKeys: boolean;
+vi.mock("@/hooks/useHasApiKeys", () => ({ default: () => hasApiKeys }));
 vi.mock("posthog-js/react", () => ({ usePostHog: () => posthog }));
 
 beforeEach(() => {
+  hasApiKeys = true;
   vi.useFakeTimers();
   posthog.__loaded = true;
   posthog.featureFlags.hasLoadedFlags = false;
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 const run = () => renderHook(() => useFeatureFlagsReady()).result;
 
@@ -39,11 +45,28 @@ it("stops waiting after a second when PostHog does not answer", () => {
   expect(result.current).toBe(true);
 });
 
-it("does not wait when the flags are there or PostHog never started", () => {
+it("does not wait when the flags are there", () => {
   posthog.featureFlags.hasLoadedFlags = true;
-  expect(run().current).toBe(true);
 
-  posthog.featureFlags.hasLoadedFlags = false;
+  expect(run().current).toBe(true);
+});
+
+it("waits for a PostHog that has not started because config.js is late", () => {
   posthog.__loaded = false;
+  const result = run();
+  expect(result.current).toBe(false);
+
+  act(() => answer());
+  expect(result.current).toBe(true);
+});
+
+it.each([
+  ["config.js came without a PostHog key", true, {}],
+  ["there is no sign-in", false, undefined],
+])("does not wait when %s", (_, withApiKeys, config) => {
+  posthog.__loaded = false;
+  hasApiKeys = withApiKeys;
+  vi.stubGlobal("environmentVariablesOverwrite", config);
+
   expect(run().current).toBe(true);
 });

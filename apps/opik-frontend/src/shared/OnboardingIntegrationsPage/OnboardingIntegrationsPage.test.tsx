@@ -9,7 +9,6 @@ const part = (name: string) => {
   }: {
     children?: React.ReactNode;
     onSkip?: () => void;
-    isFirstTraceTest?: boolean;
   }) => (
     <div>
       {name}
@@ -26,13 +25,23 @@ const Explorer = Object.assign(part("explorer"), {
   CopyApiKey: part("copy key"),
   Skip: part("skip"),
   Tabs: part("tabs"),
-  Grid: part("grid"),
+  Grid: ({ isFirstTraceTest }: { isFirstTraceTest?: boolean }) => (
+    <div>{isFirstTraceTest ? "test grid" : "grid"}</div>
+  ),
   FirstTrace: part("first trace"),
 });
 
 it.each([
-  [false, ["copy key", "quick install", "typescript card"], ["first trace"]],
-  [true, ["first trace"], ["copy key", "quick install", "typescript card"]],
+  [
+    false,
+    ["grid", "copy key", "quick install", "typescript card"],
+    ["first trace"],
+  ],
+  [
+    true,
+    ["test grid", "first trace"],
+    ["copy key", "quick install", "typescript card"],
+  ],
 ])(
   "with the first trace section %s, shows the key and the AI prompt only once",
   (showFirstTrace, shown, hidden) => {
@@ -44,7 +53,7 @@ it.each([
       />,
     );
 
-    [...shown, "skip", "grid"].forEach((text) =>
+    [...shown, "skip"].forEach((text) =>
       expect(screen.getByText(text)).toBeInTheDocument(),
     );
     hidden.forEach((text) =>

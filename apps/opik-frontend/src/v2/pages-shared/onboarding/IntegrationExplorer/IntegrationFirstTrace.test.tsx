@@ -25,6 +25,9 @@ vi.mock("@/api/auth/useUserApiKey", () => ({
     retry,
   }),
 }));
+vi.mock("./IntegrationExplorerContext", () => ({
+  useIntegrationExplorer: () => ({ source: "get-started" }),
+}));
 vi.mock("@/store/AppStore", () => ({
   useActiveWorkspaceName: () => "my-workspace",
 }));
@@ -80,7 +83,10 @@ it("opens an example that runs without a model key or an installed package", () 
   fireEvent.click(screen.getByRole("button", { name: "Run an example" }));
   expect(trackEvent).toHaveBeenLastCalledWith(
     "opik_onboarding_integration_opened",
-    expect.objectContaining({ integration: "first-trace-example" }),
+    expect.objectContaining({
+      integration: "first-trace-example",
+      source: "get-started",
+    }),
   );
 
   const dialog = within(screen.getByRole("dialog"));

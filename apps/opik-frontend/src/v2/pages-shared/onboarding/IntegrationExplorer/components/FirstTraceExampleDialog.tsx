@@ -13,6 +13,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/ui/dialog";
+import { useIntegrationExplorer } from "@/v2/pages-shared/onboarding/IntegrationExplorer/IntegrationExplorerContext";
 import { useTrackOnboardingEvent } from "@/v2/pages-shared/onboarding/useOnboardingFlow";
 
 const EXAMPLE_ID = "first-trace-example";
@@ -31,6 +32,7 @@ my_agent("What is Opik?")
 opik.flush_tracker()`;
 
 const FirstTraceExampleDialog: React.FC = () => {
+  const { source } = useIntegrationExplorer();
   const trackOnboardingEvent = useTrackOnboardingEvent();
 
   return (
@@ -39,6 +41,7 @@ const FirstTraceExampleDialog: React.FC = () => {
         if (open) {
           trackOnboardingEvent(OpikEvent.ONBOARDING_INTEGRATION_OPENED, {
             integration: EXAMPLE_ID,
+            source,
           });
         }
       }}

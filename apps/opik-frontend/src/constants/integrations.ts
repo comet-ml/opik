@@ -91,8 +91,6 @@ export type Integration = {
   code: string;
   tag?: string;
   installCommand: string;
-  // For open-source Opik, when the command asks for an API key by default.
-  localInstallCommand?: string;
   installTitle?: string;
   installDescription?: string;
   codeLanguage?: SUPPORTED_LANGUAGE;
@@ -487,9 +485,6 @@ export const INTEGRATIONS: Integration[] = [
   // },
 ];
 
-const VERCEL_AI_INSTALL =
-  "npm install opik-vercel ai @ai-sdk/openai @ai-sdk/otel @opentelemetry/sdk-node";
-
 // Shown only in the test variant of Get started, until the test ends.
 export const TYPESCRIPT_INTEGRATIONS: Integration[] = [
   {
@@ -500,7 +495,6 @@ export const TYPESCRIPT_INTEGRATIONS: Integration[] = [
     code: typescriptCode,
     codeLanguage: SUPPORTED_LANGUAGE.typescript,
     installCommand: "npx opik-ts configure",
-    localInstallCommand: "npx opik-ts configure --use-local",
     installTitle: "1. Install and configure Opik",
     installDescription: "Run this in the folder of your app.",
     docsLink: buildDocsUrl("/reference/typescript-sdk/overview"),
@@ -513,8 +507,10 @@ export const TYPESCRIPT_INTEGRATIONS: Integration[] = [
     icon: vercelAILogoUrl,
     code: vercelAITypeScriptCode,
     codeLanguage: SUPPORTED_LANGUAGE.typescript,
-    installCommand: `npx opik-ts configure\n${VERCEL_AI_INSTALL}`,
-    localInstallCommand: `npx opik-ts configure --use-local\n${VERCEL_AI_INSTALL}`,
+    // The setup asks questions, so it comes last: some terminals would type the
+    // next line into the first one.
+    installCommand:
+      "npm install opik-vercel ai @ai-sdk/openai @ai-sdk/otel @opentelemetry/sdk-node\nnpx opik-ts configure",
     installTitle: "1. Install and configure Opik",
     installDescription: "Run this in the folder of your app.",
     docsLink: buildDocsUrl("/integrations/vercel-ai-sdk"),
