@@ -648,6 +648,11 @@ run_backfill() {
     clickhouse-client "${CH_ARGS[@]}" --time --multiquery --query "$sql"
 }
 
+# Prints 1 when dst is short of src by more than DIVERGENCE, else 0.
+window_short() {
+    awk -v s="$1" -v d="$2" -v p="$DIVERGENCE" 'BEGIN { print (d < s && (s - d) / s > p) ? 1 : 0 }'
+}
+
 # Insert one window whose physical row count is already within the per-window bound. Reconciliation is dedup-aware
 # (uniqExact of the DESTINATION key) and concurrency-aware: a window still receiving writes (its created_at end is in
 # the future) legitimately diverges during the copy — the delta-insert and deletion replay reconcile it — so an abort
@@ -663,7 +668,7 @@ run_backfill() {
 #
 # Idempotent/resumable: a window already present on the destination is skipped.
 insert_window() {
-    local label="$1" lo="$2" hi="$3" src dst settled short
+    local label="$1" lo="$2" hi="$3" src dst settled short waited
     src="$(count_src_uniq "$lo" "$hi")"
     dst="$(count_dst_uniq "$lo" "$hi")"
 
@@ -691,7 +696,17 @@ insert_window() {
     src="$(count_src_uniq "$lo" "$hi")"
     dst="$(count_dst_uniq "$lo" "$hi")"
     settled="$(ch "SELECT now() >= toDateTime('$hi', 'UTC')")"
-    short="$(awk -v s="$src" -v d="$dst" -v p="$DIVERGENCE" 'BEGIN { print (d < s && (s - d) / s > p) ? 1 : 0 }')"
+    short="$(window_short "$src" "$dst")"
+    # Every count is its own connection, and behind a service name that spans replicas it can land on a replica
+    # still fetching the parts this INSERT wrote on another one, so a settled window reads short for a few seconds.
+    # Recount for up to a minute before calling it a miss: replication closes that gap, a real miss does not.
+    for (( waited = 0; waited < 60 && short == 1 && settled == 1; waited += 5 )); do
+        log "$label ($lo .. $hi): settled window reads short (src_uniq=$src dst_uniq=$dst), recounting in 5s in case a replica is behind"
+        sleep 5
+        src="$(count_src_uniq "$lo" "$hi")"
+        dst="$(count_dst_uniq "$lo" "$hi")"
+        short="$(window_short "$src" "$dst")"
+    done
     if [[ "$short" == "1" && "$settled" == "1" ]]; then
         log "ABORT $label ($lo .. $hi): destination short of a settled window (src_uniq=$src dst_uniq=$dst). Investigate before continuing." >&2
         log "       Investigate the statement's output above before continuing." >&2
