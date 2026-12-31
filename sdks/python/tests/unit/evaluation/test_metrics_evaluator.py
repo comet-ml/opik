@@ -382,3 +382,33 @@ def test_compute_metric_scores__finite_real_value__kept_unchanged(value):
 
     assert result.scoring_failed is False
     assert result.value == value
+
+
+def test_compute_metric_scores__llm_judge_exception__failed_result_per_assertion(
+    monkeypatch,
+):
+    _fake_models_factory(monkeypatch, takes_reasoning_effort=False)
+    judge = _make_judge(["First assertion", "Second assertion"])
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("judge provider unavailable")
+
+    monkeypatch.setattr(judge, "score", fail)
+
+    results = _compute_metric_scores(
+        scoring_metrics=[judge],
+        mapped_scoring_inputs={"input": "question", "output": "answer"},
+        scoring_key_mapping={},
+        dataset_item_content={},
+        task_output={"output": "answer"},
+        trace_tool_context=None,
+        error_tolerance=ErrorTolerance.METRIC_ERRORS,
+    )
+
+    assert [result.name for result in results] == [
+        "First assertion",
+        "Second assertion",
+    ]
+    assert all(result.scoring_failed for result in results)
+    assert all(result.category_name == "suite_assertion" for result in results)
+    assert all("judge provider unavailable" in result.reason for result in results)

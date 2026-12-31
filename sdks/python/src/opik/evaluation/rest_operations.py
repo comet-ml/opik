@@ -94,18 +94,29 @@ def log_test_result_feedback_scores(
     assertion_results: List[BatchAssertionResultDict] = []
 
     for score_result_ in score_results:
-        if score_result_.scoring_failed:
-            continue
-
         if score_result_.category_name == SUITE_ASSERTION_CATEGORY:
+            if score_result_.scoring_failed:
+                reason = (
+                    f"Not evaluated: {score_result_.reason}"
+                    if score_result_.reason
+                    else "Not evaluated"
+                )
+                status = "failed"
+            else:
+                reason = score_result_.reason
+                status = "passed" if score_result_.value else "failed"
+
             assertion_results.append(
                 BatchAssertionResultDict(
                     id=trace_id,
                     name=score_result_.name,
-                    status="passed" if score_result_.value else "failed",
-                    reason=score_result_.reason,
+                    status=status,
+                    reason=reason,
                 )
             )
+            continue
+
+        if score_result_.scoring_failed:
             continue
 
         trace_score = BatchFeedbackScoreDict(
