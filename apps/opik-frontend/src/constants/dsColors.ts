@@ -14,6 +14,7 @@ const background = {
   "ds-secondary-hover": color("background-secondary-hover"),
   "ds-secondary-active": color("background-secondary-active"),
   "ds-subtle": color("background-subtle"),
+  "ds-inverse": color("background-inverse"),
 };
 
 const text = {
@@ -23,6 +24,7 @@ const text = {
   "ds-disabled": color("text-disabled"),
   "ds-brand": color("text-brand"),
   "ds-on-action": color("text-on-action"),
+  "ds-on-inverse": color("background-primary"),
   "ds-status-error": color("status-error-text"),
   "ds-status-warning": color("status-warning-text"),
   "ds-status-success": color("status-success-text"),
@@ -113,6 +115,7 @@ export const DS_COLORS = {
     ...mark,
     ...tile,
     ...chart,
+    "ds-status-error-text": color("status-error-text"),
     // For 1px lines drawn as a background, like Separator.
     "ds-border-default": color("border-default"),
   },

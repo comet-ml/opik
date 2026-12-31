@@ -33,6 +33,8 @@ const ConfirmDialog: React.FunctionComponent<ConfirmDialogProps> = ({
   cancelText = "Cancel",
   confirmButtonVariant = "default",
 }) => {
+  const isDestructive = confirmButtonVariant === "destructive";
+
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-w-lg sm:max-w-[560px]">
@@ -49,7 +51,8 @@ const ConfirmDialog: React.FunctionComponent<ConfirmDialogProps> = ({
           <DialogClose asChild>
             <Button
               type="submit"
-              variant={confirmButtonVariant}
+              variant={isDestructive ? "default" : confirmButtonVariant}
+              destructive={isDestructive}
               onClick={onConfirm}
             >
               {confirmText}

@@ -2,7 +2,9 @@ import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 
+import { useNewDesign } from "@/contexts/new-design";
 import { cn } from "@/lib/utils";
+import { newDesignButtonVariants, padButtonText } from "@/ui/button-new-design";
 
 const buttonVariants = cva(
   "comet-body-s-accented group inline-flex items-center justify-center whitespace-nowrap rounded-md transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
@@ -54,29 +56,93 @@ const buttonVariants = cva(
   },
 );
 
+type OldVariants = VariantProps<typeof buttonVariants>;
+type NewVariants = VariantProps<typeof newDesignButtonVariants>;
+
+// null keeps today's look: design will redraw the dark selection bars.
+const NEW_LOOK: Record<
+  NonNullable<OldVariants["variant"]>,
+  NewVariants["look"]
+> = {
+  default: "default",
+  special: "default",
+  destructive: "outline",
+  outline: "outline",
+  secondary: "outline",
+  ghost: "ghost",
+  ghostInverted: null,
+  minimal: "ghost",
+  link: "link",
+  tableLink: "link",
+};
+
+const NEW_SIZE: Record<
+  NonNullable<OldVariants["size"]>,
+  NewVariants["size"]
+> = {
+  default: "text",
+  sm: "text",
+  xs: "text",
+  "2xs": "text",
+  "3xs": "smallText",
+  lg: "text",
+  icon: "icon",
+  "icon-sm": "icon",
+  "icon-lg": "icon",
+  "icon-xs": "icon",
+  "icon-2xs": "icon",
+  "icon-3xs": "smallIcon",
+  "icon-4xs": "smallIcon",
+};
+
 export interface ButtonProps
   extends
     React.ButtonHTMLAttributes<HTMLButtonElement>,
     VariantProps<typeof buttonVariants> {
   asChild?: boolean;
   badge?: boolean;
+  destructive?: boolean;
 }
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   (
-    { className, variant, size, asChild = false, badge = false, ...props },
+    {
+      className,
+      variant,
+      size,
+      asChild = false,
+      badge = false,
+      destructive = false,
+      children,
+      ...props
+    },
     ref,
   ) => {
     const Comp = asChild ? Slot : "button";
+    const newLook = NEW_LOOK[variant ?? "default"];
+    const isNew = useNewDesign() && Boolean(newLook);
+
     return (
       <Comp
         className={cn(
           badge && "comet-button-badge",
-          buttonVariants({ variant, size, className }),
+          isNew
+            ? newDesignButtonVariants({
+                look: newLook,
+                size: NEW_SIZE[size ?? "default"],
+                destructive: destructive || variant === "destructive",
+              })
+            : buttonVariants({
+                variant: destructive ? "destructive" : variant,
+                size,
+              }),
+          className,
         )}
         ref={ref}
         {...props}
-      />
+      >
+        {isNew ? padButtonText(children, asChild) : children}
+      </Comp>
     );
   },
 );
