@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CHECKS, toProductSummary } from "./oort-report.mjs";
+import { buildReport, toProductSummary } from "./oort-report.mjs";
 import {
   buildScores,
   buildTrace,
@@ -11,25 +11,26 @@ import {
   settings,
 } from "./send-to-opik.mjs";
 
-const report = {
+const found = (file: string, check: string, message = "", source = "") => ({
+  file,
+  line: 1,
+  column: 1,
+  check,
+  message,
+  source,
+});
+
+const report = buildReport({
   sha: "c44610e38f",
   date: "2026-12-23",
-  method: "oort-lint-v1",
-  files_checked: 2,
-  lines_checked: 1000,
-  total: 4,
-  per_1k_lines: 4,
-  totals: {
-    ...Object.fromEntries(CHECKS.map(({ check }) => [check, 0])),
-    "hex-color": 1,
-    "arbitrary-value": 3,
-  },
-  top_areas_by_rate: [],
-  outgoing: { total: 2, by_component: { Loader: 2 } },
-  removed: { total: 0, by_component: {} },
-  lookalike_files: { total: 5, pill_like: [], wrappers: [] },
-  kept_on_purpose: { total: 1, places: [] },
-};
+  problems: [
+    found("src/lib/colors.ts", "hex-color"),
+    found("src/v2/pages/TopicsPage/A.tsx", "arbitrary-value", "value w-[1px]."),
+    found("src/v2/pages/TopicsPage/A.tsx", "arbitrary-value", "value h-[1px]."),
+    found("src/v2/pages/LogsPage/B.tsx", "arbitrary-value", "value w-[2px]."),
+  ],
+  lineCounts: { "src/v2/pages/TopicsPage/A.tsx": 1000 },
+});
 
 describe("settings", () => {
   it("falls back to Opik cloud and the oort-drift project when values are empty", () => {
@@ -87,7 +88,7 @@ describe("buildScores", () => {
       "Design mismatches": 4,
       "Mismatch rate": 4,
       "One-off sizes": 3,
-      "Low-contrast text": 0,
+      "Low-contrast texts": 0,
       "Hand-built controls": 0,
       "Vague error titles": 0,
       "Old loaders/panels": 0,
@@ -106,15 +107,56 @@ describe("buildScores", () => {
 });
 
 describe("score reasons", () => {
-  it("explains every score, each in its own words", () => {
-    const reasons = buildScores(report, {
-      id: "trace-id",
-      projectName: "oort-drift",
-    }).map((s) => s.reason);
-    expect(
-      reasons.every((reason) => reason.endsWith(". Lower is better.")),
-    ).toBe(true);
-    expect(new Set(reasons).size).toBe(reasons.length);
+  const reasonsOf = (problems: ReturnType<typeof found>[]) =>
+    Object.fromEntries(
+      buildScores(
+        buildReport({
+          sha: "c44610e38f",
+          date: "2026-12-23",
+          problems,
+          lineCounts: { "src/v2/pages/TopicsPage/A.tsx": 1000 },
+        }),
+        { id: "trace-id", projectName: "oort-drift" },
+      ).map((s) => [s.name, s.reason]),
+    );
+
+  it("say what a number is made of and where most of it is", () => {
+    const topics = "src/v2/pages/TopicsPage/A.tsx";
+    const reasons = reasonsOf([
+      ...Array(26).fill(found(topics, "arbitrary-value", "value w-[1px].")),
+      found(topics, "arbitrary-value", "value h-[1px]."),
+      found(topics, "raw-element", "HTML <button> instead"),
+      found("src/lib/a.ts", "vague-error", "", '"Error",'),
+      found("src/lib/a.ts", "vague-error", "", '"Error",'),
+      found("src/lib/a.ts", "vague-error", "", '"Something went wrong"'),
+      found(topics, "outgoing-component", "Loader is on its way out."),
+      found(topics, "outgoing-component", "Sheet is on its way out."),
+      found("src/api/datasets/a.ts", "wrong-term", '"NA" is not a term.'),
+      found("src/lib/a.ts", "hex-color"),
+    ]);
+    expect(reasons).toEqual({
+      "Design mismatches":
+        "27 one-off sizes, 3 vague error titles, 2 old loaders/panels and 3 others.",
+      "Mismatch rate":
+        "35 places in 1,000 lines of code. Highest in Topics (30).",
+      "One-off sizes": "26 widths and 1 height. Most often in Topics (27).",
+      "Low-contrast texts": "None found.",
+      "Hand-built controls":
+        "1 button built by hand. Most often in Topics (1).",
+      "Vague error titles":
+        "'Error' 2 times and 'Something went wrong' once. Most often in Shared parts (3).",
+      "Old loaders/panels":
+        "1 loading spinner and 1 side panel. Most often in Topics (2).",
+      "Hand-typed colors":
+        "Colors typed by hand in 1 file. Most often in Shared parts (1).",
+      "Wrong words": "'NA' once. Most often in Datasets (1).",
+    });
+  });
+
+  it("say so when nothing was found", () => {
+    expect(new Set(Object.values(reasonsOf([])))).toEqual(
+      new Set(["None found.", "0 places in 1,000 lines of code."]),
+    );
   });
 });
 

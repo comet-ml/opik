@@ -28,7 +28,7 @@ export const CHECKS = [
   },
   {
     check: "light-slate-text",
-    label: "Low-contrast text",
+    label: "Low-contrast texts",
     means:
       "Pale grey text and icons, hard to see in light mode. We have a darker grey for this.",
     noticed: "pale grey texts and icons that are hard to see in light mode",
@@ -79,18 +79,43 @@ export const CHECKS = [
   },
 ];
 
-const AREA_NAMES = {
-  AgentRunnerPage: "Agent playground",
-  SignalsPage: "Diagnostics",
-  "pages-shared/llm": "Prompt and model editors",
-  "pages-shared/traces": "Trace lists and details",
-  "plugins/comet": "Cloud-only parts",
-  "shared/filter-chips": "Filters",
-  "v2/layout": "Side menu and page frame",
+const PARTS = {
+  "Agent playground": ["AgentRunnerPage"],
+  "Annotation queues": ["AnnotationQueuePage", "SMEFlowPage"],
+  "Cloud-only parts": ["plugins/comet"],
+  Dashboards: ["DashboardPage", "ProjectDashboardsPage", "shared/Dashboard"],
+  Datasets: ["pages-shared/DatasetVersionSelectBox"],
+  Diagnostics: ["SignalsPage", "api/signals"],
+  Experiments: ["CompareExperimentsPage", "shared/UpdateExperimentDialog"],
+  Filters: [
+    "shared/filter-chips",
+    "shared/FiltersButton",
+    "shared/FiltersContent",
+  ],
+  "Getting started": ["GetStartedPage", "pages-shared/onboarding"],
+  Guardrails: ["api/guardrail-policies"],
+  "Logs and traces": ["LogsPage", "api/traces", "pages-shared/traces"],
+  "Menu and page frame": ["v2/layout"],
+  "Online evaluation": ["api/automations", "pages-shared/automations"],
+  "Optimization runs": [
+    "OptimizationPage",
+    "OptimizationsPage",
+    "api/optimizations",
+    "pages-shared/optimizations",
+  ],
+  "Prompt and model editors": ["pages-shared/llm"],
+  "Prompt library": ["PromptPage", "PromptsPage", "api/prompts"],
+  "Prompt playground": ["PlaygroundPage", "api/playground"],
 };
+const PART_OF = Object.fromEntries(
+  Object.entries(PARTS).flatMap(([part, areas]) =>
+    areas.map((area) => [area, part]),
+  ),
+);
 
-export function areaName(area) {
-  if (AREA_NAMES[area]) return AREA_NAMES[area];
+export function partOf(area) {
+  if (PART_OF[area]) return PART_OF[area];
+  if (!/Page$|^api\/|^pages-shared\//.test(area)) return "Shared parts";
   const words = area
     .split("/")
     .pop()
@@ -98,9 +123,36 @@ export function areaName(area) {
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .replaceAll("-", " ")
     .toLowerCase();
-  const name = words.charAt(0).toUpperCase() + words.slice(1);
-  return area.includes("shared/") ? `${name}, shared parts` : name;
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
+
+const SIZE_KINDS = [
+  [/^(min-|max-)?w$/, "widths"],
+  [/^(min-|max-)?h$/, "heights"],
+  [/^text$/, "text sizes"],
+  [/^([pm][xytrbl]?|gap)$/, "gaps"],
+];
+const OLD_COMPONENTS = {
+  Loader: "loading spinners",
+  Sheet: "side panels",
+  SideDialog: "side panels",
+  MorphDialog: "dialogs",
+};
+
+// What one problem is, in words a person outside engineering knows.
+const KIND_OF = {
+  "arbitrary-value": ({ message }) => {
+    const [, utility] = message.match(/([a-z-]+)-\[/) ?? [];
+    return SIZE_KINDS.find(([regex]) => regex.test(utility))?.[1] ?? "others";
+  },
+  "raw-element": ({ message }) =>
+    message.includes("<table>") ? "tables" : "buttons",
+  "vague-error": ({ source }) =>
+    /^.?Something went wrong/.test(source) ? "Something went wrong" : "Error",
+  "outgoing-component": ({ message }) =>
+    OLD_COMPONENTS[message.split(" ")[0]] ?? "others",
+  "wrong-term": ({ message }) => message.match(/^"([^"]+)"/)?.[1] ?? "others",
+};
 
 export function areaOf(file) {
   const parts = file.split("/");
@@ -128,6 +180,13 @@ export function splitKept(problems, texts) {
 
 function per1k(hits, lines) {
   return lines ? Math.round((hits / lines) * 1000 * 100) / 100 : 0;
+}
+
+function rankBy(items, keyOf) {
+  return Object.entries(countBy(items, keyOf)).sort(
+    ([a, n], [b, m]) =>
+      (a === "others") - (b === "others") || m - n || a.localeCompare(b),
+  );
 }
 
 function countBy(items, keyOf) {
@@ -181,6 +240,37 @@ export function buildReport({
     }))
     .sort((a, b) => b.hits - a.hits || a.area.localeCompare(b.area));
 
+  const parts = new Map();
+  for (const [area, { hits, lines }] of areas) {
+    const part = parts.get(partOf(area)) ?? { hits: 0, lines: 0 };
+    part.hits += hits;
+    part.lines += lines;
+    parts.set(partOf(area), part);
+  }
+  const partsByRate = [...parts]
+    .filter(([, { hits }]) => hits >= MIN_PLACES_FOR_RATE)
+    .map(([part, { hits, lines }]) => ({
+      part,
+      hits,
+      lines,
+      per_1k_lines: per1k(hits, lines),
+    }))
+    .sort((a, b) => b.per_1k_lines - a.per_1k_lines)
+    .slice(0, 10);
+  const breakdown = Object.fromEntries(
+    CHECKS.map(({ check }) => {
+      const found = problems.filter((p) => p.check === check);
+      return [
+        check,
+        {
+          files: new Set(found.map(({ file }) => file)).size,
+          kinds: KIND_OF[check] ? rankBy(found, KIND_OF[check]) : [],
+          parts: rankBy(found, ({ file }) => partOf(areaOf(file))),
+        },
+      ];
+    }),
+  );
+
   const componentOf = (problem) => problem.message.split(" ")[0];
   const outgoing = problems.filter((p) => p.check === "outgoing-component");
   const removed = problems.filter((p) => p.check === "removed-component");
@@ -201,10 +291,8 @@ export function buildReport({
     totals,
     areas_with_hits: ranked.length,
     top_areas: ranked.slice(0, TOP_AREAS),
-    top_areas_by_rate: ranked
-      .filter(({ hits }) => hits >= MIN_PLACES_FOR_RATE)
-      .sort((a, b) => b.per_1k_lines - a.per_1k_lines)
-      .slice(0, 10),
+    parts_by_rate: partsByRate,
+    breakdown,
     outgoing: {
       total: outgoing.length,
       by_component: countBy(outgoing, componentOf),
@@ -226,7 +314,7 @@ export function buildReport({
   };
 }
 
-const number = (n) => n.toLocaleString("en-US");
+export const number = (n) => n.toLocaleString("en-US");
 
 export const readableDate = (date) =>
   new Date(date).toLocaleDateString("en-GB", {
@@ -236,8 +324,8 @@ export const readableDate = (date) =>
     timeZone: "UTC",
   });
 
-const comparedWithAverage = (area, report) =>
-  area.per_1k_lines / report.per_1k_lines;
+const comparedWithAverage = (part, report) =>
+  part.per_1k_lines / report.per_1k_lines;
 
 function overview(report) {
   const noticed = CHECKS.filter(
@@ -256,12 +344,12 @@ function overview(report) {
 }
 
 export function toProductSummary(report) {
-  const standOut = report.top_areas_by_rate
-    .filter((area) => comparedWithAverage(area, report) >= STANDS_OUT)
+  const standOut = report.parts_by_rate
+    .filter((part) => comparedWithAverage(part, report) >= STANDS_OUT)
     .slice(0, 3)
     .map(
-      (area) =>
-        `- **${areaName(area.area)}:** ${number(area.hits)} places, ${comparedWithAverage(area, report).toFixed(1)} times the average`,
+      (part) =>
+        `- **${part.part}:** ${number(part.hits)} places, ${comparedWithAverage(part, report).toFixed(1)} times the average`,
     );
   return [
     ...overview(report),
@@ -271,7 +359,13 @@ export function toProductSummary(report) {
     "",
     "**Is it getting better?** One check can't tell. Compare the Mismatch rate score with earlier checks.",
     "",
-    "The Feedback scores tab has every number, with an explanation.",
+    "**What each number means**",
+    "",
+    ...CHECKS.filter(({ summaryOnly }) => !summaryOnly).map(
+      ({ label, means }) => `- **${label}:** ${means}`,
+    ),
+    "",
+    "The Feedback scores tab says what each number is made of, and where most of it is.",
   ].join("\n");
 }
 
@@ -280,9 +374,9 @@ export function toMarkdown(report) {
     ({ check, label, means }) =>
       `| ${label} | ${number(report.totals[check])} | ${means} |`,
   );
-  const areas = report.top_areas_by_rate.map(
-    (area) =>
-      `| ${areaName(area.area)} | ${number(area.hits)} | ${area.per_1k_lines} | ${comparedWithAverage(area, report).toFixed(1)}× |`,
+  const areas = report.parts_by_rate.map(
+    (part) =>
+      `| ${part.part} | ${number(part.hits)} | ${part.per_1k_lines} | ${comparedWithAverage(part, report).toFixed(1)}× |`,
   );
   const folders = report.top_areas
     .slice(0, 10)
@@ -378,7 +472,15 @@ function main() {
   const report = buildReport({
     sha: git(["rev-parse", "HEAD"]),
     date: new Date().toISOString().slice(0, 10),
-    ...splitKept(lintFiles(files), texts),
+    ...splitKept(
+      lintFiles(files).map((problem) => ({
+        ...problem,
+        source: texts[problem.file]
+          .split("\n")
+          [problem.line - 1].slice(problem.column - 1),
+      })),
+      texts,
+    ),
     lineCounts,
     lookalikes: files
       .map((file) => ({ file, kind: lookalikeKind(file, texts[file]) }))

@@ -2,7 +2,12 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { v7 as uuidv7 } from "uuid";
-import { CHECKS, readableDate, toProductSummary } from "./oort-report.mjs";
+import {
+  CHECKS,
+  number,
+  readableDate,
+  toProductSummary,
+} from "./oort-report.mjs";
 
 const DEFAULT_URL = "https://www.comet.com/opik/api";
 const DEFAULT_PROJECT = "oort-drift";
@@ -17,29 +22,89 @@ export function settings(env) {
   };
 }
 
+function list(items) {
+  return items.length > 1
+    ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`
+    : items.join("");
+}
+
+const counted = (kinds) =>
+  list(
+    kinds.map(
+      ([kind, n]) => `${number(n)} ${n === 1 ? kind.replace(/s$/, "") : kind}`,
+    ),
+  );
+const quoted = (kinds) =>
+  list(
+    kinds.map(
+      ([kind, n]) => `'${kind}' ${n === 1 ? "once" : `${number(n)} times`}`,
+    ),
+  );
+
+const MADE_OF = {
+  "arbitrary-value": ({ kinds }) => counted(kinds),
+  "light-slate-text": ({ files }) =>
+    `Texts and icons in too light a grey, in ${counted([["files", files]])}`,
+  "raw-element": ({ kinds }) => `${counted(kinds)} built by hand`,
+  "vague-error": ({ kinds }) => quoted(kinds),
+  "outgoing-component": ({ kinds }) => counted(kinds),
+  "hex-color": ({ files }) =>
+    `Colors typed by hand in ${counted([["files", files]])}`,
+  "wrong-term": ({ kinds }) => quoted(kinds),
+};
+
+function why(check, breakdown) {
+  if (!breakdown.parts.length) return "None found.";
+  const parts = breakdown.parts
+    .slice(0, 3)
+    .map(([part, n]) => `${part} (${number(n)})`);
+  return `${MADE_OF[check](breakdown)}. Most often in ${list(parts)}.`;
+}
+
+function whyTotal({ total, totals }) {
+  const ranked = CHECKS.map(({ check, label }) => [label, totals[check]])
+    .filter(([, n]) => n)
+    .sort((a, b) => b[1] - a[1]);
+  if (!ranked.length) return "None found.";
+  const top = ranked.slice(0, 3);
+  const rest = total - top.reduce((sum, [, n]) => sum + n, 0);
+  return `${list([
+    ...top.map(([label, n]) => `${number(n)} ${label.toLowerCase()}`),
+    ...(rest ? [`${number(rest)} others`] : []),
+  ])}.`;
+}
+
+function whyRate({ total, lines_checked, parts_by_rate }) {
+  const highest = parts_by_rate
+    .slice(0, 3)
+    .map(({ part, per_1k_lines }) => `${part} (${per_1k_lines})`);
+  return [
+    `${number(total)} places in ${number(lines_checked)} lines of code.`,
+    ...(highest.length ? [`Highest in ${list(highest)}.`] : []),
+  ].join(" ");
+}
+
 // Opik charts scores by name: renaming one starts a new line on the chart.
 export function scoresOf(report) {
   return [
     {
       name: "Design mismatches",
       value: report.total,
-      reason:
-        "Places that don't follow our design system. Not bugs. Each one counts as 1, so an unusual width counts as much as text that is hard to read.",
+      reason: whyTotal(report),
     },
     {
       name: "Mismatch rate",
       value: report.per_1k_lines,
-      reason:
-        "Design mismatches per 1,000 lines of code. This is the number to follow, because the total also grows when Opik grows.",
+      reason: whyRate(report),
     },
     ...CHECKS.filter(({ summaryOnly }) => !summaryOnly).map(
-      ({ check, label, means }) => ({
+      ({ check, label }) => ({
         name: label,
         value: report.totals[check],
-        reason: means,
+        reason: why(check, report.breakdown[check]),
       }),
     ),
-  ].map((score) => ({ ...score, reason: `${score.reason} Lower is better.` }));
+  ];
 }
 
 export function buildTrace(report, { id, projectName, now }) {

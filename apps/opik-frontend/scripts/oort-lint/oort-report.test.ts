@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  areaName,
   areaOf,
   buildReport,
   lookalikeKind,
+  partOf,
   splitKept,
   toMarkdown,
   toProductSummary,
@@ -87,6 +87,8 @@ describe("splitKept", () => {
     });
   });
 });
+
+type Problem = ReturnType<typeof problem> & { source: string };
 
 const problem = (file: string, check: string, message = "") => ({
   file,
@@ -241,14 +243,82 @@ const busyReport = () =>
     },
   });
 
-describe("areaName", () => {
-  it("uses the name people see in the app, or a readable folder name", () => {
-    expect(areaName("SignalsPage")).toBe("Diagnostics");
-    expect(areaName("TopicsPage")).toBe("Topics");
-    expect(areaName("OnlineEvaluationPage")).toBe("Online evaluation");
-    expect(areaName("pages-shared/annotation-queues")).toBe(
-      "Annotation queues, shared parts",
+describe("partOf", () => {
+  it("groups folders into the parts of Opik people know", () => {
+    expect(
+      ["LogsPage", "api/traces", "pages-shared/traces"].map(partOf),
+    ).toEqual(Array(3).fill("Logs and traces"));
+    expect(["DatasetsPage", "api/datasets"].map(partOf)).toEqual([
+      "Datasets",
+      "Datasets",
+    ]);
+    expect(partOf("SignalsPage")).toBe("Diagnostics");
+    expect(partOf("pages-shared/feedback-scores")).toBe("Feedback scores");
+    expect(["lib", "constants", "shared/Loader"].map(partOf)).toEqual(
+      Array(3).fill("Shared parts"),
     );
+  });
+});
+
+describe("breakdown", () => {
+  const breakdownOf = (check: string, found: Partial<Problem>[]) =>
+    buildReport({
+      sha: "c44610e38f",
+      date: "2026-12-23",
+      problems: found.map((fields) => ({
+        ...problem("src/v2/pages/TopicsPage/A.tsx", check),
+        ...fields,
+      })),
+      lineCounts: { "src/v2/pages/TopicsPage/A.tsx": 100 },
+    }).breakdown[check];
+
+  it("sorts sizes by what they change, with the rest last", () => {
+    const sizes = ["bg-[url(a)]", "bg-[url(b)]", "max-w-[3px]", "w-[1px]"];
+    const more = ["min-h-[2px]", "text-[13px]", "px-[3px]", "gap-[3px]"];
+    expect(
+      breakdownOf(
+        "arbitrary-value",
+        [...sizes, ...more].map((value) => ({
+          message: `One-off Tailwind value ${value}. Use a token.`,
+        })),
+      ).kinds,
+    ).toEqual([
+      ["gaps", 2],
+      ["widths", 2],
+      ["heights", 1],
+      ["text sizes", 1],
+      ["others", 2],
+    ]);
+  });
+
+  it("tells the two vague titles apart by the code they are in", () => {
+    expect(
+      breakdownOf("vague-error", [
+        { source: '"Error",' },
+        { source: '"Something went wrong. Please try again."' },
+        { source: '"Error", description: message' },
+      ]).kinds,
+    ).toEqual([
+      ["Error", 2],
+      ["Something went wrong", 1],
+    ]);
+  });
+
+  it("counts files and parts of Opik", () => {
+    expect(
+      breakdownOf("hex-color", [
+        {},
+        { file: "src/lib/colors.ts" },
+        { file: "src/lib/colors.ts" },
+      ]),
+    ).toEqual({
+      files: 2,
+      kinds: [],
+      parts: [
+        ["Shared parts", 2],
+        ["Topics", 1],
+      ],
+    });
   });
 });
 
@@ -263,7 +333,7 @@ describe("toProductSummary", () => {
     expect(summary).toContain(
       "- **Diagnostics:** 30 places, 3.8 times the average",
     );
-    expect(summary).not.toContain("Trace lists and details");
+    expect(summary).not.toContain("Logs and traces");
   });
 
   it("leaves out empty sections", () => {
@@ -274,7 +344,7 @@ describe("toProductSummary", () => {
 
   it("uses no code names", () => {
     expect(toProductSummary(busyReport())).not.toMatch(
-      /`|src\/|Page\b|pages-shared|light-slate|arbitrary|sha/,
+      /`|src\/|Page\b|pages-shared|light-slate|arbitrary|\bsha\b/,
     );
   });
 });
@@ -285,9 +355,9 @@ describe("toMarkdown", () => {
     expect(markdown).toContain("Checked on 23 Dec 2026.");
     expect(markdown).toContain("| Hand-typed colors | 10 |");
     expect(markdown).toContain(
-      "| Diagnostics | 30 | 30 | 3.8× |\n| Trace lists and details | 40 | 5 | 0.6× |\n",
+      "| Diagnostics | 30 | 30 | 3.8× |\n| Logs and traces | 40 | 5 | 0.6× |\n",
     );
-    expect(markdown).not.toContain("| E, shared parts |");
+    expect(markdown).not.toContain("| Shared parts |");
   });
 
   it("keeps the details for engineers in the last section", () => {
