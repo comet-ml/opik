@@ -281,6 +281,52 @@ describe("Opik client batching", () => {
     ]);
   });
 
+  it("should keep logged values for fields an update leaves undefined", async () => {
+    const trace = client.trace({
+      name: "test",
+      metadata: { user: "u1" },
+      tags: ["prod"],
+    });
+    const span = trace.span({
+      name: "test-span",
+      type: "llm",
+      metadata: { step: 1 },
+      tags: ["a"],
+    });
+
+    span.update({ output: { a: 1 }, metadata: undefined, tags: undefined });
+    trace.update({ output: { a: 1 }, metadata: undefined, tags: undefined });
+    span.update({ metadata: { done: true } });
+    await client.flush();
+
+    expect(createTracesSpy.mock.calls[0][0].traces[0]).toMatchObject({
+      output: { a: 1 },
+      metadata: { user: "u1" },
+      tags: ["prod"],
+    });
+    expect(createSpansSpy.mock.calls[0][0].spans[0]).toMatchObject({
+      output: { a: 1 },
+      metadata: { step: 1, done: true },
+      tags: ["a"],
+    });
+  });
+
+  it("should keep a pending update for fields the next update leaves undefined", async () => {
+    const trace = client.trace({ name: "test" });
+    await client.flush();
+
+    trace.update({ output: { a: 1 }, tags: ["prod"] });
+    trace.update({ endTime: new Date(), output: undefined, tags: undefined });
+    await client.flush();
+
+    expect(updateTracesSpy).toHaveBeenCalledTimes(1);
+    expect(updateTracesSpy.mock.calls[0][1].body).toMatchObject({
+      output: { a: 1 },
+      tags: ["prod"],
+      endTime: expect.any(Date),
+    });
+  });
+
   it("should still send the other span updates after a rejected one", async () => {
     const trace = client.trace({ name: "test" });
     const spans = [0, 1, 2].map((i) => trace.span({ name: `span-${i}` }));

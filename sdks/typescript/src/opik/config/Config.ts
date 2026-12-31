@@ -1,3 +1,4 @@
+import { filterUndefined } from "@/utils/common";
 import { logger } from "@/utils/logger";
 import fs from "fs";
 import os from "os";
@@ -53,12 +54,6 @@ export const DEFAULT_CONFIG: Required<
   isAttachmentExtractionActive: true,
   minBase64EmbeddedAttachmentSize: 256_000,
 };
-
-function filterUndefined<T extends object>(obj: Partial<T>): Partial<T> {
-  return Object.fromEntries(
-    Object.entries(obj).filter(([, value]) => value !== undefined),
-  ) as Partial<T>;
-}
 
 function parseBooleanFlag(value: string | undefined): boolean | undefined {
   if (value === undefined) {
