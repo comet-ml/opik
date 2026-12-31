@@ -1,3 +1,4 @@
+import asyncio
 from unittest import mock
 
 import pytest
@@ -640,3 +641,45 @@ def test_start_as_current_span__start_message_fails__span_logged_on_exit(
     assert context_storage.get_trace_data() is None
     assert len(fake_backend.trace_trees) == 1
     assert fake_backend.trace_trees[0].spans[0].input == {"a": 1}
+
+
+@pytest.mark.asyncio
+async def test_start_as_current_span__timeout__error_logged_and_context_cleared(
+    fake_backend,
+):
+    async def slow_call():
+        with opik.start_as_current_span("test-span", flush=True):
+            await asyncio.sleep(10)
+
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(slow_call(), timeout=0.01)
+
+    assert opik.opik_context.get_current_span_data() is None
+    assert opik.opik_context.get_current_trace_data() is None
+
+    (trace,) = fake_backend.trace_trees
+    assert trace.end_time is not None
+    assert trace.error_info["exception_type"] == "CancelledError"
+
+    (span,) = trace.spans
+    assert span.end_time is not None
+    assert span.error_info["exception_type"] == "CancelledError"
+
+
+def test_start_as_current_span__generator_closed_early__no_error_logged(fake_backend):
+    def generate():
+        with opik.start_as_current_span("test-span", flush=True):
+            yield 1
+            yield 2
+
+    generator = generate()
+    next(generator)
+    generator.close()
+
+    (trace,) = fake_backend.trace_trees
+    assert trace.end_time is not None
+    assert trace.error_info is None
+
+    (span,) = trace.spans
+    assert span.end_time is not None
+    assert span.error_info is None

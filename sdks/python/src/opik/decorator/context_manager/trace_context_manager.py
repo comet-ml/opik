@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import contextmanager
 from typing import Any, Generator, Optional, Dict, List
@@ -67,7 +68,8 @@ def start_as_current_trace(
 
     try:
         yield trace_data
-    except Exception as exception:
+    except (Exception, asyncio.CancelledError) as exception:
+        # CancelledError (e.g. from asyncio.wait_for) is not an Exception subclass.
         LOGGER.error(
             "Error in user's script while executing trace context manager: %s",
             str(exception),
