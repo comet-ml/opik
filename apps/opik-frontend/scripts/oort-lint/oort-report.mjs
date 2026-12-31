@@ -16,6 +16,7 @@ import {
 // counting changes, or the chart shows a jump that no code change caused.
 export const METHOD = "oort-lint-v1";
 const TOP_AREAS = 15;
+const TOP_FOLDERS = 5;
 export const MIN_PLACES_FOR_RATE = 25;
 const STANDS_OUT = 1.5;
 
@@ -64,6 +65,7 @@ export const CHECKS = [
     label: "Wrong words",
     means:
       "Wording that breaks our rules, like 'NA' for 'N/A'. Also old names, like 'Agent Insights' for 'Diagnostics'.",
+    noticed: "words we don't use, such as 'NA' for 'N/A'",
   },
   {
     check: "browser-dialog",
@@ -163,6 +165,13 @@ export function areaOf(file) {
     return `pages-shared/${parts[3]}`;
   const dirs = parts.slice(1, -1);
   return dirs.length ? dirs.slice(0, 2).join("/") : "src";
+}
+
+// The path a developer gives to `lint:oort --all-lines`. The API hooks are one
+// folder here: each of theirs has only a few places.
+export function folderOf(file) {
+  const area = areaOf(file).startsWith("api/") ? "api" : areaOf(file);
+  return file.slice(0, file.indexOf(area) + area.length);
 }
 
 export function lookalikeKind(file, text) {
@@ -290,6 +299,10 @@ export function buildReport({
     totals,
     areas_with_hits: ranked.length,
     top_areas: ranked.slice(0, TOP_AREAS),
+    top_folders: rankBy(
+      problems.filter(({ check }) => Object.hasOwn(totals, check)),
+      ({ file }) => folderOf(file),
+    ).slice(0, TOP_FOLDERS),
     parts_by_rate: partsByRate,
     breakdown,
     outgoing: {
