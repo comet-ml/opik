@@ -22,7 +22,7 @@ Never turn an old class into a new one by adding `ds-`: `bg-primary` is the bran
 | Text that must be read | Not `text-light-slate` |  |  | It is 2.6:1 on white, below the 4.5:1 minimum |
 | Disabled text | The component's disabled state | `text/disabled` | `text-ds-disabled` | Never use disabled styling for text that is not disabled |
 | Links | `text-primary` | `text/brand` | `text-ds-brand` | Only for things you can click |
-| Primary action | `Button` with its default style | `action/primary` | `bg-ds-action-primary`, inside `Button` | Never apply `bg-primary` to anything that is not a primary action |
+| Primary action | `Button` with its default style | `action/primary` | `bg-ds-action-primary`, inside `Button` | Never apply `bg-primary` to anything that is not a primary action. The new look inside `Button`, off for everyone, is dark instead: `bg-ds-inverse` |
 | Text on a primary fill | `text-primary-foreground` | `text/on-action` | `text-ds-on-action` |  |
 | Dividers and container borders | `border-border` | `border/default` | `border-ds-default`; `bg-ds-border-default` for a line drawn as a background |  |
 | Error and destructive | `text-destructive`, `border-destructive` | `status/error/text`; `status/error/default` for a border | `text-ds-status-error`, `border-ds-status-error` |  |
@@ -55,7 +55,7 @@ These rules are not enforced yet. Of the DS 2.0 scales, only the corners are in 
 
 - **Spacing:** use Tailwind's spacing scale (`p-2`, `gap-3`). No arbitrary values.
 - **Sizes:** heights of buttons, inputs and table rows come from the component. Do not override them.
-- **Corners:** use the component's radius. Do not add `rounded-*` to a component. Design is still deciding which DS 2.0 corner goes where, so do not use `rounded-ds-*` yet.
+- **Corners:** use the component's radius. Do not add `rounded-*` to a component. Design is still deciding which DS 2.0 corner goes where, so do not use `rounded-ds-*` yet. Only the new look inside `Button` does, with 2px.
 - **Icons:** `lucide-react`, at the size the component sets. Use the icon existing screens use for the same meaning. DS 2.0 moves icons to Material Symbols later.
 - **Shadows:** only the ones popovers, menus, side panels and dialogs already have. Pages, sections and cards inside cards have no shadow.
 
