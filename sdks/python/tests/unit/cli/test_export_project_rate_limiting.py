@@ -905,3 +905,84 @@ class TestExportSingleProjectClosesManifest:
         assert mock_warning.call_args.args[0].startswith(
             "Failed to close the export manifest"
         )
+
+
+@pytest.fixture
+def project_export(tmp_path):
+    from opik.cli.exports import project
+
+    client = MagicMock()
+    client.rest_client.spans.get_spans_by_project.return_value = _make_page([])
+    fetch = client.rest_client.traces.get_traces_by_project
+
+    def export(*ids, filter_string=None, max_results=None):
+        fetch.return_value = _make_page([_make_mock_trace(tid) for tid in ids])
+        return project.export_single_project(
+            client,
+            "B",
+            tmp_path,
+            filter_string,
+            max_results,
+            force=False,
+            debug=False,
+            format="json",
+            show_progress=False,
+            include_attachments=False,
+            page_size=10,
+        )
+
+    return export, fetch
+
+
+@pytest.mark.parametrize(
+    "partial", [{"max_results": 1}, {"filter_string": 'name = "one"'}]
+)
+def test_export_single_project__partial_then_full__only_full_enables_incremental(
+    tmp_path, partial, project_export
+):
+    export, fetch = project_export
+    assert export("one", **partial) == (1, 1, 0, False)
+    assert export("one", "two", "three") == (1, 2, 1, False)
+    assert fetch.call_args.kwargs["filters"] is None
+
+    assert export("four") == (1, 1, 0, False)
+    assert "created_at" in fetch.call_args.kwargs["filters"]
+    assert {p.stem for p in tmp_path.glob("trace_*.json")} == {
+        "trace_one",
+        "trace_two",
+        "trace_three",
+        "trace_four",
+    }
+
+
+@pytest.mark.parametrize("legacy_manifest", [False, True])
+def test_export_single_project__unknown_coverage__checks_ids_even_when_counts_match(
+    tmp_path, legacy_manifest, project_export
+):
+    from opik.cli import export_manifest
+
+    (tmp_path / "trace_old.json").write_text("{}")
+    if legacy_manifest:
+        manifest = export_manifest.ExportManifest(tmp_path)
+        try:
+            manifest.start("json")
+            manifest.mark_trace_downloaded("old")
+            manifest.complete("2025-01-01T00:00:00+00:00")
+        finally:
+            manifest.close()
+
+    export, fetch = project_export
+    export("new")
+    assert fetch.call_args.kwargs["filters"] is None
+    assert (tmp_path / "trace_new.json").exists()
+
+
+def test_export_single_project__partial_after_full__preserves_cutoff(project_export):
+    export, fetch = project_export
+    with patch(f"{_MODULE}.datetime") as clock:
+        clock.now.return_value.isoformat.return_value = "2025-01-01T12:00:00+00:00"
+        assert export("one") == (1, 1, 0, False)
+
+    assert export("two", max_results=1) == (1, 1, 0, False)
+    export("three")
+    assert "2025-01-01T11:55:00Z" in fetch.call_args.kwargs["filters"]

@@ -17,7 +17,7 @@ Lifecycle
 ---------
 * No manifest → fresh export (full fetch, filesystem scan for skip-check).
 * ``status = in_progress`` → interrupted; load downloaded IDs from DB and resume.
-* ``status = completed`` → use ``last_exported_at`` to filter API to only new traces.
+* ``status = completed`` → use the project cutoff if a full scan established one.
 * ``--force`` → ``reset()`` wipes all state and starts fresh.
 
 Crash trade-off
@@ -54,8 +54,7 @@ CREATE TABLE IF NOT EXISTS downloaded_traces (
 
 
 class ExportManifest:
-    """Tracks export progress so interrupted exports resume and completed exports
-    only fetch traces newer than the last run.
+    """Track downloaded IDs, run status and project-wide coverage.
 
     Parameters
     ----------
@@ -121,13 +120,19 @@ class ExportManifest:
         return row[0] if row else None
 
     def get_last_exported_at(self) -> Optional[str]:
-        """Return the ISO timestamp recorded at the start of the last completed export.
-
-        Only set when ``status = completed``.  Used to build an incremental filter
-        so the next run fetches only traces created after this point.
-        """
+        """Return the start time of the last successful export, including partial runs."""
         row = self._conn.execute(
             "SELECT value FROM status WHERE key = 'last_exported_at'"
+        ).fetchone()
+        return row[0] if row else None
+
+    def get_project_cutoff(self) -> Optional[str]:
+        """Return the ISO 8601 project cutoff or ``None`` if a full scan is needed.
+
+        Legacy ``last_exported_at`` values may come from limited or filtered runs.
+        """
+        row = self._conn.execute(
+            "SELECT value FROM status WHERE key = 'project_cutoff'"
         ).fetchone()
         return row[0] if row else None
 
@@ -147,14 +152,12 @@ class ExportManifest:
                 (format,),
             )
 
-    def complete(self, export_start_time: str) -> None:
-        """Mark the export as fully completed.
+    def complete(self, export_start_time: str, *, covers_project: bool = False) -> None:
+        """Record the ISO 8601 ``export_start_time`` as ``last_exported_at``.
 
-        ``export_start_time`` (ISO string, recorded before the first API call) is
-        stored as ``last_exported_at`` so the next run can use it as an incremental
-        cutoff.  Using the start time (rather than the completion time) ensures that
-        any trace created while the export was running is included in the next run's
-        window.
+        Only ``covers_project=True`` advances the project cutoff to that time.
+        Using the start time keeps traces created during the export in the
+        next incremental scan.
         """
         self._flush()
         with self._conn:
@@ -169,6 +172,11 @@ class ExportManifest:
                 "INSERT OR REPLACE INTO status(key, value) VALUES ('last_exported_at', ?)",
                 (export_start_time,),
             )
+            if covers_project:
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO status(key, value) VALUES ('project_cutoff', ?)",
+                    (export_start_time,),
+                )
 
     def reset(self) -> None:
         """Discard all tracked state (used by ``--force``)."""

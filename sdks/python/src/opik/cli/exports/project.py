@@ -847,32 +847,6 @@ def export_traces(
                 # No more traces to process
                 break
 
-            # Fast-path: on the first page, compare the API's total trace count
-            # against how many we already have.  If the API reports no more traces
-            # than we've already downloaded, every trace is present locally and we
-            # can skip scanning the remaining pages entirely.
-            # Skip this optimisation when a filter is active: api_total then
-            # reflects only filtered traces, while already_downloaded may contain
-            # traces from a prior unfiltered export, making the comparison
-            # unreliable and causing new filtered traces to be silently missed.
-            if (
-                current_page == 1
-                and not force
-                and already_downloaded
-                and not filter_string
-            ):
-                api_total = getattr(trace_page, "total", None)
-                if api_total is not None and api_total <= len(already_downloaded):
-                    skipped_count = api_total
-                    if debug:
-                        debug_print(
-                            f"DEBUG: Fast-path exit — API total={api_total}, "
-                            f"already_downloaded={len(already_downloaded)}; "
-                            "no new traces to fetch",
-                            debug,
-                        )
-                    break
-
             if progress and task is not None:
                 progress.update(
                     task,
@@ -1084,21 +1058,13 @@ def export_single_project(
                     "discarding existing manifest and re-downloading.[/yellow]"
                 )
                 manifest.reset()
-            elif manifest.is_completed:
-                last_exported_at = manifest.get_last_exported_at()
-                if last_exported_at and debug:
-                    debug_print(
-                        f"DEBUG: Previous export completed at {last_exported_at}; "
-                        "using incremental filter",
-                        debug,
-                    )
             elif manifest.is_in_progress:
                 completed = manifest.downloaded_count()
                 console.print(
                     f"[yellow]Resuming interrupted export "
                     f"({completed} trace(s) already downloaded).[/yellow]"
                 )
-            else:
+            elif not manifest.is_completed:
                 # Brand-new manifest (status = not_started).  Trace files may already
                 # exist on disk from a previous run that predates the manifest feature.
                 # Seed the manifest from the filesystem so those files aren't re-downloaded.
@@ -1115,30 +1081,15 @@ def export_single_project(
                         if trace_id:
                             manifest.mark_trace_downloaded(trace_id)
                     manifest.save()
-                    # Mark as completed using the newest file's mtime as the cutoff.
-                    # This lets the incremental filter kick in for the current run too,
-                    # avoiding a full API page-scan when all traces are already on disk.
-                    newest_mtime = max(p.stat().st_mtime for p in existing)
-                    seed_time = datetime.fromtimestamp(
-                        newest_mtime, tz=timezone.utc
-                    ).isoformat()
-                    manifest.complete(seed_time)
-                    if debug:
-                        debug_print(
-                            f"DEBUG: Seeded manifest from filesystem; marking completed "
-                            f"with cutoff {seed_time}",
-                            debug,
-                        )
 
-        # Build incremental filter when the previous export completed successfully.
         # Use created_at (set by the backend at ingestion) rather than start_time
         # (set by the SDK) because created_at is monotonically increasing.
         effective_filter = filter_string
         if not force and manifest.is_completed:
-            last_exported_at = manifest.get_last_exported_at()
-            if last_exported_at:
+            project_cutoff = manifest.get_project_cutoff()
+            if project_cutoff:
                 try:
-                    cutoff_dt = datetime.fromisoformat(last_exported_at) - timedelta(
+                    cutoff_dt = datetime.fromisoformat(project_cutoff) - timedelta(
                         minutes=5
                     )
                     cutoff_str = cutoff_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1155,7 +1106,7 @@ def export_single_project(
                 except (ValueError, TypeError) as e:
                     if debug:
                         debug_print(
-                            f"DEBUG: Could not parse last_exported_at '{last_exported_at}': {e}; "
+                            f"DEBUG: Could not parse project_cutoff '{project_cutoff}': {e}; "
                             "falling back to full fetch",
                             debug,
                         )
@@ -1183,7 +1134,10 @@ def export_single_project(
         # Leaving it in_progress on failure means the next run resumes from where
         # this one left off rather than skipping traces that were never written.
         if not traces_had_errors:
-            manifest.complete(export_start_time)
+            manifest.complete(
+                export_start_time,
+                covers_project=max_results is None and not filter_string,
+            )
 
         # Project export only exports traces - datasets and prompts must be exported separately
         project_exported = 1 if (traces_exported > 0 or traces_skipped > 0) else 0
