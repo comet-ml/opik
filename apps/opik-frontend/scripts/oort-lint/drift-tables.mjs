@@ -1,3 +1,4 @@
+import { changesTable } from "./drift-changes.mjs";
 import { CHECKS, number, readableDate } from "./oort-report.mjs";
 
 const TOP_PARTS = 3;
@@ -29,8 +30,9 @@ const code = (text) => `\`${text.replace(/[`|\\\r\n]/g, "_")}\``;
 
 // The job finds a table by its widget's title. Renaming the widget in Opik
 // stops its updates, renaming the dashboard doesn't.
-export function tablesOf(report) {
+export function tablesOf(report, before) {
   return {
+    "What changed": changesTable(before, report),
     "Where most of them are": table(
       "Part of Opik",
       report.date,
@@ -87,14 +89,10 @@ async function allDashboards(projectId, call) {
   }
 }
 
-export async function refreshTables(report, projectName, call) {
-  const tables = tablesOf(report);
+export async function refreshTables(report, before, projectId, call) {
+  const tables = tablesOf(report, before);
   const missing = new Set(Object.keys(tables));
-  const { id } = await call("/v1/private/projects/retrieve", {
-    method: "POST",
-    body: JSON.stringify({ name: projectName }),
-  });
-  for (const dashboard of await allDashboards(id, call)) {
+  for (const dashboard of await allDashboards(projectId, call)) {
     const { config, found } = withTables(dashboard.config, tables);
     if (!found.size) continue;
     await call(`/v1/private/insights-views/${dashboard.id}`, {

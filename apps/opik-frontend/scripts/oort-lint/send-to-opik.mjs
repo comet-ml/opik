@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { v7 as uuidv7 } from "uuid";
+import { reportToCompareWith, slackMessage } from "./drift-changes.mjs";
 import { refreshTables } from "./drift-tables.mjs";
 import {
   CHECKS,
@@ -175,12 +176,14 @@ export async function send(
 }
 
 export async function main(argv, env) {
-  const file = argv[0];
+  const [file, slackFile] = argv;
   if (!file) {
     console.log(
-      "Usage: node scripts/oort-lint/send-to-opik.mjs <report.json>\n\n" +
+      "Usage: node scripts/oort-lint/send-to-opik.mjs <report.json> [<slack.json>]\n\n" +
         "Logs the drift report as one trace with a feedback score per number, so the\n" +
-        "project's charts show each one over time. Reads OPIK_API_KEY, OPIK_WORKSPACE,\n" +
+        "project's charts show each one over time. Then updates the tables on the\n" +
+        "project's dashboards, and writes a Slack message to slack.json if it's given.\n" +
+        "Reads OPIK_API_KEY, OPIK_WORKSPACE,\n" +
         `OPIK_URL_OVERRIDE (default ${DEFAULT_URL}) and OPIK_PROJECT_NAME (default ${DEFAULT_PROJECT}).`,
     );
     return 2;
@@ -218,9 +221,19 @@ export async function main(argv, env) {
   // The report is saved by now. Failing here would invite a re-run, and that
   // would save it twice.
   try {
-    await refreshTables(report, config.projectName, async (route, request) =>
-      (await send(config, route, request)).json(),
-    );
+    const call = async (route, request) =>
+      (await send(config, route, request)).json();
+    const project = await call("/v1/private/projects/retrieve", {
+      method: "POST",
+      body: JSON.stringify({ name: config.projectName }),
+    });
+    const before = await reportToCompareWith(report, project.id, call);
+    if (slackFile) {
+      const dashboards = `${config.url.replace(/\/api$/, "")}/${config.workspace}/projects/${project.id}/dashboards`;
+      const text = slackMessage(before, report, dashboards);
+      writeFileSync(slackFile, JSON.stringify({ text }));
+    }
+    await refreshTables(report, before, project.id, call);
     console.log("Updated the tables on the dashboards.");
   } catch (error) {
     console.log(
