@@ -994,6 +994,9 @@ navigation:
               - page: Portkey
                 path: ./docs-v2/integrations/portkey.mdx
                 slug: portkey
+              - page: SpicyAPI
+                path: ./docs-v2/integrations/spicyapi.mdx
+                slug: spicyapi
               - page: Straitly
                 path: ./docs-v2/integrations/straitly.mdx
                 slug: straitly
