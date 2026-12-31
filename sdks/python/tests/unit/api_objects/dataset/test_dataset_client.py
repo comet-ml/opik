@@ -824,6 +824,58 @@ def test_delete__content_hash_shared_by_a_surviving_item__reinsert_is_deduplicat
     )
 
 
+def test_update__item_reverted_to_its_earlier_content__revert_is_sent():
+    capture = UploadCapture()
+    dataset = make_dataset(Dataset, Mock(), capture)
+    item_id = "0199a5b4-8f2e-7c3d-9a1b-2c3d4e5f6a7b"
+
+    dataset.insert([{"id": item_id, "input": {"key": "original"}}])
+    dataset.update([{"id": item_id, "input": {"key": "updated"}}])
+    dataset.update([{"id": item_id, "input": {"key": "original"}}])
+
+    assert _sent_inputs(capture) == ["original", "updated", "original"]
+
+
+def test_update__earlier_content_moves_to_another_item_in_the_same_call__both_sent():
+    capture = UploadCapture()
+    dataset = make_dataset(Dataset, Mock(), capture)
+    first_id = "0199a5b4-8f2e-7c3d-9a1b-2c3d4e5f6a01"
+    second_id = "0199a5b4-8f2e-7c3d-9a1b-2c3d4e5f6a02"
+
+    dataset.insert(
+        [
+            {"id": first_id, "input": {"key": "a"}},
+            {"id": second_id, "input": {"key": "b"}},
+        ]
+    )
+    dataset.update(
+        [
+            {"id": first_id, "input": {"key": "c"}},
+            {"id": second_id, "input": {"key": "a"}},
+        ]
+    )
+
+    assert _sent_inputs(capture, first_request=1) == ["c", "a"]
+
+
+def test_update__content_hash_shared_by_another_item__reinsert_is_deduplicated():
+    """Moving one of two same-content items off the content must not drop its hash."""
+    capture = _StoringCapture()
+    dataset = make_dataset(Dataset, Mock(), capture)
+    first = {"id": "0199a5b4-8f2e-7c3d-9a1b-2c3d4e5f6a01", "input": {"key": "same"}}
+    second = {"id": "0199a5b4-8f2e-7c3d-9a1b-2c3d4e5f6a02", "input": {"key": "same"}}
+
+    with _serve_stored_items(capture):
+        dataset.insert([first, second], deduplication=False)
+        dataset.update([{"id": first["id"], "input": {"key": "other"}}])
+        assert capture.request_count == 2
+        dataset.insert([{"input": {"key": "same"}}])
+
+    assert capture.request_count == 2, (
+        "The second item still stores the content, so the re-insert must be deduplicated"
+    )
+
+
 def test_insert__succeeded__next_deduplicated_insert_does_not_resync():
     capture = _StoringCapture()
     dataset = make_dataset(Dataset, Mock(), capture)

@@ -15,7 +15,6 @@ from typing import (
     Iterator,
     List,
     Optional,
-    Set,
     TYPE_CHECKING,
     Tuple,
 )
@@ -522,7 +521,8 @@ class Dataset(DatasetExportOperations):
         self._url_override = url_override
 
         self._id_to_hash: Dict[str, str] = {}
-        self._hashes: Set[str] = set()
+        # How many stored items hold each content hash.
+        self._hashes: collections.Counter[str] = collections.Counter()
         # True when the local hash cache is consistent with the backend.
         # Directly-constructed Datasets (create_dataset, test-suite helpers,
         # unit tests) start synced — there's nothing on the backend we haven't
@@ -822,10 +822,18 @@ class Dataset(DatasetExportOperations):
                         item_hash,
                     )
                     continue
-                self._hashes.add(item_hash)
                 # Keyed the way the item is sent, so a later delete by the id the backend
                 # returns finds the hash this pass cached.
-                self._id_to_hash[identifiers.canonical_id(item.id)] = item_hash
+                item_id = identifiers.canonical_id(item.id)
+                previous_hash = self._id_to_hash.get(item_id)
+                if previous_hash is not None:
+                    # An update moves the item off its earlier content, which must stop
+                    # counting as a duplicate unless another item still holds it.
+                    self._hashes[previous_hash] -= 1
+                    if self._hashes[previous_hash] <= 0:
+                        del self._hashes[previous_hash]
+                self._hashes[item_hash] += 1
+                self._id_to_hash[item_id] = item_hash
             yield item
 
     def _item_payload(self, item: dataset_item.DatasetItem) -> Dict[str, Any]:
@@ -1197,12 +1205,12 @@ class Dataset(DatasetExportOperations):
         LOGGER.debug("Start hash sync in dataset")
 
         self._id_to_hash = {}
-        self._hashes = set()
+        self._hashes = collections.Counter()
 
         for item in self.__internal_api__stream_items_as_dataclasses__():
             item_hash = item.content_hash()
             self._id_to_hash[identifiers.canonical_id(item.id)] = item_hash
-            self._hashes.add(item_hash)
+            self._hashes[item_hash] += 1
 
         self._hashes_synced = True
         LOGGER.debug("Finish hash sync in dataset")
@@ -1324,10 +1332,10 @@ class Dataset(DatasetExportOperations):
             # indefinitely, since the cache is only refilled once cleared.
             self._dataset_items_count = None
             if completed:
-                # Several ids can share one content hash. Rebuild the set from the
+                # Several ids can share one content hash. Recount them from the
                 # surviving ids, or deleting one item would drop a hash another stored
                 # item still matches and the next insert would duplicate its content.
-                self._hashes = set(self._id_to_hash.values())
+                self._hashes = collections.Counter(self._id_to_hash.values())
             else:
                 # A batch that raised may still have been applied by the backend, so the
                 # cache can no longer be trusted; re-sync before the next deduplicated
