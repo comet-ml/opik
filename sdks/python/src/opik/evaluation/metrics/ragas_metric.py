@@ -29,6 +29,9 @@ class RagasMetricWrapper(base_metric.BaseMetric):
         self._required_fields = ragas_metric.required_columns[
             ragas_metrics.MetricType.SINGLE_TURN.name
         ]
+        self._sample_fields = ragas_metric.get_required_columns(with_optional=True)[
+            ragas_metrics.MetricType.SINGLE_TURN.name
+        ]
 
     def _create_ragas_single_turn_sample(
         self, input_dict: Dict[str, Any]
@@ -42,7 +45,11 @@ class RagasMetricWrapper(base_metric.BaseMetric):
         if "response" not in input_dict and "output" in input_dict:
             input_dict["response"] = input_dict["output"]
 
-        sample_dict = {}
+        sample_dict = {
+            field: input_dict[field]
+            for field in self._sample_fields
+            if field in input_dict
+        }
         missing_arguments = []
         for field in self._required_fields:
             try:
