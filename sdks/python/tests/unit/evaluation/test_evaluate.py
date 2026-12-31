@@ -27,6 +27,7 @@ from opik.evaluation.resume import checkpoint as resume_checkpoint
 from opik.evaluation.models import (
     AnthropicChatModel,
     LangchainChatModel,
+    LiteLLMChatModel,
     OpikBaseModel,
     models_factory,
 )
@@ -89,7 +90,7 @@ def create_mock_model(
         Tuple of (mock_models_factory_get, mock_model)
     """
     mock_models_factory_get = mock.Mock()
-    mock_model = mock.Mock()
+    mock_model = mock.Mock(spec=LiteLLMChatModel)
     mock_model.model_name = model_name
     mock_model.generate_provider_response.return_value = mock.Mock(
         choices=[mock.Mock(message=mock.Mock(content=response_content))]
@@ -1533,7 +1534,7 @@ def test_evaluate_prompt_happyflow(
     mock_get_experiment_url_by_id.return_value = "any_url"
 
     mock_models_factory_get = mock.Mock()
-    mock_model = mock.Mock()
+    mock_model = mock.Mock(spec=LiteLLMChatModel)
     mock_model.model_name = MODEL_NAME
     mock_model.generate_provider_response.return_value = mock.Mock(
         choices=[mock.Mock(message=mock.Mock(content="Hello, world!"))]
@@ -1834,6 +1835,29 @@ def langchain_model():
         yield LangchainChatModel(engine, track=False)
 
 
+class CustomModel(OpikBaseModel):
+    def generate_string(self, input, response_format=None, **kwargs):
+        raise NotImplementedError
+
+    def generate_provider_response(self, messages, **kwargs):
+        return types.SimpleNamespace(
+            choices=[
+                types.SimpleNamespace(
+                    message=types.SimpleNamespace(content="Hello, world!")
+                )
+            ]
+        )
+
+
+class CustomChatModel(CustomModel):
+    def generate_provider_response(self, messages, **kwargs):
+        return {"text": "Hello, world!"}
+
+    def generate_chat_completion(self, messages, response_format=None, **kwargs):
+        response = self.generate_provider_response(messages, **kwargs)
+        return {"role": "assistant", "content": response["text"]}
+
+
 def evaluate_prompt_on_one_item(
     model: OpikBaseModel,
 ) -> evaluation_result.EvaluationResult:
@@ -1873,6 +1897,13 @@ def test_evaluate_prompt__response_without_choices__model_text_is_scored(
         "output": "Hello, world!",
     }
     assert test_result.score_results[0].value == 1.0
+
+
+@pytest.mark.parametrize("model_class", [CustomModel, CustomChatModel])
+def test_evaluate_prompt__custom_model__model_text_is_scored(fake_backend, model_class):
+    result = evaluate_prompt_on_one_item(model_class("custom-model"))
+
+    assert result.test_results[0].score_results[0].value == 1.0
 
 
 def test_evaluate_prompt__reply_has_only_tool_calls__output_is_none(
@@ -2345,7 +2376,7 @@ def test_evaluate_prompt__with_random_sampling__happy_flow(
     mock_get_experiment_url_by_id.return_value = "any_url"
 
     mock_models_factory_get = mock.Mock()
-    mock_model = mock.Mock()
+    mock_model = mock.Mock(spec=LiteLLMChatModel)
     mock_model.model_name = MODEL_NAME
     mock_model.generate_provider_response.return_value = mock.Mock(
         choices=[mock.Mock(message=mock.Mock(content="Hello, world!"))]
@@ -2903,7 +2934,7 @@ def test_evaluate_prompt__2_trials_lead_to_2_experiment_items_per_dataset_item(
     mock_get_experiment_url_by_id.return_value = "any_url"
 
     mock_models_factory_get = mock.Mock()
-    mock_model = mock.Mock()
+    mock_model = mock.Mock(spec=LiteLLMChatModel)
     mock_model.model_name = "some-model-name"
     mock_model.generate_provider_response.return_value = mock.Mock(
         choices=[mock.Mock(message=mock.Mock(content="Hello, world!"))]

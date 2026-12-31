@@ -41,13 +41,7 @@ from .suite_evaluators.llm_judge import (
     metric as suite_evaluators_llm_judge_metric,
     strategy_selector as suite_evaluators_strategy,
 )
-from .models import (
-    AnthropicChatModel,
-    LangchainChatModel,
-    ModelCapabilities,
-    base_model,
-    models_factory,
-)
+from .models import LiteLLMChatModel, ModelCapabilities, base_model, models_factory
 from .scorers import scorer_function, scorer_wrapper_metric
 from .types import (
     ErrorTolerance,
@@ -992,6 +986,17 @@ def evaluate_experiment(
     return evaluation_result_
 
 
+def _should_use_chat_completion(model: base_model.OpikBaseModel) -> bool:
+    # A provider response can have any shape, so it's read directly only for
+    # LiteLLM, where a reply with no content must not stop the evaluation, and for
+    # custom models that don't implement `generate_chat_completion`.
+    return (
+        not isinstance(model, LiteLLMChatModel)
+        and type(model).generate_chat_completion
+        is not base_model.OpikBaseModel.generate_chat_completion
+    )
+
+
 def _build_prompt_evaluation_task(
     model: base_model.OpikBaseModel, messages: List[Dict[str, Any]]
 ) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
@@ -1036,8 +1041,7 @@ def _build_prompt_evaluation_task(
             template_type=template_type_override,
         )
 
-        # Their provider responses have no OpenAI-style `choices`.
-        if isinstance(model, (AnthropicChatModel, LangchainChatModel)):
+        if _should_use_chat_completion(model):
             message = model.generate_chat_completion(
                 messages=cast(List[base_model.ConversationDict], processed_messages)
             )

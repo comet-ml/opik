@@ -5,7 +5,7 @@ from opik import evaluation
 from opik import url_helpers
 from opik.api_objects import opik_client
 from opik.api_objects.dataset import dataset_item
-from opik.evaluation.models import models_factory
+from opik.evaluation.models import LiteLLMChatModel, models_factory
 
 
 def _extract_experiment_name_from_call_args(call_args: Any) -> Optional[str]:
@@ -424,7 +424,7 @@ def test_evaluate_prompt__with_experiment_name_prefix__generates_name_with_prefi
     mock_get_experiment_url_by_id.return_value = "any_url"
 
     mock_models_factory_get = mock.Mock()
-    mock_model = mock.Mock()
+    mock_model = mock.Mock(spec=LiteLLMChatModel)
     mock_model.model_name = MODEL_NAME
     mock_model.generate_provider_response.return_value = mock.Mock(
         choices=[mock.Mock(message=mock.Mock(content="Hello, world!"))]
@@ -500,7 +500,7 @@ def test_evaluate_prompt__with_experiment_name_prefix_and_experiment_name__exper
     mock_get_experiment_url_by_id.return_value = "any_url"
 
     mock_models_factory_get = mock.Mock()
-    mock_model = mock.Mock()
+    mock_model = mock.Mock(spec=LiteLLMChatModel)
     mock_model.model_name = MODEL_NAME
     mock_model.generate_provider_response.return_value = mock.Mock(
         choices=[mock.Mock(message=mock.Mock(content="Hello, world!"))]
@@ -579,7 +579,7 @@ def test_evaluate_prompt__with_experiment_name_prefix_only__generates_unique_nam
     mock_get_experiment_url_by_id.return_value = "any_url"
 
     mock_models_factory_get = mock.Mock()
-    mock_model = mock.Mock()
+    mock_model = mock.Mock(spec=LiteLLMChatModel)
     mock_model.model_name = MODEL_NAME
     mock_model.generate_provider_response.return_value = mock.Mock(
         choices=[mock.Mock(message=mock.Mock(content="Hello, world!"))]
@@ -658,7 +658,7 @@ def test_evaluate_prompt__without_experiment_name_prefix_or_name__generates_defa
     mock_get_experiment_url_by_id.return_value = "any_url"
 
     mock_models_factory_get = mock.Mock()
-    mock_model = mock.Mock()
+    mock_model = mock.Mock(spec=LiteLLMChatModel)
     mock_model.model_name = MODEL_NAME
     mock_model.generate_provider_response.return_value = mock.Mock(
         choices=[mock.Mock(message=mock.Mock(content="Hello, world!"))]
@@ -733,7 +733,7 @@ def test_evaluate_prompt__with_experiment_name_prefix__multiple_calls_generate_u
     mock_get_experiment_url_by_id.return_value = "any_url"
 
     mock_models_factory_get = mock.Mock()
-    mock_model = mock.Mock()
+    mock_model = mock.Mock(spec=LiteLLMChatModel)
     mock_model.model_name = MODEL_NAME
     mock_model.generate_provider_response.return_value = mock.Mock(
         choices=[mock.Mock(message=mock.Mock(content="Hello, world!"))]
