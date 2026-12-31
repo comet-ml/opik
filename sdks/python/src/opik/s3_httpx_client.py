@@ -14,7 +14,7 @@ POOL_TIMEOUT_SECONDS = 20
 RETRYABLE_STATUS_CODES = frozenset({500, 502, 503, 504})
 RETRYABLE_CONNECTION_ERRORS = (
     httpx.RemoteProtocolError,  # handle retries for expired connections
-    httpx.ConnectError,
+    httpx.NetworkError,  # refused, reset or broken connections
     httpx.TimeoutException,
 )
 

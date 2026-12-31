@@ -32,8 +32,10 @@ def _allowed_to_retry(exception: Exception) -> bool:
     if isinstance(
         exception,
         (
+            # A retry can resend a request that the server already processed. The SDK
+            # sets the trace and span ids, so the server keeps one copy of them.
             httpx.RemoteProtocolError,  # handle retries for expired connections
-            httpx.ConnectError,
+            httpx.NetworkError,  # refused, reset or broken connections
             httpx.TimeoutException,
         ),
     ):
