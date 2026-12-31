@@ -122,7 +122,10 @@ def test_streamer__batching_disabled__messages_that_support_batching_are_process
             use_attachment_extraction=False,
             file_uploader=fake_file_upload_manager,
             max_queue_size=None,
-            fallback_replay_manager=mock.Mock(flush=mock.Mock(return_value=True)),
+            fallback_replay_manager=mock.Mock(
+                flush=mock.Mock(return_value=True),
+                has_no_failed_messages=mock.Mock(return_value=True),
+            ),
         )
 
         for obj in objects:

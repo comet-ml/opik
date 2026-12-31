@@ -49,12 +49,22 @@ class FlushReporter:
             dropped_items=dropped_items,
             failures=tuple(failures),
         )
-        if not result.success:
+        if result.dropped_messages > 0:
             LOGGER.error(
                 "Opik flush completed with data loss: %d message(s) / %d item(s) "
                 "dropped, %d still queued. Inspect Opik.last_flush_result for details.",
                 result.dropped_messages,
                 result.dropped_items,
+                result.remaining_queue_size,
+            )
+        elif not result.flushed:
+            # Nothing was dropped: whatever did not make it is still queued or
+            # parked for replay, and a later flush or the background replay can
+            # still deliver it.
+            LOGGER.warning(
+                "Opik flush did not finish: %d message(s) still queued. Messages "
+                "not delivered yet are kept and waiting for retry; nothing was "
+                "dropped.",
                 result.remaining_queue_size,
             )
         return result
