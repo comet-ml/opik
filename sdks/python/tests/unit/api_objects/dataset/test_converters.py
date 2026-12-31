@@ -92,6 +92,23 @@ def test_from_pandas__nullable_int_column_with_missing_value__ints_are_kept():
     assert type(contents[0]["input"]) is int
 
 
+def test_from_pandas__datetime_column_with_missing_value__missing_cell_is_skipped():
+    # A blank cell in a datetime column is pd.NaT, which is neither NaN nor pd.NA.
+    dataframe = pd.DataFrame(
+        {
+            "answered_at": pd.to_datetime(["2026-01-05", None]),
+            "latency": pd.to_timedelta([None, "1s"]),
+        }
+    )
+
+    items = converters.from_pandas(dataframe, keys_mapping={}, ignore_keys=[])
+
+    assert [item.get_content() for item in items] == [
+        {"answered_at": pd.Timestamp("2026-01-05")},
+        {"latency": pd.Timedelta("1s")},
+    ]
+
+
 def test_from_pandas__only_input_presented_in_dataframe__items_are_constructed_with_default_values_for_missing_fields():
     data_for_dataframe = {
         "input": [{"input-key-1": "input-1"}, {"input-key-2": "input-2"}],
