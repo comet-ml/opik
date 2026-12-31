@@ -1052,7 +1052,7 @@ class TestLocalChosenButNotRunning:
 
         assert questions == [
             "  No Opik answered at http://localhost:5173/. "
-            "Use Opik Cloud instead? [Y/n]: "
+            "Use Opik Cloud instead? (n: enter another address) [Y/n]: "
         ]
         assert configured["use_local"] is False
         assert configured["url"] == configure_cli.opik_configure.OPIK_BASE_URL_CLOUD

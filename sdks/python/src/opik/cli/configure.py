@@ -2,7 +2,7 @@
 
 import os
 import urllib.parse
-from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Literal, Mapping, Optional, Tuple
 
 import click
 
@@ -337,9 +337,11 @@ class Progress:
     def __init__(self) -> None:
         self.stage = self.DEPLOYMENT
         self.deployment: Optional[str] = None
-        #: What came of offering Opik Cloud for a local Opik that is not running:
-        #: `not_offered`, `offered` (quit there), `accepted` or `declined`.
-        self.cloud_offer = "not_offered"
+        #: What came of offering Opik Cloud for a local Opik that is not running.
+        #: It stays `offered` when the user quits at the question.
+        self.cloud_offer: Literal["not_offered", "offered", "accepted", "declined"] = (
+            "not_offered"
+        )
         #: Run `opik mcp configure` once this command has reported.
         self.redirect_to_mcp = False
 
@@ -425,7 +427,7 @@ def run_interactive_configure(
         progress.cloud_offer = "offered"
         if interactive_helpers.ask_user_for_approval(
             f"No Opik answered at {opik_configure.OPIK_BASE_URL_LOCAL}. "
-            "Use Opik Cloud instead?"
+            "Use Opik Cloud instead? (n: enter another address)"
         ):
             deployment_type_choice = interactive_helpers.DeploymentType.CLOUD
             progress.deployment = deployment_type_choice.name.lower()
