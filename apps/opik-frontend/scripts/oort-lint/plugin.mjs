@@ -1,8 +1,9 @@
 // Not after a letter, "/", "}" or "&": those are link anchors and HTML entities.
 export const HEX =
   /(?<![\w/}&])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g;
+// Leaves out hex colors such as bg-[#89deff], which HEX already reports.
 export const ARBITRARY =
-  /\b(?:text|bg|border|fill|stroke|(?:min-|max-)?[wh]|p[xytrbl]?|m[xytrbl]?|gap|rounded|leading)-\[(?!var\(|calc\(|min\(|--)(?![^\]\s]*var\()[^\]\s]*\]?/g;
+  /\b(?:text|bg|border|fill|stroke|(?:min-|max-)?[wh]|p[xytrbl]?|m[xytrbl]?|gap|rounded|leading)-\[(?!var\(|calc\(|min\(|--|#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\])(?![^\]\s]*var\()[^\]\s]*\]?/g;
 export const LIGHT_SLATE = /text-light-slate/g;
 const SOMETHING_WENT_WRONG = /^Something went wrong/;
 const WRONG_TERMS = [

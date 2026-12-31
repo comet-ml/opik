@@ -1,0 +1,63 @@
+name: Oort Drift Report
+run-name: "Oort Drift Report ${{ github.ref_name }} by @${{ github.actor }}"
+permissions:
+  contents: read
+# No pull_request trigger: the Opik key is a secret, and this repo takes PRs from forks.
+on:
+  push:
+    branches:
+      - 'main'
+    paths:
+      - "apps/opik-frontend/src/**"
+      - "apps/opik-frontend/scripts/oort-lint/**"
+      - "apps/opik-frontend/.oxlintrc.oort.json"
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  report:
+    name: Count design drift on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/opik-frontend
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: apps/opik-frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Count drift
+        run: >-
+          node scripts/oort-lint/oort-report.mjs
+          --json "$RUNNER_TEMP/oort-drift.json"
+          --markdown "$RUNNER_TEMP/oort-drift.md"
+
+      - name: Write the summary
+        run: cat "$RUNNER_TEMP/oort-drift.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # A manual run on another branch would mix that branch's numbers into main's chart.
+      - name: Send to Opik
+        if: github.ref == 'refs/heads/main'
+        env:
+          OPIK_API_KEY: ${{ secrets.OORT_OPIK_API_KEY }}
+          OPIK_WORKSPACE: ${{ vars.OORT_OPIK_WORKSPACE }}
+          OPIK_URL_OVERRIDE: ${{ vars.OORT_OPIK_URL }}
+          OPIK_PROJECT_NAME: ${{ vars.OORT_OPIK_PROJECT }}
+        run: node scripts/oort-lint/send-to-opik.mjs "$RUNNER_TEMP/oort-drift.json"
