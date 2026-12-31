@@ -34,6 +34,28 @@ public record ModelPrice(
         @NonNull List<UnitRate> unitRates,
         Set<String> customBuiltInRates) {
 
+    private static final List<Function<ModelPrice, BigDecimal>> RATES = List.of(
+            ModelPrice::inputPrice,
+            ModelPrice::outputPrice,
+            ModelPrice::cacheCreationInputTokenPrice,
+            ModelPrice::cacheReadInputTokenPrice,
+            ModelPrice::cacheCreationInputTokenPriceAbove1hr,
+            ModelPrice::videoOutputPrice,
+            ModelPrice::audioInputCharacterPrice,
+            ModelPrice::inputAudioTokenPrice,
+            ModelPrice::outputAudioTokenPrice,
+            ModelPrice::inputImageTokenPrice,
+            ModelPrice::outputImageTokenPrice,
+            ModelPrice::cacheReadInputAudioTokenPrice,
+            ModelPrice::cacheReadInputImageTokenPrice,
+            ModelPrice::outputReasoningTokenPrice);
+    private static final List<Function<PromptTier, BigDecimal>> TIER_RATES = List.of(
+            PromptTier::inputPrice,
+            PromptTier::outputPrice,
+            PromptTier::cacheCreationInputTokenPrice,
+            PromptTier::cacheReadInputTokenPrice,
+            PromptTier::cacheCreationInputTokenPriceAbove1hr);
+
     /**
      * {@code customBuiltInRates} holds the built-in keys ({@link BuiltInPricedField}) whose rate an organization's
      * custom rate set. Such a rate is flat: unlike the built-in audio and reasoning rates, it doesn't follow prompt tiers.
@@ -136,6 +158,17 @@ public record ModelPrice(
     public boolean hasTokenPrices() {
         return inputPrice.signum() > 0 || outputPrice.signum() > 0 || cacheCreationInputTokenPrice.signum() > 0
                 || cacheReadInputTokenPrice.signum() > 0;
+    }
+
+    /** Whether this price sets each rate {@code other} sets, at any amount, in every prompt-size tier too. */
+    boolean hasEveryRateOf(@NonNull ModelPrice other) {
+        return setsEach(RATES, this, other)
+                && other.promptTiers.stream().allMatch(tier -> promptTiers.stream()
+                        .anyMatch(own -> own.threshold() == tier.threshold() && setsEach(TIER_RATES, own, tier)));
+    }
+
+    private static <T> boolean setsEach(List<Function<T, BigDecimal>> rates, T price, T other) {
+        return rates.stream().allMatch(rate -> rate.apply(price).signum() > 0 || rate.apply(other).signum() == 0);
     }
 
     public BigDecimal effectiveCacheReadInputTokenPrice(int totalPromptTokens) {

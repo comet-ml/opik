@@ -170,9 +170,17 @@ const PROVIDER_ALIASES: Record<string, string> = {
   together: "together_ai",
 };
 
-// When a row's own provider files no built-in price for it, the backend falls
-// back to the vendor its name starts with: openai/gpt-4o-mini on openrouter is
-// priced over OpenAI's gpt-4o-mini. A row for any provider has no such base.
+export const canonicalProviderOf = (provider?: string | null) => {
+  const name = text(provider).toLowerCase();
+  return Object.prototype.hasOwnProperty.call(PROVIDER_ALIASES, name)
+    ? PROVIDER_ALIASES[name]
+    : name;
+};
+
+// When a row's own provider files no price under the name without its vendor,
+// the backend looks under the vendor its name starts with: openai/gpt-4o-mini on
+// openrouter is priced over OpenAI's gpt-4o-mini. A row for any provider has no
+// such base.
 export const vendorPriceKeyOf = (
   row: Pick<ModelPriceRow, "model" | "provider">,
 ) => {
@@ -181,7 +189,7 @@ export const vendorPriceKeyOf = (
   const slash = name.indexOf("/");
   if (!provider || slash <= 0) return undefined;
   const prefix = name.slice(0, slash).trim();
-  const vendor = PROVIDER_ALIASES[prefix] ?? prefix;
+  const vendor = canonicalProviderOf(prefix);
   return vendor === provider ? undefined : `${lookupKeyOf(name)}|${vendor}`;
 };
 
