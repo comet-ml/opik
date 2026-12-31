@@ -71,6 +71,7 @@ def _fetch_trace_data(
 
         # Get spans for this trace
         spans = client.search_spans(
+            project_name=project_name,
             trace_id=trace_id,
             max_results=1000,
             truncate=False,
