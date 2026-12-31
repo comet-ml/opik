@@ -2,10 +2,10 @@ package com.comet.opik.domain.evaluators;
 
 import com.comet.opik.api.FeedbackScoreItem;
 import com.comet.opik.api.events.TraceToScoreLlmAsJudge;
-import com.comet.opik.domain.EntityType;
 import jakarta.annotation.Nullable;
 import lombok.Builder;
 import lombok.NonNull;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.List;
 import java.util.UUID;
@@ -21,12 +21,11 @@ import static com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 @Builder
 public record JudgeAnswer(
         @NonNull String workspaceId,
+        @NonNull String workspaceName,
         @NonNull String userName,
         @NonNull UUID projectId,
         @NonNull UUID ruleId,
         @Nullable Integer ruleVersion,
-        @NonNull EntityType entityType,
-        @NonNull UUID entityId,
         @NonNull UUID traceId,
         @NonNull List<? extends FeedbackScoreItem> scores) {
 
@@ -35,12 +34,11 @@ public record JudgeAnswer(
         var trace = message.trace();
         return JudgeAnswer.builder()
                 .workspaceId(message.workspaceId())
+                .workspaceName(StringUtils.defaultIfBlank(message.workspaceName(), message.workspaceId()))
                 .userName(message.userName())
                 .projectId(trace.projectId())
                 .ruleId(message.ruleId())
                 .ruleVersion(message.ruleVersion())
-                .entityType(EntityType.TRACE)
-                .entityId(trace.id())
                 .traceId(trace.id())
                 .scores(scores)
                 .build();

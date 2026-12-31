@@ -330,24 +330,24 @@ class FeedbackScoreServiceImpl implements FeedbackScoreService {
                     })
                     // Scoped to the resolved project, so an entity id that also exists in another project keeps
                     // that project's scores. Unscoped when the entity can't be found.
-                    .flatMap(projectId -> dao.deleteScoreFrom(entityType, entityId, score, projectId.orElse(null))
+                    .flatMap(projectId -> deleteJudgeScoreVersions(entityType, entityId, score, projectId.orElse(null))
+                            .then(Mono.defer(() -> dao.deleteScoreFrom(entityType, entityId, score,
+                                    projectId.orElse(null))))
                             .doOnSuccess(__ -> eventBus.post(new FeedbackScoresDeleted(Set.of(entityId), entityType,
-                                    workspaceId, userName, projectId.orElse(null))))
-                            .then(Mono.defer(() -> deleteJudgeScoreVersions(entityType, entityId, score,
-                                    projectId.orElse(null)))));
+                                    workspaceId, userName, projectId.orElse(null)))));
         });
     }
 
     /**
-     * Last, so a failure here never keeps the visible score; the caller gets the error and can repeat the delete. Only
-     * trace judges have score versions. A delete for an annotation queue only removes what people scored in it, never a
-     * judge's score.
+     * First, because it reads the visible score to know if a judge gave it, and so that a failure here leaves that score
+     * in place and the caller can repeat the delete. Only trace judges have score versions. A delete for an annotation
+     * queue only removes what people scored in it, never a judge's score.
      */
     private Mono<Void> deleteJudgeScoreVersions(EntityType entityType, UUID entityId, DeleteFeedbackScore score,
             UUID projectId) {
         return entityType != EntityType.TRACE || score.sourceQueueId() != null
                 ? Mono.empty()
-                : judgeScoreVersionDAO.deleteByName(entityId, score.name(), score.author(), projectId);
+                : judgeScoreVersionDAO.deleteByVisibleScore(entityId, score.name(), score.author(), projectId);
     }
 
     private Mono<UUID> resolveProjectId(EntityType entityType, UUID entityId) {

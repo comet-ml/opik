@@ -18,7 +18,6 @@ import com.comet.opik.api.resources.utils.resources.RetentionRuleResourceClient;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.api.retention.RetentionPeriod;
-import com.comet.opik.domain.EntityType;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.SpanType;
 import com.comet.opik.domain.TraceDAO;
@@ -1002,12 +1001,11 @@ class RetentionPolicyServiceTest {
                 .build())).block();
         judgeScoreVersionDAO.insert(JudgeAnswer.builder()
                 .workspaceId(workspaceId)
+                .workspaceName("workspace")
                 .userName("user")
                 .projectId(projectId)
                 .ruleId(UUID.randomUUID())
                 .ruleVersion(1)
-                .entityType(EntityType.TRACE)
-                .entityId(traceId)
                 .traceId(traceId)
                 .scores(List.of(FeedbackScoreBatchItem.builder().name("score").value(BigDecimal.ONE).build()))
                 .build()).block();

@@ -331,6 +331,12 @@ judgeAlignment:
   #   included. Sets the UI toggle judge_alignment_enabled for the caller's workspace. Quoted, since a bare * is a YAML
   #   alias
   enabledWorkspaces: "${JUDGE_ALIGNMENT_ENABLED_WORKSPACES:-}"
+  #  Default: 3
+  #  Description: Retries of a judge version's score insert on a transient ClickHouse error, such as a timeout. 0 to 5
+  insertRetries: ${JUDGE_ALIGNMENT_INSERT_RETRIES:-3}
+  #  Default: 500ms
+  #  Description: The wait before the first insert retry; it doubles each time. At most 1s, since the judge's message waits
+  insertBackoff: ${JUDGE_ALIGNMENT_INSERT_BACKOFF:-500ms}
 
 # Custom Charts. The ClickHouse credentials it runs as are in databaseAnalyticsReadOnlyFreeFormExtendedSql instead:
 # those describe a database connection and keep the same shape as the account Agent Insights uses.

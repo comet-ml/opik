@@ -58,6 +58,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
+import org.redisson.api.RedissonReactiveClient;
+import org.redisson.client.codec.StringCodec;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -69,7 +71,6 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.math.BigDecimal;
-import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -88,6 +89,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(DropwizardAppExtensionProvider.class)
 class JudgeScoreVersionsTest {
 
+    private static final String JUDGE_STREAM = "stream_scoring_llm_as_judge";
     private static final String API_KEY = UUID.randomUUID().toString();
     private static final String WORKSPACE_NAME = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(20);
     private static final String WORKSPACE_ID = UUID.randomUUID().toString();
@@ -147,6 +149,7 @@ class JudgeScoreVersionsTest {
     private TraceResourceClient traceClient;
     private TransactionTemplateAsync clickHouseTemplate;
     private OnlineScorePublisher publisher;
+    private RedissonReactiveClient redisClient;
     private JudgeAlignmentConfig judgeAlignment;
 
     private String projectName;
@@ -154,7 +157,8 @@ class JudgeScoreVersionsTest {
 
     @BeforeAll
     void setUpAll(ClientSupport client, TransactionTemplateAsync clickHouseTemplate, OnlineScorePublisher publisher,
-            OpikConfiguration configuration) {
+            OpikConfiguration configuration, RedissonReactiveClient redisClient) {
+        this.redisClient = redisClient;
         this.clickHouseTemplate = clickHouseTemplate;
         this.publisher = publisher;
         this.judgeAlignment = configuration.getJudgeAlignment();
@@ -181,7 +185,7 @@ class JudgeScoreVersionsTest {
         wireMock.server().stop();
     }
 
-    private record Row(UUID projectId, UUID ruleId, int version, String entityType, UUID entityId, UUID traceId,
+    private record Row(UUID projectId, UUID ruleId, int version, UUID traceId,
             String name, BigDecimal value, String reason, String author) {
     }
 
@@ -197,7 +201,7 @@ class JudgeScoreVersionsTest {
         evaluate(trace, judge, "0.5");
         awaitRows(judge, row(trace, judge, 1, "0.5"));
 
-        setVersion(judge, 2);
+        raiseVersion(judge);
         evaluate(trace, judge, "0.9");
 
         awaitRows(judge, row(trace, judge, 1, "0.5"), row(trace, judge, 2, "0.9"));
@@ -208,12 +212,12 @@ class JudgeScoreVersionsTest {
     @Test
     void newTracesAreScoredWithTheCurrentVersion() {
         var judge = createJudge();
-        setVersion(judge, 3);
+        raiseVersion(judge);
         answer("0.7");
 
         var trace = createTrace();
 
-        awaitRows(judge, row(trace, judge, 3, "0.7"));
+        awaitRows(judge, row(trace, judge, 2, "0.7"));
     }
 
     @Test
@@ -290,8 +294,11 @@ class JudgeScoreVersionsTest {
             evaluate(trace, judge, "0.4");
 
             awaitVisibleScore(trace, "0.4");
-            Awaitility.await().during(Duration.ofSeconds(3)).atMost(Duration.ofSeconds(5))
-                    .untilAsserted(() -> verify(llm, times(1)).scoreTrace(any(), any(), any()));
+            // A failed message would stay in the stream and be delivered again, too late for a test to see it.
+            Awaitility.await().atMost(Duration.ofSeconds(10))
+                    .untilAsserted(() -> assertThat(redisClient.getStream(JUDGE_STREAM, StringCodec.INSTANCE).size()
+                            .block()).isZero());
+            verify(llm, times(1)).scoreTrace(any(), any(), any());
         } finally {
             execute("RENAME TABLE judge_score_versions_away TO judge_score_versions");
         }
@@ -308,7 +315,7 @@ class JudgeScoreVersionsTest {
         var judge = createJudge();
         evaluate(trace, judge, "0.4");
         awaitRows(judge, row(trace, judge, 1, "0.4"));
-        setVersion(judge, 2);
+        raiseVersion(judge);
         evaluate(trace, judge, "0.5");
         awaitRows(judge, row(trace, judge, 1, "0.4"), row(trace, judge, 2, "0.5"));
         evaluate(keptTrace, judge, "0.6");
@@ -333,6 +340,74 @@ class JudgeScoreVersionsTest {
 
         assertThat(rows(judge)).containsExactly(row(trace, judge, 1, "0.4"));
         assertThat(visibleScore(trace)).isEqualByComparingTo("0.4");
+    }
+
+    /** The judge's scores are stored under whoever logged the trace, here the same person who scores it. */
+    @Test
+    void deletingTheTraceOwnersScoreKeepsTheJudges() {
+        var trace = createTrace();
+        var judge = createJudge();
+        evaluate(trace, judge, "0.4");
+        awaitRows(judge, row(trace, judge, 1, "0.4"));
+        traceClient.feedbackScores(List.of(FeedbackScoreBatchItem.builder().id(trace)
+                .projectName(projectName).name(SCORE).value(BigDecimal.ONE).source(ScoreSource.UI).build()),
+                API_KEY, WORKSPACE_NAME);
+
+        deleteScore(trace, USER);
+
+        assertThat(rows(judge)).containsExactly(row(trace, judge, 1, "0.4"));
+        assertThat(traceClient.getById(trace, WORKSPACE_NAME, API_KEY).feedbackScores()).isNullOrEmpty();
+    }
+
+    @Test
+    void deletingAnAnnotationQueueScoreKeepsTheJudges() {
+        var trace = createTrace();
+        var judge = createJudge();
+        evaluate(trace, judge, "0.4");
+        awaitRows(judge, row(trace, judge, 1, "0.4"));
+
+        traceClient.deleteTraceFeedbackScore(DeleteFeedbackScore.builder().name(SCORE).author(USER)
+                .sourceQueueId(UUID.randomUUID()).build(), trace, API_KEY, WORKSPACE_NAME);
+
+        assertThat(rows(judge)).containsExactly(row(trace, judge, 1, "0.4"));
+        assertThat(visibleScore(trace)).isEqualByComparingTo("0.4");
+    }
+
+    /** Two people's runs of one version share a row, so deleting the last one's score must not bring the first back. */
+    @Test
+    void deletingTheLastRunOfAVersionDoesNotBringBackAnEarlierOne() {
+        var trace = createTrace();
+        var judge = createJudge();
+        evaluate(trace, judge, "0.4");
+        awaitRows(judge, row(trace, judge, 1, "0.4"));
+        answer("0.6");
+        requestEvaluation(trace, judge, REVIEWER_API_KEY);
+        awaitRows(judge, row(trace, judge, 1, "0.6", REVIEWER));
+
+        deleteScore(trace, REVIEWER);
+
+        assertThat(rows(judge)).isEmpty();
+        assertThat(visibleScore(trace)).isEqualByComparingTo("0.4");
+    }
+
+    @Test
+    void aFailedVersionDeleteKeepsTheVisibleScore() {
+        var trace = createTrace();
+        var judge = createJudge();
+        evaluate(trace, judge, "0.4");
+        awaitRows(judge, row(trace, judge, 1, "0.4"));
+        execute("RENAME TABLE judge_score_versions TO judge_score_versions_away");
+        try {
+            traceClient.deleteTraceFeedbackScore(DeleteFeedbackScore.builder().name(SCORE).author(USER).build(), trace,
+                    API_KEY, WORKSPACE_NAME, HttpStatus.SC_INTERNAL_SERVER_ERROR);
+            assertThat(visibleScore(trace)).isEqualByComparingTo("0.4");
+        } finally {
+            execute("RENAME TABLE judge_score_versions_away TO judge_score_versions");
+        }
+
+        deleteScore(trace, USER);
+
+        assertThat(rows(judge)).isEmpty();
     }
 
     @Test
@@ -430,16 +505,8 @@ class JudgeScoreVersionsTest {
                 .build(), API_KEY, HttpStatus.SC_NO_CONTENT).close();
     }
 
-    private void setVersion(UUID judge, int version) {
-        try (var connection = mysql.createConnection("");
-                var statement = connection.prepareStatement(
-                        "UPDATE automation_rule_evaluators SET version = ? WHERE id = ?")) {
-            statement.setInt(1, version);
-            statement.setString(2, judge.toString());
-            assertThat(statement.executeUpdate()).isEqualTo(1);
-        } catch (SQLException exception) {
-            throw new IllegalStateException(exception);
-        }
+    private void raiseVersion(UUID judge) {
+        editPrompt(judge, "Prompt %s {{name}}".formatted(UUID.randomUUID()));
     }
 
     private void evaluate(UUID trace, UUID judge, String score) {
@@ -448,10 +515,13 @@ class JudgeScoreVersionsTest {
     }
 
     private void requestEvaluation(UUID trace, UUID judge) {
+        requestEvaluation(trace, judge, API_KEY);
+    }
+
+    private void requestEvaluation(UUID trace, UUID judge, String apiKey) {
         evaluationClient.evaluateTraces(projectId, ManualEvaluationRequest.builder().projectId(projectId)
                 .entityIds(List.of(trace)).ruleIds(List.of(judge)).entityType(ManualEvaluationEntityType.TRACE).build(),
-                API_KEY,
-                WORKSPACE_NAME);
+                apiKey, WORKSPACE_NAME);
     }
 
     private void answer(String score) {
@@ -480,8 +550,12 @@ class JudgeScoreVersionsTest {
     }
 
     private Row row(UUID trace, UUID judge, int version, String score) {
-        return new Row(projectId, judge, version, "trace", trace, trace, SCORE,
-                new BigDecimal(score).setScale(9), "reason " + score, USER);
+        return row(trace, judge, version, score, USER);
+    }
+
+    private Row row(UUID trace, UUID judge, int version, String score, String author) {
+        return new Row(projectId, judge, version, trace, SCORE,
+                new BigDecimal(score).setScale(9), "reason " + score, author);
     }
 
     private void awaitRows(UUID judge, Row... expected) {
@@ -506,8 +580,6 @@ class JudgeScoreVersionsTest {
                         UUID.fromString(row.get("project_id", String.class)),
                         UUID.fromString(row.get("rule_id", String.class)),
                         row.get("rule_version", Integer.class),
-                        row.get("entity_type", String.class),
-                        UUID.fromString(row.get("entity_id", String.class)),
                         UUID.fromString(row.get("trace_id", String.class)),
                         row.get("name", String.class),
                         row.get("value", BigDecimal.class),
