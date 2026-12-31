@@ -35,6 +35,9 @@ class ConversationTurn(pydantic.BaseModel):
     Args:
         input: The input message of the conversation turn.
         output: The output message of the conversation turn.
+        additional_outputs: Further assistant messages that belong to the same
+            turn, in transcript order. For example, an interim reply followed by
+            the final answer.
     Example:
         >>> conversation_turn = ConversationTurn(
         >>>     input={"role": "user", "content": "Hello!"},
@@ -44,11 +47,14 @@ class ConversationTurn(pydantic.BaseModel):
 
     input: ConversationDict
     output: Optional[ConversationDict]
+    additional_outputs: List[ConversationDict] = pydantic.Field(default_factory=list)
 
     def as_list(self) -> List[ConversationDict]:
-        if self.output is None:
-            return [self.input]
-        return [self.input, self.output]
+        messages = [self.input]
+        if self.output is not None:
+            messages.append(self.output)
+        messages.extend(self.additional_outputs)
+        return messages
 
 
 __all__ = ["ConversationDict", "Conversation", "ConversationTurn"]

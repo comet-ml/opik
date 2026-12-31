@@ -99,3 +99,41 @@ def test_build_conversation_turns__alternating_conversation_unchanged():
         ("U1", "A1"),
         ("U2", "A2"),
     ]
+
+
+def test_build_conversation_turns__consecutive_assistant_messages_kept_in_order():
+    conversation = [
+        {"role": "user", "content": "What is the answer?"},
+        {"role": "assistant", "content": "Looking that up."},
+        {"role": "assistant", "content": "The answer is 42."},
+        {"role": "assistant", "content": "Anything else?"},
+    ]
+    turns = conversation_turns.build_conversation_turns(conversation)
+
+    assert len(turns) == 1
+    assert turns[0].output == conversation[1]
+    assert turns[0].additional_outputs == [conversation[2], conversation[3]]
+    assert [message["content"] for message in turns[0].as_list()] == [
+        "What is the answer?",
+        "Looking that up.",
+        "The answer is 42.",
+        "Anything else?",
+    ]
+
+
+def test_build_conversation_turns__empty_first_assistant_message_keeps_final_answer():
+    conversation = [
+        {"role": "user", "content": "What is the answer?"},
+        {"role": "assistant", "content": ""},
+        {"role": "assistant", "content": "The answer is 42."},
+    ]
+    turns = conversation_turns.build_conversation_turns(conversation)
+
+    assert len(turns) == 1
+    assert turns[0].output == conversation[1]
+    assert turns[0].additional_outputs == [conversation[2]]
+    assert [message["content"] for message in turns[0].as_list()] == [
+        "What is the answer?",
+        "",
+        "The answer is 42.",
+    ]

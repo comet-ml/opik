@@ -787,3 +787,69 @@ def test_score__window_size_one__grades_each_reply_on_its_own_turn(
     assert "Hello!" in prompts[0]
     assert "Hello!" not in prompts[1]
     assert "What's the weather like?" in prompts[1]
+
+
+def test_score__consecutive_assistant_messages__final_reply_is_graded(mock_model):
+    conversation = [
+        {"role": "user", "content": "What is the capital of France?"},
+        {"role": "assistant", "content": "Let me check."},
+        {"role": "assistant", "content": "The capital of France is Paris."},
+    ]
+    mock_model.generate_chat_completion.side_effect = (
+        _all_relevant_responses_side_effect
+    )
+
+    result = ConversationalCoherenceMetric(
+        model=mock_model, include_reason=False, track=False, window_size=1
+    ).score(conversation=conversation)
+
+    prompts = _graded_window_prompts(mock_model.generate_chat_completion.call_args_list)
+    assert len(prompts) == 1
+    assert "Let me check." in prompts[0]
+    assert "The capital of France is Paris." in prompts[0]
+    assert result.value == 1.0
+
+
+def test_score__empty_first_assistant_message__later_reply_is_graded(mock_model):
+    conversation = [
+        {"role": "user", "content": "What is the capital of France?"},
+        {"role": "assistant", "content": ""},
+        {"role": "assistant", "content": "The capital of France is Paris."},
+    ]
+    mock_model.generate_chat_completion.side_effect = (
+        _all_relevant_responses_side_effect
+    )
+
+    result = ConversationalCoherenceMetric(
+        model=mock_model, include_reason=False, track=False, window_size=1
+    ).score(conversation=conversation)
+
+    prompts = _graded_window_prompts(mock_model.generate_chat_completion.call_args_list)
+    assert len(prompts) == 1
+    assert "The capital of France is Paris." in prompts[0]
+    assert result.value == 1.0
+
+
+@pytest.mark.asyncio
+async def test_score__empty_first_assistant_message__later_reply_is_graded__async(
+    mock_model,
+):
+    conversation = [
+        {"role": "user", "content": "What is the capital of France?"},
+        {"role": "assistant", "content": ""},
+        {"role": "assistant", "content": "The capital of France is Paris."},
+    ]
+    mock_model.agenerate_chat_completion.side_effect = (
+        _all_relevant_responses_side_effect
+    )
+
+    result = await ConversationalCoherenceMetric(
+        model=mock_model, include_reason=False, track=False, window_size=1
+    ).ascore(conversation=conversation)
+
+    prompts = _graded_window_prompts(
+        mock_model.agenerate_chat_completion.call_args_list
+    )
+    assert len(prompts) == 1
+    assert "The capital of France is Paris." in prompts[0]
+    assert result.value == 1.0

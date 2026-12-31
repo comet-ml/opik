@@ -9,7 +9,9 @@ def build_conversation_turns(
     """
     Builds a list of conversation turns from a given conversation object by pairing each
     user message with the assistant message that answers it. A turn holds the user's input
-    and, when an assistant message follows it, that message as the output.
+    and, when an assistant message follows it, that message as the output. Further
+    assistant messages that follow before the next user message belong to the same turn
+    and are preserved in transcript order.
 
     Args:
         conversation (types.Conversation): A conversation object containing a list
@@ -32,10 +34,18 @@ def build_conversation_turns(
             if user_input is not None:
                 turns.append(types.ConversationTurn(input=user_input, output=None))
             user_input = message_dict
-        elif message_dict["role"] == "assistant" and user_input is not None:
-            current_turn = types.ConversationTurn(input=user_input, output=message_dict)
-            turns.append(current_turn)
-            user_input = None
+        elif message_dict["role"] == "assistant":
+            if user_input is not None:
+                current_turn = types.ConversationTurn(
+                    input=user_input, output=message_dict
+                )
+                turns.append(current_turn)
+                user_input = None
+            elif turns:
+                # Consecutive assistant messages are one turn's replies. Dropping
+                # the later ones would hide the final answer from conversation
+                # judges whenever an interim or tool-call message came first.
+                turns[-1].additional_outputs.append(message_dict)
 
     # append the last user input if it exists
     if user_input is not None:

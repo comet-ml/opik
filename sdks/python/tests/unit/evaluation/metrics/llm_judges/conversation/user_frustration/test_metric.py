@@ -447,3 +447,54 @@ def test_score__window_size_one__judges_each_turn_on_its_own(
     assert "Hello!" not in prompts[1]
     assert "What's the weather like?" in prompts[1]
     assert "That's helpful, thanks!" in prompts[2]
+
+
+def test_score__consecutive_assistant_messages__all_visible_in_prompt(mock_model):
+    conversation = [
+        {"role": "user", "content": "What is the answer?"},
+        {"role": "assistant", "content": "Let me check."},
+        {"role": "assistant", "content": "The answer is 42."},
+        {"role": "user", "content": "Thanks!"},
+    ]
+    mock_model.generate_chat_completion.side_effect = _no_frustration_side_effect
+
+    metric = UserFrustrationMetric(
+        model=mock_model, include_reason=False, track=False, window_size=2
+    )
+    metric.score(conversation=conversation)
+
+    prompts = [
+        call.kwargs["messages"][-1]["content"]
+        for call in mock_model.generate_chat_completion.call_args_list
+    ]
+    assert any(
+        "Let me check." in prompt and "The answer is 42." in prompt
+        for prompt in prompts
+    )
+
+
+@pytest.mark.asyncio
+async def test_score__consecutive_assistant_messages__all_visible_in_prompt__async(
+    mock_model,
+):
+    conversation = [
+        {"role": "user", "content": "What is the answer?"},
+        {"role": "assistant", "content": "Let me check."},
+        {"role": "assistant", "content": "The answer is 42."},
+        {"role": "user", "content": "Thanks!"},
+    ]
+    mock_model.agenerate_chat_completion.side_effect = _no_frustration_side_effect
+
+    metric = UserFrustrationMetric(
+        model=mock_model, include_reason=False, track=False, window_size=2
+    )
+    await metric.ascore(conversation=conversation)
+
+    prompts = [
+        call.kwargs["messages"][-1]["content"]
+        for call in mock_model.agenerate_chat_completion.call_args_list
+    ]
+    assert any(
+        "Let me check." in prompt and "The answer is 42." in prompt
+        for prompt in prompts
+    )
