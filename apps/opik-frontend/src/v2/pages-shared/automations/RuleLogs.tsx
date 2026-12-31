@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from "react";
-import { flatMap, get, uniq } from "lodash";
+import flatMap from "lodash/flatMap";
+import get from "lodash/get";
+import uniq from "lodash/uniq";
 import md5 from "md5";
 import { FoldVertical, UnfoldVertical } from "lucide-react";
 
