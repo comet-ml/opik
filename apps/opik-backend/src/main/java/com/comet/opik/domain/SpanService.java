@@ -309,6 +309,11 @@ public class SpanService {
         return spanWeeksDAO.findByTraceIds(traceIds).collectList();
     }
 
+    /** The span tree of {@code traceIds} within {@code projectId}, with the spans that carry usage. */
+    Mono<List<SpanUsageNode>> getUsageNodesByTraceIds(@NonNull Set<UUID> traceIds, @NonNull UUID projectId) {
+        return spanDAO.getUsageNodesByTraceIds(traceIds, projectId).collectList();
+    }
+
     private Mono<Project> getProjectById(SpanUpdate spanUpdate) {
         return makeMonoContextAware((userName, workspaceId) -> {
 

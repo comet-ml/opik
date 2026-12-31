@@ -328,7 +328,34 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             Map<String, UUID> traceIdMapper, ProjectIdName project, String integrationName, boolean storeScores) {
         var convertedSpans = OpenTelemetrySpansMapper.toOpikSpans(otelSpans, traceIdMapper, project.name(),
                 integrationName);
-        var opikSpans = OpenTelemetrySpansMapper.withoutDoubleCountedUsage(links.link(convertedSpans));
+        var opikSpans = OpenTelemetrySpansMapper.withoutDoubleCountedUsage(links.link(convertedSpans), List.of());
+        var traceIdsToCheck = OpenTelemetrySpansMapper.traceIdsWithPossibleUsageTotals(opikSpans);
+        if (traceIdsToCheck.isEmpty()) {
+            return writeSpans(otelSpans, opikSpans, links, project, storeScores);
+        }
+        return storedUsageNodes(traceIdsToCheck, project)
+                // The lookup resumes on a ClickHouse client thread: walk the spans on the CPU pool.
+                .flatMap(storedSpans -> Offload.cpu(() -> writeSpans(otelSpans,
+                        OpenTelemetrySpansMapper.withoutDoubleCountedUsage(opikSpans, storedSpans), links, project,
+                        storeScores)))
+                .flatMap(Function.identity());
+    }
+
+    /**
+     * A failed lookup must not drop the request's spans: they are stored with the usage they were sent with. It isn't
+     * retried, so as not to delay the inserts.
+     */
+    private Mono<List<SpanUsageNode>> storedUsageNodes(Set<UUID> traceIds, ProjectIdName project) {
+        return spanService.getUsageNodesByTraceIds(traceIds, project.id())
+                .onErrorResume(error -> {
+                    log.warn("Failed to look up stored spans, usage may be counted twice, projectId '{}', traces '{}'",
+                            project.id(), traceIds.size(), error);
+                    return Mono.just(List.of());
+                });
+    }
+
+    private Mono<Long> writeSpans(List<ParsedOtelSpan> otelSpans, List<Span> opikSpans,
+            OpenTelemetrySpanLinker links, ProjectIdName project, boolean storeScores) {
         var rootSpans = OpenTelemetrySpansMapper.rootSpansByTraceId(opikSpans, links.overriddenTraceIds());
         // The GenAI evaluations of a span become its feedback scores, and those of a root span its trace's: the root
         // becomes the trace. Roots are matched by position, not id, since opik.span_id can repeat an id in a batch;
