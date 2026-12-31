@@ -15,7 +15,6 @@ import com.comet.opik.api.attachment.EntityType;
 import com.comet.opik.api.attachment.MultipartUploadPart;
 import com.comet.opik.api.attachment.StartMultipartUploadRequest;
 import com.comet.opik.api.attachment.StartMultipartUploadResponse;
-import com.comet.opik.api.resources.utils.AWSUtils;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
@@ -25,6 +24,7 @@ import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
+import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.AttachmentResourceClient;
@@ -134,8 +134,15 @@ class AttachmentResourceTest {
                         .redisUrl(REDIS.getRedisURI())
                         .runtimeInfo(wireMock.runtimeInfo())
                         .authCacheTtlInSeconds(null)
+                        // The explicit settings win over the deprecated flag: an S3 API at a custom
+                        // endpoint, with clients talking to it through presigned URLs
                         .isMinIO(false)
-                        .modules(List.of(AWSUtils.testClients(minioUrl)))
+                        .minioUrl(minioUrl)
+                        .customConfigs(List.of(
+                                CustomConfig.builder().key("s3Config.objectStorageProvider").value("s3-compatible")
+                                        .build(),
+                                CustomConfig.builder().key("s3Config.objectStorageTransferMode").value("direct")
+                                        .build()))
                         .build());
     }
 
@@ -231,7 +238,7 @@ class AttachmentResourceTest {
     }
 
     @Test
-    @DisplayName("Direct upload for AWS S3 should fail")
+    @DisplayName("Upload through the backend should fail in direct transfer mode")
     void directS3UploadShouldFailTest() throws IOException {
         String workspaceName = UUID.randomUUID().toString();
         String apiKey = UUID.randomUUID().toString();
@@ -247,7 +254,7 @@ class AttachmentResourceTest {
     }
 
     @Test
-    @DisplayName("Direct download for AWS S3 should fail")
+    @DisplayName("Download through the backend should fail in direct transfer mode")
     void directS3DownloadShouldFailTest() throws IOException {
         String workspaceName = UUID.randomUUID().toString();
         String apiKey = UUID.randomUUID().toString();

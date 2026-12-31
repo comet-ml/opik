@@ -14,9 +14,15 @@ data:
   AWS_ACCESS_KEY_ID: {{ $.Values.minio.auth.rootUser | quote }}
   AWS_SECRET_ACCESS_KEY: {{ $.Values.minio.auth.rootPassword | quote }}
   S3_URL: "http://opik-minio:9000"
+  {{- /* OBJECT_STORAGE_PROVIDER and OBJECT_STORAGE_TRANSFER_MODE are left unset: the backend already defaults to
+         s3-compatible + proxy, and explicit values would win over an IS_MINIO that comes from secretRefs or
+         envFrom, which this template can't see. */}}
   {{- else }}
   AWS_ACCESS_KEY_ID: ""
   AWS_SECRET_ACCESS_KEY: ""
+  {{- /* Deprecated: the backend reads it as aws + direct unless OBJECT_STORAGE_PROVIDER and
+         OBJECT_STORAGE_TRANSFER_MODE are set in env. Kept, and not replaced by the explicit settings,
+         so a parent chart that overrides IS_MINIO keeps working. */}}
   IS_MINIO: "false"
   {{- end }}
   {{- end }}

@@ -254,3 +254,50 @@ tests:
       - equal:
           path: data.REDIS_URL
           value: redis://:a%20b%2Bc%40d@opik-redis-master:6379/ # betterleaks:allow — fake test password
+
+  - it: bundled MinIO leaves the object storage settings unset, so IS_MINIO from a Secret still decides
+    set:
+      component.backend.secretRefs:
+        - name: opik-object-storage
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - notExists:
+          path: data.OBJECT_STORAGE_PROVIDER
+      - notExists:
+          path: data.OBJECT_STORAGE_TRANSFER_MODE
+      - notExists:
+          path: data.IS_MINIO
+
+  - it: object storage settings in env are rendered as given with the bundled MinIO
+    set:
+      component.backend.env.OBJECT_STORAGE_PROVIDER: aws
+      component.backend.env.OBJECT_STORAGE_TRANSFER_MODE: direct
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - equal:
+          path: data.OBJECT_STORAGE_PROVIDER
+          value: aws
+      - equal:
+          path: data.OBJECT_STORAGE_TRANSFER_MODE
+          value: direct
+      - notExists:
+          path: data.IS_MINIO
+
+  - it: without the bundled MinIO only the deprecated flag is set, so env or a parent chart decides
+    set:
+      minio.enabled: false
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - equal:
+          path: data.IS_MINIO
+          value: "false"
+      - notExists:
+          path: data.OBJECT_STORAGE_PROVIDER
+      - notExists:
+          path: data.OBJECT_STORAGE_TRANSFER_MODE

@@ -114,7 +114,7 @@ class AttachmentUploadListenerTest {
     void processAttachmentUpload__invalidBase64__shouldHandleGracefully() {
         // Given
         // Use lenient stubbing as this is never actually called (base64 decode fails first)
-        lenient().when(s3Config.isMinIO()).thenReturn(true);
+        lenient().when(s3Config.isProxyTransfer()).thenReturn(true);
         String invalidBase64Data = "invalid-base64-data!@#$%";
         AttachmentUploadRequested event = new AttachmentUploadRequested(
                 "invalid.txt", "text/plain", invalidBase64Data, "workspace-id", "user-name",

@@ -35,6 +35,18 @@ The new optional backend setting `TOGGLE_PYTHON_EVALUATOR_USERS` limits Python r
 It is empty by default, which leaves Python rules to every user, as before. See [Kubernetes](/self-host/kubernetes)
 for details.
 
+The backend now checks `S3_URL` at startup: it must be an absolute `http://` or `https://` URL when `IS_MINIO` is
+`true`, the default, or when `OBJECT_STORAGE_PROVIDER` is `s3-compatible`. A value without a scheme, such as
+`minio:9000`, used to start and fail on the first storage call; now the backend refuses to start. The bundled MinIO
+needs no change.
+
+### Object storage settings
+
+`OBJECT_STORAGE_PROVIDER` (`aws` or `s3-compatible`) and `OBJECT_STORAGE_TRANSFER_MODE` (`direct` or `proxy`) replace
+`IS_MINIO`, which is deprecated. Existing installs need no change: while both are unset, `IS_MINIO` keeps its meaning
+wherever you set it, and the backend logs a deprecation warning at startup. Older backends ignore the two settings. See
+[Use another S3-compatible object storage](/self-host/kubernetes#use-another-s3-compatible-object-storage).
+
 ### New MCP server
 
 Opik can now serve its [MCP server](/self-host/configure/mcp-server) at `<your Opik URL>/api/v1/mcp`. Like the rest of open-source Opik, it has no sign-in.

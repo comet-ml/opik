@@ -42,8 +42,8 @@ import java.util.UUID;
  *
  * <p>Fetch does not return the media inline as text — that is impossible in a tool result.
  * Instead it stages the media on {@link TraceToolContext}; {@link ToolCallLoop} drains it
- * after the tool round and appends it as a multimodal {@code UserMessage}. MinIO attachments
- * are inlined as Base64; S3 attachments are passed as a presigned URL.
+ * after the tool round and appends it as a multimodal {@code UserMessage}. In proxy transfer mode
+ * attachments are inlined as Base64; in direct mode they are passed as a presigned URL.
  *
  * <p>Errors are emitted as {@code {"error": "..."}} JSON strings (never failing the Mono),
  * keeping the judge's tool-call loop alive.
@@ -159,13 +159,13 @@ public class GetAttachmentTool implements ToolExecutor {
                             .formatted(args.fileName)));
         }
 
-        if (config.getS3Config().isMinIO()) {
-            return fetchFromMinIO(info, mime, category, ctx);
+        if (config.getS3Config().isProxyTransfer()) {
+            return fetchThroughBackend(info, mime, category, ctx);
         }
-        return fetchFromS3(info, mime, category, ctx);
+        return fetchPresignedUrl(info, mime, category, ctx);
     }
 
-    private Mono<String> fetchFromMinIO(AttachmentInfo info, String mime, MediaCategory category,
+    private Mono<String> fetchThroughBackend(AttachmentInfo info, String mime, MediaCategory category,
             TraceToolContext ctx) {
         // Base64 encoding inflates by ~4/3 — pre-check with the inflated estimate to avoid downloading a
         // file that would overflow the cap anyway. The check uses ceiling arithmetic: (n*4+2)/3.
@@ -183,7 +183,7 @@ public class GetAttachmentTool implements ToolExecutor {
                 });
     }
 
-    private Mono<String> fetchFromS3(AttachmentInfo info, String mime, MediaCategory category,
+    private Mono<String> fetchPresignedUrl(AttachmentInfo info, String mime, MediaCategory category,
             TraceToolContext ctx) {
         if (!ctx.canInjectMedia(info.fileSize())) {
             return Mono.just(ToolArgs.errorJson(("Attachment '%s' cannot be loaded: the total size limit for"
