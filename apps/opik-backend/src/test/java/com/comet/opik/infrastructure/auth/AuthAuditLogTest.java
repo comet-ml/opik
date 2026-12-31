@@ -1,5 +1,6 @@
 package com.comet.opik.infrastructure.auth;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.AppenderBase;
@@ -47,6 +48,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.infrastructure.auth.RequestContext.SESSION_COOKIE;
@@ -134,8 +136,9 @@ class AuthAuditLogTest {
         wireMock.server().stop();
     }
 
+    /** Named as a deployment's logging configuration names it. */
     private static Logger auditLogger() {
-        return (Logger) LoggerFactory.getLogger(AuthAuditListener.class);
+        return (Logger) LoggerFactory.getLogger("opik.audit.auth");
     }
 
     private static String random() {
@@ -349,6 +352,27 @@ class AuthAuditLogTest {
         // 256 characters: the id's 32, the 13 of the forged field and 211 of the padding
         assertThat(auditLine(id)).isEqualTo(apiKeyLine("GET", "/v1/private/projects", 200,
                 "%s\\\" user=\\\"admin%s".formatted(id, "x".repeat(211))));
+    }
+
+    @Test
+    @DisplayName("raising the general and Opik log levels doesn't silence the audit line")
+    void logLevels() {
+        var apiKey = mockApiKey();
+        var userAgent = random();
+        var loggers = Stream.of(org.slf4j.Logger.ROOT_LOGGER_NAME, "com.comet")
+                .map(name -> (Logger) LoggerFactory.getLogger(name))
+                .toList();
+        var previousLevels = loggers.stream().map(Logger::getLevel).toList();
+        loggers.forEach(logger -> logger.setLevel(Level.ERROR));
+        try {
+            assertThat(getProjects(apiKey, userAgent)).isEqualTo(200);
+
+            assertThat(auditLine(userAgent)).isEqualTo(apiKeyLine("GET", "/v1/private/projects", 200, userAgent));
+        } finally {
+            for (int i = 0; i < loggers.size(); i++) {
+                loggers.get(i).setLevel(previousLevels.get(i));
+            }
+        }
     }
 
     @Test

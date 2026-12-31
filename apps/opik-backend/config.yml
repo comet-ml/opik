@@ -21,6 +21,11 @@ logging:
     org.eclipse.jetty.http.HttpParser: WARN
     org.apache.hc.client5.http.wire: WARN
     org.apache.hc.client5.http.headers: WARN
+    # Default: INFO
+    # Description: the auth audit line (authentication.auditLogEnabled). Pinned so that raising GENERAL_LOG_LEVEL or
+    #   OPIK_LOG_LEVEL to cut noise can't silence it. Give the logger an appender of its own to separate it from the
+    #   other logs
+    opik.audit.auth: INFO
 
 # Description: state database configuration
 # https://www.dropwizard.io/en/stable/manual/configuration.html#database

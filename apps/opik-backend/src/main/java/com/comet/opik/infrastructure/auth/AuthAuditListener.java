@@ -24,10 +24,14 @@ import java.util.LinkedHashMap;
  * Writes one audit line per request that went through authentication, tying the caller to the client's address. A
  * listener rather than a response filter, since response filters don't run for a request that ends in an unmapped
  * exception.
+ * <p>
+ * The user and the address are logged as they are, since finding the caller behind an address is what the line is for.
+ * It has its own logger, not named after the class, so that a deployment can send it to a destination with its own
+ * access and retention, and so that {@code OPIK_LOG_LEVEL} doesn't silence it.
  */
 @jakarta.ws.rs.ext.Provider
 @Singleton
-@Slf4j
+@Slf4j(topic = "opik.audit.auth")
 @RequiredArgsConstructor(onConstructor_ = @Inject)
 public class AuthAuditListener implements ApplicationEventListener {
 
