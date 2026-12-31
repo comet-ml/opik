@@ -201,8 +201,9 @@ const getFieldValue = (
         : key.startsWith("[")
           ? `$${key}`
           : `$.${key}`;
-      const result = JSONPath({ path: jsonPath, json: fieldValue });
+      const result: unknown = JSONPath({ path: jsonPath, json: fieldValue });
 
+      if (!isArray(result)) return result;
       if (result.length === 0) return undefined;
       if (result.length === 1) return result[0];
       return result;
