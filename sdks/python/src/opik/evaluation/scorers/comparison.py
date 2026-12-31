@@ -5,6 +5,7 @@ import random
 import statistics
 from typing import Dict, List, TYPE_CHECKING, Union
 
+from opik.evaluation import score_statistics
 from opik.evaluation.metrics import score_result
 
 from . import _item_scores
@@ -105,9 +106,12 @@ def versus_baseline(
     both runs scored, of this run's value minus the baseline's, so it is positive
     when the metric went up. ``<metric_name>_vs_baseline_p_value`` is the
     two-sided p-value of a paired sign-flip test: how often a difference at least
-    this large would appear if neither run were better. An item's value is its
-    mean across trials. Failed and non-finite scores are left out, and so are
-    items only one run scored; with no item left, both scores are failed.
+    this large would appear if neither run were better. With 2 or more items whose
+    changes are not all equal, the difference score's metadata also has
+    ``ci_low`` and ``ci_high``, a paired 95% t interval for the mean change over
+    items. An item's value is its mean across trials. Failed and non-finite
+    scores are left out, and so are items only one run scored; with no item
+    left, both scores are failed.
 
     Raises:
         ValueError: If ``baseline`` is neither of the above, or has no usable
@@ -170,6 +174,12 @@ def versus_baseline(
             baseline_means[item_id] for item_id in paired
         )
         metadata["mean"] = statistics.fmean(means[item_id] for item_id in paired)
+        # Paired t interval over items: one difference per item.
+        ci = score_statistics.item_clustered_ci(
+            [difference] for difference in differences
+        )
+        if ci is not None:
+            metadata["ci_low"], metadata["ci_high"] = ci
         if skipped:
             LOGGER.warning(
                 "Comparison of %r covers %d of %d items: the other %d have no "

@@ -616,6 +616,8 @@ You can create aggregated statistics for each metric by calling its `aggregate_e
 Aggregated statistics can help analyze evaluation results and are useful for comparing the
 performance of different models or different versions of the same model, for example.
 
+Each statistic also has `ci_low` and `ci_high`, a 95% confidence interval for the mean (`None` with fewer than 2 dataset items, or when every item has the same mean, e.g. all items pass in every trial: the interval's width comes from how much items differ, so it would otherwise be a single point). It treats each dataset item, not each trial, as one observation: with `trial_count` above 1, the trials of one item share its difficulty, so counting them as independent scores would give an interval that is too narrow. The interval is centered on the reported mean, which counts every trial equally: if some trials fail and items keep different numbers of scores, items with more scores weigh more, so a shift between runs with different failure rates can come from that reweighting rather than from the scores.
+
 ### Computing experiment-level metrics
 
 In addition to per-item metrics, you can compute experiment-level aggregate metrics that are calculated across all test results. These experiment scores are displayed in the Opik UI alongside feedback scores and can be used for sorting and filtering experiments.
@@ -818,7 +820,7 @@ With few items that changed, the p-value can't be small: 3 items that all improv
 Items that only one of the runs scored are left out, and a warning says how many. If a run failed on the harder items, the comparison favours it. If no item has a usable score in both runs, both scores are marked as failed, a warning explaining why is logged, and the scores are not logged to the experiment. `versus_baseline` raises a `ValueError` before the new run starts if the baseline has no usable score named `metric_name`.
 </Note>
 
-As with `flakiness`, only the name and value of each score are logged to the experiment. The details are in the `metadata` of the scores returned in `EvaluationResult.experiment_scores`: `items` (items compared), `higher_items`, `lower_items`, `skipped_items`, `baseline_mean` and `mean`.
+As with `flakiness`, only the name and value of each score are logged to the experiment. The details are in the `metadata` of the scores returned in `EvaluationResult.experiment_scores`: `items` (items compared), `higher_items`, `lower_items`, `skipped_items`, `baseline_mean` and `mean`. With 2 or more items compared whose changes are not all equal, the `<metric_name>_vs_baseline` score's metadata also has `ci_low` and `ci_high`, a paired 95% confidence interval for the mean change per item.
 
 To compare with an experiment logged earlier, for example in another session or a CI run, get its results with `evaluate_experiment`. It doesn't run the task again: it scores the outputs stored in that experiment with the metrics you pass, and logs those scores to its traces. LLM-as-a-judge metrics are called again, so their scores can differ from the first run's. If several experiments share the name, pass `experiment_id` instead.
 
