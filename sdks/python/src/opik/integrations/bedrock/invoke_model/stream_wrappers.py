@@ -37,7 +37,8 @@ def _streaming_body_fully_read(
     # stream reports that every byte has been consumed.
     if amt is None:
         return True
-    if result == b"":
+    # read(0) returns b"" without consuming the body, so it is not EOF.
+    if result == b"" and amt > 0:
         return True
     content_length = getattr(streaming_body, "_content_length", None)
     amount_read = getattr(streaming_body, "_amount_read", None)
@@ -59,7 +60,11 @@ def _finish_tracked_streaming_body(
     delattr(streaming_body, "opik_tracked_instance")
     response_metadata = getattr(streaming_body, "opik_response_metadata")
 
-    if error_info is None and body_bytes is not None:
+    # The decorator records error_info only when output is None.
+    output: Optional[Dict[str, Any]]
+    if error_info is not None:
+        output = None
+    elif body_bytes is not None:
         try:
             parsed_body = json.loads(body_bytes)
             output = {
@@ -86,6 +91,44 @@ def _finish_tracked_streaming_body(
     )
 
 
+def _body_chunks(
+    streaming_body: botocore.response.StreamingBody,
+) -> List[bytes]:
+    chunks = getattr(streaming_body, "opik_body_chunks", None)
+    if chunks is None:
+        chunks = []
+        setattr(streaming_body, "opik_body_chunks", chunks)
+    return chunks
+
+
+def _call_tracked_streaming_body_method(
+    streaming_body: botocore.response.StreamingBody,
+    original_method: Callable[..., Any],
+    args: tuple,
+    kwargs: dict,
+    on_success: Callable[[botocore.response.StreamingBody, Any], None],
+) -> Any:
+    error_info: Optional[ErrorInfoDict] = None
+    result: Any = None
+    try:
+        result = original_method(streaming_body, *args, **kwargs)
+        return result
+    except Exception as exception:
+        LOGGER.debug(
+            "Exception raised from botocore.response.StreamingBody: %s",
+            str(exception),
+            exc_info=True,
+        )
+        error_info = error_info_collector.collect(exception)
+        raise exception
+    finally:
+        if hasattr(streaming_body, "opik_tracked_instance"):
+            if error_info is not None:
+                _finish_tracked_streaming_body(streaming_body, None, error_info)
+            else:
+                on_success(streaming_body, result)
+
+
 def wrap_invoke_model_response(
     output: types.InvokeModelOutput,
     span_to_end: span.SpanData,
@@ -96,68 +139,59 @@ def wrap_invoke_model_response(
 
     @functools.wraps(__original_streaming_body_read)
     def wrapped_read(self: botocore.response.StreamingBody, *args, **kwargs):  # type: ignore
-        error_info: Optional[ErrorInfoDict] = None
-        result = None
-        try:
-            result = __original_streaming_body_read(self, *args, **kwargs)
-            return result
-        except Exception as exception:
-            LOGGER.debug(
-                "Exception raised from botocore.response.StreamingBody: %s",
-                str(exception),
-                exc_info=True,
-            )
-            error_info = error_info_collector.collect(exception)
-            raise exception
-        finally:
-            if hasattr(self, "opik_tracked_instance"):
-                if error_info is not None:
-                    _finish_tracked_streaming_body(self, None, error_info)
-                else:
-                    chunks = getattr(self, "opik_body_chunks", None)
-                    if chunks is None:
-                        chunks = []
-                        setattr(self, "opik_body_chunks", chunks)
-                    if result:
-                        chunks.append(result)
-                    if _streaming_body_fully_read(
-                        self, _read_amt(args, kwargs), result
-                    ):
-                        _finish_tracked_streaming_body(self, b"".join(chunks), None)
+        def on_success(
+            streaming_body: botocore.response.StreamingBody, result: Any
+        ) -> None:
+            chunks = _body_chunks(streaming_body)
+            if result:
+                chunks.append(result)
+            if _streaming_body_fully_read(
+                streaming_body, _read_amt(args, kwargs), result
+            ):
+                _finish_tracked_streaming_body(streaming_body, b"".join(chunks), None)
+
+        return _call_tracked_streaming_body_method(
+            self,
+            __original_streaming_body_read,
+            args,
+            kwargs,
+            on_success,
+        )
 
     @functools.wraps(__original_streaming_body_readlines)
     def wrapped_readlines(self: botocore.response.StreamingBody, *args, **kwargs):  # type: ignore
-        error_info: Optional[ErrorInfoDict] = None
-        lines = None
-        try:
-            lines = __original_streaming_body_readlines(self, *args, **kwargs)
-            return lines
-        except Exception as exception:
-            LOGGER.debug(
-                "Exception raised from botocore.response.StreamingBody: %s",
-                str(exception),
-                exc_info=True,
-            )
-            error_info = error_info_collector.collect(exception)
-            raise exception
-        finally:
-            if hasattr(self, "opik_tracked_instance"):
-                chunks = list(getattr(self, "opik_body_chunks", []))
-                if error_info is None and lines is not None:
-                    chunks.extend(lines)
-                    _finish_tracked_streaming_body(self, b"".join(chunks), None)
-                else:
-                    _finish_tracked_streaming_body(self, None, error_info)
+        def on_success(
+            streaming_body: botocore.response.StreamingBody, lines: Any
+        ) -> None:
+            chunks = list(_body_chunks(streaming_body))
+            if lines is not None:
+                chunks.extend(lines)
+            _finish_tracked_streaming_body(streaming_body, b"".join(chunks), None)
+
+        return _call_tracked_streaming_body_method(
+            self,
+            __original_streaming_body_readlines,
+            args,
+            kwargs,
+            on_success,
+        )
 
     @functools.wraps(__original_streaming_body_close)
     def wrapped_close(self: botocore.response.StreamingBody, *args, **kwargs):  # type: ignore
-        try:
-            return __original_streaming_body_close(self, *args, **kwargs)
-        finally:
-            if hasattr(self, "opik_tracked_instance"):
-                chunks = getattr(self, "opik_body_chunks", None)
-                body_bytes = b"".join(chunks) if chunks else None
-                _finish_tracked_streaming_body(self, body_bytes, None)
+        def on_success(
+            streaming_body: botocore.response.StreamingBody, _result: Any
+        ) -> None:
+            chunks = getattr(streaming_body, "opik_body_chunks", None)
+            body_bytes = b"".join(chunks) if chunks else None
+            _finish_tracked_streaming_body(streaming_body, body_bytes, None)
+
+        return _call_tracked_streaming_body_method(
+            self,
+            __original_streaming_body_close,
+            args,
+            kwargs,
+            on_success,
+        )
 
     setattr(botocore.response.StreamingBody, "read", wrapped_read)
     setattr(botocore.response.StreamingBody, "readlines", wrapped_readlines)
