@@ -165,17 +165,9 @@ def get_usage_data(
     if llm_class_name == _OLLAMA_LLM_CLASS_NAME:
         return _get_ollama_usage_data(payload)
 
-    # Other LLMs: usage is parsed for OpenAI, found through the global Settings.llm.
-    try:
-        settings_llm_class_name = Settings.llm.class_name()
-    except Exception:
-        LOGGER.debug(
-            "Could not resolve LlamaIndex Settings.llm, skipping token usage",
-            exc_info=True,
-        )
-        return llm_usage_info
-
-    if "openai" not in settings_llm_class_name.lower():
+    if not _is_openai_class_name(llm_class_name) and not _is_openai_class_name(
+        _try_get_settings_llm_class_name()
+    ):
         return llm_usage_info
 
     response: Optional[ChatResponse] = payload.get(
@@ -200,6 +192,21 @@ def get_usage_data(
                 )
 
     return llm_usage_info
+
+
+def _is_openai_class_name(class_name: Optional[str]) -> bool:
+    return class_name is not None and "openai" in class_name.lower()
+
+
+def _try_get_settings_llm_class_name() -> Optional[str]:
+    try:
+        return Settings.llm.class_name()
+    except Exception:
+        LOGGER.debug(
+            "Could not resolve LlamaIndex Settings.llm, skipping token usage",
+            exc_info=True,
+        )
+        return None
 
 
 def _get_ollama_usage_data(payload: Dict[str, Any]) -> llm_usage.LLMUsageInfo:
