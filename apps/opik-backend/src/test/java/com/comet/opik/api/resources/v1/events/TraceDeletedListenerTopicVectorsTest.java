@@ -10,6 +10,7 @@ import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.ailabels.AiLabelStatusDAO;
 import com.comet.opik.domain.ailabels.AiLabelsDAO;
 import com.comet.opik.domain.attachment.AttachmentService;
+import com.comet.opik.domain.evaluators.JudgeScoreVersionDAO;
 import com.comet.opik.domain.topics.TopicVectorsDAO;
 import com.comet.opik.domain.topics.TraceTopicsDAO;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +44,7 @@ class TraceDeletedListenerTopicVectorsTest {
     private final AiLabelStatusDAO aiLabelStatusDAO = mock(AiLabelStatusDAO.class);
     private final TopicVectorsDAO topicVectorsDAO = mock(TopicVectorsDAO.class);
     private final TraceTopicsDAO traceTopicsDAO = mock(TraceTopicsDAO.class);
+    private final JudgeScoreVersionDAO judgeScoreVersionDAO = mock(JudgeScoreVersionDAO.class);
     private final List<String> deleted = new CopyOnWriteArrayList<>();
 
     private TraceDeletedListener listener;
@@ -57,9 +59,10 @@ class TraceDeletedListenerTopicVectorsTest {
         when(aiLabelStatusDAO.deleteByTraceIds(traceIds, projectId)).thenReturn(record("ai_label_status"));
         when(topicVectorsDAO.deleteByTraceIds(traceIds, projectId)).thenReturn(record("topic_vectors"));
         when(traceTopicsDAO.deleteByTraceIds(traceIds, projectId)).thenReturn(record("trace_topics"));
+        when(judgeScoreVersionDAO.deleteByTraceIds(traceIds, projectId)).thenReturn(record("judge_score_versions"));
         when(spanService.deleteByTraceIds(traceIds, projectId)).thenReturn(record("spans"));
         listener = new TraceDeletedListener(feedbackScoreService, commentService, attachmentService, spanService,
-                aiLabelsDAO, aiLabelStatusDAO, topicVectorsDAO, traceTopicsDAO);
+                aiLabelsDAO, aiLabelStatusDAO, topicVectorsDAO, traceTopicsDAO, judgeScoreVersionDAO);
     }
 
     @Test
@@ -68,7 +71,9 @@ class TraceDeletedListenerTopicVectorsTest {
     void order() {
         listener.onTracesDeleted(event());
 
-        assertThat(deleted).containsExactly("ai_labels", "ai_label_status", "topic_vectors", "trace_topics", "spans");
+        assertThat(deleted).containsExactly("ai_labels", "ai_label_status", "topic_vectors", "trace_topics",
+                "judge_score_versions",
+                "spans");
     }
 
     @Test
@@ -79,7 +84,8 @@ class TraceDeletedListenerTopicVectorsTest {
 
         listener.onTracesDeleted(event());
 
-        assertThat(deleted).containsExactly("topic_vectors", "trace_topics", "spans");
+        assertThat(deleted).containsExactly("topic_vectors", "trace_topics", "judge_score_versions",
+                "spans");
     }
 
     @Test
@@ -90,7 +96,8 @@ class TraceDeletedListenerTopicVectorsTest {
 
         listener.onTracesDeleted(event());
 
-        assertThat(deleted).containsExactly("ai_labels", "ai_label_status", "trace_topics", "spans");
+        assertThat(deleted).containsExactly("ai_labels", "ai_label_status", "trace_topics", "judge_score_versions",
+                "spans");
     }
 
     @Test
@@ -101,7 +108,19 @@ class TraceDeletedListenerTopicVectorsTest {
 
         listener.onTracesDeleted(event());
 
-        assertThat(deleted).containsExactly("ai_labels", "ai_label_status", "topic_vectors", "spans");
+        assertThat(deleted).containsExactly("ai_labels", "ai_label_status", "topic_vectors", "judge_score_versions",
+                "spans");
+    }
+
+    @Test
+    @DisplayName("a failed judge score versions delete still deletes the rest")
+    void judgeScoreVersionsDeleteFails() {
+        when(judgeScoreVersionDAO.deleteByTraceIds(traceIds, projectId))
+                .thenReturn(Mono.error(new IllegalStateException("down")));
+
+        listener.onTracesDeleted(event());
+
+        assertThat(deleted).containsExactly("ai_labels", "ai_label_status", "topic_vectors", "trace_topics", "spans");
     }
 
     private Mono<Void> record(String table) {

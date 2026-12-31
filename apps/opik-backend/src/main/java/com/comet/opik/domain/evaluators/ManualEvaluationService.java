@@ -246,6 +246,7 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                                                 .ruleId(rule.getId())
                                                 .ruleName(rule.getName())
                                                 .llmAsJudgeCode(rule.getCode())
+                                                .ruleVersion(rule.getVersion())
                                                 .workspaceId(workspaceId)
                                                 .userName(userName)
                                                 .scoreNameMapping(Map.of())

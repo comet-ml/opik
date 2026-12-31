@@ -7,6 +7,7 @@ import com.comet.opik.domain.SpanDAO;
 import com.comet.opik.domain.TraceDAO;
 import com.comet.opik.domain.ailabels.AiLabelStatusDAO;
 import com.comet.opik.domain.ailabels.AiLabelsDAO;
+import com.comet.opik.domain.evaluators.JudgeScoreVersionDAO;
 import com.comet.opik.domain.topics.TopicVectorsDAO;
 import com.comet.opik.domain.topics.TraceTopicsDAO;
 import com.comet.opik.infrastructure.RetentionConfig;
@@ -65,6 +66,7 @@ public class RetentionCatchUpService {
     private final AiLabelStatusDAO aiLabelStatusDAO;
     private final TopicVectorsDAO topicVectorsDAO;
     private final TraceTopicsDAO traceTopicsDAO;
+    private final JudgeScoreVersionDAO judgeScoreVersionDAO;
     private final InstantToUUIDMapper uuidMapper;
     private final RetentionConfig config;
 
@@ -81,6 +83,7 @@ public class RetentionCatchUpService {
             @NonNull AiLabelStatusDAO aiLabelStatusDAO,
             @NonNull TopicVectorsDAO topicVectorsDAO,
             @NonNull TraceTopicsDAO traceTopicsDAO,
+            @NonNull JudgeScoreVersionDAO judgeScoreVersionDAO,
             @NonNull InstantToUUIDMapper uuidMapper,
             @NonNull @Config("retention") RetentionConfig config) {
         this.template = template;
@@ -90,6 +93,7 @@ public class RetentionCatchUpService {
         this.aiLabelStatusDAO = aiLabelStatusDAO;
         this.topicVectorsDAO = topicVectorsDAO;
         this.traceTopicsDAO = traceTopicsDAO;
+        this.judgeScoreVersionDAO = judgeScoreVersionDAO;
         this.uuidMapper = uuidMapper;
         this.config = config;
 
@@ -254,6 +258,8 @@ public class RetentionCatchUpService {
                                     workspaceMinIds, cutoffId, finalGlobalLowerBound)),
                             skipOnError("trace_topics", traceTopicsDAO.deleteForRetentionBounded(
                                     workspaceMinIds, cutoffId, finalGlobalLowerBound)),
+                            skipOnError("judge_score_versions", judgeScoreVersionDAO.deleteForRetentionBounded(
+                                    workspaceMinIds, cutoffId, finalGlobalLowerBound)),
                             spanDAO.deleteForRetentionBounded(workspaceMinIds, cutoffId, finalGlobalLowerBound),
                             traceDAO.deleteForRetentionBounded(workspaceMinIds, cutoffId, finalGlobalLowerBound));
                 })
@@ -321,6 +327,8 @@ public class RetentionCatchUpService {
                 skipOnError("ai_label_status", aiLabelStatusDAO.deleteForRetention(workspaceIds, chunkEnd, cursor)),
                 skipOnError("topic_vectors", topicVectorsDAO.deleteForRetention(workspaceIds, chunkEnd, cursor)),
                 skipOnError("trace_topics", traceTopicsDAO.deleteForRetention(workspaceIds, chunkEnd, cursor)),
+                skipOnError("judge_score_versions",
+                        judgeScoreVersionDAO.deleteForRetention(workspaceIds, chunkEnd, cursor)),
                 spanDAO.deleteForRetention(workspaceIds, chunkEnd, cursor),
                 traceDAO.deleteForRetention(workspaceIds, chunkEnd, cursor))
                 .reduce(0L, Long::sum)

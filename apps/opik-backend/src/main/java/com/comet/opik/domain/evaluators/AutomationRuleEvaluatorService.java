@@ -115,6 +115,7 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
     private final @NonNull AutomationRuleEvaluatorLogsDAO logsDAO;
     private final @NonNull OpikConfiguration opikConfiguration;
     private final @NonNull FilterQueryBuilder filterQueryBuilder;
+    private final @NonNull JudgeScoreVersionDAO judgeScoreVersionDAO;
     private final @NonNull AutomationRuleEvaluatorSortingFactory sortingFactory;
     private final @NonNull SortingQueryBuilder sortingQueryBuilder;
     private final @NonNull ProjectService projectService;
@@ -494,6 +495,16 @@ class AutomationRuleEvaluatorServiceImpl implements AutomationRuleEvaluatorServi
             dao.deleteBaseRules(ids, workspaceId, AutomationRule.AutomationRuleAction.EVALUATOR.getAction());
             return null;
         });
+
+        // In the background, because the cached judges are evicted when this method returns and keep scoring until then.
+        // The judges are gone by now, so a failure is only logged; the rows left go with their traces.
+        judgeScoreVersionDAO.deleteByRuleIds(ids, workspaceId)
+                .onErrorResume(error -> {
+                    log.error("Failed to delete the score versions of deleted judges, count '{}', workspace '{}'",
+                            ids.size(), workspaceId, error);
+                    return Mono.empty();
+                })
+                .subscribe();
     }
 
     /**

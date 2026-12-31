@@ -108,6 +108,11 @@ public class TraceResourceClient extends BaseCommentResourceClient {
     }
 
     public void deleteTraceFeedbackScore(DeleteFeedbackScore score, UUID traceId, String apiKey, String workspaceName) {
+        deleteTraceFeedbackScore(score, traceId, apiKey, workspaceName, HttpStatus.SC_NO_CONTENT);
+    }
+
+    public void deleteTraceFeedbackScore(DeleteFeedbackScore score, UUID traceId, String apiKey, String workspaceName,
+            int expectedStatus) {
 
         try (var actualResponse = client.target(RESOURCE_PATH.formatted(baseURI))
                 .path(traceId.toString())
@@ -119,8 +124,8 @@ public class TraceResourceClient extends BaseCommentResourceClient {
                 .header(WORKSPACE_HEADER, workspaceName)
                 .post(Entity.json(score))) {
 
-            assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(204);
-            assertThat(actualResponse.hasEntity()).isFalse();
+            assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedStatus);
+            assertThat(actualResponse.hasEntity()).isEqualTo(expectedStatus != HttpStatus.SC_NO_CONTENT);
         }
     }
 

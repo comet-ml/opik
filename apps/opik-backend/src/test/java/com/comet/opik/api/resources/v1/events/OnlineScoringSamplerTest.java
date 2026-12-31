@@ -1109,6 +1109,7 @@ class OnlineScoringSamplerTest {
                 .ruleId(evaluator.getId())
                 .ruleName(evaluator.getName())
                 .llmAsJudgeCode(evaluator.getCode())
+                .ruleVersion(evaluator.getVersion())
                 .workspaceId(workspaceId)
                 .userName(userName)
                 .scoreNameMapping(Map.of())

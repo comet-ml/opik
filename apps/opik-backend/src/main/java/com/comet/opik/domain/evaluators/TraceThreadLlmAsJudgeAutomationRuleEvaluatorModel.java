@@ -28,6 +28,7 @@ public record TraceThreadLlmAsJudgeAutomationRuleEvaluatorModel(
         EvalTriggerScope triggerScope,
         String filters,
         @Json TraceThreadLlmAsJudgeCode code,
+        Integer version,
         Instant createdAt,
         String createdBy,
         Instant lastUpdatedAt,

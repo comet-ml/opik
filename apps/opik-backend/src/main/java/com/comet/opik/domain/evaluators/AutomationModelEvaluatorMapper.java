@@ -62,6 +62,7 @@ interface AutomationModelEvaluatorMapper {
     @Mapping(target = "lastUpdatedBy", expression = "java(model.lastUpdatedBy())")
     @Mapping(target = "code", expression = "java(map(model.code()))")
     @Mapping(target = "filters", expression = "java(mapFilters(model))")
+    @Mapping(target = "version", expression = "java(model.version())")
     AutomationRuleEvaluatorLlmAsJudge map(LlmAsJudgeAutomationRuleEvaluatorModel model);
 
     @Mapping(target = "id", expression = "java(model.id())")
@@ -78,6 +79,7 @@ interface AutomationModelEvaluatorMapper {
     @Mapping(target = "lastUpdatedBy", expression = "java(model.lastUpdatedBy())")
     @Mapping(target = "code", expression = "java(map(model.code()))")
     @Mapping(target = "filters", expression = "java(mapFilters(model))")
+    @Mapping(target = "version", expression = "java(model.version())")
     AutomationRuleEvaluatorTraceThreadLlmAsJudge map(TraceThreadLlmAsJudgeAutomationRuleEvaluatorModel model);
 
     @Mapping(target = "id", expression = "java(model.id())")
@@ -127,6 +129,7 @@ interface AutomationModelEvaluatorMapper {
     @Mapping(target = "lastUpdatedBy", expression = "java(model.lastUpdatedBy())")
     @Mapping(target = "code", expression = "java(map(model.code()))")
     @Mapping(target = "filters", expression = "java(mapFilters(model))")
+    @Mapping(target = "version", expression = "java(model.version())")
     AutomationRuleEvaluatorSpanLlmAsJudge map(SpanLlmAsJudgeAutomationRuleEvaluatorModel model);
 
     @Mapping(target = "id", expression = "java(model.id())")
