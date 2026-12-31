@@ -11,13 +11,18 @@ import {
   settings,
 } from "./send-to-opik.mjs";
 
-const found = (file: string, check: string, message = "", source = "") => ({
+const found = (
+  file: string,
+  check: string,
+  code: { message?: string; source?: string } = {},
+) => ({
   file,
   line: 1,
   column: 1,
   check,
-  message,
-  source,
+  message: "",
+  source: "",
+  ...code,
 });
 
 const report = buildReport({
@@ -25,9 +30,15 @@ const report = buildReport({
   date: "2026-12-23",
   problems: [
     found("src/lib/colors.ts", "hex-color"),
-    found("src/v2/pages/TopicsPage/A.tsx", "arbitrary-value", "value w-[1px]."),
-    found("src/v2/pages/TopicsPage/A.tsx", "arbitrary-value", "value h-[1px]."),
-    found("src/v2/pages/LogsPage/B.tsx", "arbitrary-value", "value w-[2px]."),
+    found("src/v2/pages/TopicsPage/A.tsx", "arbitrary-value", {
+      message: "value w-[1px].",
+    }),
+    found("src/v2/pages/TopicsPage/A.tsx", "arbitrary-value", {
+      message: "value h-[1px].",
+    }),
+    found("src/v2/pages/LogsPage/B.tsx", "arbitrary-value", {
+      message: "value w-[2px].",
+    }),
   ],
   lineCounts: { "src/v2/pages/TopicsPage/A.tsx": 1000 },
 });
@@ -123,15 +134,25 @@ describe("score reasons", () => {
   it("say what a number is made of and where most of it is", () => {
     const topics = "src/v2/pages/TopicsPage/A.tsx";
     const reasons = reasonsOf([
-      ...Array(26).fill(found(topics, "arbitrary-value", "value w-[1px].")),
-      found(topics, "arbitrary-value", "value h-[1px]."),
-      found(topics, "raw-element", "HTML <button> instead"),
-      found("src/lib/a.ts", "vague-error", "", '"Error",'),
-      found("src/lib/a.ts", "vague-error", "", '"Error",'),
-      found("src/lib/a.ts", "vague-error", "", '"Something went wrong"'),
-      found(topics, "outgoing-component", "Loader is on its way out."),
-      found(topics, "outgoing-component", "Sheet is on its way out."),
-      found("src/api/datasets/a.ts", "wrong-term", '"NA" is not a term.'),
+      ...Array(26).fill(
+        found(topics, "arbitrary-value", { message: "value w-[1px]." }),
+      ),
+      found(topics, "arbitrary-value", { message: "value h-[1px]." }),
+      found(topics, "raw-element", { message: "HTML <button> instead" }),
+      found("src/lib/a.ts", "vague-error", { source: '"Error",' }),
+      found("src/lib/a.ts", "vague-error", { source: '"Error",' }),
+      found("src/lib/a.ts", "vague-error", {
+        source: '"Something went wrong"',
+      }),
+      found(topics, "outgoing-component", {
+        message: "Loader is on its way out.",
+      }),
+      found(topics, "outgoing-component", {
+        message: "Sheet is on its way out.",
+      }),
+      found("src/api/datasets/a.ts", "wrong-term", {
+        message: '"NA" is not a term.',
+      }),
       found("src/lib/a.ts", "hex-color"),
     ]);
     expect(reasons).toEqual({
