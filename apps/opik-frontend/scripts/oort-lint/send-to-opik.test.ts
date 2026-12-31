@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CHECKS } from "./oort-report.mjs";
 import {
   buildScores,
   buildTrace,
@@ -18,7 +19,11 @@ const report = {
   lines_checked: 1000,
   total: 4,
   per_1k_lines: 4,
-  totals: { "hex-color": 1, "arbitrary-value": 3 },
+  totals: {
+    ...Object.fromEntries(CHECKS.map(({ check }) => [check, 0])),
+    "hex-color": 1,
+    "arbitrary-value": 3,
+  },
   outgoing: { total: 2, by_component: { Loader: 2 } },
   removed: { total: 0, by_component: {} },
   lookalike_files: { total: 5, pill_like: [], wrappers: [] },
@@ -75,14 +80,19 @@ describe("buildScores", () => {
       projectName: "oort-drift",
     });
     expect(Object.fromEntries(scores.map((s) => [s.name, s.value]))).toEqual({
-      total: 4,
-      per_1k_lines: 4,
-      "hex-color": 1,
-      "arbitrary-value": 3,
-      outgoing_imports: 2,
-      removed_imports: 0,
-      lookalike_files: 5,
-      kept_on_purpose: 1,
+      "Total problems": 4,
+      "Per 1000 lines": 4,
+      "One-off sizes": 3,
+      "Low-contrast text": 0,
+      "Hand-built controls": 0,
+      "Vague errors": 0,
+      "Old components": 0,
+      "Hand-typed colors": 1,
+      "Wrong words": 0,
+      "Browser pop-ups": 0,
+      "Removed components": 0,
+      "Possible copies": 5,
+      "Kept on purpose": 1,
     });
     expect(
       scores.every(
@@ -92,6 +102,17 @@ describe("buildScores", () => {
           s.source === "sdk",
       ),
     ).toBe(true);
+  });
+});
+
+describe("score reasons", () => {
+  it("explains every score, each in its own words", () => {
+    const reasons = buildScores(report, {
+      id: "trace-id",
+      projectName: "oort-drift",
+    }).map((s) => s.reason);
+    expect(reasons.every((reason) => reason?.endsWith("."))).toBe(true);
+    expect(new Set(reasons).size).toBe(reasons.length);
   });
 });
 

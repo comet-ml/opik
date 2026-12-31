@@ -20,48 +20,55 @@ const TOP_AREAS = 15;
 export const CHECKS = [
   {
     check: "arbitrary-value",
-    label: "One-off sizes and spacing",
-    means: "Sizes that don't follow the design scale",
+    label: "One-off sizes",
+    means:
+      "Sizes picked by hand, so screens don't quite match. Example: a box exactly 312 pixels wide.",
   },
   {
     check: "light-slate-text",
-    label: "Low-contrast grey text",
-    means: "Text that is hard to read",
+    label: "Low-contrast text",
+    means:
+      "Grey text that is too light for some people to read. We have a darker grey for this.",
   },
   {
     check: "raw-element",
-    label: "Hand-built buttons and tables",
-    means: "Controls that look and behave unlike the rest of Opik",
+    label: "Hand-built controls",
+    means:
+      "Buttons and tables that don't use our shared ones. They can look and work differently, and they miss future design updates.",
   },
   {
     check: "vague-error",
-    label: "Vague error messages",
-    means: "Errors that don't say what failed or what to do",
+    label: "Vague errors",
+    means:
+      "Errors that don't say what failed or what to do. Example: 'Something went wrong'.",
   },
   {
     check: "outgoing-component",
-    label: "Components on their way out",
-    means: "Old loaders and panels that new screens shouldn't use",
+    label: "Old components",
+    means:
+      "Old loaders, side panels and dialogs we're replacing. New screens should use the new ones.",
   },
   {
     check: "hex-color",
     label: "Hand-typed colors",
-    means: "Colors that won't follow the theme or the new palette",
+    means:
+      "Colors typed in by hand, not taken from our palette. They don't change when the palette does, and they can look wrong in dark mode.",
   },
   {
     check: "wrong-term",
-    label: "Wrong product words",
-    means: "Labels that don't use Opik's terms",
+    label: "Wrong words",
+    means:
+      "Labels with an old or wrong name. Example: 'Agent insights' instead of 'Diagnostics'.",
   },
   {
     check: "browser-dialog",
     label: "Browser pop-ups",
-    means: "Plain browser confirms instead of Opik's dialog",
+    means: "Plain browser pop-ups instead of an Opik dialog.",
   },
   {
     check: "removed-component",
     label: "Removed components",
-    means: "Components that are no longer used",
+    means: "Components we stopped using. This should stay at 0.",
   },
 ];
 
@@ -209,7 +216,7 @@ export function toMarkdown(report) {
     "",
     `**${number(report.total)} places** in the code don't follow the design system: about **${report.per_1k_lines} per 1,000 lines** of code.`,
     "",
-    "| What | Places | What users see |",
+    "| What | Places | What it means |",
     "| --- | ---: | --- |",
     ...rows,
     "",

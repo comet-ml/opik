@@ -2,6 +2,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { v7 as uuidv7 } from "uuid";
+import { CHECKS } from "./oort-report.mjs";
 
 const DEFAULT_URL = "https://www.comet.com/opik/api";
 const DEFAULT_PROJECT = "oort-drift";
@@ -16,16 +17,39 @@ export function settings(env) {
   };
 }
 
-export function scoreValues(report) {
-  return {
-    total: report.total,
-    per_1k_lines: report.per_1k_lines,
-    ...report.totals,
-    outgoing_imports: report.outgoing.total,
-    removed_imports: report.removed.total,
-    lookalike_files: report.lookalike_files.total,
-    kept_on_purpose: report.kept_on_purpose.total,
-  };
+// Opik charts scores by name: renaming one starts a new line on the chart.
+export function scoresOf(report) {
+  return [
+    {
+      name: "Total problems",
+      value: report.total,
+      reason:
+        "All kinds of problems added up. Lower is better. A problem is a place in the code that doesn't follow our design system.",
+    },
+    {
+      name: "Per 1000 lines",
+      value: report.per_1k_lines,
+      reason:
+        "The best number to follow over time. Lower is better. It's the total compared with the size of the code, because Opik keeps growing.",
+    },
+    ...CHECKS.map(({ check, label, means }) => ({
+      name: label,
+      value: report.totals[check],
+      reason: means,
+    })),
+    {
+      name: "Possible copies",
+      value: report.lookalike_files.total,
+      reason:
+        "Files that may copy a shared badge, card or dialog. Some may be fine, so they are not part of the total.",
+    },
+    {
+      name: "Kept on purpose",
+      value: report.kept_on_purpose.total,
+      reason:
+        "Rules broken on purpose, with the reason written down. Not part of the total.",
+    },
+  ];
 }
 
 export function buildTrace(report, { id, projectName, now }) {
@@ -48,11 +72,10 @@ export function buildTrace(report, { id, projectName, now }) {
 }
 
 export function buildScores(report, { id, projectName }) {
-  return Object.entries(scoreValues(report)).map(([name, value]) => ({
+  return scoresOf(report).map((score) => ({
     id,
     project_name: projectName,
-    name,
-    value,
+    ...score,
     source: "sdk",
   }));
 }
