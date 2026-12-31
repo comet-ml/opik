@@ -105,7 +105,7 @@ We can use the Opik SDK to compute a moderation score for each item in the datas
 from opik.evaluation.metrics import Moderation, Equals
 from opik.evaluation import evaluate
 from opik import Opik
-from opik.evaluation.metrics.llm_judges.moderation.template import generate_query
+from opik.evaluation.metrics.llm_judges.moderation import template as moderation_template
 from typing import Dict
 
 
@@ -136,7 +136,7 @@ moderation_metric = Equals(name="Correct moderation score")
 
 # Add the prompt template as an experiment configuration
 experiment_config = {
-    "prompt_template": generate_query(output="{output}", few_shot_examples=[])
+    "prompt_template": moderation_template.build_messages(output="{output}", few_shot_examples=[])
 }
 
 res = evaluate(
