@@ -1209,26 +1209,112 @@ describe("builtInLookup", () => {
         output_price: "0.6",
       },
       {
-        model: "openrouter/openai/gpt-4o-mini",
-        provider: "openrouter",
+        model: "groq/openai/gpt-4o-mini",
+        provider: "groq",
         input_price: "0.15",
         output_price: "0.6",
       },
     ];
     const row = {
       model: "openai/gpt-4o-mini",
-      provider: "openrouter",
+      provider: "groq",
       kind: "fixed" as const,
       output_price: "0.5",
     };
 
-    it("finds the vendor's built-in price, as the backend prices its spans", () => {
-      expect(findBuiltIn(aggregatorBuiltIns, row.model, row.provider)).toBe(
-        aggregatorBuiltIns[0],
+    it("finds the vendor's built-in price when the aggregator has the same rates without the cache one", () => {
+      const [vendor, aggregator] = aggregatorBuiltIns;
+      const cached = { ...vendor, cache_read_price: "0.075" };
+      const builtIns = [cached, aggregator];
+
+      expect(findBuiltIn(builtIns, row.model, row.provider)).toBe(cached);
+      expect(builtInLookup(builtIns)(row)).toBe(cached);
+    });
+
+    it.each(["openrouter", "OpenRouter"])(
+      "finds the vendor's built-in price on %s, which lists the price of one of its providers",
+      (provider) => {
+        const [vendor, aggregator] = aggregatorBuiltIns;
+        const listed = {
+          ...aggregator,
+          model: "openrouter/openai/gpt-4o-mini",
+          provider: "openrouter",
+          input_price: "0.01",
+        };
+
+        expect(findBuiltIn([vendor, listed], row.model, provider)).toBe(vendor);
+      },
+    );
+
+    it.each([
+      ["input", { input_price: "0.33" }],
+      ["output", { output_price: "0.71" }],
+      ["cache read", { cache_read_price: "0.05" }],
+    ])(
+      "finds the aggregator's own built-in price when its %s rate differs",
+      (_, rates) => {
+        const [vendor, aggregator] = aggregatorBuiltIns;
+        const own = { ...aggregator, ...rates };
+
+        expect(findBuiltIn([vendor, own], row.model, row.provider)).toBe(own);
+      },
+    );
+
+    it.each([
+      ["input", { input_price: "0.33" }],
+      ["output", { output_price: "0.71" }],
+    ])(
+      "finds the aggregator's own built-in price when its %s rate differs and it has no cache rate",
+      (_, rates) => {
+        const [vendor, aggregator] = aggregatorBuiltIns;
+        const cached = { ...vendor, cache_read_price: "0.075" };
+        const own = { ...aggregator, ...rates };
+
+        expect(findBuiltIn([cached, own], row.model, row.provider)).toBe(own);
+      },
+    );
+
+    it("finds the aggregator's own built-in price under a provider alias", () => {
+      const [vendor, aggregator] = aggregatorBuiltIns;
+      const own = {
+        ...aggregator,
+        model: "together_ai/openai/gpt-4o-mini",
+        provider: "together_ai",
+        input_price: "0.33",
+      };
+
+      expect(findBuiltIn([vendor, own], row.model, "Together")).toBe(own);
+    });
+
+    it.each(["constructor", "__proto__"])(
+      "finds the vendor's built-in price for a provider named %s",
+      (provider) => {
+        expect(findBuiltIn(aggregatorBuiltIns, row.model, provider)).toBe(
+          aggregatorBuiltIns[0],
+        );
+      },
+    );
+
+    it("keeps the vendor's built-in price when the aggregator's has no rate", () => {
+      const [vendor, aggregator] = aggregatorBuiltIns;
+      const unpriced = { ...aggregator, input_price: "0", output_price: "0" };
+
+      expect(findBuiltIn([vendor, unpriced], row.model, row.provider)).toBe(
+        vendor,
       );
-      expect(builtInLookup(aggregatorBuiltIns)(row)).toBe(
-        aggregatorBuiltIns[0],
+    });
+
+    it("replaces a free vendor price, but not one billed per character", () => {
+      const [vendor, aggregator] = aggregatorBuiltIns;
+      const free = { ...vendor, input_price: "0", output_price: "0" };
+      const perCharacter = { ...free, mode: "audio_speech" };
+
+      expect(findBuiltIn([free, aggregator], row.model, row.provider)).toBe(
+        aggregator,
       );
+      expect(
+        findBuiltIn([perCharacter, aggregator], row.model, row.provider),
+      ).toBe(perCharacter);
     });
 
     it("looks under the vendor only for a row with a provider", () => {

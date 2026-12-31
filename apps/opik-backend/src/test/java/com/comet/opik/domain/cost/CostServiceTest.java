@@ -1265,6 +1265,21 @@ class CostServiceTest {
 
     @ParameterizedTest(name = "{0} via provider={1}")
     @CsvSource({
+            // groq/openai/gpt-oss-120b: input 3.3e-7, output 7.1e-7 -> 1000 * 3.3e-7 + 200 * 7.1e-7
+            "openai/gpt-oss-120b, groq, 0.000472",
+            // groq/openai/gpt-oss-20b: input 1.7e-7, output 3.6e-7 -> 1000 * 1.7e-7 + 200 * 3.6e-7
+            "openai/gpt-oss-20b, groq, 0.000242"})
+    void calculateCostPricesAGatewaysModelAtTheGatewaysOwnPrice(String model, String provider, String expectedCost) {
+        Map<String, Integer> usage = Map.of("prompt_tokens", 1000, "completion_tokens", 200);
+        ObjectNode metadata = OBJECT_MAPPER.createObjectNode();
+        metadata.putObject("cost").put("currency", "USD").put("total_cost", 0.42);
+
+        assertThat(CostService.calculateCost(model, provider, usage, null)).isEqualByComparingTo(expectedCost);
+        assertThat(CostService.calculateCost(model, provider, usage, metadata)).isEqualByComparingTo(expectedCost);
+    }
+
+    @ParameterizedTest(name = "{0} via provider={1}")
+    @CsvSource({
             "llama-3.3-70b, api.cerebras.ai, 0.00109",
             "deepseek-chat, api.deepseek.com, 0.000364",
             "grok-4.3, api.x.ai:443, 0.00175"})
