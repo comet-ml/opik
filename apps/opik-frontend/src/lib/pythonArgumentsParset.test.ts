@@ -14,7 +14,6 @@ describe("createMethodRegex", () => {
     testCases.forEach((testCase) => {
       const match = testCase.match(regex);
       expect(match).not.toBeNull();
-      expect(match?.[1]).toBe(""); // No parameters
     });
   });
 
@@ -29,7 +28,6 @@ describe("createMethodRegex", () => {
     testCases.forEach((testCase) => {
       const match = testCase.match(regex);
       expect(match).not.toBeNull();
-      expect(match?.[1]).toBeTruthy(); // Has parameters
     });
   });
 
@@ -262,5 +260,52 @@ def score(input: str, output: str, max_len: int = 100, **extra_kwargs):
       { name: "output", type: "str", optional: false },
       { name: "max_len", type: "int", optional: true },
     ]);
+  });
+
+  it.each([
+    ["a comment", "# model answer"],
+    ["a comment with a comma", "# answer, as plain text"],
+    ["a comment with parentheses", "# model answer (plain text)"],
+    ["a comment with an unbalanced bracket", "# 1) model answer ["],
+    ["a comment with a quote", "# the model's answer"],
+  ])("should ignore %s between parameters", (_, comment) => {
+    const code = `
+def score(
+    self,
+    output: str,  ${comment}
+    reference: str,
+) -> ScoreResult:
+    pass
+`;
+    expect(parsePythonMethodParameters(code, "score")).toEqual([
+      { name: "output", type: "str", optional: false },
+      { name: "reference", type: "str", optional: false },
+    ]);
+  });
+
+  it.each([
+    ["a tuple", '("a", "b")'],
+    ["a call", "dict()"],
+    ["a dict", '{"a": 1, "b": 2}'],
+    ["a string with a comma", '","'],
+    ["a string with a parenthesis", '")"'],
+    ["a string with a hash", "'#'"],
+    ["a string with an escaped quote", '"\\","'],
+  ])("should keep parameters after a default that is %s", (_, value) => {
+    const code = `
+def score(self, output: str, option: Any = ${value}, reference: str = ""):
+    pass
+`;
+    expect(parsePythonMethodParameters(code, "score")).toEqual([
+      { name: "output", type: "str", optional: false },
+      { name: "option", type: "Any", optional: true },
+      { name: "reference", type: "str", optional: true },
+    ]);
+  });
+
+  it("should throw an error when the signature is not closed", () => {
+    expect(() =>
+      parsePythonMethodParameters("def score(self, output", "score"),
+    ).toThrowError("Method score not found");
   });
 });

@@ -4,28 +4,29 @@ interface MethodParameterInfo {
   optional: boolean;
 }
 
-// Enhanced regular expression to extract method parameters more comprehensively
-export const createMethodRegex = (methodName: string) => {
-  return new RegExp(
-    // Start with 'def' followed by optional whitespace
-    `def\\s+` +
-      // Method name (passed as parameter)
-      `${methodName}\\s*` +
-      // Optional type hints for the entire method signature
-      `(?:\\[\\w+\\])?` +
-      // Opening parenthesis
-      `\\(` +
-      // Capture group for parameters (non-greedy)
-      `([^)]*)` +
-      // Closing parenthesis
-      `\\)\\s*` +
-      // Optional return type annotation
-      `(?:->\\s*\\w+)?` +
-      // Optional colon for method definition
-      `:?`,
-    // Flags: support multiline and dot all
-    "ms",
-  );
+// Comments and strings are matched whole, so brackets and commas inside them don't count
+const PYTHON_TOKEN_REGEX =
+  /#[^\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|[\s\S]/g;
+const OPENING_BRACKETS = ["(", "[", "{"];
+const CLOSING_BRACKETS = [")", "]", "}"];
+
+// Matches a method definition up to and including its opening parenthesis
+export const createMethodRegex = (methodName: string) =>
+  new RegExp(`def\\s+${methodName}\\s*(?:\\[\\w+\\]\\s*)?\\(`);
+
+export const findClosingBracket = (code: string, openIndex: number): number => {
+  let bracketLevel = 0;
+
+  for (const { 0: token, index } of code
+    .slice(openIndex)
+    .matchAll(PYTHON_TOKEN_REGEX)) {
+    if (OPENING_BRACKETS.includes(token)) bracketLevel++;
+    if (CLOSING_BRACKETS.includes(token) && --bracketLevel === 0) {
+      return openIndex + index;
+    }
+  }
+
+  return -1;
 };
 
 export const splitWithBracketPreservation = (input: string): string[] => {
@@ -33,19 +34,21 @@ export const splitWithBracketPreservation = (input: string): string[] => {
   let current = "";
   let bracketLevel = 0;
 
-  for (const char of input) {
-    if (char === "[") {
+  for (const [token] of input.matchAll(PYTHON_TOKEN_REGEX)) {
+    if (token.startsWith("#")) continue;
+
+    if (OPENING_BRACKETS.includes(token)) {
       bracketLevel++;
-    } else if (char === "]") {
+    } else if (CLOSING_BRACKETS.includes(token)) {
       bracketLevel--;
     }
 
-    if (char === "," && bracketLevel === 0) {
+    if (token === "," && bracketLevel === 0) {
       // Comma outside of brackets - split point
       result.push(current.trim());
       current = "";
     } else {
-      current += char;
+      current += token;
     }
   }
 
@@ -61,16 +64,17 @@ export const parsePythonMethodParameters = (
   code: string,
   methodName: string,
 ): MethodParameterInfo[] => {
-  const methodRegex = createMethodRegex(methodName);
-
-  // Find the method definition
-  const methodMatch = code.match(methodRegex);
-  if (!methodMatch) {
+  const methodMatch = createMethodRegex(methodName).exec(code);
+  const openIndex = methodMatch
+    ? methodMatch.index + methodMatch[0].length - 1
+    : -1;
+  const closeIndex = methodMatch ? findClosingBracket(code, openIndex) : -1;
+  if (closeIndex === -1) {
     throw new Error(`Method ${methodName} not found`);
   }
 
   // Extract parameters string
-  const paramsString = methodMatch[1].trim();
+  const paramsString = code.slice(openIndex + 1, closeIndex);
 
   // Parse parameters
   return (

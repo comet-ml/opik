@@ -1,5 +1,8 @@
 import { EVALUATORS_RULE_SCOPE } from "@/types/automations";
-import { splitWithBracketPreservation } from "@/lib/pythonArgumentsParser";
+import {
+  findClosingBracket,
+  splitWithBracketPreservation,
+} from "@/lib/pythonArgumentsParser";
 import { getCodeArgumentNames } from "@/v2/pages-shared/automations/RuleEditorPanel/helpers";
 
 const SPANS_ARGUMENT = "spans";
@@ -55,15 +58,6 @@ const addJsonImport = (code: string) => {
 const getParameterName = (parameter: string) =>
   parameter.split(/[:=]/)[0].trim();
 
-const findClosingParenthesis = (code: string, openIndex: number) => {
-  let depth = 0;
-  for (let i = openIndex; i < code.length; i++) {
-    if (code[i] === "(") depth++;
-    if (code[i] === ")" && --depth === 0) return i;
-  }
-  return -1;
-};
-
 export const convertToStandardSignature = (
   code: string,
   scope: EVALUATORS_RULE_SCOPE,
@@ -72,7 +66,7 @@ export const convertToStandardSignature = (
   const defMatch = SCORE_DEF_REGEX.exec(code);
   if (!defMatch) return null;
   const openIndex = defMatch.index + defMatch[0].length - 1;
-  const closeIndex = findClosingParenthesis(code, openIndex);
+  const closeIndex = findClosingBracket(code, openIndex);
   if (closeIndex === -1) return null;
   const headerEnd = HEADER_END_REGEX.exec(code.slice(closeIndex + 1));
   if (!headerEnd) return null;
