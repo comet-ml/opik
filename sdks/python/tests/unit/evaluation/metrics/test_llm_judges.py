@@ -3,6 +3,7 @@ from typing import Any, List, Optional
 import pytest
 
 from opik import exceptions
+from opik.evaluation.metrics.base_metric import BaseMetric
 from opik.evaluation.metrics.llm_judges.llm_juries.metric import (
     LLMJuriesJudge,
 )
@@ -29,6 +30,61 @@ def test_llm_juries_judge_average_scores():
     )
     result = llm_juries.score("dummy output")
     assert result.value == pytest.approx(0.5)
+
+
+def test_llm_juries_judge__positional_output__reaches_judges_that_ignore_extra_keys():
+    class LengthJudge(PromptInjection):
+        def __init__(self) -> None:
+            super().__init__(track=False)
+
+        def score(self, output: str) -> ScoreResult:
+            return ScoreResult(name="length", value=len(output) / 10)
+
+    llm_juries = LLMJuriesJudge(judges=[LengthJudge()], track=False)
+
+    result = llm_juries.score("hello", input="a key LengthJudge does not declare")
+
+    assert result.value == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize("track", [False, True])
+@pytest.mark.parametrize(
+    "args, kwargs",
+    [
+        (("the output",), {"reference": "the reference", "input": "ignored"}),
+        (("the output", "the reference"), {"input": "ignored"}),
+        ((), {"output": "the output", "reference": "the reference", "input": "-"}),
+    ],
+)
+def test_llm_juries_judge__positional_only_judge__receives_args_and_keys_in_order(
+    args, kwargs, track
+):
+    received = []
+
+    class PositionalOnlyJudge(BaseMetric):
+        def score(self, output: str, reference: str, /) -> ScoreResult:
+            received.append((output, reference))
+            return ScoreResult(name=self.name, value=1.0)
+
+    judge = PositionalOnlyJudge(name="positional_only", track=track)
+    nested_jury = LLMJuriesJudge(judges=[judge], track=False)
+
+    LLMJuriesJudge(judges=[judge, nested_jury], track=False).score(*args, **kwargs)
+
+    assert received == [("the output", "the reference")] * 2
+
+
+def test_llm_juries_judge__positional_only_judge__only_the_absent_argument_is_missing():
+    class PositionalOnlyJudge(BaseMetric):
+        def score(self, output: str, reference: str, context: str, /) -> ScoreResult:
+            raise AssertionError("the judge must not be called")
+
+    judge = PositionalOnlyJudge(name="positional_only", track=False)
+
+    with pytest.raises(
+        exceptions.ScoreMethodMissingArguments, match=r"\['reference'\]"
+    ):
+        LLMJuriesJudge(judges=[judge], track=False).score("the output", context="c")
 
 
 class NamedJudge(PromptInjection):
