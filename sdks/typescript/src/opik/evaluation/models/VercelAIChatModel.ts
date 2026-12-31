@@ -67,16 +67,14 @@ export class VercelAIChatModel extends OpikBaseModel {
   constructor(modelId: SupportedModelId, options?: VercelAIChatModelOptions);
   constructor(
     model: LanguageModel | SupportedModelId,
-    options: VercelAIChatModelOptions = {
-      trackGenerations: true,
-    }
+    options: VercelAIChatModelOptions = {}
   ) {
     // Determine model name for OpikBaseModel
     const modelName = typeof model === "string" ? model : model.modelId;
     super(modelName);
 
     // Extract trackGenerations from options, default to true
-    const { trackGenerations, ...restOptions } = options;
+    const { trackGenerations = true, ...restOptions } = options;
 
     try {
       // Check if it's a LanguageModel instance

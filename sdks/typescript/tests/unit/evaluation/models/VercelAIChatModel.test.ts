@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { VercelAIChatModel } from "@/evaluation/models/VercelAIChatModel";
 import type { SupportedModelId } from "@/evaluation/models/providerDetection";
-import type { LanguageModel } from "ai";
+import { getTrackContext } from "@/decorators/track";
+import { generateText, type LanguageModel } from "ai";
 
 // Mock the AI SDK
 vi.mock("ai", () => ({
@@ -83,6 +84,21 @@ describe("VercelAIChatModel", () => {
         maxTokens: 100,
       });
       expect(response).toBeDefined();
+    });
+
+    it("should track generations when options do not set trackGenerations", async () => {
+      let context: ReturnType<typeof getTrackContext>;
+      vi.mocked(generateText).mockImplementationOnce((async () => {
+        context = getTrackContext();
+        return { text: "ok" };
+      }) as unknown as typeof generateText);
+
+      const model = new VercelAIChatModel("gpt-4o" as SupportedModelId, {
+        apiKey: "custom-key",
+      });
+      await model.generateString("Test prompt");
+
+      expect(context?.span.data.name).toBe("model.generateText");
     });
   });
 
