@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
-import postcss from "postcss";
-import tailwindcss, { Config } from "tailwindcss";
+import { Config } from "tailwindcss";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { cn } from "@/lib/utils";
+import { compileTailwind, loadTailwindConfig } from "@/testing/compileTailwind";
 import { DS_COLORS } from "./dsColors";
 
 const MODES = ["light", "dark"] as const;
@@ -168,7 +168,7 @@ describe("DS 2.0 colors in main.scss", () => {
         [...used].sort(),
       );
     });
-    expect(mainScss.match(/--ds-[\w-]+:/g)).toHaveLength(
+    expect(mainScss.match(/--ds-(?!font-|radius-)[\w-]+:/g)).toHaveLength(
       used.size * MODES.length,
     );
   });
@@ -177,10 +177,6 @@ describe("DS 2.0 colors in main.scss", () => {
     expect(failingPairs().sort()).toEqual([...KNOWN_CONTRAST_GAPS].sort());
   });
 });
-
-// A variable path keeps tsc from pulling the untyped Tailwind config into the
-// src project, which it has never type-checked.
-const TAILWIND_CONFIG = "../../tailwind.config";
 
 const CLASS_TO_VARIABLE = {
   "bg-ds-primary": "background-primary",
@@ -208,21 +204,10 @@ const CLASS_TO_VARIABLE = {
 describe("DS 2.0 classes", () => {
   let config: Config;
 
-  const compile = async (classes: string[]) => {
-    const content = [{ raw: classes.join(" "), extension: "html" }];
-    const { root } = await postcss([
-      tailwindcss({ ...config, content }),
-    ]).process("@tailwind utilities;", { from: undefined });
-    const compiled: Record<string, string> = {};
-    root.walkRules((rule) => {
-      const [, className] = rule.selector.match(/^\.([\w\\/-]+)/) ?? [];
-      if (className) compiled[className.replaceAll("\\", "")] = rule.toString();
-    });
-    return compiled;
-  };
+  const compile = (classes: string[]) => compileTailwind(config, classes);
 
   beforeAll(async () => {
-    config = (await import(/* @vite-ignore */ TAILWIND_CONFIG)).default;
+    config = await loadTailwindConfig();
   });
 
   it("use the variable they are named after", async () => {

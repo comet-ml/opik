@@ -16,10 +16,20 @@ import isPlainObject from "lodash/isPlainObject";
 import mapValues from "lodash/mapValues";
 import pickBy from "lodash/pickBy";
 import isEqual from "lodash/isEqual";
-import { twMerge } from "tailwind-merge";
+import { extendTailwindMerge } from "tailwind-merge";
 import { v4 as uuidv4 } from "uuid";
+import { DS_BORDER_RADIUS, DS_FONT_SIZE } from "@/constants/dsTypeAndRadius";
 import { DEFAULT_WORKSPACE_NAME } from "@/constants/user";
 import { JsonNode } from "@/types/shared";
+
+// Without these names tailwind-merge takes text-ds-body-small for a color, and
+// drops it or the text color next to it.
+const twMerge = extendTailwindMerge({
+  extend: {
+    classGroups: { "font-size": [{ text: Object.keys(DS_FONT_SIZE) }] },
+    theme: { borderRadius: Object.keys(DS_BORDER_RADIUS) },
+  },
+});
 
 const BASE_DOCUMENTATION_URL = "https://www.comet.com/docs/opik";
 
