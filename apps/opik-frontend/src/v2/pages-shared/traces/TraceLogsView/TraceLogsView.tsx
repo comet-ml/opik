@@ -1175,7 +1175,7 @@ const TraceLogsView: React.FunctionComponent<TraceLogsViewProps> = ({
       <div className={className}>
         {metricsSummary && (
           <PageBodyStickyContainer
-            className="pt-4"
+            className="pb-4"
             direction="horizontal"
             limitWidth
           >

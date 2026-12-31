@@ -12,15 +12,16 @@ import {
 } from "@/types/automations";
 import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
 import { FeatureToggleKeys } from "@/types/feature-toggles";
+import { TRIGGER_SCOPE_LABEL } from "@/v2/pages-shared/automations/RuleEditorPanel/constants";
 import { EvaluationRuleFormType } from "@/v2/pages-shared/automations/RuleEditorPanel/schema";
 
 const SCORED_TRACES_SELECT_ID = "rule-editor-scored-traces";
 
 const SCORED_TRACES_OPTIONS = [
-  { value: EVAL_TRIGGER_SCOPE.production, label: "production traces" },
-  { value: EVAL_TRIGGER_SCOPE.experiment, label: "experiment traces" },
-  { value: EVAL_TRIGGER_SCOPE.both, label: "all traces" },
-];
+  EVAL_TRIGGER_SCOPE.production,
+  EVAL_TRIGGER_SCOPE.experiment,
+  EVAL_TRIGGER_SCOPE.both,
+].map((value) => ({ value, label: TRIGGER_SCOPE_LABEL[value] }));
 
 type RuleScopeFieldProps = {
   form: UseFormReturn<EvaluationRuleFormType>;

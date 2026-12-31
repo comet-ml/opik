@@ -3,8 +3,7 @@ import { CellContext } from "@tanstack/react-table";
 
 import CellWrapper from "@/shared/DataTableCells/CellWrapper";
 import { EvaluatorsRule } from "@/types/automations";
-import { COLUMN_TYPE } from "@/types/shared";
-import { Filter } from "@/types/filters";
+import { generateRuleTracesFilter } from "@/lib/filters";
 import TraceLogsSidebarButton from "@/v2/pages-shared/traces/TraceLogsSidebar/TraceLogsSidebarButton";
 
 const RuleTracesCell = (context: CellContext<EvaluatorsRule, string>) => {
@@ -28,16 +27,7 @@ const RuleTracesCell = (context: CellContext<EvaluatorsRule, string>) => {
   // sidebar itself is mounted once at the page level (see EvaluationTracesSidebar), so all rows
   // share a single instance instead of mounting one sidebar per row (which raced on the shared
   // tls_* query params and broke pagination/controls).
-  const ruleFilters: Filter[] = [
-    {
-      id: `rule-traces-${rule.id}`,
-      field: "metadata",
-      key: "rule_id",
-      type: COLUMN_TYPE.string,
-      operator: "=",
-      value: rule.id,
-    },
-  ];
+  const ruleFilters = generateRuleTracesFilter(rule.id);
 
   return (
     <CellWrapper {...wrapperProps}>

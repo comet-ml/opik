@@ -1,19 +1,15 @@
 import React from "react";
-import { ChartBarBig, Hash, LucideIcon, ToggleRight } from "lucide-react";
 
 import SelectBox from "@/shared/SelectBox/SelectBox";
 import { SelectItem } from "@/ui/select";
 import { LLM_SCHEMA_TYPE } from "@/types/llm";
+import { SCORE_TYPE } from "@/v2/pages-shared/automations/RuleEditorPanel/constants";
 
-const SCORE_TYPE_OPTIONS: {
-  value: LLM_SCHEMA_TYPE;
-  label: string;
-  icon: LucideIcon;
-}[] = [
-  { value: LLM_SCHEMA_TYPE.INTEGER, label: "Integer", icon: Hash },
-  { value: LLM_SCHEMA_TYPE.DOUBLE, label: "Number", icon: ChartBarBig },
-  { value: LLM_SCHEMA_TYPE.BOOLEAN, label: "Boolean", icon: ToggleRight },
-];
+const SCORE_TYPE_OPTIONS = [
+  LLM_SCHEMA_TYPE.INTEGER,
+  LLM_SCHEMA_TYPE.DOUBLE,
+  LLM_SCHEMA_TYPE.BOOLEAN,
+].map((value) => ({ value, ...SCORE_TYPE[value] }));
 
 const renderTypeLabel = (type: string) => {
   const option = SCORE_TYPE_OPTIONS.find((o) => o.value === type);

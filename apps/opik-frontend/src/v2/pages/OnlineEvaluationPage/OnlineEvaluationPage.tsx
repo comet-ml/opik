@@ -5,6 +5,7 @@ import {
   StringParam,
   useQueryParam,
 } from "use-query-params";
+import { useNavigate } from "@tanstack/react-router";
 import useLocalStorageState from "use-local-storage-state";
 import { keepPreviousData } from "@tanstack/react-query";
 import {
@@ -59,7 +60,9 @@ import {
 } from "@/v2/pages-shared/automations/RuleEditorPanel/helpers";
 import { usePermissions } from "@/contexts/PermissionsContext";
 
-import { useActiveProjectId } from "@/store/AppStore";
+import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
+import { FeatureToggleKeys } from "@/types/feature-toggles";
+import { useActiveProjectId, useActiveWorkspaceName } from "@/store/AppStore";
 
 const getRowId = (d: EvaluatorsRule) => d.id;
 
@@ -152,7 +155,12 @@ const COLUMNS_SORT_KEY = "workspace-rules-columns-sort";
 const PAGINATION_SIZE_KEY = "workspace-rules-pagination-size";
 
 export const OnlineEvaluationPage: React.FC = () => {
+  const navigate = useNavigate();
+  const workspaceName = useActiveWorkspaceName();
   const projectId = useActiveProjectId()!;
+  const isJudgeAlignmentEnabled = useIsFeatureEnabled(
+    FeatureToggleKeys.JUDGE_ALIGNMENT_ENABLED,
+  );
   const {
     permissions: { canUpdateOnlineEvaluationRules },
   } = usePermissions();
@@ -280,8 +288,23 @@ export const OnlineEvaluationPage: React.FC = () => {
   );
 
   const handleRowClick = useCallback(
-    (rule: EvaluatorsRule) => handleOpenEditDialog(rule.id),
-    [handleOpenEditDialog],
+    (rule: EvaluatorsRule) => {
+      if (!isJudgeAlignmentEnabled) {
+        handleOpenEditDialog(rule.id);
+        return;
+      }
+      navigate({
+        to: "/$workspaceName/projects/$projectId/online-evaluation/$ruleId",
+        params: { workspaceName, projectId, ruleId: rule.id },
+      });
+    },
+    [
+      isJudgeAlignmentEnabled,
+      handleOpenEditDialog,
+      navigate,
+      workspaceName,
+      projectId,
+    ],
   );
 
   const handleOpenCloneDialog = useCallback(
@@ -464,7 +487,9 @@ export const OnlineEvaluationPage: React.FC = () => {
             }}
             getRowId={getRowId}
             onRowClick={
-              canUpdateOnlineEvaluationRules ? handleRowClick : undefined
+              isJudgeAlignmentEnabled || canUpdateOnlineEvaluationRules
+                ? handleRowClick
+                : undefined
             }
             columnPinning={DEFAULT_COLUMN_PINNING}
             noData={<DataTableNoData title={noDataText} />}

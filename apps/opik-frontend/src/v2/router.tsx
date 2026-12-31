@@ -45,6 +45,8 @@ import ConfigurationPage from "@/v2/pages/ConfigurationPage/ConfigurationPage";
 import NewQuickstart from "@/v2/pages/GetStartedPage/NewQuickstart";
 import AutomationLogsPage from "@/v2/pages/AutomationLogsPage/AutomationLogsPage";
 import OnlineEvaluationPageGuard from "@/v2/layout/OnlineEvaluationPageGuard";
+import OnlineEvaluationPage from "@/v2/pages/OnlineEvaluationPage/OnlineEvaluationPage";
+import OnlineEvaluationRulePage from "@/v2/pages/OnlineEvaluationRulePage/OnlineEvaluationRulePage";
 import AnnotationQueuesPage from "@/v2/pages/AnnotationQueuesPage/AnnotationQueuesPage";
 import AnnotationQueuePage from "@/v2/pages/AnnotationQueuePage/AnnotationQueuePage";
 import AgentPlaygroundPageGuard from "@/v2/layout/AgentPlaygroundPageGuard";
@@ -537,6 +539,21 @@ const onlineEvaluationRoute = createRoute({
   component: OnlineEvaluationPageGuard,
 });
 
+const onlineEvaluationListRoute = createRoute({
+  path: "/",
+  getParentRoute: () => onlineEvaluationRoute,
+  component: OnlineEvaluationPage,
+});
+
+const onlineEvaluationRuleRoute = createRoute({
+  path: "/$ruleId",
+  getParentRoute: () => onlineEvaluationRoute,
+  component: OnlineEvaluationRulePage,
+  staticData: {
+    param: "ruleId",
+  },
+});
+
 // ----------- annotation queues (project-scoped)
 const annotationQueuesRoute = createRoute({
   path: "/annotation-queues",
@@ -752,7 +769,10 @@ const routeTree = rootRoute.addChildren([
             optimizationBaseRoute.addChildren([optimizationRoute, trialRoute]),
           ]),
           agentRunnerRoute,
-          onlineEvaluationRoute,
+          onlineEvaluationRoute.addChildren([
+            onlineEvaluationListRoute,
+            onlineEvaluationRuleRoute,
+          ]),
           annotationQueuesRoute.addChildren([
             annotationQueuesListRoute,
             annotationQueueDetailsRoute,
