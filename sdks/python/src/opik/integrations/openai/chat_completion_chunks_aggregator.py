@@ -5,6 +5,7 @@ import pydantic
 from openai.types.chat import chat_completion_chunk
 
 import opik.logging_messages as logging_messages
+from opik.integrations.openai import _streamed_tool_calls
 
 LOGGER = logging.getLogger(__name__)
 
@@ -20,30 +21,6 @@ class ChatCompletionChunksAggregated(pydantic.BaseModel):
     service_tier: Optional[str]
     system_fingerprint: Optional[str]
     usage: Optional[Dict[str, Any]]
-
-
-def _merge_tool_call(
-    tool_calls_by_index: Dict[int, Dict[str, Any]],
-    index: int,
-    delta: Dict[str, Any],
-) -> None:
-    existing = tool_calls_by_index.get(index)
-    if existing is None:
-        tool_calls_by_index[index] = delta
-        return
-
-    for key in ("id", "type"):
-        if not existing.get(key) and delta.get(key):
-            existing[key] = delta[key]
-
-    delta_function = delta.get("function") or {}
-    existing_function = existing.setdefault("function", {})
-    if not existing_function.get("name") and delta_function.get("name"):
-        existing_function["name"] = delta_function["name"]
-    if delta_function.get("arguments"):
-        existing_function["arguments"] = (
-            existing_function.get("arguments") or ""
-        ) + delta_function["arguments"]
 
 
 def aggregate(
@@ -69,7 +46,7 @@ def aggregate(
         text_chunks_by_index: Dict[int, List[str]] = {}
         logprobs_by_index: Dict[int, Dict[str, Optional[List[Dict[str, Any]]]]] = {}
         reasoning_chunks_by_index: Dict[int, Dict[str, List[str]]] = {}
-        tool_calls_by_choice: Dict[int, Dict[int, Dict[str, Any]]] = {}
+        tool_calls_by_choice: Dict[int, _streamed_tool_calls.StreamedToolCalls] = {}
 
         for chunk in items:
             # With content filtering (on by default), an Azure OpenAI stream
@@ -143,20 +120,11 @@ def aggregate(
                             ).setdefault(key, []).append(reasoning)
 
                     if delta.tool_calls:
-                        tool_calls_by_index = tool_calls_by_choice.setdefault(
-                            choice_index, {}
+                        tool_calls = tool_calls_by_choice.setdefault(
+                            choice_index, _streamed_tool_calls.StreamedToolCalls()
                         )
                         for tool_call in delta.tool_calls:
-                            tool_call_payload = tool_call.model_dump(exclude_none=True)
-                            # `index` orders fragments inside the stream; a
-                            # non-streamed response message does not carry it, and
-                            # dropping it here keeps both shapes interchangeable.
-                            tool_call_payload.pop("index", None)
-                            _merge_tool_call(
-                                tool_calls_by_index,
-                                tool_call.index,
-                                tool_call_payload,
-                            )
+                            tool_calls.add(tool_call)
 
                 if choice.finish_reason:
                     aggregated_choice["finish_reason"] = choice.finish_reason
@@ -178,11 +146,8 @@ def aggregate(
                 aggregated_choice["logprobs"] = logprobs_by_index[choice_index]
             for key, chunks in reasoning_chunks_by_index.get(choice_index, {}).items():
                 message[key] = "".join(chunks)
-            choice_tool_calls = tool_calls_by_choice.get(choice_index)
-            if choice_tool_calls:
-                message["tool_calls"] = [
-                    choice_tool_calls[index] for index in sorted(choice_tool_calls)
-                ]
+            if choice_index in tool_calls_by_choice:
+                message["tool_calls"] = tool_calls_by_choice[choice_index].to_list()
             aggregated_response["choices"].append(aggregated_choice)
 
         result = ChatCompletionChunksAggregated(**aggregated_response)

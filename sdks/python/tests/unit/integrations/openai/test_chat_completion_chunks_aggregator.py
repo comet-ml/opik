@@ -30,8 +30,9 @@ def _delta(**fields: Any) -> chat_completion_chunk.ChoiceDelta:
     """Build a delta carrying only the keys a provider actually sends.
 
     ``model_construct`` leaves absent keys absent. A continuation fragment
-    repeats neither ``id``/``type`` nor the function ``name``; it does always
-    carry ``index``, which ``ChoiceDeltaToolCall`` declares as a required ``int``.
+    repeats neither ``id``/``type`` nor the function ``name``; from OpenAI it does
+    always carry ``index``. Compatible servers that leave ``index`` out are
+    covered with ``_compatible_tool_call_chunk``.
     """
     return chat_completion_chunk.ChoiceDelta.model_construct(**fields)
 
@@ -902,6 +903,212 @@ def test_aggregate__call_id_arrives_after_its_arguments__still_reported() -> Non
             "id": "call_late",
             "type": "function",
         }
+    ]
+
+
+def _compatible_tool_call_chunk(*tool_calls: Dict[str, Any]) -> ChatCompletionChunk:
+    """Build a chunk as the client does from the wire, without validating it.
+
+    ``model_validate`` would reject a tool call without ``index``; the streaming
+    client accepts it and reads ``index`` as None.
+    """
+    return ChatCompletionChunk.model_construct(
+        id=CHUNK_ID,
+        object="chat.completion.chunk",
+        created=CREATED,
+        model=MODEL,
+        choices=[
+            {
+                "index": 0,
+                "delta": {"tool_calls": list(tool_calls)},
+                "finish_reason": None,
+            }
+        ],
+    )
+
+
+def _fragment(
+    arguments: str, *, name: Optional[str] = None, **fields: Any
+) -> Dict[str, Any]:
+    """A tool call fragment; ``id`` and ``index`` are sent only when passed."""
+    function = {"arguments": arguments}
+    if name is not None:
+        function["name"] = name
+    return {**fields, "function": function}
+
+
+def _names_and_arguments(
+    stream: List[ChatCompletionChunk],
+) -> List[Tuple[str, str]]:
+    aggregated = chat_completion_chunks_aggregator.aggregate(stream)
+
+    assert aggregated is not None
+    return [
+        (call["function"]["name"], call["function"]["arguments"])
+        for call in _message(aggregated)["tool_calls"]
+    ]
+
+
+@pytest.mark.parametrize(
+    "index_field",
+    [{}, {"index": None}, {"index": 0}],
+    ids=["index_omitted", "index_null", "index_always_zero"],
+)
+@pytest.mark.parametrize("calls_per_chunk", [1, 2])
+def test_aggregate__parallel_tool_calls_without_distinct_index__keeps_every_call(
+    index_field: Dict[str, Any], calls_per_chunk: int
+) -> None:
+    calls = [
+        _fragment(FIRST_ARGS, name="first_fn", id="call_a", **index_field),
+        _fragment(SECOND_ARGS, name="second_fn", id="call_b", **index_field),
+    ]
+    stream = [
+        _compatible_tool_call_chunk(*calls[start : start + calls_per_chunk])
+        for start in range(0, len(calls), calls_per_chunk)
+    ]
+
+    assert _names_and_arguments(stream) == [
+        ("first_fn", FIRST_ARGS),
+        ("second_fn", SECOND_ARGS),
+    ]
+
+
+@pytest.mark.parametrize(
+    "index_field",
+    [{}, {"index": 0}],
+    ids=["index_omitted", "index_always_zero"],
+)
+def test_aggregate__arguments_split_without_distinct_index__join_the_call_opened_last(
+    index_field: Dict[str, Any],
+) -> None:
+    stream = [
+        _compatible_tool_call_chunk(
+            _fragment("", name="first_fn", id="call_a", **index_field)
+        ),
+        _compatible_tool_call_chunk(_fragment(FIRST_ARGS, **index_field)),
+        _compatible_tool_call_chunk(
+            _fragment("", name="second_fn", id="call_b", **index_field)
+        ),
+        _compatible_tool_call_chunk(_fragment(SECOND_ARGS_PART_1, **index_field)),
+        _compatible_tool_call_chunk(_fragment(SECOND_ARGS_PART_2, **index_field)),
+    ]
+
+    assert _names_and_arguments(stream) == [
+        ("first_fn", FIRST_ARGS),
+        ("second_fn", SECOND_ARGS),
+    ]
+
+
+@pytest.mark.parametrize(
+    "index_field",
+    [{}, {"index": 0}],
+    ids=["index_omitted", "index_always_zero"],
+)
+def test_aggregate__fragment_repeats_an_earlier_call_id__joins_that_call(
+    index_field: Dict[str, Any],
+) -> None:
+    stream = [
+        _compatible_tool_call_chunk(
+            _fragment('{"a":', name="first_fn", id="call_a", **index_field)
+        ),
+        _compatible_tool_call_chunk(
+            _fragment(SECOND_ARGS, name="second_fn", id="call_b", **index_field)
+        ),
+        _compatible_tool_call_chunk(_fragment(" 1}", id="call_a", **index_field)),
+    ]
+
+    assert _names_and_arguments(stream) == [
+        ("first_fn", FIRST_ARGS),
+        ("second_fn", SECOND_ARGS),
+    ]
+
+
+@pytest.mark.parametrize("id_field", [{}, {"id": ""}], ids=["id_omitted", "id_empty"])
+def test_aggregate__parallel_tool_calls_without_index_or_id__keeps_every_call(
+    id_field: Dict[str, Any],
+) -> None:
+    stream = [
+        _compatible_tool_call_chunk(_fragment(FIRST_ARGS, name="first_fn", **id_field)),
+        _compatible_tool_call_chunk(
+            _fragment(SECOND_ARGS, name="first_fn", **id_field)
+        ),
+    ]
+
+    assert _names_and_arguments(stream) == [
+        ("first_fn", FIRST_ARGS),
+        ("first_fn", SECOND_ARGS),
+    ]
+
+
+@pytest.mark.parametrize(
+    "index_field",
+    [{}, {"index": 0}],
+    ids=["index_omitted", "index_always_zero"],
+)
+def test_aggregate__new_id_on_a_fragment_without_a_name__stays_in_the_same_call(
+    index_field: Dict[str, Any],
+) -> None:
+    stream = [
+        _compatible_tool_call_chunk(
+            _fragment("", name="second_fn", id="call_a", **index_field)
+        ),
+        _compatible_tool_call_chunk(
+            _fragment(SECOND_ARGS_PART_1, id="call_b", **index_field)
+        ),
+        _compatible_tool_call_chunk(
+            _fragment(SECOND_ARGS_PART_2, id="call_c", **index_field)
+        ),
+    ]
+
+    assert _names_and_arguments(stream) == [("second_fn", SECOND_ARGS)]
+
+
+def test_aggregate__interleaved_fragments_with_index_0_and_1__keeps_each_call() -> None:
+    stream = [
+        _compatible_tool_call_chunk(
+            _fragment("", name="first_fn", id="call_a", index=0),
+            _fragment("", name="second_fn", id="call_b", index=1),
+        ),
+        _compatible_tool_call_chunk(_fragment(SECOND_ARGS_PART_1, index=1)),
+        _compatible_tool_call_chunk(_fragment(FIRST_ARGS, index=0)),
+        _compatible_tool_call_chunk(_fragment(SECOND_ARGS_PART_2, index=1)),
+    ]
+
+    assert _names_and_arguments(stream) == [
+        ("first_fn", FIRST_ARGS),
+        ("second_fn", SECOND_ARGS),
+    ]
+
+
+def test_aggregate__same_call_id_at_two_indexes__keeps_two_calls() -> None:
+    stream = [
+        _compatible_tool_call_chunk(
+            _fragment(FIRST_ARGS, name="first_fn", id="call_a", index=0),
+            _fragment(SECOND_ARGS, name="second_fn", id="call_a", index=1),
+        )
+    ]
+
+    assert _names_and_arguments(stream) == [
+        ("first_fn", FIRST_ARGS),
+        ("second_fn", SECOND_ARGS),
+    ]
+
+
+def test_aggregate__calls_with_and_without_index__keeps_all_and_orders_indexed_first() -> (
+    None
+):
+    stream = [
+        _compatible_tool_call_chunk(
+            _fragment(FIRST_ARGS, name="unindexed_fn", id="call_a")
+        ),
+        _compatible_tool_call_chunk(
+            _fragment(SECOND_ARGS, name="indexed_fn", id="call_b", index=1)
+        ),
+    ]
+
+    assert _names_and_arguments(stream) == [
+        ("indexed_fn", SECOND_ARGS),
+        ("unindexed_fn", FIRST_ARGS),
     ]
 
 
