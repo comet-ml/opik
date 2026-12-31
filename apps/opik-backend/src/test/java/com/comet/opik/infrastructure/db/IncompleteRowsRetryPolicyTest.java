@@ -10,11 +10,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@DisplayName("ZeroRowsRetryPolicy")
-class ZeroRowsRetryPolicyTest {
+@DisplayName("IncompleteRowsRetryPolicy")
+class IncompleteRowsRetryPolicyTest {
 
     // Tiny backoffs so the test doesn't actually wait between retries.
-    private final ZeroRowsRetryPolicy policy = new ZeroRowsRetryPolicy(3, Duration.ofMillis(1), Duration.ofMillis(5));
+    private final IncompleteRowsRetryPolicy policy = new IncompleteRowsRetryPolicy(3, Duration.ofMillis(1),
+            Duration.ofMillis(5));
 
     @Test
     @DisplayName("expectedRows <= 0: 0-row result passes through without retry")

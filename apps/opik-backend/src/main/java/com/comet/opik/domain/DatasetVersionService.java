@@ -12,6 +12,7 @@ import com.comet.opik.api.error.EntityAlreadyExistsException;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.db.IncompleteRowsRetryPolicy;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.google.common.base.Preconditions;
 import com.google.inject.ImplementedBy;
@@ -266,6 +267,7 @@ class DatasetVersionServiceImpl implements DatasetVersionService {
     private final @NonNull DatasetItemVersionDAO datasetItemVersionDAO;
     private final @NonNull LockService lockService;
     private final @NonNull @Config OpikConfiguration config;
+    private final @NonNull IncompleteRowsRetryPolicy retryPolicy;
 
     @Override
     public DatasetVersionPage getVersions(@NonNull UUID datasetId, int page, int size) {
@@ -402,18 +404,19 @@ class DatasetVersionServiceImpl implements DatasetVersionService {
 
         String versionHash = CommitUtils.getCommit(newVersionId);
 
+        // Wait for the new ClickHouse rows before opening the metadata transaction.
+        DatasetVersionDiffStats diffStats;
+        if (baseVersionId == null) {
+            diffStats = new DatasetVersionDiffStats(itemsTotal, 0, 0, 0);
+        } else {
+            var fromItems = getItems(datasetId, baseVersionId, userName, workspaceId).block();
+            diffStats = calculateDeltaDiff(fromItems,
+                    Mono.defer(() -> getItems(datasetId, newVersionId, userName, workspaceId)),
+                    itemsTotal, retryPolicy, config.getDatasetVersioning().lockLease().toJavaDuration());
+        }
+
         return template.inTransaction(WRITE, handle -> {
             var datasetVersionDAO = handle.attach(DatasetVersionDAO.class);
-
-            // Calculate diff statistics against the base version (if exists)
-            DatasetVersionDiffStats diffStats;
-            if (baseVersionId != null) {
-                diffStats = calculateDiffStatistics(datasetId, baseVersionId, newVersionId,
-                        workspaceId, userName);
-            } else {
-                // First version - all items are "added"
-                diffStats = new DatasetVersionDiffStats(itemsTotal, 0, 0, 0);
-            }
 
             log.info("Delta diff for dataset '{}': added='{}', modified='{}', deleted='{}', unchanged='{}'",
                     datasetId, diffStats.itemsAdded(), diffStats.itemsModified(),
@@ -622,6 +625,14 @@ class DatasetVersionServiceImpl implements DatasetVersionService {
                 .toVersion(toVersionLabel)
                 .statistics(stats)
                 .build();
+    }
+
+    static DatasetVersionDiffStats calculateDeltaDiff(List<DatasetItemIdAndHash> fromItems,
+            Mono<List<DatasetItemIdAndHash>> read, int expected, IncompleteRowsRetryPolicy retry,
+            Duration lockLease) {
+        var toItems = retry.retryOnShortRead(read, expected, "dataset version diff", lockLease.dividedBy(2))
+                .block();
+        return calculateDiffStatistics(fromItems, toItems);
     }
 
     private Mono<List<DatasetItemIdAndHash>> getItems(UUID datasetId, UUID versionId, String userName,
