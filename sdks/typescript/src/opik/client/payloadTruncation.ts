@@ -15,7 +15,10 @@ import { logger } from "@/utils/logger";
  *
  * `metadata` is deliberately never truncated (it holds small structured fields
  * consumers rely on) and is excluded from the whole-object measurement, so a large
- * metadata can't trigger truncation of input/output. The oversized field is
+ * metadata can't trigger truncation of input/output. The one exception is a
+ * metadata that can't be serialized at all (BigInt, circular reference, ...): it is
+ * replaced with the marker too, as it would make the whole batch request fail.
+ * The oversized field is
  * replaced with a compact marker; a warning is logged. Non-mutating: returns a
  * shallow copy with the markers applied.
  */
@@ -23,6 +26,7 @@ import { logger } from "@/utils/logger";
 // Only input/output are truncatable; metadata is exempt (see the note above).
 const TRUNCATABLE_FIELDS = ["input", "output"] as const;
 type TruncatableField = (typeof TRUNCATABLE_FIELDS)[number];
+type ReplacedField = TruncatableField | "metadata";
 
 // Minimal shape the truncation works on - satisfied by SavedSpan / SavedTrace (create)
 // and their update payloads. Constraining to this (rather than Record<string, unknown>)
@@ -64,6 +68,15 @@ const fieldSizeMb = (value: unknown): number => {
   }
 };
 
+// Metadata is never truncated for size, but one that can't be serialized can't be sent: the whole
+// batch request it is part of would throw, losing every other span/trace in it.
+const unserializableMetadataOverride = (
+  payload: PayloadLike,
+): Partial<Record<ReplacedField, TruncationMarker>> =>
+  payload.metadata != null && !Number.isFinite(fieldSizeMb(payload.metadata))
+    ? { metadata: truncationMarker(Infinity) }
+    : {};
+
 /**
  * Return a shallow copy of `payload` with oversized fields replaced by a truncation
  * marker (or `payload` unchanged), plus the list of fields that were truncated.
@@ -71,18 +84,15 @@ const fieldSizeMb = (value: unknown): number => {
 export const truncatePayloadFields = <T extends PayloadLike>(
   payload: T,
   maxSizeMb: number,
-): { result: T; truncated: TruncatableField[] } => {
+): { result: T; truncated: ReplacedField[] } => {
+  const overrides = unserializableMetadataOverride(payload);
+
   const sizes = {} as Record<TruncatableField, number>;
   for (const field of TRUNCATABLE_FIELDS) {
     if (payload[field] != null) {
       sizes[field] = fieldSizeMb(payload[field]);
     }
   }
-  if (Object.keys(sizes).length === 0) {
-    return { result: payload, truncated: [] };
-  }
-
-  const overrides: Partial<Record<TruncatableField, TruncationMarker>> = {};
 
   // Pass 1 - fields individually over the limit (the common "one giant field").
   for (const field of TRUNCATABLE_FIELDS) {
@@ -109,7 +119,7 @@ export const truncatePayloadFields = <T extends PayloadLike>(
     }
   }
 
-  const truncated = Object.keys(overrides) as TruncatableField[];
+  const truncated = Object.keys(overrides) as ReplacedField[];
   if (truncated.length === 0) {
     return { result: payload, truncated: [] };
   }
@@ -119,8 +129,9 @@ export const truncatePayloadFields = <T extends PayloadLike>(
 /**
  * Truncate a span/trace payload (create or update) if its fields exceed the
  * per-object limit, logging a warning. Returns a shallow copy (or the input
- * unchanged). A `maxSizeMb <= 0` disables the check. `kind`/`id` are used only
- * for the log message.
+ * unchanged). A `maxSizeMb <= 0` disables the size check, but a metadata that
+ * can't be serialized is still replaced. `kind`/`id` are used only for the log
+ * message.
  */
 export const truncatePayloadIfNeeded = <T extends PayloadLike>(
   payload: T,
@@ -128,15 +139,30 @@ export const truncatePayloadIfNeeded = <T extends PayloadLike>(
   kind: PayloadKind = "span",
   id?: string,
 ): T => {
+  const label = kind.charAt(0).toUpperCase() + kind.slice(1);
+  const warnUnserializableMetadata = () =>
+    logger.warn(
+      `${label} '${id ?? "unknown"}' metadata can't be serialized to JSON ` +
+        `(e.g. a BigInt or a circular reference) and was replaced with a marker.`,
+    );
+
   if (!maxSizeMb || maxSizeMb <= 0) {
-    return payload;
+    const overrides = unserializableMetadataOverride(payload);
+    if (!overrides.metadata) {
+      return payload;
+    }
+    warnUnserializableMetadata();
+    return { ...payload, ...overrides };
   }
   const { result, truncated } = truncatePayloadFields(payload, maxSizeMb);
-  if (truncated.length > 0) {
-    const label = kind.charAt(0).toUpperCase() + kind.slice(1);
+  if (truncated.includes("metadata")) {
+    warnUnserializableMetadata();
+  }
+  const truncatedForSize = truncated.filter((field) => field !== "metadata");
+  if (truncatedForSize.length > 0) {
     logger.warn(
       `${label} '${id ?? "unknown"}' exceeded the payload size limit of ${maxSizeMb} MB; ` +
-        `truncated field(s): ${truncated.join(", ")}. ` +
+        `truncated field(s): ${truncatedForSize.join(", ")}. ` +
         `Log large payloads as attachments to avoid truncation.`,
     );
   }

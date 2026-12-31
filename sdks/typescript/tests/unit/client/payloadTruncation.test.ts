@@ -139,6 +139,24 @@ describe("truncatePayloadFields", () => {
     );
   });
 
+  it("replaces a metadata that can't be serialized (BigInt, circular) and keeps the rest", () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+
+    for (const metadata of [{ rowId: BigInt(12) }, circular]) {
+      const span = { id: "s1", input: { q: 1 }, output: { a: 2 }, metadata };
+
+      const { result, truncated } = truncatePayloadFields(span, LIMIT_MB);
+
+      expect(truncated).toEqual(["metadata"]);
+      expect(asMarker(result.metadata).opik_truncated).toBe(true);
+      expect(result.input).toBe(span.input);
+      expect(result.output).toBe(span.output);
+      expect(() => JSON.stringify(result)).not.toThrow();
+      expect(span.metadata).toBe(metadata); // original untouched
+    }
+  });
+
   it("treats a field too large to serialize (RangeError) as oversized and truncates it", () => {
     // Reproduce V8's "Invalid string length" deterministically without allocating >512 MiB:
     // a value whose serialization throws RangeError is the multi-GB payload this guard must
@@ -173,6 +191,22 @@ describe("truncatePayloadIfNeeded", () => {
     const result = truncatePayloadIfNeeded(span, 0, "span", "s1");
 
     expect(result).toBe(span);
+  });
+
+  it("still replaces a metadata that can't be serialized when the limit is disabled", () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const output = bigValue(21);
+    const span = { id: "s1", output, metadata: { rowId: BigInt(12) } };
+
+    for (const limit of [0, -1]) {
+      const result = truncatePayloadIfNeeded(span, limit, "span", "s1");
+
+      expect(asMarker(result.metadata).opik_truncated).toBe(true);
+      expect(result.output).toBe(output); // no size truncation
+      expect(span.metadata).toEqual({ rowId: BigInt(12) }); // original untouched
+    }
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
   });
 
   it("truncates when a field is over the limit", () => {
@@ -219,6 +253,22 @@ describe("truncatePayloadIfNeeded logging", () => {
     expect(warn.mock.calls[0][0]).toContain("Span");
     expect(warn.mock.calls[0][0]).toContain("span-42");
     expect(warn.mock.calls[0][0]).toContain("output");
+  });
+
+  it("warns that the metadata can't be serialized, not about the size limit", () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+
+    truncatePayloadIfNeeded(
+      { id: "t1", output: { a: 1 }, metadata: { rowId: BigInt(12) } },
+      LIMIT_MB,
+      "trace",
+      "trace-7",
+    );
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain("trace-7");
+    expect(warn.mock.calls[0][0]).toContain("metadata can't be serialized");
+    expect(warn.mock.calls[0][0]).not.toContain("size limit");
   });
 
   it("uses the 'Trace' label and the trace id for a trace payload", () => {
