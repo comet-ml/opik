@@ -13,6 +13,18 @@ LOGGER = logging.getLogger(__name__)
 
 HEALTH_CHECK_TIMEOUT: Final[float] = 1.0
 
+#: The example projects Opik creates in a new workspace.
+#: Mirrors `DemoData.PROJECTS` in the backend.
+DEMO_PROJECT_NAMES: Final[frozenset] = frozenset(
+    {
+        "Demo evaluation",
+        "Demo chatbot 🤖",
+        "Opik Demo Agent Observability",
+        "Opik Demo Assistant",
+        "Opik Demo Optimizer",
+    }
+)
+
 
 def _get_httpx_client(
     api_key: Optional[str] = None, workspace: Optional[str] = None
@@ -72,6 +84,10 @@ def is_api_key_correct(api_key: str, url: str) -> bool:
         ConnectionError: If a network-related error occurs or the response status is neither 200, 401, nor 403.
     """
 
+    if not (api_key.isascii() and api_key.isprintable()):
+        # It cannot be sent in a header, and would end as a network error.
+        return False
+
     try:
         with _get_httpx_client(api_key) as client:
             response = client.get(url=url_helpers.get_account_details_url(url))
@@ -128,8 +144,11 @@ def get_most_recent_project_name(
     api_url: str,
 ) -> Optional[str]:
     """
-    Fetches the most recently created project name.
-    Returns None if no projects are found or if the request fails.
+    Fetches the name of the most recently created project that is not a demo.
+    Returns None if there is none or if the request fails.
+
+    A new workspace starts with a demo project. Suggesting it would mix the user's
+    first traces with the example data.
     """
     try:
         with _get_httpx_client(api_key=api_key, workspace=workspace) as client:
@@ -137,7 +156,8 @@ def get_most_recent_project_name(
                 url=f"{api_url}v1/private/projects",
                 params={
                     "page": 1,
-                    "size": 1,
+                    # Enough for one real project after all the demo ones.
+                    "size": len(DEMO_PROJECT_NAMES) + 1,
                     "sorting": _SORTING_CREATED_AT_DESC,
                 },
             )
@@ -145,9 +165,10 @@ def get_most_recent_project_name(
         if response.status_code != 200:
             return None
 
-        projects = response.json().get("content", [])
-        if projects:
-            return projects[0].get("name") or None
+        for project in response.json().get("content", []):
+            name = project.get("name")
+            if name and name not in DEMO_PROJECT_NAMES:
+                return name
 
         return None
     except Exception:

@@ -518,6 +518,41 @@ class TestAskForApiKey:
         assert config.api_key == "valid_key"
         assert mock_is_api_key_correct.call_count == 3
 
+    @patch("opik.configurator.configure.is_interactive", return_value=True)
+    @patch(
+        "opik.configurator.configure.opik_rest_helpers.is_api_key_correct",
+        return_value=True,
+    )
+    def test_ask_for_api_key__spaces_around_the_key__ignored(
+        self, mock_is_api_key_correct, mock_is_interactive
+    ):
+        configurator = OpikConfigurator()
+        with patch(
+            "opik.configurator.configure.getpass.getpass", return_value=" my-key \t"
+        ):
+            configurator._ask_for_api_key()
+
+        assert configurator.api_key == "my-key"
+
+    @patch("opik.configurator.configure.is_interactive", return_value=True)
+    @patch(
+        "opik.configurator.configure.opik_rest_helpers.is_api_key_correct",
+        return_value=True,
+    )
+    def test_ask_for_api_key__ctrl_v_did_not_paste__says_how_to_and_asks_again(
+        self, mock_is_api_key_correct, mock_is_interactive, capsys
+    ):
+        configurator = OpikConfigurator()
+        with patch(
+            "opik.configurator.configure.getpass.getpass",
+            side_effect=["\x16", "\x16my-key"],
+        ):
+            configurator._ask_for_api_key()
+
+        assert configurator.api_key == "my-key"
+        assert "Right-click to paste" in capsys.readouterr().out
+        mock_is_api_key_correct.assert_called_once()
+
 
 class TestAskForWorkspace:
     @patch("opik.configurator.configure.is_interactive", return_value=True)
@@ -1353,7 +1388,7 @@ class TestConfigureCloud:
             (
                 "Configuration completed successfully. Traces will be logged to "
                 "'valid_project_name' project. To change the destination project, "
-                "see: https://www.comet.com/docs/opik/tracing/advanced/log_traces#logging-to-a-specific-project",
+                "see: https://www.comet.com/docs/opik/tracing/advanced/log_traces?language=python#logging-to-a-specific-project",
             ),
         ]
         assert mock_logger_info.call_count == 2
@@ -1651,7 +1686,7 @@ class TestConfigureLocal:
             ),
             (
                 "Configuration completed successfully. Traces will be logged to 'test_project' project. "
-                "To change the destination project, see: https://www.comet.com/docs/opik/tracing/advanced/log_traces#logging-to-a-specific-project",
+                "To change the destination project, see: https://www.comet.com/docs/opik/tracing/advanced/log_traces?language=python#logging-to-a-specific-project",
             ),
         ]
         assert mock_logger_info.call_count == 2

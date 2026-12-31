@@ -51,9 +51,13 @@ LOGGER = logging.getLogger(__name__)
 OPIK_BASE_URL_CLOUD: Final[str] = "https://www.comet.com/"
 OPIK_BASE_URL_LOCAL: Final[str] = "http://localhost:5173/"
 
+#: What a hidden prompt reads for Ctrl+V in some Windows terminals, instead of the
+#: clipboard: https://bugs.python.org/issue37426
+CTRL_V: Final[str] = "\x16"
+
 #: Where to read about changing the project traces go to.
 PROJECT_NAME_DOCS_URL: Final[str] = (
-    "https://www.comet.com/docs/opik/tracing/advanced/log_traces#logging-to-a-specific-project"
+    "https://www.comet.com/docs/opik/tracing/advanced/log_traces?language=python#logging-to-a-specific-project"
 )
 
 
@@ -382,7 +386,15 @@ class OpikConfigurator:
             )
 
         while retries > 0:
-            user_input_api_key = getpass.getpass("  Opik API key: ")
+            typed = getpass.getpass("  Opik API key (stays hidden when you paste it): ")
+            user_input_api_key = typed.replace(CTRL_V, "").strip()
+
+            if CTRL_V in typed and not user_input_api_key:
+                print(
+                    "  Ctrl+V does not paste here. Right-click to paste the key, "
+                    "or use your terminal's paste shortcut."
+                )
+                continue
 
             extracted_base_url = _extract_base_url_from_api_key(user_input_api_key)
             if (

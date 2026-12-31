@@ -2,7 +2,7 @@
 
 import os
 import urllib.parse
-from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Literal, Mapping, Optional, Tuple
 
 import click
 
@@ -337,6 +337,11 @@ class Progress:
     def __init__(self) -> None:
         self.stage = self.DEPLOYMENT
         self.deployment: Optional[str] = None
+        #: What came of offering Opik Cloud for a local Opik that is not running.
+        #: It stays `offered` when the user quits at the question.
+        self.cloud_offer: Literal["not_offered", "offered", "accepted", "declined"] = (
+            "not_offered"
+        )
         #: Run `opik mcp configure` once this command has reported.
         self.redirect_to_mcp = False
 
@@ -413,6 +418,22 @@ def run_interactive_configure(
     deployment_type_choice = deployment or _deployment_type()
     progress.deployment = deployment_type_choice.name.lower()
     progress.stage = Progress.CREDENTIALS
+    if (
+        deployment_type_choice is interactive_helpers.DeploymentType.LOCAL
+        and not automatic_approvals
+        and not opik_rest_helpers.is_instance_active(opik_configure.OPIK_BASE_URL_LOCAL)
+    ):
+        # The next question would be an address, which they cannot answer.
+        progress.cloud_offer = "offered"
+        if interactive_helpers.ask_user_for_approval(
+            f"No Opik answered at {opik_configure.OPIK_BASE_URL_LOCAL}. "
+            "Use Opik Cloud instead? (n: enter another address)"
+        ):
+            deployment_type_choice = interactive_helpers.DeploymentType.CLOUD
+            progress.deployment = deployment_type_choice.name.lower()
+            progress.cloud_offer = "accepted"
+        else:
+            progress.cloud_offer = "declined"
 
     opik_configure.OpikConfigurator(
         **_DEPLOYMENT_OPTIONS[deployment_type_choice],
@@ -581,6 +602,7 @@ def configure(
             # key, or the AI client step — three very different problems.
             stage=progress.stage,
             deployment=progress.deployment,
+            cloud_offer=progress.cloud_offer,
             **account_identity.event_properties(opik_config.OpikConfig()),
         )
         raise
@@ -625,6 +647,7 @@ def configure(
         # funnel could not tell a cloud run from a local one except by guessing
         # from an identity property resolved afterwards.
         deployment=progress.deployment,
+        cloud_offer=progress.cloud_offer,
         stage=progress.stage,
         # Resolved again rather than reused from the entry event: this is the run
         # that just wrote ~/.opik.config, so it is the first point at which a

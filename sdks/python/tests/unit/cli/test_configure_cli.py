@@ -1003,6 +1003,96 @@ class TestTheJourneyIsReported:
         assert stages == ["deployment", "credentials", "assistants", "done"]
 
 
+class TestLocalChosenButNotRunning:
+    """People choose "Local" without running Opik, and cannot answer the next
+    question, which is its address."""
+
+    @staticmethod
+    def _run(*args, chosen="LOCAL", local_is_running=False, answer="y"):
+        """Choose a deployment, and return the questions, the setup and the events."""
+        runner = CliRunner()
+        questions = []
+
+        def answer_question(question=""):
+            questions.append(question)
+            if answer is None:
+                raise KeyboardInterrupt
+            return answer
+
+        with (
+            mock.patch.object(
+                configure_cli.interactive_helpers, "is_interactive", return_value=True
+            ),
+            mock.patch.object(
+                configure_cli,
+                "ask_for_deployment_type",
+                return_value=configure_cli.interactive_helpers.DeploymentType[chosen],
+            ),
+            mock.patch.object(
+                configure_cli.opik_rest_helpers,
+                "is_instance_active",
+                return_value=local_is_running,
+            ),
+            mock.patch("builtins.input", side_effect=answer_question),
+            mock.patch.object(configure_cli.opik_configure, "OpikConfigurator") as ctor,
+            mock.patch.object(
+                configure_cli.account_identity, "event_properties", return_value={}
+            ),
+            mock.patch.object(configure_cli.analytics, "track_event") as track,
+        ):
+            result = runner.invoke(cli, ["configure", *args])
+
+        assert result.exit_code == (1 if answer is None else 0), result.output
+        configured = ctor.call_args.kwargs if ctor.called else None
+        return questions, configured, track.call_args_list[-1].kwargs
+
+    @pytest.mark.parametrize("answer", ["y", ""])
+    def test_cloud_accepted__configures_cloud_and_reports_the_switch(self, answer):
+        questions, configured, event = self._run(answer=answer)
+
+        assert questions == [
+            "  No Opik answered at http://localhost:5173/. "
+            "Use Opik Cloud instead? (n: enter another address) [Y/n]: "
+        ]
+        assert configured["use_local"] is False
+        assert configured["url"] == configure_cli.opik_configure.OPIK_BASE_URL_CLOUD
+        assert event["deployment"] == "cloud"
+        assert event["cloud_offer"] == "accepted"
+
+    def test_quit_at_the_question__is_reported_as_local(self):
+        _, configured, event = self._run(answer=None)
+
+        assert configured is None
+        assert event["error_type"] == "KeyboardInterrupt"
+        assert event["cloud_offer"] == "offered"
+        assert event["deployment"] == "local"
+        assert event["stage"] == "credentials"
+
+    def test_cloud_declined__goes_on_with_local(self):
+        _, configured, event = self._run(answer="n")
+
+        assert configured["use_local"] is True
+        assert event["deployment"] == "local"
+        assert event["cloud_offer"] == "declined"
+
+    @pytest.mark.parametrize(
+        "args, options",
+        [
+            ((), {"local_is_running": True}),
+            ((), {"chosen": "CLOUD"}),
+            ((), {"chosen": "SELF_HOSTED"}),
+            (("-y",), {}),
+            (("--use-local",), {}),
+        ],
+    )
+    def test_no_reason_to_offer_cloud__does_not_ask(self, args, options):
+        questions, configured, event = self._run(*args, **options)
+
+        assert questions == []
+        assert configured["use_local"] is (options.get("chosen") is None)
+        assert event["cloud_offer"] == "not_offered"
+
+
 class TestWhichClientsAreReported:
     """Counts cannot say which AI clients people pick.
 
