@@ -69,7 +69,7 @@ describe("Sentry startup", () => {
   });
 
   it("says when the analytics tools have started", async () => {
-    const { default: store } = await import("./analytics/analyticsStore");
+    const { default: store } = await import("@/store/AnalyticsStore");
     expect(store.getState().isReady).toBe(false);
     await startWithConfig({ PRODUCTION: true });
     expect(store.getState().isReady).toBe(true);
@@ -79,7 +79,7 @@ describe("Sentry startup", () => {
     vi.mocked(Sentry.init).mockImplementationOnce(() => {
       throw new Error("Sentry failed");
     });
-    const { default: store } = await import("./analytics/analyticsStore");
+    const { default: store } = await import("@/store/AnalyticsStore");
     const failure = new Promise((resolve) =>
       process.once("unhandledRejection", resolve),
     );

@@ -26,7 +26,9 @@ type HelpLinksProps = {
   buttonsContainerClassName?: string;
   onCloseParentDialog?: () => void;
   title: string;
-  description: string;
+  description?: string;
+  // One row without the description, for a dialog footer.
+  compact?: boolean;
 };
 
 type HelpLinksComponent = React.FC<HelpLinksProps> & {
@@ -44,6 +46,7 @@ const HelpLinks: HelpLinksComponent = ({
   title,
   description,
   onCloseParentDialog,
+  compact = false,
 }) => {
   return (
     <HelpLinksContext.Provider
@@ -52,8 +55,16 @@ const HelpLinks: HelpLinksComponent = ({
       }}
     >
       <div className={cn(className)}>
-        <h3 className="comet-title-s mb-2">{title}</h3>
-        <p className="comet-body-s mb-4 py-2 text-muted-slate">{description}</p>
+        {compact ? (
+          <h3 className="comet-body-s-accented mb-2">{title}</h3>
+        ) : (
+          <>
+            <h3 className="comet-title-s mb-2">{title}</h3>
+            <p className="comet-body-s mb-4 py-2 text-muted-slate">
+              {description}
+            </p>
+          </>
+        )}
 
         <div
           className={cn("flex gap-2.5 flex-wrap", buttonsContainerClassName)}

@@ -3,6 +3,7 @@ import React from "react";
 import {
   Dialog,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogAutoScrollBody,
@@ -44,11 +45,13 @@ import {
 type IntegrationDetailsDialogProps = {
   selectedIntegration?: Integration;
   onClose: () => void;
+  // Keeps the help links in view while the steps scroll.
+  pinHelp?: boolean;
 };
 
 const IntegrationDetailsDialog: React.FunctionComponent<
   IntegrationDetailsDialogProps
-> = ({ selectedIntegration, onClose }) => {
+> = ({ selectedIntegration, onClose, pinHelp = false }) => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
   // Loaded only while an integration is open; the agent prompt waits for it.
   const {
@@ -106,6 +109,19 @@ const IntegrationDetailsDialog: React.FunctionComponent<
       onClose();
     }
   };
+
+  const helpLinks = (
+    <HelpLinks
+      onCloseParentDialog={onClose}
+      title="Need some help?"
+      description="Get help from your team or ours. Choose the option that works best for you."
+      compact={pinHelp}
+    >
+      <HelpLinks.InviteDev />
+      <HelpLinks.Slack />
+      <HelpLinks.WatchTutorial />
+    </HelpLinks>
+  );
 
   return (
     <Dialog open={!!selectedIntegration} onOpenChange={handleOpenChange}>
@@ -241,18 +257,18 @@ const IntegrationDetailsDialog: React.FunctionComponent<
             </IntegrationStep>
           )}
 
-          <Separator className="my-6" />
-
-          <HelpLinks
-            onCloseParentDialog={onClose}
-            title="Need some help?"
-            description="Get help from your team or ours. Choose the option that works best for you."
-          >
-            <HelpLinks.InviteDev />
-            <HelpLinks.Slack />
-            <HelpLinks.WatchTutorial />
-          </HelpLinks>
+          {!pinHelp && (
+            <>
+              <Separator className="my-6" />
+              {helpLinks}
+            </>
+          )}
         </DialogAutoScrollBody>
+        {pinHelp && (
+          <DialogFooter className="block border-t pt-4 sm:block">
+            {helpLinks}
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );

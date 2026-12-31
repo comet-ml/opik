@@ -17,7 +17,7 @@ import useAppStore, { useSetAppUser } from "@/store/AppStore";
 import { usePostHog } from "posthog-js/react";
 import Logo from "@/shared/Logo/Logo";
 import { identifyReoUser } from "./analytics/reo";
-import useAnalyticsStore from "./analytics/analyticsStore";
+import useAnalyticsStore from "@/store/AnalyticsStore";
 import useSegment from "./analytics/useSegment";
 import { ORGANIZATION_ROLE_TYPE, Organization, Workspace } from "./types";
 import { isAiSpendWorkspace, isHiddenSpendWorkspace } from "./lib/aiSpend";

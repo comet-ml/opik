@@ -14,10 +14,12 @@ import { useTrackOnboardingEvent } from "@/v2/pages-shared/onboarding/useOnboard
 import { buildDocsUrl } from "@/v2/lib/utils";
 type IntegrationGridProps = {
   className?: string;
+  isFirstTraceTest?: boolean;
 };
 
 const IntegrationGrid: React.FunctionComponent<IntegrationGridProps> = ({
   className,
+  isFirstTraceTest = false,
 }) => {
   const {
     activeTab,
@@ -35,7 +37,7 @@ const IntegrationGrid: React.FunctionComponent<IntegrationGridProps> = ({
     setRequestIntegrationDialogOpen(true);
   };
 
-  const integrations = getIntegrationsByCategory(activeTab);
+  const integrations = getIntegrationsByCategory(activeTab, isFirstTraceTest);
 
   const filteredIntegrations = useMemo(() => {
     if (!searchText) return integrations;
@@ -178,6 +180,7 @@ const IntegrationGrid: React.FunctionComponent<IntegrationGridProps> = ({
       <IntegrationDetailsDialog
         selectedIntegration={selectedIntegration}
         onClose={() => setSelectedIntegrationId(undefined)}
+        pinHelp={isFirstTraceTest}
       />
     </>
   );

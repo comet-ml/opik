@@ -1,0 +1,26 @@
+// Save as vercel-ai.ts, set OPENAI_API_KEY, and run:
+// npx tsx --env-file-if-exists=.env.local vercel-ai.ts
+import { openai } from "@ai-sdk/openai";
+import { OpenTelemetry } from "@ai-sdk/otel";
+import { NodeSDK } from "@opentelemetry/sdk-node";
+import { generateText, registerTelemetry } from "ai";
+import { Opik } from "opik";
+import { OpikExporter } from "opik-vercel";
+
+const client = new Opik({ projectName: "PROJECT_NAME_PLACEHOLDER" });
+const sdk = new NodeSDK({ traceExporter: new OpikExporter({ client }) });
+sdk.start();
+registerTelemetry(new OpenTelemetry());
+
+async function main() {
+  const { text } = await generateText({
+    model: openai("gpt-6-luna"),
+    prompt: "What is Opik?",
+    experimental_telemetry: { isEnabled: true },
+  });
+  console.log(text);
+
+  await sdk.shutdown();
+}
+
+main();

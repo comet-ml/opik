@@ -26,6 +26,11 @@ import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
 import { FeatureToggleKeys } from "@/types/feature-toggles";
 import { useIsPhone } from "@/hooks/useIsPhone";
 import MobileOnboarding from "./MobileOnboarding/MobileOnboarding";
+import { Skeleton } from "@/ui/skeleton";
+import FirstTracePage from "./FirstTracePage";
+import useFirstTraceVariant from "./useFirstTraceVariant";
+
+const SOURCE = "get-started";
 
 const AgentOnboardingQuickstart: React.FC = () => {
   const workspaceName = useActiveWorkspaceName();
@@ -65,6 +70,34 @@ const AgentOnboardingQuickstart: React.FC = () => {
   }
 
   return <Navigate to="/$workspaceName/home" params={{ workspaceName }} />;
+};
+
+type GetStartedPageProps = {
+  banner?: React.ReactNode;
+  onSkip: () => void;
+};
+
+const IntegrationsPage: React.FC<GetStartedPageProps> = (props) => (
+  <OnboardingIntegrationsPage
+    IntegrationExplorer={IntegrationExplorer}
+    source={SOURCE}
+    {...props}
+  />
+);
+
+// Not used on phones, nor for people who are sent home: they are not in the test.
+const FirstTraceTest: React.FC<GetStartedPageProps> = (props) => {
+  const variant = useFirstTraceVariant();
+
+  if (variant === "waiting") {
+    return <Skeleton className="mx-auto mt-10 h-96 w-full max-w-5xl" />;
+  }
+
+  return variant === "test" ? (
+    <FirstTracePage source={SOURCE} {...props} />
+  ) : (
+    <IntegrationsPage {...props} />
+  );
 };
 
 const NewQuickstart: React.FC = () => {
@@ -166,10 +199,10 @@ const NewQuickstart: React.FC = () => {
         />
       );
     }
+    const Page = isPhone ? IntegrationsPage : FirstTraceTest;
+
     return (
-      <OnboardingIntegrationsPage
-        IntegrationExplorer={IntegrationExplorer}
-        source="get-started"
+      <Page
         banner={
           <LoggedDataStatus
             status={hasTraces ? "logged" : "waiting"}

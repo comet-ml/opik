@@ -58,7 +58,9 @@ const TimelineStep: React.FC<TimelineStepProps> = ({
         <div className="w-px flex-1 bg-[var(--timeline-connector)] opacity-50" />
       )}
     </div>
-    <div className={compact ? "flex-1 pb-3" : "flex-1 pb-6"}>{children}</div>
+    <div className={compact ? "min-w-0 flex-1 pb-3" : "min-w-0 flex-1 pb-6"}>
+      {children}
+    </div>
   </div>
 );
 
