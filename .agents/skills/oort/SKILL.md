@@ -19,7 +19,7 @@ Follow these steps in order. When a step leaves a choice open, decide by `princi
    - If not, use the closest existing component, build nothing new, and describe the gap in the PR.
    - For missing data, change no code yet, in the backend either: name the missing field and the closest values that exist, and let a person choose.
 5. **If your change alters existing behavior,** read `behavior-changes.md` before writing code.
-6. **Before you finish,** check your work against `avoid.md` and the checklist below.
+6. **Before you finish,** run `npm run lint:oort` in `apps/opik-frontend` and fix what it reports. If a line should stay as it is, tell the user why. Then check your work against `avoid.md` and the checklist below.
 
 ### Checklist
 
