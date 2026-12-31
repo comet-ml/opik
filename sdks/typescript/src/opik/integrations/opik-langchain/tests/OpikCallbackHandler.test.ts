@@ -5,6 +5,8 @@ import { AIMessage, HumanMessage } from "@langchain/core/messages";
 import type { ChatGeneration } from "@langchain/core/outputs";
 import { RunnableLambda } from "@langchain/core/runnables";
 import { awaitAllCallbacks } from "@langchain/core/callbacks/promises";
+import { tool } from "@langchain/core/tools";
+import { z } from "zod";
 
 // Mock the opik module
 vi.mock("opik", () => ({
@@ -712,6 +714,72 @@ describe("OpikCallbackHandler", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe("handleToolEnd", () => {
+    const traceOutput = () => {
+      const trace = (mockOpikClient.trace as ReturnType<typeof vi.fn>).mock
+        .results[0].value as Trace;
+      return (trace.update as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0]
+        ?.output;
+    };
+
+    beforeEach(() => {
+      handler = new OpikCallbackHandler({ client: mockOpikClient });
+    });
+
+    it("should log a string returned by a tool invoked with its args", async () => {
+      const weather = tool(async ({ city }) => `sunny in ${city}`, {
+        name: "weather",
+        description: "Get the weather",
+        schema: z.object({ city: z.string() }),
+      });
+
+      await weather.invoke({ city: "Paris" }, { callbacks: [handler] });
+      await awaitAllCallbacks();
+
+      expect(traceOutput()).toEqual({ output: "sunny in Paris" });
+    });
+
+    it("should log an object returned by a tool invoked with its args", async () => {
+      const weather = tool(async ({ city }) => ({ city, temp: 21 }), {
+        name: "weather",
+        description: "Get the weather",
+        schema: z.object({ city: z.string() }),
+      });
+
+      await weather.invoke({ city: "Paris" }, { callbacks: [handler] });
+      await awaitAllCallbacks();
+
+      expect(traceOutput()).toEqual({ city: "Paris", temp: 21 });
+    });
+
+    it("should keep logging the tool message of a tool invoked with a tool call", async () => {
+      const weather = tool(async ({ city }) => `sunny in ${city}`, {
+        name: "weather",
+        description: "Get the weather",
+        schema: z.object({ city: z.string() }),
+      });
+
+      await weather.invoke(
+        {
+          name: "weather",
+          args: { city: "Paris" },
+          id: "call_1",
+          type: "tool_call",
+        },
+        { callbacks: [handler] }
+      );
+      await awaitAllCallbacks();
+
+      expect(traceOutput()).toEqual(
+        expect.objectContaining({
+          role: "tool",
+          content: "sunny in Paris",
+          tool_call_id: "call_1",
+        })
+      );
     });
   });
 
