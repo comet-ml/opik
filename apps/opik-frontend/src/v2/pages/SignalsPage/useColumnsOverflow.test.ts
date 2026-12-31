@@ -22,7 +22,7 @@ const resizeCallbacks: Array<() => void> = [];
 let disconnectCount = 0;
 
 class TestResizeObserver {
-  constructor(private callback: () => void) {
+  constructor(callback: () => void) {
     resizeCallbacks.push(callback);
   }
   observe() {}
