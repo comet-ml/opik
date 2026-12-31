@@ -57,7 +57,7 @@ CTRL_V: Final[str] = "\x16"
 
 #: Where to read about changing the project traces go to.
 PROJECT_NAME_DOCS_URL: Final[str] = (
-    "https://www.comet.com/docs/opik/tracing/advanced/log_traces#logging-to-a-specific-project"
+    "https://www.comet.com/docs/opik/tracing/advanced/log_traces?language=python#logging-to-a-specific-project"
 )
 
 

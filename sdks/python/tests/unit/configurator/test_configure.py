@@ -1388,7 +1388,7 @@ class TestConfigureCloud:
             (
                 "Configuration completed successfully. Traces will be logged to "
                 "'valid_project_name' project. To change the destination project, "
-                "see: https://www.comet.com/docs/opik/tracing/advanced/log_traces#logging-to-a-specific-project",
+                "see: https://www.comet.com/docs/opik/tracing/advanced/log_traces?language=python#logging-to-a-specific-project",
             ),
         ]
         assert mock_logger_info.call_count == 2
@@ -1686,7 +1686,7 @@ class TestConfigureLocal:
             ),
             (
                 "Configuration completed successfully. Traces will be logged to 'test_project' project. "
-                "To change the destination project, see: https://www.comet.com/docs/opik/tracing/advanced/log_traces#logging-to-a-specific-project",
+                "To change the destination project, see: https://www.comet.com/docs/opik/tracing/advanced/log_traces?language=python#logging-to-a-specific-project",
             ),
         ]
         assert mock_logger_info.call_count == 2
