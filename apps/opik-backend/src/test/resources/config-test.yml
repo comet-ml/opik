@@ -1192,6 +1192,7 @@ judgeAlignment:
   insertRetries: 3
   #  Default: 500ms
   #  Description: The wait before the first insert retry; it doubles each time. At most 1s, since the judge's message waits
+  #   Shorter than the default here, so tests don't wait for the retries
   insertBackoff: 10ms
 
 aiLabels:

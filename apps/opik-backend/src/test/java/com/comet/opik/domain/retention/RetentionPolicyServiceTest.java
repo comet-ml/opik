@@ -1004,7 +1004,7 @@ class RetentionPolicyServiceTest {
                 .workspaceName("workspace")
                 .userName("user")
                 .projectId(projectId)
-                .ruleId(UUID.randomUUID())
+                .ruleId(idGenerator.generateId())
                 .ruleVersion(1)
                 .traceId(traceId)
                 .scores(List.of(FeedbackScoreBatchItem.builder().name("score").value(BigDecimal.ONE).build()))

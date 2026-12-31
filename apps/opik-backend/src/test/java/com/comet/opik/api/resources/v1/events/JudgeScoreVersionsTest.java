@@ -33,6 +33,8 @@ import com.comet.opik.api.resources.utils.resources.AutomationRuleEvaluatorResou
 import com.comet.opik.api.resources.utils.resources.ManualEvaluationResourceClient;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
+import com.comet.opik.domain.IdGenerator;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.evaluators.OnlineScorePublisher;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
@@ -89,6 +91,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(DropwizardAppExtensionProvider.class)
 class JudgeScoreVersionsTest {
 
+    private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
     private static final String JUDGE_STREAM = "stream_scoring_llm_as_judge";
     private static final String API_KEY = UUID.randomUUID().toString();
     private static final String WORKSPACE_NAME = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(20);
@@ -266,7 +269,7 @@ class JudgeScoreVersionsTest {
     @Test
     void aMessageWithoutAVersionOnlyStoresTheVisibleScore() {
         var trace = createTrace();
-        var ruleId = UUID.randomUUID();
+        var ruleId = ID_GENERATOR.generateId();
         answer("0.4");
 
         publisher.enqueueMessage(List.of(TraceToScoreLlmAsJudge.builder()
@@ -367,7 +370,7 @@ class JudgeScoreVersionsTest {
         awaitRows(judge, row(trace, judge, 1, "0.4"));
 
         traceClient.deleteTraceFeedbackScore(DeleteFeedbackScore.builder().name(SCORE).author(USER)
-                .sourceQueueId(UUID.randomUUID()).build(), trace, API_KEY, WORKSPACE_NAME);
+                .sourceQueueId(ID_GENERATOR.generateId()).build(), trace, API_KEY, WORKSPACE_NAME);
 
         assertThat(rows(judge)).containsExactly(row(trace, judge, 1, "0.4"));
         assertThat(visibleScore(trace)).isEqualByComparingTo("0.4");

@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS ${ANALYTICS_DB_DATABASE_NAME}.judge_score_versions ON
     reason          String                                          CODEC(ZSTD(3)),
     author          String                                          CODEC(ZSTD(1)),
     last_updated_at DateTime64(6, 'UTC')   DEFAULT now64(6)         CODEC(Delta, ZSTD(1)),
-    is_deleted      UInt8                  DEFAULT 0
+    is_deleted      UInt8                  DEFAULT 0                CODEC(ZSTD(1))
 )
 ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/${ANALYTICS_DB_DATABASE_NAME}/judge_score_versions',
     '{replica}', last_updated_at, is_deleted)

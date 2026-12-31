@@ -2,6 +2,8 @@ package com.comet.opik.domain.evaluators;
 
 import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 import com.comet.opik.api.ScoreSource;
+import com.comet.opik.domain.IdGenerator;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.infrastructure.JudgeAlignmentConfig;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import io.dropwizard.util.Duration;
@@ -21,7 +23,6 @@ import java.net.SocketTimeoutException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
@@ -35,14 +36,15 @@ import static org.mockito.Mockito.when;
 class JudgeScoreVersionServiceTest {
 
     private static final int RETRIES = 3;
+    private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
 
     private final InMemoryMetricReader metricReader = InMemoryMetricReader.create();
     private final JudgeScoreVersionDAO dao = mock(JudgeScoreVersionDAO.class);
     private final AtomicInteger attempts = new AtomicInteger();
     private final JudgeAnswer answer = JudgeAnswer.builder()
-            .workspaceId(UUID.randomUUID().toString()).workspaceName("name").userName("user")
-            .projectId(UUID.randomUUID())
-            .ruleId(UUID.randomUUID()).ruleVersion(2).traceId(UUID.randomUUID())
+            .workspaceId(ID_GENERATOR.generateId().toString()).workspaceName("name").userName("user")
+            .projectId(ID_GENERATOR.generateId())
+            .ruleId(ID_GENERATOR.generateId()).ruleVersion(2).traceId(ID_GENERATOR.generateId())
             .scores(List.of(score("Relevance"), score("Tone")))
             .build();
 
@@ -123,7 +125,7 @@ class JudgeScoreVersionServiceTest {
     }
 
     private static FeedbackScoreBatchItem score(String name) {
-        return FeedbackScoreBatchItem.builder().id(UUID.randomUUID()).name(name).value(BigDecimal.ONE)
+        return FeedbackScoreBatchItem.builder().id(ID_GENERATOR.generateId()).name(name).value(BigDecimal.ONE)
                 .source(ScoreSource.ONLINE_SCORING).build();
     }
 }
