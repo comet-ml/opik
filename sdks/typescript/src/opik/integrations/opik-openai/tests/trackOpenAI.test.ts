@@ -34,7 +34,8 @@ const fakeOpenAI = (
 });
 
 const drainStream = async (
-  chunks: OpenAI.Chat.Completions.ChatCompletionChunk[]
+  chunks: OpenAI.Chat.Completions.ChatCompletionChunk[],
+  params: { n?: number } = {}
 ) => {
   const parent = { span: vi.fn(), update: vi.fn(), end: vi.fn() };
   const client = { flush: vi.fn(), trace: vi.fn() } as unknown as Opik;
@@ -48,6 +49,7 @@ const drainStream = async (
     model: "gpt-5.5",
     messages: [{ role: "user", content: "hi" }],
     stream: true,
+    ...params,
   });
   // draining the stream is what records the span
   const received: OpenAI.Chat.Completions.ChatCompletionChunk[] = [];
@@ -197,6 +199,153 @@ describe("trackOpenAI streaming that does not finish", () => {
     expect(trace.update).toHaveBeenCalledWith(
       expect.objectContaining({ output: { message: first } })
     );
+  });
+});
+
+describe("trackOpenAI with several choices", () => {
+  const choiceChunk = (
+    index: number,
+    delta: OpenAI.Chat.Completions.ChatCompletionChunk.Choice.Delta,
+    finish_reason: "stop" | "length" | "tool_calls" | null = null
+  ): OpenAI.Chat.Completions.ChatCompletionChunk => ({
+    ...chunk({}),
+    choices: [{ index, delta, finish_reason, logprobs: null }],
+  });
+
+  it("keeps the streamed text of each choice apart", async () => {
+    const { parent } = await drainStream([
+      choiceChunk(0, { role: "assistant", content: "Hello" }),
+      choiceChunk(1, { role: "assistant", content: "Hi" }),
+      choiceChunk(1, { content: " there" }, "length"),
+      choiceChunk(0, { content: " world" }, "stop"),
+    ]);
+
+    expect(parent.span.mock.calls[0][0].output).toEqual({
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: "Hello world" },
+          finish_reason: "stop",
+        },
+        {
+          index: 1,
+          message: { role: "assistant", content: "Hi there" },
+          finish_reason: "length",
+        },
+      ],
+    });
+  });
+
+  it("keeps the streamed tool calls of each choice apart", async () => {
+    const call = (id: string, name: string): ToolCallDelta => ({
+      index: 0,
+      id,
+      type: "function",
+      function: { name, arguments: "" },
+    });
+    const args = (value: string): ToolCallDelta => ({
+      index: 0,
+      function: { arguments: value },
+    });
+
+    const { parent } = await drainStream([
+      choiceChunk(0, { tool_calls: [call("call_a", "weather")] }),
+      choiceChunk(1, { tool_calls: [call("call_b", "time")] }),
+      choiceChunk(0, { tool_calls: [args('{"city":"Paris"}')] }, "tool_calls"),
+      choiceChunk(1, { tool_calls: [args('{"tz":"CET"}')] }, "tool_calls"),
+    ]);
+
+    expect(parent.span.mock.calls[0][0].output).toEqual({
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: "call_a",
+                type: "function",
+                function: { name: "weather", arguments: '{"city":"Paris"}' },
+              },
+            ],
+          },
+          finish_reason: "tool_calls",
+        },
+        {
+          index: 1,
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: "call_b",
+                type: "function",
+                function: { name: "time", arguments: '{"tz":"CET"}' },
+              },
+            ],
+          },
+          finish_reason: "tool_calls",
+        },
+      ],
+    });
+  });
+
+  it("reads every choice of a chunk that carries several", async () => {
+    const both = choiceChunk(0, { content: "a" }, "stop");
+    both.choices.push({
+      index: 1,
+      delta: { content: "b" },
+      finish_reason: "stop",
+      logprobs: null,
+    });
+
+    const { parent } = await drainStream([both]);
+
+    const { choices } = parent.span.mock.calls[0][0].output;
+    expect(
+      choices.map((choice: { message: unknown }) => choice.message)
+    ).toEqual([
+      { role: "assistant", content: "a" },
+      { role: "assistant", content: "b" },
+    ]);
+  });
+
+  it("logs `choices` for n > 1 even when only one choice was streamed", async () => {
+    const { parent } = await drainStream(
+      [choiceChunk(0, { role: "assistant", content: "Hello" })],
+      { n: 2 }
+    );
+
+    expect(parent.span.mock.calls[0][0].output).toEqual({
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: "Hello" },
+          finish_reason: null,
+        },
+      ],
+    });
+  });
+
+  it("keeps the streamed text of each legacy completion choice apart", async () => {
+    const textChunk = (index: number, text: string) => ({
+      ...chunk({}),
+      choices: [{ index, text, finish_reason: null }],
+    });
+
+    const { parent } = await drainStream([
+      textChunk(0, "Hello"),
+      textChunk(1, "Hi"),
+      textChunk(0, " world"),
+    ] as never);
+
+    expect(parent.span.mock.calls[0][0].output).toEqual({
+      choices: [
+        { index: 0, text: "Hello world", finish_reason: null },
+        { index: 1, text: "Hi", finish_reason: null },
+      ],
+    });
   });
 });
 
