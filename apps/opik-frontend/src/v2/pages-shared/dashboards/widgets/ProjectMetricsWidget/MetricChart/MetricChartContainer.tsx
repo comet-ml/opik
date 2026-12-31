@@ -19,6 +19,7 @@ import {
 import useMetricData from "@/api/projects/useMetricData";
 import { ChartTooltipRenderValueArguments } from "@/shared/Charts/ChartTooltipContent/ChartTooltipContent";
 import NoData from "@/shared/NoData/NoData";
+import { XAxisProps } from "recharts";
 import { ValueType } from "recharts/types/component/DefaultTooltipContent";
 import { COLOR_VARIANTS_MAP } from "@/constants/colorVariants";
 import { Filter } from "@/types/filters";
@@ -70,7 +71,7 @@ interface MetricContainerChartProps {
   tooltipPosition?: { x?: number; y?: number };
   targetTickCount?: number;
   customXTickFormatter?: (value: string) => string;
-  xTickInterval?: number | "preserveStart" | "preserveEnd" | "preserveStartEnd";
+  xTickInterval?: XAxisProps["interval"];
   hideXAxis?: boolean;
   hideYAxis?: boolean;
 }

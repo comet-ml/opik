@@ -35,7 +35,9 @@ const PlaygroundTagsCell: React.FunctionComponent<
         <div className="h-[calc(100%-var(--cell-top-height))] overflow-auto">
           <div className="flex flex-row flex-wrap gap-1.5">
             {tags.sort().map((tag) => {
-              return <ColoredTag label={tag} key={tag} className="shrink-0" />;
+              return (
+                <ColoredTag label={tag} key={tag} className="max-w-full" />
+              );
             })}
           </div>
         </div>

@@ -225,7 +225,7 @@ const MetricsSummary: React.FC<MetricsSummaryProps> = ({
       case "full":
         return {};
       case "no-delta":
-        return { xTickInterval: 1 as const };
+        return { xTickInterval: "equidistantPreserveStart" as const };
       case "no-label":
         return {
           customXTickFormatter: (val: string) =>

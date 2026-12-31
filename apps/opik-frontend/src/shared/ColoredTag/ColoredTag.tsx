@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useRef, useState } from "react";
 
 import { Tag, TagProps } from "@/ui/tag";
 import { generateTagVariant } from "@/lib/traces";
@@ -26,6 +26,16 @@ const ColoredTag: React.FunctionComponent<ColoredTagProps> = ({
   const hashedVariant = useMemo(() => generateTagVariant(label), [label]);
   const variant = variantOverride ?? hashedVariant;
 
+  const labelRef = useRef<HTMLSpanElement>(null);
+  const [isTruncated, setIsTruncated] = useState(false);
+
+  const checkTruncation = () => {
+    const el = labelRef.current;
+    if (el) {
+      setIsTruncated(el.scrollWidth > el.clientWidth);
+    }
+  };
+
   return (
     <Tag
       size={size}
@@ -33,10 +43,18 @@ const ColoredTag: React.FunctionComponent<ColoredTagProps> = ({
       data-testid={testId}
       className={className}
     >
-      <TooltipWrapper content={tooltip ?? label} stopClickPropagation>
-        <div className="flex min-w-0 items-center gap-1">
+      <TooltipWrapper
+        content={tooltip ?? (isTruncated ? label : null)}
+        stopClickPropagation
+      >
+        <div
+          className="flex min-w-0 items-center gap-1"
+          onMouseEnter={checkTruncation}
+        >
           {IconComponent && <IconComponent className="size-3 shrink-0" />}
-          <span className="truncate">{label}</span>
+          <span ref={labelRef} className="truncate">
+            {label}
+          </span>
         </div>
       </TooltipWrapper>
     </Tag>
