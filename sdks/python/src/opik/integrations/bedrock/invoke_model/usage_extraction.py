@@ -46,17 +46,6 @@ def try_extract_usage_from_bedrock_response(
             LOGGER.debug("Anthropic usage extracted: %s", bedrock_formatted_usage)
             return opik_usage
 
-        elif subprovider == "meta":
-            # Llama models have usage fields directly in body (not in body.usage)
-            body = response.get("body", {})
-            if "prompt_token_count" in body or "generation_token_count" in body:
-                bedrock_formatted_usage = usage_converters.llama_to_bedrock_usage(body)
-                opik_usage = llm_usage.OpikUsage.from_bedrock_dict(
-                    bedrock_formatted_usage
-                )
-                LOGGER.debug("Llama usage extracted: %s", bedrock_formatted_usage)
-                return opik_usage
-
         elif subprovider == "mistral":
             # Mistral/Pixtral models use OpenAI-like usage format
             usage_dict = response["body"].get("usage", {})
@@ -82,6 +71,16 @@ def try_extract_usage_from_bedrock_response(
                 )
                 LOGGER.debug("Nova usage extracted: %s", bedrock_formatted_usage)
                 return opik_usage
+
+        # Llama models have usage fields directly in body (not in body.usage). They are recognized
+        # by these fields and not by the subprovider, because modelId can also be an ARN, and
+        # an application inference profile's ARN doesn't name the model.
+        body = response["body"]
+        if "prompt_token_count" in body or "generation_token_count" in body:
+            bedrock_formatted_usage = usage_converters.llama_to_bedrock_usage(body)
+            opik_usage = llm_usage.OpikUsage.from_bedrock_dict(bedrock_formatted_usage)
+            LOGGER.debug("Llama usage extracted: %s", bedrock_formatted_usage)
+            return opik_usage
 
         # Fallback: This is the default case, but it's not guaranteed to find the usage here for all possible subproviders
         presumably_usage_dict = response["body"].get("usage", {})
