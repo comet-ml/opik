@@ -634,9 +634,10 @@ def compute_hallucination_max(
 ) -> List[score_result.ScoreResult]:
     """Compute the maximum hallucination score across all test results."""
     hallucination_scores = [
-        result.score_results[0].value 
-        for result in test_results 
-        if result.score_results and len(result.score_results) > 0
+        score.value
+        for result in test_results
+        for score in result.score_results
+        if score.name == "hallucination_metric" and not score.scoring_failed
     ]
     
     if not hallucination_scores:
@@ -682,9 +683,10 @@ def compute_accuracy_stats(
 ) -> List[score_result.ScoreResult]:
     """Compute accuracy statistics across all test results."""
     accuracy_scores = [
-        result.score_results[0].value 
-        for result in test_results 
-        if result.score_results and len(result.score_results) > 0
+        score.value
+        for result in test_results
+        for score in result.score_results
+        if score.name == "equals_metric" and not score.scoring_failed
     ]
     
     if not accuracy_scores:
@@ -720,7 +722,7 @@ evaluation = evaluate(
 </CodeBlocks>
 
 <Warning>
-Experiment score functions receive all test results after evaluation completes. Make sure your functions handle edge cases like empty test results or missing score values gracefully.
+Experiment score functions receive all test results after evaluation completes. Make sure your functions handle edge cases like empty test results or missing score values gracefully. Skip scores with `scoring_failed` set: a metric that raised an error is recorded with a value of `0.0`, which would skew your aggregate.
 </Warning>
 
 #### Measuring flakiness across trials
