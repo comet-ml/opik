@@ -5,11 +5,13 @@ on:
     pull_request:
         paths:
           - 'sdks/opik_optimizer/**'
+          - '.github/workflows/opik-optimizer-unit-tests.yaml'
     push:
         branches:
           - 'main'
         paths:
           - 'sdks/opik_optimizer/**'
+          - '.github/workflows/opik-optimizer-unit-tests.yaml'
 
 
 concurrency:
@@ -28,6 +30,9 @@ env:
   HF_DATASETS_OFFLINE: true
   HF_HUB_ENABLE_PROGRESS_BARS: "0"
   HF_HUB_DISABLE_TELEMETRY: "1"
+  # fastuuid, a LiteLLM dependency, uses a PyO3 release that refuses to build
+  # on Python versions newer than 3.14 unless the stable ABI is allowed.
+  PYO3_USE_ABI3_FORWARD_COMPATIBILITY: "1"
 
 permissions:
   contents: read
@@ -36,6 +41,9 @@ jobs:
         name: Opik Optimizer Unit Tests Python ${{matrix.python_version}}
         runs-on: ubuntu-latest
         timeout-minutes: 15
+        # Python 3.16 is currently in alpha pre-release and several binary
+        # dependencies (pyarrow, pillow, cffi) do not yet publish cp316 wheels.
+        continue-on-error: ${{ matrix.python_version == '3.16' }}
         
         defaults:
           run:
@@ -44,7 +52,12 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                python_version: ${{ fromJSON(vars.PYTHON_VERSIONS || '["3.10","3.11","3.12","3.13","3.14"]') }}
+                python_version: ${{ fromJSON(vars.PYTHON_VERSIONS || '["3.10","3.11","3.12","3.13","3.14","3.15","3.16"]') }}
+                include:
+                    # Added explicitly so these versions run even when the repository
+                    # variable PYTHON_VERSIONS lists only the previously supported versions.
+                    - python_version: "3.15"
+                    - python_version: "3.16"
 
         steps:
         - name: Check out code
@@ -54,6 +67,8 @@ jobs:
           uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
           with:
             python-version: ${{matrix.python_version}}
+            # Python 3.16 is still a pre-release, and setup-python skips pre-releases by default.
+            allow-prereleases: ${{ matrix.python_version == '3.16' }}
 
         - name: Set up uv
           uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0

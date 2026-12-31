@@ -1,3 +1,4 @@
+from . import _python_compat
 from . import _logging, analytics, environment, error_tracking, package_version
 from .api_objects.annotation_queue import (
     TracesAnnotationQueue,
@@ -62,6 +63,7 @@ from .context_storage import project_context
 from .opik_context import update_current_trace, update_current_span
 
 
+_python_compat.install_removed_regex_modules()
 _logging.setup()
 
 __version__ = package_version.VERSION

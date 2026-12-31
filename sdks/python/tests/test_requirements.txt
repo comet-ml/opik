@@ -6,7 +6,10 @@
 # and fail to collect without it.
 numpy
 pytest
-pytest-asyncio
+pytest-asyncio<2; python_version < "3.16"
+# pytest-asyncio 1.x calls asyncio.get_event_loop_policy(), which Python 3.16 removed.
+# 2.0.0a1 skips that call on Python 3.16.
+pytest-asyncio>=2.0.0a1; python_version >= "3.16"
 pytest-cov
 pytest-env
 pytest-xdist

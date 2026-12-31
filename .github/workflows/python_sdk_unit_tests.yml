@@ -28,11 +28,18 @@ env:
   OPIK_ENABLE_LITELLM_MODELS_MONITORING: False
   OPIK_SENTRY_ENABLE: False
   OPIK_ANALYTICS_ENABLE: False
+  # fastuuid, a LiteLLM dependency, uses a PyO3 release that refuses to build
+  # on Python versions newer than 3.14 unless the stable ABI is allowed.
+  # Harmless on versions that install prebuilt wheels.
+  PYO3_USE_ABI3_FORWARD_COMPATIBILITY: "1"
 jobs:
   UnitTests:
     name: Python SDK Unit Tests ${{matrix.python_version}}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Python 3.16 is currently in alpha pre-release and several binary test
+    # dependencies (cffi, scipy, numpy, pandas) do not yet publish cp316 wheels.
+    continue-on-error: ${{ matrix.python_version == '3.16' }}
 
     defaults:
       run:
@@ -41,7 +48,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python_version: ${{ fromJSON(vars.PYTHON_VERSIONS || '["3.10","3.11","3.12","3.13","3.14"]') }}
+        python_version: ${{ fromJSON(vars.PYTHON_VERSIONS || '["3.10","3.11","3.12","3.13","3.14","3.15","3.16"]') }}
+        include:
+          # Added explicitly so these versions run even when the repository
+          # variable PYTHON_VERSIONS lists only the previously supported versions.
+          - python_version: "3.15"
+          - python_version: "3.16"
 
     steps:
       - name: Check out code
@@ -62,6 +74,8 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python_version }}
+          # Python 3.16 is still a pre-release, and setup-python skips pre-releases by default.
+          allow-prereleases: ${{ matrix.python_version == '3.16' }}
 
       - name: Set up uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -82,9 +96,9 @@ jobs:
 
       - name: Publish Test Report
         uses: EnricoMi/publish-unit-test-result-action/linux@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2
-        if: always()
+        if: always() && (matrix.python_version != '3.16' || hashFiles('test_results.xml') != '')
         with:
-          action_fail: true
+          action_fail: ${{ matrix.python_version != '3.16' }}
           comment_mode: failures
           check_name: Python SDK Unit Tests Results (Python ${{matrix.python_version}})
           files: ${{ github.workspace }}/test_results.xml

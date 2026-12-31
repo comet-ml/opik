@@ -14,7 +14,7 @@ setup(
     package_data={
         "opik_optimizer": ["data/*.json", "data/*.jsonl"],
     },
-    python_requires=">=3.10,<3.15",
+    python_requires=">=3.10,<3.17",
     install_requires=[
         "datasets",
         "deap>=1.4.3",
@@ -71,5 +71,7 @@ setup(
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
         "Programming Language :: Python :: 3.14",
+        "Programming Language :: Python :: 3.15",
+        "Programming Language :: Python :: 3.16",
     ],
 )
