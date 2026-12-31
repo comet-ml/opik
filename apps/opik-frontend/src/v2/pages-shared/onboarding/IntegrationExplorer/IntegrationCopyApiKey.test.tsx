@@ -61,9 +61,15 @@ describe("IntegrationCopyApiKey", () => {
       expect.objectContaining({ location: "get-started" }),
     );
 
-    expect(panel.getByRole("link", { name: "Install uv" })).toHaveAttribute(
+    const uvLink = panel.getByRole("link", { name: "Install uv" });
+    expect(uvLink).toHaveAttribute(
       "href",
       "https://docs.astral.sh/uv/getting-started/installation/",
+    );
+    fireEvent.click(uvLink);
+    expect(trackEvent).toHaveBeenLastCalledWith(
+      "opik_onboarding_uv_install_clicked",
+      expect.objectContaining({ location: "get-started" }),
     );
 
     fireEvent.click(panel.getByRole("button", { name: "Copy API key" }));

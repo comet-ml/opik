@@ -42,7 +42,16 @@ const IntegrationCopyApiKey: React.FunctionComponent = () => {
           }
         />
         <Button variant="link" size="3xs" className="self-start px-0" asChild>
-          <a href={UV_INSTALL_URL} target="_blank" rel="noopener noreferrer">
+          <a
+            href={UV_INSTALL_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() =>
+              trackOnboardingEvent(OpikEvent.ONBOARDING_UV_INSTALL_CLICKED, {
+                location: source,
+              })
+            }
+          >
             Install uv
             <ExternalLink className="ml-1 size-3 shrink-0" />
           </a>

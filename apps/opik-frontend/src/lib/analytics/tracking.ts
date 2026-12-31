@@ -10,6 +10,7 @@ export const OpikEvent = {
   ONBOARDING_API_KEY_COPIED: "opik_onboarding_api_key_copied",
   ONBOARDING_INTEGRATION_OPENED: "opik_onboarding_integration_opened",
   ONBOARDING_SETUP_COPIED: "opik_onboarding_setup_copied",
+  ONBOARDING_UV_INSTALL_CLICKED: "opik_onboarding_uv_install_clicked",
   ONBOARDING_INSTALL_COPIED: "opik_onboarding_install_copied",
   ONBOARDING_CODE_COPIED: "opik_onboarding_code_copied",
   ONBOARDING_TAB_CHANGED: "opik_onboarding_tab_changed",
