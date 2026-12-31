@@ -31,6 +31,20 @@ GROQ_USAGE = {
     "total_time": 0.013,
 }
 
+KIMI_USAGE = {
+    "prompt_tokens": 12,
+    "completion_tokens": 5,
+    "total_tokens": 17,
+    "prompt_tokens_details": {"cached_tokens": 0},
+}
+
+QWEN_USAGE = {
+    "prompt_tokens": 12,
+    "completion_tokens": 5,
+    "total_tokens": 17,
+    "prompt_tokens_details": {"cached_tokens": 0},
+}
+
 LOGGED_TOKEN_USAGE = {
     "prompt_tokens": 12,
     "completion_tokens": 5,
@@ -88,8 +102,26 @@ def _client(base_url: str, usage: Dict[str, Any]) -> openai.OpenAI:
             "api.groq.com",
             LOGGED_TOKEN_USAGE,
         ),
+        (
+            "https://api.moonshot.ai/v1",
+            KIMI_USAGE,
+            "api.moonshot.ai",
+            {
+                **LOGGED_TOKEN_USAGE,
+                "original_usage.prompt_tokens_details.cached_tokens": 0,
+            },
+        ),
+        (
+            "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+            QWEN_USAGE,
+            "dashscope-intl.aliyuncs.com",
+            {
+                **LOGGED_TOKEN_USAGE,
+                "original_usage.prompt_tokens_details.cached_tokens": 0,
+            },
+        ),
     ],
-    ids=["openrouter", "groq"],
+    ids=["openrouter", "groq", "kimi", "qwen-dashscope"],
 )
 def test_openai_chat_completions_create__provider_adds_float_usage_fields__only_token_counts_logged_as_usage(
     fake_backend, base_url, usage, expected_provider, expected_usage

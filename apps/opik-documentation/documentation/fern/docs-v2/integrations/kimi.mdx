@@ -1,0 +1,75 @@
+---
+description: Track Kimi model calls with Opik through Moonshot AI's
+  OpenAI-compatible API.
+headline: Kimi
+og:description: Configure Opik tracing for Kimi models across the Moonshot AI
+  international and China API endpoints.
+og:site_name: Opik Documentation
+og:title: Integrate Kimi with Opik
+title: Observability for Kimi with Opik
+---
+
+[Kimi](https://platform.kimi.ai/) is a family of language models from Moonshot AI. The Kimi API is compatible with the OpenAI API format, so Opik can trace Kimi calls by wrapping the OpenAI Python SDK client.
+
+## Install the dependencies
+
+Install Opik and the OpenAI SDK:
+
+```bash wordWrap
+pip install opik openai
+```
+
+Configure Opik for your deployment:
+
+```bash wordWrap
+opik configure
+```
+
+Set your Moonshot AI API key:
+
+```bash wordWrap
+export MOONSHOT_API_KEY="<MOONSHOT_API_KEY>"
+```
+
+You can obtain an API key from the [Kimi API Platform](https://platform.kimi.ai/).
+
+## Choose an endpoint
+
+Use the base URL for your account region:
+
+| Region | Base URL |
+| --- | --- |
+| International | `https://api.moonshot.ai/v1` |
+| China | `https://api.moonshot.cn/v1` |
+
+## Track Kimi calls
+
+Wrap the OpenAI client with `track_openai` and pass the Kimi base URL:
+
+```python wordWrap
+import os
+
+from openai import OpenAI
+from opik.integrations.openai import track_openai
+
+client = OpenAI(
+    api_key=os.environ["MOONSHOT_API_KEY"],
+    base_url="https://api.moonshot.ai/v1",
+)
+client = track_openai(client, project_name="kimi-demo")
+
+response = client.chat.completions.create(
+    model="kimi-k2.5",
+    messages=[{"role": "user", "content": "Explain observability in one sentence."}],
+)
+
+print(response.choices[0].message.content)
+```
+
+For a China account, change `base_url` to `https://api.moonshot.cn/v1`.
+
+## Model identifiers
+
+Use a model identifier available to your account, for example `kimi-k2.5`. See the [Kimi API documentation](https://platform.kimi.ai/docs) for the current model list and API details.
+
+The wrapped client preserves the normal OpenAI SDK response objects while Opik records the request, response, token usage, and model metadata.
