@@ -583,6 +583,12 @@ authentication:
   # Description: Configures base url for React service, used for user management and authentication
   reactService:
     url: ${REACT_SERVICE_URL:-http://react-svc:8080}
+  # Default: false
+  # Description: Whether to log one line per request that goes through authentication: the user, workspace and API key id
+  #   next to the client IP, user agent, method, route and status. Never a credential. The lines hold personal data (user
+  #   names and IPs) and add one line per request, so agree on their retention, access and volume before enabling.
+  #   Only applies when authentication is enabled.
+  auditLogEnabled: ${AUTH_AUDIT_LOG_ENABLED:-false}
   # Default: 3s
   # Description: Per-call read timeout for auth requests to the React service, overriding
   #   jerseyClient.timeout (30s) for this hop only. Sized from measured production latency of

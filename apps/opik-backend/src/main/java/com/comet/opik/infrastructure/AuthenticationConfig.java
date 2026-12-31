@@ -35,6 +35,10 @@ public class AuthenticationConfig {
     @Valid @JsonProperty
     private UrlConfig reactService;
 
+    /** Whether each request that goes through authentication writes an audit line, see {@code AuthAuditListener}. */
+    @Valid @JsonProperty
+    private boolean auditLogEnabled;
+
     /**
      * Per-call read timeout for auth requests to the React service, overriding the shared
      * jerseyClient timeout (30s) for this hop only. Sized from measured production latency of

@@ -48,6 +48,8 @@ public class RequestContext {
     private String workspaceId;
     private String workspaceName;
     private String apiKey;
+    /** Non-secret id of the API key, null for other credentials. Unlike the key, it can be logged. */
+    private String apiKeyId;
     private MultivaluedMap<String, String> headers;
     private List<Quota> quotas;
     private Visibility visibility;

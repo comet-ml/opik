@@ -59,9 +59,14 @@ public class AuthFilter implements ContainerRequestFilter {
         // workspace_id from auth (see OPIK-6814 / Agent Insights technical design), so they go through the same
         // authentication path as /v1/private/*.
         if (templatePath.map(AuthFilter::requiresAuthentication).orElse(true)) {
+            // Replaced once authentication succeeds; an attempt that throws leaves no identity behind.
+            context.setProperty(AuthAuditEntry.PROPERTY, AuthAuditEntry.failed());
             authenticator.authenticate(headers, uriInfo, context.getMethod(), getRequiredPermissions(context));
+            context.setProperty(AuthAuditEntry.PROPERTY, AuthAuditEntry.authenticated(requestContext.get()));
         } else if (templatePath.filter(path -> SESSION_PATH_PATTERN.matcher(path).matches()).isPresent()) {
+            context.setProperty(AuthAuditEntry.PROPERTY, AuthAuditEntry.failed());
             authService.authenticateSession(sessionToken);
+            context.setProperty(AuthAuditEntry.PROPERTY, AuthAuditEntry.unverifiedSession(sessionToken));
         }
 
         requestContext.get().setHeaders(context.getHeaders());

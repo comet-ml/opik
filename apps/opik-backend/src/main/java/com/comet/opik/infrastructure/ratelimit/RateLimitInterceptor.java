@@ -2,6 +2,7 @@ package com.comet.opik.infrastructure.ratelimit;
 
 import com.comet.opik.infrastructure.RateLimitConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.http.ClientIpResolver;
 import com.google.common.net.HttpHeaders;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
@@ -173,28 +174,13 @@ class RateLimitInterceptor implements MethodInterceptor {
                 .replace(CLIENT_IP_PLACEHOLDER, "");
     }
 
-    /**
-     * Source IP for per-IP throttling on unauthenticated endpoints. The fronting nginx appends to X-Forwarded-For
-     * ($proxy_add_x_forwarded_for), so the right-most hop is the address nginx actually observed and is not
-     * client-spoofable; the left-most hops are attacker-controlled and must not key the bucket. Falls back to the
-     * direct remote address when the header is absent.
-     */
+    /** Source IP for per-IP throttling on unauthenticated endpoints. */
     private String getClientIp() {
         HttpServletRequest request = httpRequest.get();
         if (request == null) {
             return StringUtils.EMPTY;
         }
-        String forwarded = request.getHeader(HttpHeaders.X_FORWARDED_FOR);
-        if (StringUtils.isNotBlank(forwarded)) {
-            String[] hops = forwarded.split(",");
-            if (hops.length > 0) {
-                String clientIp = hops[hops.length - 1].strip();
-                if (StringUtils.isNotBlank(clientIp)) {
-                    return clientIp;
-                }
-            }
-        }
-        return request.getRemoteAddr();
+        return ClientIpResolver.resolve(request.getHeader(HttpHeaders.X_FORWARDED_FOR), request.getRemoteAddr());
     }
 
     private LimitConfig getLimitOrDefault(String bucket, LimitConfig defaultLimit) {

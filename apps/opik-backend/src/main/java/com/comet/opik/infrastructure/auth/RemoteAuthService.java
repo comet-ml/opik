@@ -125,7 +125,8 @@ class RemoteAuthService implements AuthService {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     @Builder(toBuilder = true)
-    record AuthResponse(String user, String workspaceId, String workspaceName, List<Quota> quotas) {
+    record AuthResponse(String user, String workspaceId, String workspaceName, List<Quota> quotas,
+            String apiKeyId) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -140,7 +141,8 @@ class RemoteAuthService implements AuthService {
             String workspaceId,
             String workspaceName,
             List<Quota> quotas,
-            List<String> permissions) {
+            List<String> permissions,
+            String apiKeyId) {
 
         static ValidatedAuthCredentials from(AuthResponse authResponse, List<String> permissions) {
             return ValidatedAuthCredentials.builder()
@@ -150,6 +152,7 @@ class RemoteAuthService implements AuthService {
                     .workspaceName(authResponse.workspaceName())
                     .quotas(authResponse.quotas())
                     .permissions(permissions)
+                    .apiKeyId(authResponse.apiKeyId())
                     .build();
         }
 
@@ -161,6 +164,7 @@ class RemoteAuthService implements AuthService {
                     .workspaceName(authCredentials.workspaceName())
                     .quotas(authCredentials.quotas())
                     .permissions(authCredentials.permissions())
+                    .apiKeyId(authCredentials.apiKeyId())
                     .build();
         }
 
@@ -171,6 +175,7 @@ class RemoteAuthService implements AuthService {
                     .workspaceName(workspaceName)
                     .quotas(quotas)
                     .permissions(permissions)
+                    .apiKeyId(apiKeyId)
                     .build();
         }
     }
@@ -583,6 +588,7 @@ class RemoteAuthService implements AuthService {
         requestContext.get().setQuotas(credentials.quotas());
         freeModelStore.rememberPlan(credentials.workspaceId(), credentials.quotas());
         requestContext.get().setApiKey(apiKey);
+        requestContext.get().setApiKeyId(credentials.apiKeyId());
         requestContext.get().setCometCredentials(cometCredentials);
         requestContext.get().setPermissions(credentials.permissions() == null
                 ? Set.of()
