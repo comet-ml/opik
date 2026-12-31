@@ -16,17 +16,6 @@ from typing import Dict, Final, List, Optional
 from opik.configurator import opik_rest_helpers
 
 
-#: Mirrors `DemoData.PROJECTS` in the backend.
-DEMO_PROJECT_NAMES: Final[frozenset] = frozenset(
-    {
-        "Demo evaluation",
-        "Demo chatbot 🤖",
-        "Opik Demo Agent Observability",
-        "Opik Demo Assistant",
-        "Opik Demo Optimizer",
-    }
-)
-
 #: One page is enough to answer a yes/no question about a workspace.
 PROJECT_PAGE_SIZE: Final[int] = 100
 PROJECTS_TIMEOUT_SECONDS: Final[float] = 5.0
@@ -86,7 +75,7 @@ def _first_traced_project(projects: List[dict]) -> Optional[str]:
         for project in projects
         if isinstance(project, dict)
         and project.get("last_updated_trace_at")
-        and project.get("name") not in DEMO_PROJECT_NAMES
+        and project.get("name") not in opik_rest_helpers.DEMO_PROJECT_NAMES
     ]
     if not candidates:
         return None

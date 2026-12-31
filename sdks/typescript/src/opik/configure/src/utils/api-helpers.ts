@@ -115,8 +115,18 @@ export async function isOpikAccessible(
 
 const SORTING_CREATED_AT_DESC = '[{"field":"created_at","direction":"DESC"}]';
 
+// Mirrors `DemoData.PROJECTS` in the backend.
+const DEMO_PROJECT_NAMES = [
+  'Demo evaluation',
+  'Demo chatbot 🤖',
+  'Opik Demo Agent Observability',
+  'Opik Demo Assistant',
+  'Opik Demo Optimizer',
+];
+
 /**
- * Fetches the most recently created project name from the Opik API.
+ * Fetches the most recently created project name from the Opik API, skipping
+ * the demo projects: the user's traces would get lost among the example data.
  *
  * @param host - The base host URL (e.g., "http://localhost:5173/" or "https://www.comet.com/")
  * @param apiKey - Optional API key for authenticated requests
@@ -145,18 +155,21 @@ export async function getMostRecentProjectName(
       headers,
       params: {
         page: 1,
-        size: 1,
+        size: DEMO_PROJECT_NAMES.length + 1,
         sorting: SORTING_CREATED_AT_DESC,
       },
       timeout: 5000,
     });
 
     const projects = response.data?.content;
-    if (Array.isArray(projects) && projects.length > 0) {
-      return projects[0].name || null;
+    if (!Array.isArray(projects)) {
+      return null;
     }
 
-    return null;
+    return (
+      projects.find(({ name }) => name && !DEMO_PROJECT_NAMES.includes(name))
+        ?.name ?? null
+    );
   } catch {
     return null;
   }

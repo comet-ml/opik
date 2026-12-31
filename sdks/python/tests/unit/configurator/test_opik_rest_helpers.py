@@ -228,6 +228,35 @@ class TestGetMostRecentProjectName:
         )
         assert result == "My Onboarding Agent"
 
+    @pytest.mark.parametrize(
+        "names, expected",
+        [
+            (["Opik Demo Agent Observability", "my-agent"], "my-agent"),
+            (["Opik Demo Agent Observability"], None),
+            (["my-agent", "Opik Demo Agent Observability"], "my-agent"),
+        ],
+    )
+    def test_demo_projects__never_suggested(self, monkeypatch, names, expected):
+        def answer(request: httpx.Request) -> httpx.Response:
+            size = int(request.url.params["size"])
+            page = [{"name": name} for name in names][:size]
+            return httpx.Response(200, json={"content": page})
+
+        monkeypatch.setattr(
+            opik_rest_helpers.httpx_client,
+            "get",
+            lambda **_: httpx.Client(transport=httpx.MockTransport(answer)),
+        )
+
+        assert (
+            opik_rest_helpers.get_most_recent_project_name(
+                api_key="key",
+                workspace="default",
+                api_url="https://www.comet.com/opik/api/",
+            )
+            == expected
+        )
+
     @patch("opik.configurator.opik_rest_helpers.httpx_client.get")
     def test_returns_none_when_no_projects(self, mock_httpx_client):
         mock_client_instance = MagicMock()
@@ -354,6 +383,13 @@ class TestIsApiKeyCorrect:
 
         with pytest.raises(ConnectionError):
             opik_rest_helpers.is_api_key_correct(api_key, url="https://some-url.com")
+
+    @pytest.mark.parametrize("api_key", ["\x16", "clé", "key\n"])
+    def test_a_key_no_header_can_carry__is_wrong_not_a_network_error(self, api_key):
+        assert (
+            opik_rest_helpers.is_api_key_correct(api_key, url="https://some-url.com")
+            is False
+        )
 
 
 class TestListProjects:

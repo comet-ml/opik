@@ -318,6 +318,19 @@ def _deployment_type() -> interactive_helpers.DeploymentType:
     )
 
 
+def _wants_cloud_without_local() -> bool:
+    """Whether someone who chose a local Opik that is not running takes Opik Cloud.
+
+    Without it the next question is an address, which they cannot answer.
+    """
+    if opik_rest_helpers.is_instance_active(opik_configure.OPIK_BASE_URL_LOCAL):
+        return False
+    return interactive_helpers.ask_user_for_approval(
+        f"No Opik answered at {opik_configure.OPIK_BASE_URL_LOCAL}. "
+        "Use Opik Cloud instead?"
+    )
+
+
 class Progress:
     """Milestones carried back to the click command, which reports them.
 
@@ -337,6 +350,8 @@ class Progress:
     def __init__(self) -> None:
         self.stage = self.DEPLOYMENT
         self.deployment: Optional[str] = None
+        #: Chose a local Opik that was not running, and took Opik Cloud instead.
+        self.switched_to_cloud = False
         #: Run `opik mcp configure` once this command has reported.
         self.redirect_to_mcp = False
 
@@ -413,6 +428,15 @@ def run_interactive_configure(
     deployment_type_choice = deployment or _deployment_type()
     progress.deployment = deployment_type_choice.name.lower()
     progress.stage = Progress.CREDENTIALS
+    if (
+        deployment_type_choice is interactive_helpers.DeploymentType.LOCAL
+        and interactive_helpers.is_interactive()
+        and not automatic_approvals
+        and _wants_cloud_without_local()
+    ):
+        deployment_type_choice = interactive_helpers.DeploymentType.CLOUD
+        progress.deployment = deployment_type_choice.name.lower()
+        progress.switched_to_cloud = True
 
     opik_configure.OpikConfigurator(
         **_DEPLOYMENT_OPTIONS[deployment_type_choice],
@@ -581,6 +605,7 @@ def configure(
             # key, or the AI client step — three very different problems.
             stage=progress.stage,
             deployment=progress.deployment,
+            switched_to_cloud=progress.switched_to_cloud,
             **account_identity.event_properties(opik_config.OpikConfig()),
         )
         raise
@@ -625,6 +650,7 @@ def configure(
         # funnel could not tell a cloud run from a local one except by guessing
         # from an identity property resolved afterwards.
         deployment=progress.deployment,
+        switched_to_cloud=progress.switched_to_cloud,
         stage=progress.stage,
         # Resolved again rather than reused from the entry event: this is the run
         # that just wrote ~/.opik.config, so it is the first point at which a

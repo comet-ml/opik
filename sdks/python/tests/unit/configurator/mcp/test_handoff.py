@@ -2,6 +2,7 @@ import subprocess
 
 import pytest
 
+from opik.configurator import opik_rest_helpers
 from opik.configurator.mcp import handoff
 
 
@@ -21,7 +22,7 @@ class TestFirstTracedProject:
         """Every workspace starts with demos, and they are nobody's own app."""
         projects = [
             {"name": name, "last_updated_trace_at": "2026-09-30T10:00:00Z"}
-            for name in handoff.DEMO_PROJECT_NAMES
+            for name in opik_rest_helpers.DEMO_PROJECT_NAMES
         ]
 
         assert handoff._first_traced_project(projects) is None
