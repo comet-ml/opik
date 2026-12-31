@@ -180,6 +180,25 @@ class RedissonLockServiceIntegrationTest {
                 .verifyComplete();
     }
 
+    /** A lock's key can expire between its creation and its acquisition: no release will then ever wake the waiter. */
+    @Test
+    void testExecuteWithLock_RunsWhenLockKeyDisappearsWhileWaiting(
+            LockService lockService, RedissonReactiveClient redisClient) {
+        var lock = new LockService.Lock(UUID.randomUUID(),
+                "lockName-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(RANDOM_STRING_LENGTH)));
+        var held = new AtomicBoolean(false);
+        var holder = lockService.executeWithLockCustomExpire(lock,
+                Mono.never().doOnSubscribe(subscription -> held.set(true)), Duration.ofSeconds(1)).subscribe();
+        Awaitility.await().atMost(AWAIT_ACTION_START).untilTrue(held);
+        var waiter = lockService.executeWithLock(lock, Mono.just("after-wait")).toFuture();
+        TestUtils.waitForMillis(RELEASE_PROPAGATION_MS);
+
+        redisClient.getPermitExpirableSemaphore(lock.key()).delete().block();
+
+        assertThat(waiter).succeedsWithin(AWAIT_ACTION_START).isEqualTo("after-wait");
+        holder.dispose();
+    }
+
     /**
      * Cancellation path of the {@code doFinally(release)} on {@code executeWithLock(Mono)}'s
      * held-action chain. Symmetric to {@link #testBestEffortLock_ReleasesPermitAfterCancellation}
