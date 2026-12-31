@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { ORGANIZATION_ROLE_TYPE, Workspace } from "./types";
 import useAppStore from "@/store/AppStore";
 import WorkspacePreloader from "./WorkspacePreloader";
-import useAnalyticsStore from "./analytics/analyticsStore";
+import useAnalyticsStore from "@/store/AnalyticsStore";
 import useSegment from "./analytics/useSegment";
 
 const ORG_ID = "org-1";

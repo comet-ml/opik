@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
+import useAnalyticsStore from "@/store/AnalyticsStore";
 import useFeatureFlagsReady from "./useFeatureFlagsReady";
 
 let answer: () => void;
@@ -17,13 +18,13 @@ vi.mock("posthog-js/react", () => ({ usePostHog: () => posthog }));
 
 beforeEach(() => {
   hasApiKeys = true;
+  useAnalyticsStore.setState({ isReady: false });
   vi.useFakeTimers();
   posthog.__loaded = true;
   posthog.featureFlags.hasLoadedFlags = false;
 });
 afterEach(() => {
   vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
 const run = () => renderHook(() => useFeatureFlagsReady()).result;
@@ -60,13 +61,18 @@ it("waits for a PostHog that has not started because config.js is late", () => {
   expect(result.current).toBe(true);
 });
 
-it.each([
-  ["config.js came without a PostHog key", true, {}],
-  ["there is no sign-in", false, undefined],
-])("does not wait when %s", (_, withApiKeys, config) => {
+it("stops waiting when the config arrives without a PostHog key", () => {
   posthog.__loaded = false;
-  hasApiKeys = withApiKeys;
-  vi.stubGlobal("environmentVariablesOverwrite", config);
+  const result = run();
+  expect(result.current).toBe(false);
+
+  act(() => useAnalyticsStore.setState({ isReady: true }));
+  expect(result.current).toBe(true);
+});
+
+it("does not wait on an Opik without sign-in", () => {
+  posthog.__loaded = false;
+  hasApiKeys = false;
 
   expect(run().current).toBe(true);
 });

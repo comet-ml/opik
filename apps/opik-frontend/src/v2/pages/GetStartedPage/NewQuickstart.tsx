@@ -28,7 +28,10 @@ import { FeatureToggleKeys } from "@/types/feature-toggles";
 import { useIsPhone } from "@/hooks/useIsPhone";
 import MobileOnboarding from "./MobileOnboarding/MobileOnboarding";
 import { Skeleton } from "@/ui/skeleton";
+import FirstTracePage from "./FirstTracePage";
 import useFeatureFlagsReady from "./useFeatureFlagsReady";
+
+const SOURCE = "get-started";
 
 const AgentOnboardingQuickstart: React.FC = () => {
   const workspaceName = useActiveWorkspaceName();
@@ -70,22 +73,22 @@ const AgentOnboardingQuickstart: React.FC = () => {
   return <Navigate to="/$workspaceName/home" params={{ workspaceName }} />;
 };
 
-type IntegrationsPageProps = Pick<
-  React.ComponentProps<typeof OnboardingIntegrationsPage>,
-  "banner" | "onSkip" | "showFirstTrace"
->;
+type GetStartedPageProps = {
+  banner?: React.ReactNode;
+  onSkip: () => void;
+};
 
-const IntegrationsPage: React.FC<IntegrationsPageProps> = (props) => (
+const IntegrationsPage: React.FC<GetStartedPageProps> = (props) => (
   <OnboardingIntegrationsPage
     IntegrationExplorer={IntegrationExplorer}
-    source="get-started"
+    source={SOURCE}
     {...props}
   />
 );
 
 // Reads the flag in its own component, so the test counts only the people who
 // see this page: not phones, and not people who are sent home.
-const FirstTraceTestPage: React.FC<IntegrationsPageProps> = (props) => {
+const FirstTraceTest: React.FC<GetStartedPageProps> = (props) => {
   const variant = useFeatureFlagVariantKey(FIRST_TRACE_FEATURE_FLAG_KEY);
   const isReady = useFeatureFlagsReady();
 
@@ -93,7 +96,11 @@ const FirstTraceTestPage: React.FC<IntegrationsPageProps> = (props) => {
     return <Skeleton className="mx-auto mt-10 h-96 w-full max-w-5xl" />;
   }
 
-  return <IntegrationsPage {...props} showFirstTrace={variant === "test"} />;
+  return variant === "test" ? (
+    <FirstTracePage source={SOURCE} {...props} />
+  ) : (
+    <IntegrationsPage {...props} />
+  );
 };
 
 const NewQuickstart: React.FC = () => {
@@ -197,7 +204,7 @@ const NewQuickstart: React.FC = () => {
         />
       );
     }
-    const Page = isPhone ? IntegrationsPage : FirstTraceTestPage;
+    const Page = isPhone ? IntegrationsPage : FirstTraceTest;
 
     return (
       <Page

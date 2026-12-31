@@ -1,5 +1,4 @@
 import React from "react";
-import { cn } from "@/lib/utils";
 
 type IntegrationExplorerComponent = React.FC<{
   source?: string;
@@ -12,8 +11,7 @@ type IntegrationExplorerComponent = React.FC<{
   CopyApiKey: React.ComponentType;
   Skip: React.ComponentType<{ onSkip?: () => void }>;
   Tabs: React.FC<{ children: React.ReactNode }>;
-  Grid: React.ComponentType<{ isFirstTraceTest?: boolean }>;
-  FirstTrace: React.ComponentType;
+  Grid: React.ComponentType;
 };
 
 type OnboardingIntegrationsPageProps = {
@@ -21,7 +19,6 @@ type OnboardingIntegrationsPageProps = {
   source: string;
   banner?: React.ReactNode;
   onSkip?: () => void;
-  showFirstTrace?: boolean;
 };
 
 const OnboardingIntegrationsPage: React.FC<OnboardingIntegrationsPageProps> = ({
@@ -29,7 +26,6 @@ const OnboardingIntegrationsPage: React.FC<OnboardingIntegrationsPageProps> = ({
   source,
   banner,
   onSkip,
-  showFirstTrace = false,
 }) => {
   return (
     <div className="mx-auto w-full max-w-[1040px] pb-10">
@@ -46,30 +42,22 @@ const OnboardingIntegrationsPage: React.FC<OnboardingIntegrationsPageProps> = ({
       </p>
 
       <IntegrationExplorer source={source}>
-        {showFirstTrace && <IntegrationExplorer.FirstTrace />}
-        <div
-          className={cn(
-            showFirstTrace ? "mb-4" : "mb-8",
-            "flex flex-col justify-between gap-6 md:flex-row md:items-center",
-          )}
-        >
+        <div className="mb-8 flex flex-col justify-between gap-6 md:flex-row md:items-center">
           <IntegrationExplorer.Search />
           <div className="flex flex-wrap items-center gap-6 md:gap-3">
-            {!showFirstTrace && <IntegrationExplorer.CopyApiKey />}
+            <IntegrationExplorer.CopyApiKey />
             <IntegrationExplorer.GetHelp />
             <IntegrationExplorer.Skip onSkip={onSkip} />
           </div>
         </div>
 
-        {!showFirstTrace && (
-          <div className="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <IntegrationExplorer.QuickInstall />
-            <IntegrationExplorer.TypeScriptSDK />
-          </div>
-        )}
+        <div className="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <IntegrationExplorer.QuickInstall />
+          <IntegrationExplorer.TypeScriptSDK />
+        </div>
 
         <IntegrationExplorer.Tabs>
-          <IntegrationExplorer.Grid isFirstTraceTest={showFirstTrace} />
+          <IntegrationExplorer.Grid />
         </IntegrationExplorer.Tabs>
       </IntegrationExplorer>
     </div>

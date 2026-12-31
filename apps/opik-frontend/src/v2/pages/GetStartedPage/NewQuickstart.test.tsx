@@ -29,6 +29,14 @@ vi.mock("posthog-js/react", () => ({
   }),
 }));
 
+vi.mock("./FirstTracePage", () => ({
+  default: ({ banner }: { banner?: React.ReactNode }) => (
+    <div data-testid="first-trace">
+      <div data-testid="banner">{banner}</div>
+    </div>
+  ),
+}));
+
 vi.mock("./useFeatureFlagsReady", () => ({ default: () => mockFlagsReady }));
 
 vi.mock("@/hooks/useIsPhone", () => ({
@@ -125,14 +133,11 @@ vi.mock(
     default: ({
       banner,
       onSkip,
-      showFirstTrace,
     }: {
       banner?: React.ReactNode;
       onSkip?: () => void;
-      showFirstTrace?: boolean;
     }) => (
       <div data-testid="onboarding-integrations-page">
-        {showFirstTrace && <div data-testid="first-trace" />}
         {banner && <div data-testid="banner">{banner}</div>}
         {onSkip && (
           <button data-testid="skip-btn" onClick={onSkip}>
@@ -246,6 +251,9 @@ describe("NewQuickstart — manual variant", () => {
       expect(screen.queryAllByTestId("first-trace")).toHaveLength(
         shown ? 1 : 0,
       );
+      expect(
+        screen.queryAllByTestId("onboarding-integrations-page"),
+      ).toHaveLength(shown ? 0 : 1);
       expect(screen.getByTestId("banner")).toBeInTheDocument();
       const flagsRead = vi
         .mocked(useFeatureFlagVariantKey)

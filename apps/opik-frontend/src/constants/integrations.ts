@@ -485,6 +485,11 @@ export const INTEGRATIONS: Integration[] = [
   // },
 ];
 
+const TYPESCRIPT_INSTALL_COPY = {
+  installTitle: "1. Install and configure Opik",
+  installDescription: "Run this in the folder of your app.",
+};
+
 // Shown only in the test variant of Get started, until the test ends.
 export const TYPESCRIPT_INTEGRATIONS: Integration[] = [
   {
@@ -495,8 +500,7 @@ export const TYPESCRIPT_INTEGRATIONS: Integration[] = [
     code: typescriptCode,
     codeLanguage: SUPPORTED_LANGUAGE.typescript,
     installCommand: "npx opik-ts configure",
-    installTitle: "1. Install and configure Opik",
-    installDescription: "Run this in the folder of your app.",
+    ...TYPESCRIPT_INSTALL_COPY,
     docsLink: buildDocsUrl("/reference/typescript-sdk/overview"),
   },
   {
@@ -511,8 +515,7 @@ export const TYPESCRIPT_INTEGRATIONS: Integration[] = [
     // next line into the first one.
     installCommand:
       "npm install opik-vercel ai @ai-sdk/openai @ai-sdk/otel @opentelemetry/sdk-node\nnpx opik-ts configure",
-    installTitle: "1. Install and configure Opik",
-    installDescription: "Run this in the folder of your app.",
+    ...TYPESCRIPT_INSTALL_COPY,
     docsLink: buildDocsUrl("/integrations/vercel-ai-sdk"),
   },
 ];
