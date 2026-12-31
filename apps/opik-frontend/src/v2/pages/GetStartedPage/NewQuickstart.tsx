@@ -13,7 +13,6 @@ import {
 import {
   AI_ASSISTED_OPIK_SKILLS_FEATURE_FLAG_KEY,
   DEFAULT_ONBOARDING_FLOW,
-  FIRST_TRACE_FEATURE_FLAG_KEY,
 } from "@/v2/pages-shared/onboarding/useOnboardingFlow";
 import { useActiveWorkspaceName } from "@/store/AppStore";
 import useProjectByName from "@/api/projects/useProjectByName";
@@ -29,7 +28,7 @@ import { useIsPhone } from "@/hooks/useIsPhone";
 import MobileOnboarding from "./MobileOnboarding/MobileOnboarding";
 import { Skeleton } from "@/ui/skeleton";
 import FirstTracePage from "./FirstTracePage";
-import useFeatureFlagsStatus from "./useFeatureFlagsStatus";
+import useFirstTraceVariant from "./useFirstTraceVariant";
 
 const SOURCE = "get-started";
 
@@ -86,27 +85,18 @@ const IntegrationsPage: React.FC<GetStartedPageProps> = (props) => (
   />
 );
 
-// Reading the flag counts the person in the test, so only this component does.
-const FirstTraceVariant: React.FC<GetStartedPageProps> = (props) =>
-  useFeatureFlagVariantKey(FIRST_TRACE_FEATURE_FLAG_KEY) === "test" ? (
-    <FirstTracePage source={SOURCE} {...props} />
-  ) : (
-    <IntegrationsPage {...props} />
-  );
-
-// Leaves out phones, people who are sent home, and visits where PostHog was
-// too slow: those keep the current page.
+// Not used on phones, nor for people who are sent home: they are not in the test.
 const FirstTraceTest: React.FC<GetStartedPageProps> = (props) => {
-  const status = useFeatureFlagsStatus();
+  const variant = useFirstTraceVariant();
 
-  if (status === "waiting") {
+  if (variant === "waiting") {
     return <Skeleton className="mx-auto mt-10 h-96 w-full max-w-5xl" />;
   }
 
-  return status === "timed-out" ? (
-    <IntegrationsPage {...props} />
+  return variant === "test" ? (
+    <FirstTracePage source={SOURCE} {...props} />
   ) : (
-    <FirstTraceVariant {...props} />
+    <IntegrationsPage {...props} />
   );
 };
 

@@ -26,8 +26,8 @@ type HelpLinksProps = {
   buttonsContainerClassName?: string;
   onCloseParentDialog?: () => void;
   title: string;
-  description: string;
-  // One row, for a dialog footer.
+  description?: string;
+  // One row without the description, for a dialog footer.
   compact?: boolean;
 };
 
