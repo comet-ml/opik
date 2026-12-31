@@ -1,6 +1,7 @@
 import itertools
 import logging
 import math
+import types
 from contextlib import contextmanager
 from typing import Any, Dict, List
 from unittest import mock
@@ -22,7 +23,12 @@ from opik.evaluation import (
 from opik.evaluation.engine import engine
 from opik.evaluation.metrics import score_result
 from opik.evaluation.resume import checkpoint as resume_checkpoint
-from opik.evaluation.models import models_factory
+from opik.evaluation.models import (
+    AnthropicChatModel,
+    LangchainChatModel,
+    OpikBaseModel,
+    models_factory,
+)
 from opik.evaluation.evaluator import _build_prompt_evaluation_task
 
 from ...testlib import ANY_BUT_NONE, ANY_STRING, ANY_LIST, SpanModel, assert_equal
@@ -1801,6 +1807,66 @@ def test_evaluate_prompt__model_not_provided__default_model_used(fake_backend):
 
     assert len(result.test_results) == 1
     assert result.test_results[0].score_results[0].value == 1.0
+
+
+@pytest.fixture
+def anthropic_model():
+    with mock.patch.dict("sys.modules", {"anthropic": mock.MagicMock()}):
+        model = AnthropicChatModel("anthropic/claude-sonnet-4-6", track=False)
+        model._client.messages.create.return_value = types.SimpleNamespace(
+            content=[types.SimpleNamespace(type="text", text="Hello, world!")]
+        )
+        yield model
+
+
+@pytest.fixture
+def langchain_model():
+    engine = mock.Mock(model="langchain-model")
+    engine.invoke.return_value = types.SimpleNamespace(
+        content="Hello, world!", tool_calls=[]
+    )
+    # langchain_core is not a unit-test dependency.
+    with mock.patch(
+        "opik.evaluation.models.langchain.message_converters.convert_to_langchain_messages",
+        side_effect=lambda messages: messages,
+    ):
+        yield LangchainChatModel(engine, track=False)
+
+
+@pytest.mark.parametrize("model_fixture", ["anthropic_model", "langchain_model"])
+def test_evaluate_prompt__response_without_choices__model_text_is_scored(
+    fake_backend, request, model_fixture
+):
+    model: OpikBaseModel = request.getfixturevalue(model_fixture)
+    mock_dataset = create_mock_dataset(
+        items=[
+            dataset_item.DatasetItem(
+                id="dataset-item-id-1",
+                question="Hello, world!",
+                reference="Hello, world!",
+            ),
+        ]
+    )
+    _, mock_create_experiment, mock_get_experiment_url_by_id = create_mock_experiment()
+
+    with patch_evaluation_dependencies(
+        mock_create_experiment, mock_get_experiment_url_by_id
+    ):
+        result = evaluation.evaluate_prompt(
+            dataset=mock_dataset,
+            messages=[{"role": "user", "content": "LLM response: {{question}}"}],
+            model=model,
+            experiment_name="the-experiment-name",
+            scoring_metrics=[metrics.Equals()],
+            task_threads=1,
+        )
+
+    test_result = result.test_results[0]
+    assert test_result.test_case.task_output == {
+        "input": [{"role": "user", "content": "LLM response: Hello, world!"}],
+        "output": "Hello, world!",
+    }
+    assert test_result.score_results[0].value == 1.0
 
 
 def test_evaluate__aggregated_metric__happy_flow(

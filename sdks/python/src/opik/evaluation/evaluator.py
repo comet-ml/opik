@@ -41,7 +41,13 @@ from .suite_evaluators.llm_judge import (
     metric as suite_evaluators_llm_judge_metric,
     strategy_selector as suite_evaluators_strategy,
 )
-from .models import ModelCapabilities, base_model, models_factory
+from .models import (
+    AnthropicChatModel,
+    LangchainChatModel,
+    ModelCapabilities,
+    base_model,
+    models_factory,
+)
 from .scorers import scorer_function, scorer_wrapper_metric
 from .types import (
     ErrorTolerance,
@@ -1029,6 +1035,13 @@ def _build_prompt_evaluation_task(
             supported_modalities=supported_modalities,
             template_type=template_type_override,
         )
+
+        # Their provider responses have no OpenAI-style `choices`.
+        if isinstance(model, (AnthropicChatModel, LangchainChatModel)):
+            message = model.generate_chat_completion(
+                messages=cast(List[base_model.ConversationDict], processed_messages)
+            )
+            return {"input": processed_messages, "output": message["content"]}
 
         with base_model.get_provider_response(
             model_provider=model, messages=processed_messages
