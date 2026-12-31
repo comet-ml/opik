@@ -26,8 +26,7 @@ function table(firstColumn, date, rows) {
   ].join("\n");
 }
 
-const code = (text) =>
-  `\`${text.replace(/[`\r\n]/g, "'").replaceAll("|", "\\|")}\``;
+const code = (text) => `\`${text.replace(/[`|\\\r\n]/g, "_")}\``;
 
 // The job finds a table by its widget's title. Renaming the widget in Opik
 // stops its updates, renaming the dashboard doesn't.
@@ -47,7 +46,8 @@ export function tablesOf(report, before) {
   };
 }
 
-const firstWord = (table) => table.match(/\w+/)?.[0];
+const headerWithoutDate = (table) =>
+  table.split("\n")[0].replace(/\d+ \w+ \d{4}/, "");
 
 export function withTables(config, tables) {
   const found = new Set();
@@ -59,10 +59,10 @@ export function withTables(config, tables) {
       ...widget,
       config: {
         ...widget.config,
-        // Someone can add a table of their own to the widget. Ours starts with
-        // the same word every time, the dates after it change.
+        // Someone can add a table of their own to the widget, so only the one
+        // with our header is replaced.
         content: content.replace(TABLES, (old) => {
-          if (firstWord(old) !== firstWord(table)) return old;
+          if (headerWithoutDate(old) !== headerWithoutDate(table)) return old;
           found.add(widget.title);
           return table;
         }),

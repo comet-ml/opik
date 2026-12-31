@@ -69,9 +69,9 @@ describe("tablesOf", () => {
   });
 
   it("doesn't let a folder name end the code or the table cell", () => {
-    const top_folders = [["src/`![x](https://a.b)`|c", 1]];
+    const top_folders = [["src/`![x](https://a.b)`|c\\|d", 1]];
     expect(tablesOf({ ...report, top_folders }, report)[FOLDERS]).toContain(
-      "\n| `src/'![x](https://a.b)'\\|c` | 1 |",
+      "\n| `src/_![x](https://a.b)__c__d` | 1 |",
     );
   });
 });
@@ -81,19 +81,19 @@ describe("withTables", () => {
     const { config, found } = withTables(
       dashboard(
         "d",
-        text("Other", "| Part |\n| --- |"),
+        text("Other", "| Part | On 4 Jan 2027 |\n| --- |"),
         text(
           PARTS,
-          "| Owner |\n| --- |\n\nBefore\n\n| Part old |\n| --- |\n| 1 |\n\nAfter | this",
+          "| Part | Owner |\n| --- |\n\nBefore\n\n| Part | On 28 Dec 2026 |\n| --- |\n| 1 |\n\nAfter | this",
         ),
       ).config,
-      { [PARTS]: "| Part $& |" },
+      { [PARTS]: "| Part | On 4 Jan 2027 |\n| $& |" },
     );
     expect(config.sections[0].widgets).toEqual([
-      text("Other", "| Part |\n| --- |"),
+      text("Other", "| Part | On 4 Jan 2027 |\n| --- |"),
       text(
         PARTS,
-        "| Owner |\n| --- |\n\nBefore\n\n| Part $& |\n\nAfter | this",
+        "| Part | Owner |\n| --- |\n\nBefore\n\n| Part | On 4 Jan 2027 |\n| $& |\n\nAfter | this",
       ),
     ]);
     expect([...found]).toEqual([PARTS]);
@@ -117,7 +117,7 @@ describe("withTables", () => {
     const { config } = dashboard(
       "d",
       text(PARTS, "No table here"),
-      text(FOLDERS, "| Owner |\n| --- |"),
+      text(FOLDERS, "| Folder | Owner |\n| --- |"),
       { id: "c", type: "project_metrics", title: FOLDERS, config: {} },
       { id: "e", type: "project_metrics", title: FOLDERS },
     );
@@ -128,6 +128,9 @@ describe("withTables", () => {
 });
 
 describe("refreshTables", () => {
+  const OLD_PARTS = "| Part of Opik | Places on 28 Dec 2026 |";
+  const OLD_CHANGES = "| Since 21 Dec 2026 | Change | Mostly in |";
+  const OLD_FOLDERS = "| Folder | Places on 28 Dec 2026 |";
   const callWith = (dashboards: object[]) =>
     vi.fn(async (route: string, request: { method: string; body?: string }) => {
       if (request.method !== "GET") return {};
@@ -141,9 +144,9 @@ describe("refreshTables", () => {
   it("saves only the dashboards that have one of the tables", async () => {
     const call = callWith([
       dashboard("charts", text("Other", "| a |")),
-      dashboard("overview", text(CHANGES, "| Since |")),
-      dashboard("product", text(PARTS, "| Part |")),
-      dashboard("developers", text(FOLDERS, "| Folder |")),
+      dashboard("overview", text(CHANGES, OLD_CHANGES)),
+      dashboard("product", text(PARTS, OLD_PARTS)),
+      dashboard("developers", text(FOLDERS, OLD_FOLDERS)),
     ]);
 
     await refreshTables(report, report, "project-id", call);
@@ -166,10 +169,10 @@ describe("refreshTables", () => {
 
   it("also finds a table on the 101st dashboard", async () => {
     const call = callWith([
-      dashboard("overview", text(CHANGES, "| Since |")),
-      dashboard("product", text(PARTS, "| Part |")),
+      dashboard("overview", text(CHANGES, OLD_CHANGES)),
+      dashboard("product", text(PARTS, OLD_PARTS)),
       ...Array.from({ length: 98 }, (_, i) => dashboard(`other-${i}`)),
-      dashboard("developers", text(FOLDERS, "| Folder |")),
+      dashboard("developers", text(FOLDERS, OLD_FOLDERS)),
     ]);
 
     await refreshTables(report, report, "project-id", call);
@@ -186,11 +189,7 @@ describe("refreshTables", () => {
         report,
         "project-id",
         callWith([
-          dashboard(
-            "both",
-            text(PARTS, "| Part |"),
-            text(CHANGES, "| Since |"),
-          ),
+          dashboard("both", text(PARTS, OLD_PARTS), text(CHANGES, OLD_CHANGES)),
         ]),
       ),
     ).rejects.toThrow(

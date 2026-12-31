@@ -252,9 +252,13 @@ describe("main", () => {
       return {};
     };
     let dashboards = [
-      dashboard("d0", "What changed", "Since 24 Dec 2026"),
-      dashboard("d1", "Where most of them are", "Part of Opik"),
-      dashboard("d2", "Folders with the most", "Folder"),
+      dashboard("d0", "What changed", "Since 1 Dec 2026 | Change | Mostly in"),
+      dashboard(
+        "d1",
+        "Where most of them are",
+        "Part of Opik | Places on 1 Dec 2026",
+      ),
+      dashboard("d2", "Folders with the most", "Folder | Places on 1 Dec 2026"),
     ];
     const fetch = vi.fn(async (url: string) => Response.json(answer(url)));
     vi.stubGlobal("fetch", fetch);
