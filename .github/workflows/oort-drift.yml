@@ -60,4 +60,15 @@ jobs:
           OPIK_WORKSPACE: ${{ vars.OORT_OPIK_WORKSPACE }}
           OPIK_URL_OVERRIDE: ${{ vars.OORT_OPIK_URL }}
           OPIK_PROJECT_NAME: ${{ vars.OORT_OPIK_PROJECT }}
-        run: node scripts/oort-lint/send-to-opik.mjs "$RUNNER_TEMP/oort-drift.json"
+        run: node scripts/oort-lint/send-to-opik.mjs "$RUNNER_TEMP/oort-drift.json" "$RUNNER_TEMP/oort-slack.json"
+
+      # Not on every merge, that would be too many messages. A manual run posts too, to try it out.
+      - name: Post the change to Slack
+        if: github.event_name != 'push'
+        continue-on-error: true
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.OORT_SLACK_WEBHOOK_URL }}
+        run: |
+          if [ -f "$RUNNER_TEMP/oort-slack.json" ]; then
+            "$GITHUB_WORKSPACE/.github/scripts/send-slack-message.sh" "$RUNNER_TEMP/oort-slack.json"
+          fi

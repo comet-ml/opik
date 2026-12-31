@@ -28,6 +28,7 @@ const report = buildReport({
   ],
   lineCounts: { [LOGS]: 1000 },
 });
+const CHANGES = "What changed";
 const PARTS = "Where most of them are";
 const FOLDERS = "Folders with the most";
 
@@ -44,7 +45,7 @@ const text = (title: string, content: string) => ({
 
 describe("tablesOf", () => {
   it("ranks the parts by what users notice, without the shared code", () => {
-    expect(tablesOf(report)[PARTS]).toBe(
+    expect(tablesOf(report, report)[PARTS]).toBe(
       [
         "| Part of Opik | Places on 4 Jan 2027 |",
         "| --- | ---: |",
@@ -55,7 +56,7 @@ describe("tablesOf", () => {
   });
 
   it("ranks the folders by every kind, with the API hooks as one folder", () => {
-    expect(tablesOf(report)[FOLDERS]).toBe(
+    expect(tablesOf(report, report)[FOLDERS]).toBe(
       [
         "| Folder | Places on 4 Jan 2027 |",
         "| --- | ---: |",
@@ -92,7 +93,7 @@ describe("withTables", () => {
       { id: "c", type: "project_metrics", title: FOLDERS, config: {} },
       { id: "e", type: "project_metrics", title: FOLDERS },
     );
-    const result = withTables(config, tablesOf(report));
+    const result = withTables(config, tablesOf(report, report));
     expect(result.config).toEqual(config);
     expect(result.found.size).toBe(0);
   });
@@ -100,31 +101,31 @@ describe("withTables", () => {
 
 describe("refreshTables", () => {
   const callWith = (dashboards: object[]) =>
-    vi.fn(async (route: string, request: { method: string; body?: string }) => {
-      if (route.endsWith("/retrieve")) return { id: "project-id" };
-      return request.method === "GET" ? { content: dashboards } : {};
-    });
+    vi.fn(async (_: string, request: { method: string; body?: string }) =>
+      request.method === "GET" ? { content: dashboards } : {},
+    );
 
   it("saves only the dashboards that have one of the tables", async () => {
     const call = callWith([
       dashboard("charts", text("Other", "| a |")),
+      dashboard("overview", text(CHANGES, "| a |")),
       dashboard("product", text(PARTS, "| a |")),
       dashboard("developers", text(FOLDERS, "| a |")),
     ]);
 
-    await refreshTables(report, "drift", call);
+    await refreshTables(report, report, "project-id", call);
 
     expect(call.mock.calls.map(([route, r]) => `${r.method} ${route}`)).toEqual(
       [
-        "POST /v1/private/projects/retrieve",
         "GET /v1/private/insights-views?project_id=project-id&size=100",
+        "PATCH /v1/private/insights-views/overview",
         "PATCH /v1/private/insights-views/product",
         "PATCH /v1/private/insights-views/developers",
       ],
     );
     const { config } = JSON.parse(call.mock.calls[2][1].body!);
     expect(config.sections[0].widgets[0].config.content).toBe(
-      tablesOf(report)[PARTS],
+      tablesOf(report, report)[PARTS],
     );
     expect(config.version).toBe(5);
     expect(config.lastModified).toBeGreaterThan(1);
@@ -134,8 +135,11 @@ describe("refreshTables", () => {
     await expect(
       refreshTables(
         report,
-        "drift",
-        callWith([dashboard("product", text(PARTS, "| a |"))]),
+        report,
+        "project-id",
+        callWith([
+          dashboard("both", text(PARTS, "| a |"), text(CHANGES, "| a |")),
+        ]),
       ),
     ).rejects.toThrow(
       'no dashboard has a table called "Folders with the most"',

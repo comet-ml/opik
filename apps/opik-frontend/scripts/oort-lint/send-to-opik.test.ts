@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -247,10 +247,12 @@ describe("main", () => {
     const env = { OPIK_API_KEY: "key", OPIK_WORKSPACE: "ws" };
     const answer = (url: string) => {
       if (url.endsWith("/projects/retrieve")) return { id: "p" };
+      if (url.includes("/traces?")) return { content: [] };
       if (url.includes("project_id=p")) return { content: dashboards };
       return {};
     };
     let dashboards = [
+      dashboard("d0", "What changed"),
       dashboard("d1", "Where most of them are"),
       dashboard("d2", "Folders with the most"),
     ];
@@ -259,16 +261,20 @@ describe("main", () => {
 
     expect(await main([file], env)).toBe(0);
     expect(
-      fetch.mock.calls.slice(-2).map(([url]) => url.split("/").at(-1)),
-    ).toEqual(["d1", "d2"]);
+      fetch.mock.calls.slice(-3).map(([url]) => url.split("/").at(-1)),
+    ).toEqual(["d0", "d1", "d2"]);
     expect(log).toHaveBeenLastCalledWith(
       "Updated the tables on the dashboards.",
     );
 
     dashboards = [];
-    expect(await main([file], env)).toBe(0);
+    const slackFile = path.join(dir, "slack.json");
+    expect(await main([file, slackFile], env)).toBe(0);
     expect(log).toHaveBeenLastCalledWith(
-      '::warning title=Dashboard tables not updated::no dashboard has a table called "Where most of them are" or "Folders with the most"',
+      '::warning title=Dashboard tables not updated::no dashboard has a table called "What changed" or "Where most of them are" or "Folders with the most"',
+    );
+    expect(JSON.parse(readFileSync(slackFile, "utf8")).text).toContain(
+      "<https://www.comet.com/opik/ws/projects/p/dashboards|",
     );
   });
 
