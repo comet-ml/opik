@@ -117,17 +117,22 @@ export const soleProviderOf = (
   return providers.size === 1 ? [...providers][0] : undefined;
 };
 
-// As the backend's replacesVendorPrice: a gateway's row with the vendor's input
-// and output rates can lack its other rates, and token rates would bill nothing
-// on a model billed per second or per character.
+// As the backend's replacesVendorPrice: OpenRouter lists the price of one of the
+// many providers it sends calls to, a gateway's row with the vendor's input and
+// output rates can lack its other rates, and token rates would bill nothing on a
+// model billed per second or per character.
 const replacesVendorPrice = (gateway: BuiltInPrice, vendor: BuiltInPrice) => {
-  const fields: PriceField[] = ["input_price", "output_price"];
+  const textFields: PriceField[] = ["input_price", "output_price"];
+  const sameTextRates = textFields.every(
+    (field) => canonicalPrice(gateway[field]) === canonicalPrice(vendor[field]),
+  );
+  const lacksARate = PRICE_FIELDS.some(
+    (field) => Number(vendor[field]) > 0 && !(Number(gateway[field]) > 0),
+  );
   return (
-    fields.some((field) => Number(gateway[field]) > 0) &&
-    fields.some(
-      (field) =>
-        canonicalPrice(gateway[field]) !== canonicalPrice(vendor[field]),
-    ) &&
+    gateway.provider !== "openrouter" &&
+    textFields.some((field) => Number(gateway[field]) > 0) &&
+    !(sameTextRates && lacksARate) &&
     !unitBilledPer(vendor.mode, vendor)
   );
 };

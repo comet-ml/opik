@@ -1209,31 +1209,47 @@ describe("builtInLookup", () => {
         output_price: "0.6",
       },
       {
-        model: "openrouter/openai/gpt-4o-mini",
-        provider: "openrouter",
+        model: "groq/openai/gpt-4o-mini",
+        provider: "groq",
         input_price: "0.15",
         output_price: "0.6",
       },
     ];
     const row = {
       model: "openai/gpt-4o-mini",
-      provider: "openrouter",
+      provider: "groq",
       kind: "fixed" as const,
       output_price: "0.5",
     };
 
-    it("finds the vendor's built-in price when the aggregator's rates are the same", () => {
-      expect(findBuiltIn(aggregatorBuiltIns, row.model, row.provider)).toBe(
-        aggregatorBuiltIns[0],
-      );
-      expect(builtInLookup(aggregatorBuiltIns)(row)).toBe(
-        aggregatorBuiltIns[0],
-      );
+    it("finds the vendor's built-in price when the aggregator has the same rates without the cache one", () => {
+      const [vendor, aggregator] = aggregatorBuiltIns;
+      const cached = { ...vendor, cache_read_price: "0.075" };
+      const builtIns = [cached, aggregator];
+
+      expect(findBuiltIn(builtIns, row.model, row.provider)).toBe(cached);
+      expect(builtInLookup(builtIns)(row)).toBe(cached);
     });
+
+    it.each(["openrouter", "OpenRouter"])(
+      "finds the vendor's built-in price on %s, which lists the price of one of its providers",
+      (provider) => {
+        const [vendor, aggregator] = aggregatorBuiltIns;
+        const listed = {
+          ...aggregator,
+          model: "openrouter/openai/gpt-4o-mini",
+          provider: "openrouter",
+          input_price: "0.01",
+        };
+
+        expect(findBuiltIn([vendor, listed], row.model, provider)).toBe(vendor);
+      },
+    );
 
     it.each([
       ["input", { input_price: "0.33" }],
       ["output", { output_price: "0.71" }],
+      ["cache read", { cache_read_price: "0.05" }],
     ])(
       "finds the aggregator's own built-in price when its %s rate differs",
       (_, rates) => {
@@ -1241,6 +1257,20 @@ describe("builtInLookup", () => {
         const own = { ...aggregator, ...rates };
 
         expect(findBuiltIn([vendor, own], row.model, row.provider)).toBe(own);
+      },
+    );
+
+    it.each([
+      ["input", { input_price: "0.33" }],
+      ["output", { output_price: "0.71" }],
+    ])(
+      "finds the aggregator's own built-in price when its %s rate differs and it has no cache rate",
+      (_, rates) => {
+        const [vendor, aggregator] = aggregatorBuiltIns;
+        const cached = { ...vendor, cache_read_price: "0.075" };
+        const own = { ...aggregator, ...rates };
+
+        expect(findBuiltIn([cached, own], row.model, row.provider)).toBe(own);
       },
     );
 

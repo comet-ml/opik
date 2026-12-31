@@ -419,8 +419,8 @@ public class CustomModelPriceValidator {
         return problem(index, null, Code.NO_PRICE, "A fixed row needs at least one price or custom rate");
     }
 
-    // The target keeps its vendor prefix: the resolver needs it to find a gateway model such as openai/gpt-oss-120b on
-    // groq, under the gateway's own entry or under its origin provider.
+    // The target keeps its vendor prefix: a gateway model such as openai/gpt-4o-mini on openrouter is priced through
+    // its origin provider, which the resolver finds from that prefix.
     private void checkAlias(int index, JsonNode node, CustomModelPrice.CustomModelPriceBuilder priceBuilder,
             List<Problem> normalized, List<Problem> errors) {
         PRICE_FIELDS.stream().filter(field -> isSet(node, field)).forEach(field -> errors.add(problem(index, field,

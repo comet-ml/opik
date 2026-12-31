@@ -28,8 +28,8 @@ import java.util.stream.Stream;
  * the way LiteLLM files a gateway's models matches, then {@link CustomModelPrice#ANY_PROVIDER}. Then the built-in
  * rows: the provider and the providers LiteLLM files the same vendor's other models under, each tried with every
  * spelling, and last the provider a model-name prefix names, unless the span's provider files the full
- * {@code <vendor>/<model>} name at another price. A span none of them prices then gets the price its provider files
- * under that full name.
+ * {@code <vendor>/<model>} name at a price of its own ({@link #replacesVendorPrice}). A span none of them prices then
+ * gets the price its provider files under that full name.
  */
 @Slf4j
 @UtilityClass
@@ -43,6 +43,7 @@ class ModelPriceResolver {
     private static final Pattern DATE_SUFFIX_PATTERN = Pattern
             .compile("-\\d{4}-?(0[1-9]|1[0-2])-?(0[1-9]|[12]\\d|3[01])$");
     private static final Pattern VERSION_SUFFIX_PATTERN = Pattern.compile(":\\d+$");
+    private static final String OPENROUTER_PROVIDER = "openrouter";
 
     enum NameForm {
         EXACT,
@@ -65,7 +66,8 @@ class ModelPriceResolver {
      * The price to bill, and the row the span matched: the organization's {@code customRow}, else a built-in one. For
      * an alias, {@code targetRow} is the organization's row it led to, if it led to one. {@code builtIn} is the
      * built-in row under the price: the one matched, or the base an organization row's rates replace.
-     * {@code pricedOnlyByFullName} is set when the full {@code <vendor>/<model>} name is the only one with a price.
+     * {@code pricedOnlyByFullName} is set when no lookup but the last, by the full {@code <vendor>/<model>} name, found
+     * a price.
      */
     @Builder(toBuilder = true)
     record PriceMatch(@NonNull ModelPrice price, @NonNull String provider, @NonNull NameForm nameForm,
@@ -220,7 +222,6 @@ class ModelPriceResolver {
                             .nameForm(alias.nameForm())
                             .customRow(alias.row())
                             .targetRow(match.customRow())
-                            .pricedOnlyByFullName(false)
                             .build())
                     .or(() -> findBuiltIn(modelName, resolvedProvider, lookupOrder, spellings));
         }
@@ -281,26 +282,25 @@ class ModelPriceResolver {
                 .or(() -> findUnderModelPrefix(modelName, lookupOrder, spellings)
                         .map(vendorMatch -> findUnderFullName(modelName, lookupOrder, spellings)
                                 .filter(ownMatch -> replacesVendorPrice(ownMatch, vendorMatch))
-                                .map(ownMatch -> ownMatch.toBuilder()
-                                        .pricedOnlyByFullName(!hasRate(vendorMatch))
-                                        .build())
                                 .orElse(vendorMatch)));
     }
 
-    // With the vendor's input and output rates the gateway's row adds nothing and can lack others: OpenRouter's
-    // gpt-audio has no audio output rate. A dated name the vendor prices exactly keeps that price over the gateway's
-    // undated row. Token rates would bill a model priced per character or per second for tokens its spans never log.
-    private boolean replacesVendorPrice(PriceMatch ownMatch, PriceMatch vendorMatch) {
+    // OpenRouter sends a call to one of many providers, each at its own price, and lists the price of one of them, often
+    // the cheapest, so the vendor's price is closer to the bill. A gateway that charges the vendor's input and output
+    // rates can leave out others it charges too: gmi's gpt-4o has no cache rate. A dated name the vendor prices exactly
+    // keeps that price over the gateway's undated row. Token rates would bill a model priced per character or per second
+    // for tokens its spans never log.
+    boolean replacesVendorPrice(@NonNull PriceMatch ownMatch, @NonNull PriceMatch vendorMatch) {
+        if (OPENROUTER_PROVIDER.equals(ownMatch.provider())) {
+            return false;
+        }
         ModelPrice own = ownMatch.price();
         ModelPrice vendor = vendorMatch.price();
-        boolean sameRates = own.inputPrice().compareTo(vendor.inputPrice()) == 0
+        boolean sameTextRates = own.inputPrice().compareTo(vendor.inputPrice()) == 0
                 && own.outputPrice().compareTo(vendor.outputPrice()) == 0;
+        boolean lacksARate = sameTextRates && !own.hasEveryRateOf(vendor);
         boolean looserName = ownMatch.nameForm().isStripped() && !vendorMatch.nameForm().isStripped();
-        return !sameRates && !looserName && own.isPricedPerUnit() == vendor.isPricedPerUnit();
-    }
-
-    private boolean hasRate(PriceMatch match) {
-        return match.price().hasTokenPrices() || match.price().isPricedPerUnit();
+        return !lacksARate && !looserName && own.isPricedPerUnit() == vendor.isPricedPerUnit();
     }
 
     // The target is looked up with alias rows ignored: one hop, so an alias can never reach another alias or itself.
@@ -464,9 +464,9 @@ class ModelPriceResolver {
         return Optional.empty();
     }
 
-    // An aggregator can carry a model it files no price for, whose price row lives under its origin provider:
-    // "perplexity/sonar" on "custom-llm" is priced by the row filed under "perplexity". This runs only after every
-    // primary lookup missed, so it never changes a match a caller's provider already finds.
+    // An aggregator can carry a model whose price row lives under its origin provider: BudgetGuard prices
+    // "perplexity/sonar" with provider "openrouter", and the row is filed under "perplexity". This runs only after
+    // every primary lookup missed, so it never changes a match a caller's provider already finds.
     private Optional<PriceMatch> findUnderModelPrefix(String modelName, List<String> lookupOrder,
             Map<String, NameForm> spellings) {
         int prefixSlash = modelName.indexOf('/');
@@ -485,7 +485,7 @@ class ModelPriceResolver {
     private Optional<PriceMatch> findUnderFullName(String modelName, List<String> lookupOrder,
             Map<String, NameForm> spellings) {
         return findUnder(lookupOrder, gatewaySpellings(modelName, spellings))
-                .filter(ModelPriceResolver::hasRate);
+                .filter(match -> match.price().hasTokenPrices() || match.price().isPricedPerUnit());
     }
 
     private String normalize(String modelName) {

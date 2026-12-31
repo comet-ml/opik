@@ -155,8 +155,6 @@ class ModelPriceResolverTest {
             "openai/gpt-oss-120b, groq, openai/gpt-oss-120b, EXACT",
             "OpenAI/GPT-OSS-120B, groq, openai/gpt-oss-120b, LOWER_CASED",
             "openai/gpt-oss-120b-2025-08-05, groq, openai/gpt-oss-120b, DATE_STRIPPED",
-            // Only the input rate differs from the vendor's, then only the output rate.
-            "openai/gpt-4o-mini-transcribe, replicate, openai/gpt-4o-mini-transcribe, EXACT",
             "openai/gpt-oss-20b, wandb, openai/gpt-oss-20b, EXACT"})
     void resolvePricesAGatewaysModelAtTheGatewaysOwnPriceOverItsVendors(String modelName, String provider,
             String rowName, NameForm nameForm) {
@@ -175,8 +173,8 @@ class ModelPriceResolverTest {
     private static Stream<Arguments> gatewayModelsPricedByTheirVendor() {
         return Stream.of(
                 Arguments.of("the gateway files no price", "openai/gpt-4o", "custom-llm", "gpt-4o", "openai"),
-                Arguments.of("the gateway's row repeats the rates without the cache one", "openai/gpt-4o", "gmi",
-                        "gpt-4o", "openai"),
+                Arguments.of("OpenRouter lists one of its providers' prices", "z-ai/glm-5.3", "openrouter", "glm-5.3",
+                        "zai"),
                 Arguments.of("only the vendor prices the dated name", "openai/gpt-4o-2024-05-13", "replicate",
                         "gpt-4o-2024-05-13", "openai"),
                 Arguments.of("the vendor bills per character", "minimax/speech-02-hd", "replicate", "speech-02-hd",
@@ -193,24 +191,67 @@ class ModelPriceResolverTest {
                 .contains(ModelPriceTable.get(rowName, rowProvider));
     }
 
-    @Test
-    void resolveForProviderMarksAGatewaysPriceThatReplacesAVendorsFreeOneAsPricedOnlyByFullName() {
-        var match = resolveSpan("z-ai/glm-4.7-flash", "openrouter", PriceLayers.BUILT_IN_ONLY).orElseThrow();
+    private static final ModelPrice VENDOR_PRICE = ModelPrice.defaultBuilder()
+            .inputPrice(new BigDecimal("0.000002"))
+            .outputPrice(new BigDecimal("0.000008"))
+            .cacheReadInputTokenPrice(new BigDecimal("0.0000005"))
+            .promptTiers(List.of(tier("0.000001")))
+            .build();
 
-        assertThat(match.builtIn()).isEqualTo(ModelPriceTable.get("z-ai/glm-4.7-flash", "openrouter"));
-        assertThat(match.pricedOnlyByFullName()).isTrue();
+    private static ModelPrice.PromptTier tier(String cacheRead) {
+        return ModelPrice.PromptTier.builder()
+                .threshold(200_000)
+                .inputPrice(new BigDecimal("0.000004"))
+                .outputPrice(new BigDecimal("0.000012"))
+                .cacheCreationInputTokenPrice(BigDecimal.ZERO)
+                .cacheReadInputTokenPrice(new BigDecimal(cacheRead))
+                .build();
     }
 
-    @Test
-    void resolveForProviderNeverMarksAnAliasAsPricedOnlyByFullName() {
-        String model = "aide-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(16).toLowerCase(Locale.ROOT));
-        var row = alias(model, "openrouter", "z-ai/glm-4.7-flash", "openrouter");
+    private static ModelPriceResolver.PriceMatch match(String provider, NameForm nameForm, ModelPrice price) {
+        return ModelPriceResolver.PriceMatch.builder().price(price).provider(provider).nameForm(nameForm).build();
+    }
 
-        var match = resolveSpan(model, "openrouter", layers(row)).orElseThrow();
+    private static Stream<Arguments> gatewayPrices() {
+        var otherInput = VENDOR_PRICE.toBuilder().inputPrice(new BigDecimal("0.000003")).build();
+        var otherOutput = VENDOR_PRICE.toBuilder().outputPrice(new BigDecimal("0.000009")).build();
+        var otherCacheRead = VENDOR_PRICE.toBuilder().cacheReadInputTokenPrice(new BigDecimal("0.0000002")).build();
+        var extraRate = VENDOR_PRICE.toBuilder().cacheCreationInputTokenPrice(new BigDecimal("0.0000025")).build();
+        var noCacheRead = VENDOR_PRICE.toBuilder().cacheReadInputTokenPrice(BigDecimal.ZERO).build();
+        var noTier = VENDOR_PRICE.toBuilder().promptTiers(List.of()).build();
+        var noTierCacheRead = VENDOR_PRICE.toBuilder().promptTiers(List.of(tier("0"))).build();
+        var perCharacter = VENDOR_PRICE.toBuilder().calculator(SpanCostCalculator.AUDIO_SPEECH_CALCULATOR).build();
+        return Stream.of(
+                Arguments.of("another input rate", match("groq", NameForm.EXACT, otherInput), true),
+                Arguments.of("another output rate", match("groq", NameForm.EXACT, otherOutput), true),
+                Arguments.of("another cache rate", match("groq", NameForm.EXACT, otherCacheRead), true),
+                Arguments.of("a rate the vendor lacks", match("groq", NameForm.EXACT, extraRate), true),
+                Arguments.of("another input rate without a cache rate",
+                        match("groq", NameForm.EXACT,
+                                noCacheRead.toBuilder().inputPrice(otherInput.inputPrice()).build()),
+                        true),
+                Arguments.of("another output rate without a cache rate",
+                        match("groq", NameForm.EXACT,
+                                noCacheRead.toBuilder().outputPrice(otherOutput.outputPrice()).build()),
+                        true),
+                Arguments.of("the same rates without the cache rate", match("groq", NameForm.EXACT, noCacheRead),
+                        false),
+                Arguments.of("the same rates without the prompt tier", match("groq", NameForm.EXACT, noTier), false),
+                Arguments.of("the same rates without the tier's cache rate",
+                        match("groq", NameForm.EXACT, noTierCacheRead), false),
+                Arguments.of("a looser name", match("groq", NameForm.DATE_STRIPPED, otherInput), false),
+                Arguments.of("another billing unit", match("groq", NameForm.EXACT, perCharacter), false),
+                Arguments.of("OpenRouter's rates", match("openrouter", NameForm.EXACT, otherInput), false),
+                Arguments.of("OpenRouter's cache rate", match("openrouter", NameForm.EXACT, otherCacheRead), false));
+    }
 
-        assertThat(match.customRow()).isEqualTo(row);
-        assertThat(match.builtIn()).isEqualTo(ModelPriceTable.get("z-ai/glm-4.7-flash", "openrouter"));
-        assertThat(match.pricedOnlyByFullName()).isFalse();
+    @ParameterizedTest(name = "{0}: {2}")
+    @MethodSource("gatewayPrices")
+    void replacesVendorPriceUnlessTheGatewaysPriceIsLessExact(String reason, ModelPriceResolver.PriceMatch gateway,
+            boolean expected) {
+        var vendor = match("openai", NameForm.EXACT, VENDOR_PRICE);
+
+        assertThat(ModelPriceResolver.replacesVendorPrice(gateway, vendor)).isEqualTo(expected);
     }
 
     @Test
