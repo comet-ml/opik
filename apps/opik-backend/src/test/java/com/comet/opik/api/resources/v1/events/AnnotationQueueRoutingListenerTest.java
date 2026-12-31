@@ -1,6 +1,7 @@
 package com.comet.opik.api.resources.v1.events;
 
 import com.comet.opik.api.Span;
+import com.comet.opik.api.SpanUpdate;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.TraceUpdate;
 import com.comet.opik.api.events.CommentsCreated;
@@ -214,7 +215,8 @@ class AnnotationQueueRoutingListenerTest {
             when(automationService.hasEnabledAutomation(workspaceId, null, AnnotationScope.TRACE))
                     .thenReturn(true);
 
-            listener.onSpansUpdated(new SpansUpdated(traceIds, workspaceId, userName));
+            listener.onSpansUpdated(new SpansUpdated(traceIds, Set.of(), SpanUpdate.builder().build(), null,
+                    workspaceId, userName, null));
 
             verify(bufferService, timeout(2_000)).add(workspaceId, AnnotationScope.TRACE, traceIds);
         }

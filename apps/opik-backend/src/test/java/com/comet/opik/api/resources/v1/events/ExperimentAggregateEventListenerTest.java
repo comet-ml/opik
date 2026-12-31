@@ -2,6 +2,7 @@ package com.comet.opik.api.resources.v1.events;
 
 import com.comet.opik.api.ExperimentStatus;
 import com.comet.opik.api.Span;
+import com.comet.opik.api.SpanUpdate;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.TraceUpdate;
 import com.comet.opik.api.events.CommentsCreated;
@@ -376,12 +377,13 @@ class ExperimentAggregateEventListenerTest {
             when(config.isEnabled()).thenReturn(true);
             var traceId = UUID.randomUUID();
             var experimentId = UUID.randomUUID();
-            // SpansUpdated carries no project, so the listener threads a null projectId (skip-index backstop).
+            // The listener doesn't use the project of SpansUpdated, it threads a null projectId (skip-index backstop).
             when(experimentItemService.getExperimentRefsByTraceIds(eq(Set.of(traceId)),
                     eq(ExperimentAggregateEventListener.FINISHED_STATUSES), isNull()))
                     .thenReturn(Flux.just(new ExperimentTraceRef(experimentId, traceId)));
 
-            listener.onSpansUpdated(new SpansUpdated(Set.of(traceId), WORKSPACE_ID, USER_NAME));
+            listener.onSpansUpdated(new SpansUpdated(Set.of(traceId), Set.of(), SpanUpdate.builder().build(), null,
+                    WORKSPACE_ID, USER_NAME, null));
 
             await().atMost(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                     .untilAsserted(() -> verify(publisher).publish(Set.of(experimentId), WORKSPACE_ID, USER_NAME));
@@ -389,7 +391,8 @@ class ExperimentAggregateEventListenerTest {
 
         @Test
         void doesNotCallServiceWhenTraceIdsEmpty() {
-            listener.onSpansUpdated(new SpansUpdated(Set.of(), WORKSPACE_ID, USER_NAME));
+            listener.onSpansUpdated(new SpansUpdated(Set.of(), Set.of(), SpanUpdate.builder().build(), null,
+                    WORKSPACE_ID, USER_NAME, null));
 
             verify(experimentItemService, never()).getExperimentRefsByTraceIds(any(), any(), any());
             verify(publisher, never()).publish(any(), anyString(), anyString());
