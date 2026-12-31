@@ -1,8 +1,8 @@
 import pytest
 
 import opik
-from opik import opik_context
-from opik.decorator import arguments_helpers, base_track_decorator
+from opik import context_storage, opik_context
+from opik.decorator import arguments_helpers, base_track_decorator, tracker
 from opik.types import ErrorInfoDict
 from tests.testlib import (
     ANY_BUT_NONE,
@@ -256,5 +256,78 @@ def test_start_as_current_trace__pop_end_candidates_preserves_trace(fake_backend
             return "result"
 
         do_child_work()
+
+    assert opik_context.get_current_trace_data() is None
+
+
+def test_start_as_current_trace__nested__restores_outer_trace(fake_backend):
+    """A nested trace must not clobber the enclosing trace or its project."""
+    with opik.start_as_current_trace(
+        "outer-trace", project_name="test-project"
+    ) as outer_trace:
+        with opik.start_as_current_trace("inner-trace") as inner_trace:
+            assert opik_context.get_current_trace_data().id == inner_trace.id
+            assert opik_context.get_current_span_data() is None
+
+        assert opik_context.get_current_trace_data().id == outer_trace.id
+        assert context_storage.get_context_project_name() == "test-project"
+
+    assert opik_context.get_current_trace_data() is None
+    assert context_storage.get_context_project_name() is None
+
+
+def test_start_as_current_trace__nested_inside_track__restores_span_stack(
+    fake_backend,
+):
+    """Tracked calls in an inner trace must not attach to the outer trace's spans."""
+
+    @opik.track(name="parent")
+    def parent():
+        parent_trace_id = opik_context.get_current_trace_data().id
+        parent_span_id = opik_context.get_current_span_data().id
+
+        with opik.start_as_current_trace("inner", flush=True) as inner_trace:
+            assert opik_context.get_current_trace_data().id == inner_trace.id
+            assert opik_context.get_current_span_data() is None
+
+            @opik.track(name="inner-child")
+            def inner_child():
+                return "inner-result"
+
+            inner_child()
+
+        assert opik_context.get_current_trace_data().id == parent_trace_id
+        assert opik_context.get_current_span_data().id == parent_span_id
+
+        @opik.track(name="outer-child")
+        def outer_child():
+            return "outer-result"
+
+        outer_child()
+        return "parent-result"
+
+    parent()
+    tracker.flush_tracker()
+
+    traces = {tree.name: tree for tree in fake_backend.trace_trees}
+    assert set(traces) == {"parent", "inner"}
+
+    parent_tree = traces["parent"]
+    inner_tree = traces["inner"]
+    assert parent_tree.end_time is not None
+    assert inner_tree.end_time is not None
+    assert [span.name for span in parent_tree.spans] == ["parent"]
+    assert [span.name for span in parent_tree.spans[0].spans] == ["outer-child"]
+    assert [span.name for span in inner_tree.spans] == ["inner-child"]
+
+
+def test_start_as_current_trace__nested_error__restores_outer_trace(fake_backend):
+    """An exception in a nested trace must still restore the enclosing trace."""
+    with opik.start_as_current_trace("outer-trace") as outer_trace:
+        with pytest.raises(RuntimeError, match="boom"):
+            with opik.start_as_current_trace("inner-trace"):
+                raise RuntimeError("boom")
+
+        assert opik_context.get_current_trace_data().id == outer_trace.id
 
     assert opik_context.get_current_trace_data() is None

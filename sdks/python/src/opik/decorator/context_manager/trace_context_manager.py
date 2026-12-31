@@ -59,29 +59,30 @@ def start_as_current_trace(
         source=source,
     )
 
-    context_storage.set_trace_data(trace_data)
+    with context_storage.temporary_trace_only_context(trace_data):
+        client = opik_client.get_global_client()
+        if client.config.log_start_trace_span:
+            client.__internal_api__trace__(**trace_data.as_start_parameters)
 
-    client = opik_client.get_global_client()
-    if client.config.log_start_trace_span:
-        client.__internal_api__trace__(**trace_data.as_start_parameters)
-
-    try:
-        yield trace_data
-    except Exception as exception:
-        LOGGER.error(
-            "Error in user's script while executing trace context manager: %s",
-            str(exception),
-            exc_info=True,
-        )
-        trace_data.error_info = error_info_collector.collect(exception)
-        trace_data.output = None
-        raise
-    finally:
         try:
-            client = opik_client.get_global_client()
-            client.__internal_api__trace__(**trace_data.init_end_time().as_parameters)
-
-            if flush:
-                client.flush()
+            yield trace_data
+        except Exception as exception:
+            LOGGER.error(
+                "Error in user's script while executing trace context manager: %s",
+                str(exception),
+                exc_info=True,
+            )
+            trace_data.error_info = error_info_collector.collect(exception)
+            trace_data.output = None
+            raise
         finally:
-            context_storage.pop_trace_data(ensure_id=trace_data.id)
+            try:
+                client = opik_client.get_global_client()
+                client.__internal_api__trace__(
+                    **trace_data.init_end_time().as_parameters
+                )
+
+                if flush:
+                    client.flush()
+            finally:
+                context_storage.pop_trace_data(ensure_id=trace_data.id)
