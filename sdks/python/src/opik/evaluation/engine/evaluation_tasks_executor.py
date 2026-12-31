@@ -241,19 +241,26 @@ def execute(
     if workers == 1:
         from opik.environment import get_tqdm_for_current_environment
 
-        opik_client.set_global_client(client, context_wise=True)
-        _tqdm = get_tqdm_for_current_environment()
-        test_results = [
-            evaluation_task()
-            for evaluation_task in _tqdm(
-                evaluation_tasks,
-                disable=(verbose < 1),
-                desc=desc,
-                total=len(evaluation_tasks),
-            )
-        ]
+        # Scope the evaluation client to this call, matching StreamingExecutor
+        # when workers == 1. Leaving the ContextVar set would make a later
+        # set_global_client() a no-op, because get_global_client() prefers the
+        # context-local client over the process singleton.
+        client_context_token = opik_client._context_client_var.set(client)
+        try:
+            _tqdm = get_tqdm_for_current_environment()
+            test_results = [
+                evaluation_task()
+                for evaluation_task in _tqdm(
+                    evaluation_tasks,
+                    disable=(verbose < 1),
+                    desc=desc,
+                    total=len(evaluation_tasks),
+                )
+            ]
 
-        return test_results
+            return test_results
+        finally:
+            opik_client._context_client_var.reset(client_context_token)
 
     with StreamingExecutor[T](
         workers=workers,
