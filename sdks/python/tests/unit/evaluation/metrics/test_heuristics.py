@@ -432,6 +432,22 @@ def test_bleu__non_positive_n_grams__raises_value_error(metric_cls, n_grams):
 
 
 @pytest.mark.parametrize("metric_cls", [SentenceBLEU, CorpusBLEU])
+@pytest.mark.parametrize(
+    "weights",
+    [
+        [float("nan"), 0.0, 0.0, 0.0],
+        [float("inf"), float("-inf"), 1.0, 1.0],
+        [1.0, 0.0, 0.0, float("-inf")],
+    ],
+)
+def test_bleu__non_finite_weights__raises_value_error(metric_cls, weights):
+    # A NaN sum compares False against the 1.0 tolerance, so NaN and inf
+    # weights passed validation and every score was NaN.
+    with pytest.raises(ValueError, match="weights must be finite numbers"):
+        metric_cls(n_grams=4, weights=weights, track=False)
+
+
+@pytest.mark.parametrize("metric_cls", [SentenceBLEU, CorpusBLEU])
 @pytest.mark.parametrize("smoothing_method", ["method999", "methodX", "mETHOD1"])
 def test_bleu__invalid_smoothing_method__raises_value_error(
     metric_cls, smoothing_method

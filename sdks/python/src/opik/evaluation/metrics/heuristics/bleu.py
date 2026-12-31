@@ -1,3 +1,4 @@
+import math
 import warnings
 from contextlib import contextmanager
 from typing import Any, Iterator, List, Optional, Tuple, Union
@@ -118,6 +119,11 @@ class BaseBLEU(base_metric.BaseMetric):
                 raise ValueError(
                     f"Length of weights ({len(weights)}) != n_grams ({n_grams})."
                 )
+            # NaN and inf must be rejected before the sum check: a NaN sum
+            # compares False against the tolerance, so it slipped through and
+            # every score came out NaN.
+            if not all(math.isfinite(w) for w in weights):
+                raise ValueError("weights must be finite numbers")
             if abs(sum(weights) - 1.0) > 1e-6:
                 raise ValueError("Weights must sum to 1.0")
             self.weights = weights
