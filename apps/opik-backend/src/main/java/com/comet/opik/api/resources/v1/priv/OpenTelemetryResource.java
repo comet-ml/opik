@@ -34,18 +34,25 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.List;
 
-@Path("/v1/private/otel/v1")
+@Path(OpenTelemetryResource.RESOURCE_PATH)
 @Timed
 @Slf4j
 @RequiredArgsConstructor(onConstructor_ = @Inject)
 @Tag(name = "OpenTelemetry Ingestion", description = "Resource to ingest Traces and Spans via OpenTelemetry")
 public class OpenTelemetryResource {
 
+    /**
+     * The paths of the trace endpoint, which the OTLP gRPC entry point authorizes its calls for, so both transports
+     * apply the same permission and public-endpoint rules.
+     */
+    public static final String RESOURCE_PATH = "/v1/private/otel/v1";
+    public static final String TRACES_PATH = "/traces";
+
     private final @NonNull OpenTelemetryService openTelemetryService;
     private final @NonNull Provider<RequestContext> requestContext;
     private final @NonNull RequestAuthenticator authenticator;
 
-    @Path("/traces")
+    @Path(TRACES_PATH)
     @POST
     @Consumes("application/x-protobuf")
     @UsageLimited
@@ -56,7 +63,7 @@ public class OpenTelemetryResource {
         return handleOtelTraceRequest(request, headers, uriInfo);
     }
 
-    @Path("/traces")
+    @Path(TRACES_PATH)
     @POST
     @Consumes(MediaType.APPLICATION_JSON)
     @UsageLimited
@@ -72,9 +79,10 @@ public class OpenTelemetryResource {
      * The endpoint can't require it, since a caller allowed to log but not annotate still stores its spans, so only a
      * request carrying scores is checked: the check is another authentication call. Checked on the request thread,
      * as authenticating sets the request context. A check that fails stores the spans without the scores rather
-     * than failing the export, which would lose the spans too.
+     * than failing the export, which would lose the spans too. The OTLP gRPC entry point checks its calls here too.
      */
-    private boolean mayStoreScores(ExportTraceServiceRequest traceRequest, HttpHeaders headers, UriInfo uriInfo,
+    public static boolean mayStoreScores(@NonNull RequestAuthenticator authenticator,
+            @NonNull ExportTraceServiceRequest traceRequest, @NonNull HttpHeaders headers, @NonNull UriInfo uriInfo,
             String workspaceId) {
         if (!OpenTelemetryEventsMapper.carriesFeedbackScores(traceRequest)) {
             return true;
@@ -110,7 +118,7 @@ public class OpenTelemetryResource {
 
         log.info("Received spans batch via OpenTelemetry in workspaceId '{}'", workspaceId);
 
-        boolean storeScores = mayStoreScores(traceRequest, headers, uriInfo, workspaceId);
+        boolean storeScores = mayStoreScores(authenticator, traceRequest, headers, uriInfo, workspaceId);
 
         Long stored = openTelemetryService
                 .parseAndStoreSpans(traceRequest, fallbackProjectName, storeScores)

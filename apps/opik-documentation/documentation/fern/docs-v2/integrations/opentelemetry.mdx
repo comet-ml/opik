@@ -14,8 +14,8 @@ your ML/AI applications with distributed tracing. This guide will show you how
 to directly integrate OpenTelemetry SDKs with Opik.
 
 <Note>
-  OpenTelemetry integration in Opik currently supports HTTP transport. We're actively working on expanding the feature
-  set - stay tuned for updates!
+  Opik accepts OTLP over HTTP, with protobuf or JSON bodies. Self-hosted deployments can also turn on OTLP over gRPC,
+  see [gRPC endpoint](#grpc-endpoint).
 </Note>
 
 ## OpenTelemetry Endpoint Configuration
@@ -88,6 +88,80 @@ processors:
 
 Spans with large attributes, such as base64 images in the input or output, need smaller batches.
 
+### gRPC endpoint
+
+Opik can accept OTLP over gRPC, the default protocol of most OpenTelemetry exporters, on its own port. The gRPC endpoint
+is off by default and is available on self-hosted deployments only. To turn it on, set these variables on the Opik
+backend:
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `OTLP_GRPC_ENABLED` | `false` | Starts the gRPC endpoint |
+| `OTLP_GRPC_PORT` | `4317` | The port the gRPC endpoint listens on |
+| `OTLP_GRPC_MAX_CONCURRENT_EXPORTS` | `256` | The most export requests the backend processes at once |
+
+The gRPC endpoint serves the OpenTelemetry `TraceService`, so it accepts traces only. It serves plaintext HTTP/2: put
+TLS on the load balancer or ingress in front of it, and make sure that every proxy on the way forwards HTTP/2 to the
+backend port. It accepts messages up to the size limit of the HTTP endpoint, `JACKSON_MAX_REQUEST_SIZE_BYTES`.
+
+Send the same headers as for the HTTP endpoint. The exporter sends them as gRPC metadata:
+
+```bash wordWrap
+export OTEL_EXPORTER_OTLP_PROTOCOL="grpc"
+export OTEL_EXPORTER_OTLP_ENDPOINT="http://<YOUR-OPIK-BACKEND>:4317"
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=<your-api-key>,projectName=<your-project-name>,Comet-Workspace=<your-workspace-name>"
+```
+
+The endpoint has no path: a gRPC exporter adds the service and method name itself. Use `https://` when TLS ends in front
+of the backend. Opik answers a rejected request with the gRPC status that OpenTelemetry pairs with the HTTP status of
+the HTTP endpoint: `UNAUTHENTICATED` for a missing or wrong API key, `PERMISSION_DENIED` for a workspace the key has no
+access to, and `RESOURCE_EXHAUSTED` once the span quota of the workspace is reached. It also answers
+`UNAVAILABLE` to an export over `OTLP_GRPC_MAX_CONCURRENT_EXPORTS`, which the exporter retries later with backoff.
+
+With the Helm chart, set `otlpGrpc.enabled: true` instead of the variables: the chart sets `OTLP_GRPC_ENABLED` and
+`OTLP_GRPC_PORT` from `otlpGrpc.enabled` and `otlpGrpc.port`, and refuses them in `component.backend.env`. It opens
+port 4317 on the backend and on the frontend Services, and the frontend nginx forwards the gRPC calls to the backend
+and writes them to its access log, like calls to the HTTP API. It accepts messages up to
+`component.frontend.clientMaxBodySize`, 500M by default. Exporters in the cluster reach the endpoint at
+`http://opik-frontend:4317`. To reach it from outside the cluster, turn on the chart's gRPC ingress, which routes to the
+frontend and comes with the ingress-nginx annotations for gRPC:
+
+```yaml
+otlpGrpc:
+  enabled: true
+  ingress:
+    enabled: true
+    hosts:
+      - otlp.opik.example.com
+    tls:
+      secretName: otlp-opik-tls
+```
+
+ingress-nginx serves gRPC over TLS only, so exporters connect to `https://otlp.opik.example.com`. With another ingress
+controller, set its `ingressClassName` and gRPC annotations under `otlpGrpc.ingress`.
+
+With Docker Compose, export `OTLP_GRPC_ENABLED=true` before you start Opik. The backend port is not published by
+default, so exporters in other containers of the Compose network reach it at `http://backend:4317`. To reach it from
+the host, add an override file, for example `docker-compose.otlp-grpc.yaml`:
+
+```yaml
+services:
+  backend:
+    ports:
+      - "4317:4317"
+```
+
+Then start the stack with both files:
+
+```bash
+export OTLP_GRPC_ENABLED=true
+docker compose -f deployment/docker-compose/docker-compose.yaml -f docker-compose.otlp-grpc.yaml --profile opik up -d
+```
+
+If Opik already runs, add the same `-p <project>` as the running stack, so Compose updates its backend instead of
+starting a second stack. If you change `OTLP_GRPC_PORT`, change the container side of the mapping too. The `opik-otel` profile already publishes
+host port 4317 for its OpenTelemetry Collector, so map another host port, such as `"14327:4317"`, if you use it.
+
 ## Custom via OpenTelemetry SDKs
 
 You can use any OpenTelemetry SDK to send traces directly to Opik. OpenTelemetry
@@ -147,8 +221,8 @@ OpenAIInstrumentor().instrument()
 </Tip>
 
 <Warning>
-  Make sure to import the `http` trace exporter (`opentelemetry.exporter.otlp.proto.http.trace_exporter`), if you use
-  the GRPC exporter you will face errors.
+  Make sure to import the `http` trace exporter (`opentelemetry.exporter.otlp.proto.http.trace_exporter`). Use the gRPC
+  exporter only with a self-hosted deployment that has the [gRPC endpoint](#grpc-endpoint) turned on.
 </Warning>
 
 ### Logging an LLM call you make yourself
@@ -684,7 +758,8 @@ for each invocation, as shown in [Troubleshooting](#troubleshooting).
     Set the attributes of one of the [supported conventions](#supported-attribute-conventions) on your spans.
   </Accordion>
   <Accordion title="The exporter fails with a protocol error">
-    Opik accepts OTLP over HTTP only. Use the `http` exporter
-    (`opentelemetry.exporter.otlp.proto.http.trace_exporter`), not the gRPC exporter.
+    The endpoint path `/api/v1/private/otel` accepts OTLP over HTTP only. Use the `http` exporter
+    (`opentelemetry.exporter.otlp.proto.http.trace_exporter`), or set `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`. A
+    self-hosted deployment can turn on the [gRPC endpoint](#grpc-endpoint) for the gRPC exporter.
   </Accordion>
 </AccordionGroup>

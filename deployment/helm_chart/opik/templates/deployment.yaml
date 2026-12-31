@@ -208,7 +208,11 @@ spec:
             {{- toYaml $securityContext | nindent 12 }}
           image: "{{ default $.Values.registry $value.image.registry }}/{{ $value.image.repository }}:{{ default $.Chart.AppVersion $value.image.tag }}"
           imagePullPolicy: {{ $value.image.pullPolicy }}
-          {{- with $value.ports }}
+          {{- $ports := $value.ports | default list }}
+          {{- if and (has $key (list "backend" "frontend")) (include "opik.otlpGrpc.enabled" $) }}
+          {{- $ports = append $ports (dict "name" "otlp-grpc" "containerPort" (int $.Values.otlpGrpc.port) "protocol" "TCP") }}
+          {{- end }}
+          {{- with $ports }}
           ports:
             {{- toYaml . | nindent 12 }}
           {{- end }}
@@ -239,6 +243,14 @@ spec:
                 name: {{ .name }}
           {{- end }}
           {{- end }}
+          {{- end }}
+          {{- /* Without the backend ConfigMap, the switch reaches the backend as container env instead */}}
+          {{- if and (eq $key "backend") (include "opik.otlpGrpc.enabled" $) (not $value.backendConfigMap.enabled) }}
+          env:
+            {{- range $name, $envValue := include "opik.otlpGrpc.env" $ | fromYaml }}
+            - name: {{ $name }}
+              value: {{ $envValue | quote }}
+            {{- end }}
           {{- end }}
           volumeMounts:
           {{- if and $value.usesJavaTrustStore (or $.Values.caCerts.additionalCACerts $.Values.caCerts.existingAdditionalCACertsRef $.Values.caCerts.overwriteJavaCATrustStore.enabled) }}

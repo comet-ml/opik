@@ -1,0 +1,44 @@
+{{- if and (include "opik.otlpGrpc.enabled" $) .Values.otlpGrpc.ingress.enabled }}
+{{- $ing := .Values.otlpGrpc.ingress }}
+{{- if not $ing.hosts }}
+{{- fail "otlpGrpc.ingress.hosts is empty; list the hostnames gRPC clients connect to" }}
+{{- end }}
+{{- $annotations := merge (deepCopy ($ing.annotations | default dict)) (dict
+      "nginx.ingress.kubernetes.io/backend-protocol" "GRPC"
+      "nginx.ingress.kubernetes.io/proxy-body-size" (.Values.component.frontend.clientMaxBodySize | default "500M")) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "opik.name" $ }}-otlp-grpc
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    release: {{ $.Release.Name }}
+  annotations:
+    {{- toYaml $annotations | nindent 4 }}
+spec:
+  {{- with $ing.ingressClassName }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts:
+      {{- range ($ing.tls.hosts | default $ing.hosts) }}
+      - {{ . | quote }}
+      {{- end }}
+      {{- with $ing.tls.secretName }}
+      secretName: {{ . }}
+      {{- end }}
+  rules:
+  {{- range $ing.hosts }}
+  - host: {{ . | quote }}
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: {{ include "opik.name" $ }}-frontend
+            port:
+              number: {{ int $.Values.otlpGrpc.port }}
+  {{- end }}
+{{- end }}

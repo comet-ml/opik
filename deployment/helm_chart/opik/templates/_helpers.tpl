@@ -408,3 +408,66 @@ A grant list rendered with tpl. A grant whose templated database name rendered e
 {{- end -}}
 {{- $out -}}
 {{- end -}}
+
+{{/*
+"true" when the OTLP gRPC endpoint is on; empty otherwise. Fails on a non-boolean switch (the string "false" is
+truthy) or a bad port, and on OTLP_GRPC_* keys in component.backend.env, which would contradict the switch.
+*/}}
+{{- define "opik.otlpGrpc.enabled" -}}
+{{- $g := .Values.otlpGrpc | default dict -}}
+{{- /* Typed before any default: default turns 0, "" and other empty values into false */ -}}
+{{- if not (or (kindIs "invalid" $g.enabled) (kindIs "bool" $g.enabled)) -}}
+{{- fail (printf "otlpGrpc.enabled must be true or false, got %v" $g.enabled) -}}
+{{- end -}}
+{{- $ingressEnabled := ($g.ingress | default dict).enabled -}}
+{{- if not (or (kindIs "invalid" $ingressEnabled) (kindIs "bool" $ingressEnabled)) -}}
+{{- fail (printf "otlpGrpc.ingress.enabled must be true or false, got %v" $g.ingress.enabled) -}}
+{{- end -}}
+{{- range list "OTLP_GRPC_ENABLED" "OTLP_GRPC_PORT" -}}
+{{- if hasKey ($.Values.component.backend.env | default dict) . -}}
+{{- fail (printf "component.backend.env.%s is set by otlpGrpc.*; remove it" .) -}}
+{{- end -}}
+{{- end -}}
+{{- if $g.enabled -}}
+{{- $p := $g.port -}}
+{{- if not (and (or (kindIs "float64" $p) (kindIs "int" $p) (kindIs "int64" $p)) (eq (float64 $p) (float64 (int $p))) (ge (int $p) 1) (le (int $p) 65535)) -}}
+{{- fail (printf "otlpGrpc.port must be an integer from 1 to 65535, got %v" $p) -}}
+{{- end -}}
+{{- range $name := list "backend" "frontend" -}}
+{{- range ((index $.Values.component $name).service | default dict).ports -}}
+{{- if or (eq (int .port) (int $p)) (eq (int .targetPort) (int $p)) -}}
+{{- fail (printf "otlpGrpc.port %v is already the %s %s port; pick another" $p $name .name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* nginx refuses a bad duration at startup, which would take the whole frontend down */ -}}
+{{- range $key := list "readTimeout" "sendTimeout" -}}
+{{- /* An explicit value is checked as given: default would turn 0 or "" into 300s */ -}}
+{{- $t := "300s" -}}
+{{- if hasKey $g $key -}}
+{{- $t = toString (index $g $key) -}}
+{{- end -}}
+{{- $seconds := 0 -}}
+{{- if regexMatch "^[1-9][0-9]*[smh]$" $t -}}
+{{- $unit := substr (sub (len $t) 1 | int) (len $t) $t -}}
+{{- $seconds = mul (atoi (trimSuffix $unit $t)) (get (dict "s" 1 "m" 60 "h" 3600) $unit) -}}
+{{- end -}}
+{{- if or (lt (int $seconds) 1) (gt (int $seconds) 3600) -}}
+{{- fail (printf "otlpGrpc.%s must be a duration from 1s to 1h, such as 300s, 5m or 1h, got %v" $key (index $g $key)) -}}
+{{- end -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+The backend env the otlpGrpc switch sets, as YAML name: value, for the backend ConfigMap and, without it, the container env.
+*/}}
+{{- define "opik.otlpGrpc.env" -}}
+{{- if include "opik.otlpGrpc.enabled" . -}}
+OTLP_GRPC_ENABLED: "true"
+OTLP_GRPC_PORT: {{ int .Values.otlpGrpc.port | quote }}
+{{- else -}}
+OTLP_GRPC_ENABLED: "false"
+{{- end -}}
+{{- end }}

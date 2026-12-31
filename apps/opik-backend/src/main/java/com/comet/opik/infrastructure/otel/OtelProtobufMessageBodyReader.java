@@ -78,14 +78,14 @@ public class OtelProtobufMessageBodyReader<T extends Message> implements Message
     }
 
     private InputStream capped(InputStream entityStream) throws IOException {
-        long maxDocumentLength = jacksonConfig.getMaxDocumentLength();
-        if (maxDocumentLength <= 0) {
+        var maxDocumentLength = jacksonConfig.getMaxDocumentLengthLimit();
+        if (maxDocumentLength.isEmpty()) {
             return entityStream;
         }
         return BoundedInputStream.builder()
                 .setInputStream(entityStream)
                 // One byte over: the stream fails only on a read past the cap, so a body of exactly the cap passes.
-                .setMaxCount(maxDocumentLength + 1)
+                .setMaxCount(maxDocumentLength.getAsLong() + 1)
                 .setPropagateClose(false)
                 .setOnMaxCount((max, count) -> {
                     throw new OverTheCap();

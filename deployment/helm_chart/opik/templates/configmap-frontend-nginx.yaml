@@ -48,6 +48,12 @@ data:
       server {{ include "opik.name" $ }}-backend:{{ (index .Values.component.backend.service.ports 1).port }};
       keepalive 16;
     }
+    {{- if include "opik.otlpGrpc.enabled" $ }}
+    upstream otlp_grpc {
+      server {{ include "opik.name" $ }}-backend:{{ int .Values.otlpGrpc.port }};
+      keepalive 16;
+    }
+    {{- end }}
     {{- if .Values.component.frontend.aiSpendBackend.enabled }}
     upstream ai-cost-backend {
       server {{ .Values.component.frontend.aiSpendBackend.host }}:{{ .Values.component.frontend.aiSpendBackend.port }};
@@ -367,4 +373,28 @@ data:
     {{- end }}
 
     }
+    {{- if include "opik.otlpGrpc.enabled" $ }}
+
+    # OTLP over gRPC: h2c in, h2c to the backend's gRPC port. Logged by the http-level access_log, like the API.
+    server {
+        listen {{ int .Values.otlpGrpc.port }};
+        http2 on;
+        server_name _;
+
+        client_max_body_size {{ .Values.component.frontend.clientMaxBodySize | default "500M" }};
+        client_header_buffer_size 16k;
+        large_client_header_buffers 4 64k;
+
+        location /opentelemetry.proto.collector.trace.v1.TraceService/ {
+            grpc_pass grpc://otlp_grpc;
+            grpc_set_header X-Real-IP $remote_addr;
+            grpc_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            grpc_read_timeout {{ .Values.otlpGrpc.readTimeout | default "300s" }};
+            grpc_send_timeout {{ .Values.otlpGrpc.sendTimeout | default "300s" }};
+        }
+        location / {
+            return 404;
+        }
+    }
+    {{- end }}
 
