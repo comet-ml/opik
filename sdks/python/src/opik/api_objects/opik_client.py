@@ -2321,6 +2321,7 @@ class Opik:
             (``sort="duration desc"``, ``since="24h"``).
             See https://www.comet.com/docs/opik/mcp-server
         """
+        analytics.track_event("client", "search_traces")
         traces = self.__internal_api__search_traces__(
             project_name=project_name,
             filter_string=filter_string,
@@ -2345,7 +2346,6 @@ class Opik:
         max_batch_size: int = rest_stream_parser.MAX_ENDPOINT_BATCH_SIZE,
     ) -> List[trace_public.TracePublic]:
         # For callers that report a reached limit in their own words.
-        analytics.track_event("client", "search_traces")
         filters_ = helpers.parse_filter_expressions(
             filter_string,
             parsed_item_class=trace_filter_public.TraceFilterPublic,
