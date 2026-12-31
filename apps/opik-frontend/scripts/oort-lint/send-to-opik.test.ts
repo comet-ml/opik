@@ -83,7 +83,7 @@ describe("buildTrace", () => {
         question: "How well did Opik follow its design system on 23 Dec 2026?",
       },
       output: { answer: toProductSummary(report) },
-      tags: ["oort-drift", "oort-lint-v1"],
+      tags: ["oort-drift", "oort-lint-v2"],
     });
     expect(trace.metadata).toBe(report);
   });

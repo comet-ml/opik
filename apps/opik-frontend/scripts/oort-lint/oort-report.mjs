@@ -12,9 +12,9 @@ import {
   lintFiles,
 } from "./oort-lint.mjs";
 
-// Opik charts each method as its own series: bump this whenever a rule or the
-// counting changes, or the chart shows a jump that no code change caused.
-export const METHOD = "oort-lint-v1";
+// Numbers from two methods can't be compared: bump this whenever a rule or the
+// counting changes. The charts don't tell methods apart, so they show a jump.
+export const METHOD = "oort-lint-v2";
 const TOP_AREAS = 15;
 export const MIN_PLACES_FOR_RATE = 25;
 const STANDS_OUT = 1.5;

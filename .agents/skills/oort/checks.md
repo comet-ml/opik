@@ -17,7 +17,7 @@ What a reviewer, person or agent, checks in a change to Opik's UI. `/oort-review
 
 ### Enforced by lint
 
-- **hex-color: hand-written color.** A hex value in a class or style. Fix: a token from `tokens.md`.
+- **hex-color: hand-written color.** A hex value in a class or style. Fix: a token from `tokens.md`. Four files whose colors can't be tokens are left out, such as the terminal colors: see `overrides` in `.oxlintrc.oort.json`.
 - **arbitrary-value: one-off Tailwind value,** such as `w-[312px]`. Values built from var(), calc() or min() are allowed, since Radix sizes need them. Fix: a token or a value from the scale, see `tokens.md`.
 - **raw-element: HTML element instead of a component.** `<button>` or `<table>`. Fix: `Button` or `DataTable`.
 - **removed-component: component that is no longer used.** An import of a component in the "No longer used" list in `components.md`. Fix: the component in its "Use when" row.
