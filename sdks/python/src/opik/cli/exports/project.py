@@ -567,7 +567,7 @@ def export_traces(
                     if span_consecutive_failures >= MAX_CONSECUTIVE_PAGE_FAILURES:
                         console.print(
                             f"[red]{span_consecutive_failures} consecutive span page failures — "
-                            "stopping span fetch. Traces will be exported with partial spans.[/red]"
+                            "stopping span fetch. Affected traces will be retried on the next export.[/red]"
                         )
                         had_errors = True
                         break
@@ -765,9 +765,15 @@ def export_traces(
             if not traces_to_fetch:
                 return
             spans_by_trace_id, span_err = _fetch_spans_for_chunk()
+            if span_err:
+                # A failed page can contain spans for any trace in this chunk.
+                # Do not write partial files: filesystem-based resumes also reuse them.
+                had_errors = True
+                traces_to_fetch = {}
+                return
             chunk_exported, write_err = _write_chunk(spans_by_trace_id)
             exported_count += chunk_exported
-            if span_err or write_err:
+            if write_err:
                 had_errors = True
             traces_to_fetch = {}
 
@@ -940,7 +946,7 @@ def export_traces(
         _flush_chunk()
 
         # Final progress update
-        if exported_count == 0 and skipped_count == 0:
+        if exported_count == 0 and skipped_count == 0 and not had_errors:
             console.print("[yellow]No traces found in the project.[/yellow]")
         elif progress and task is not None:
             progress.update(task, description=f"Exported {exported_count} traces total")
