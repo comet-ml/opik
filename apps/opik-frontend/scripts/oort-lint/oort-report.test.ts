@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CHECKS,
   areaOf,
   buildReport,
   lookalikeKind,
@@ -8,6 +9,15 @@ import {
   toMarkdown,
   toProductSummary,
 } from "./oort-report.mjs";
+import plugin from "./plugin.mjs";
+
+describe("CHECKS", () => {
+  it("covers every lint rule, so no place is left out of the report", () => {
+    expect(CHECKS.map(({ check }) => check).sort()).toEqual(
+      Object.keys(plugin.rules).sort(),
+    );
+  });
+});
 
 describe("areaOf", () => {
   it("names a v2 page by its folder", () => {
@@ -333,6 +343,7 @@ describe("toProductSummary", () => {
     expect(summary).toContain(
       "- **Diagnostics:** 30 places, 3.8 times the average",
     );
+    expect(summary).toContain("of those with at least 25 places");
     expect(summary).not.toContain("Logs and traces");
   });
 
@@ -358,6 +369,24 @@ describe("toMarkdown", () => {
       "| Diagnostics | 30 | 30 | 3.8× |\n| Logs and traces | 40 | 5 | 0.6× |\n",
     );
     expect(markdown).not.toContain("| Shared parts |");
+  });
+
+  it("lists every part with enough places, not only the first ten", () => {
+    const files = Array.from(
+      { length: 12 },
+      (_, i) => `src/v2/pages/Part${i}Page/A.tsx`,
+    );
+    const markdown = toMarkdown(
+      buildReport({
+        sha: "c44610e38f",
+        date: "2026-12-23",
+        problems: files.flatMap((file) =>
+          Array(25).fill(problem(file, "hex-color")),
+        ),
+        lineCounts: Object.fromEntries(files.map((file) => [file, 1000])),
+      }),
+    );
+    expect(markdown.match(/\| 25 \| 25 \| 1\.0× \|/g)).toHaveLength(12);
   });
 
   it("keeps the details for engineers in the last section", () => {

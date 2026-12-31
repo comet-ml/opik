@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { v7 as uuidv7 } from "uuid";
 import {
   CHECKS,
+  MIN_PLACES_FOR_RATE,
   number,
   readableDate,
   toProductSummary,
@@ -80,7 +81,11 @@ function whyRate({ total, lines_checked, parts_by_rate }) {
     .map(({ part, per_1k_lines }) => `${part} (${per_1k_lines})`);
   return [
     `${number(total)} places in ${number(lines_checked)} lines of code.`,
-    ...(highest.length ? [`Highest in ${list(highest)}.`] : []),
+    ...(highest.length
+      ? [
+          `Highest in ${list(highest)}, of the parts with at least ${MIN_PLACES_FOR_RATE} places.`,
+        ]
+      : []),
   ].join(" ");
 }
 
@@ -185,10 +190,9 @@ export async function main(argv, env) {
     return 0;
   }
   if (!config.workspace) {
-    console.log(
+    throw new Error(
       "Oort drift report not sent: OPIK_WORKSPACE is not set, and Opik needs it with an API key.",
     );
-    return 0;
   }
   // fetch repeats a header it can't send in its error, and CI logs are public.
   if (!/^[\x21-\x7e]+$/.test(config.apiKey)) {

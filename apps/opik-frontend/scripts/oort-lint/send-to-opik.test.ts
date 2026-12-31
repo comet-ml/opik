@@ -159,7 +159,7 @@ describe("score reasons", () => {
       "Design mismatches":
         "27 one-off sizes, 3 vague error titles, 2 old loaders/panels and 3 others.",
       "Mismatch rate":
-        "35 places in 1,000 lines of code. Highest in Topics (30).",
+        "35 places in 1,000 lines of code. Highest in Topics (30), of the parts with at least 25 places.",
       "One-off sizes": "26 widths and 1 height. Most often in Topics (27).",
       "Low-contrast texts": "None found.",
       "Hand-built controls":
@@ -274,15 +274,17 @@ describe("main", () => {
     );
   });
 
-  it("skips without sending when the key is set but the workspace is not", async () => {
+  it("skips without a key, but fails with a key and no workspace", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
 
-    expect(await main([file], { OPIK_API_KEY: "key" })).toBe(0);
+    expect(await main([file], {})).toBe(0);
+    await expect(main([file], { OPIK_API_KEY: "key" })).rejects.toThrow(
+      "OPIK_WORKSPACE is not set",
+    );
 
     expect(fetch).not.toHaveBeenCalled();
-    expect(log.mock.calls.join("\n")).toContain("OPIK_WORKSPACE is not set");
   });
 });
 

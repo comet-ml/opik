@@ -16,7 +16,7 @@ import {
 // counting changes, or the chart shows a jump that no code change caused.
 export const METHOD = "oort-lint-v1";
 const TOP_AREAS = 15;
-const MIN_PLACES_FOR_RATE = 25;
+export const MIN_PLACES_FOR_RATE = 25;
 const STANDS_OUT = 1.5;
 
 export const CHECKS = [
@@ -255,8 +255,7 @@ export function buildReport({
       lines,
       per_1k_lines: per1k(hits, lines),
     }))
-    .sort((a, b) => b.per_1k_lines - a.per_1k_lines)
-    .slice(0, 10);
+    .sort((a, b) => b.per_1k_lines - a.per_1k_lines);
   const breakdown = Object.fromEntries(
     CHECKS.map(({ check }) => {
       const found = problems.filter((p) => p.check === check);
@@ -354,7 +353,12 @@ export function toProductSummary(report) {
   return [
     ...overview(report),
     ...(standOut.length
-      ? ["", "**Parts of Opik with the most for their size**", "", ...standOut]
+      ? [
+          "",
+          `**Parts of Opik with the most for their size**, of those with at least ${MIN_PLACES_FOR_RATE} places`,
+          "",
+          ...standOut,
+        ]
       : []),
     "",
     "**Is it getting better?** One check can't tell. Compare the Mismatch rate score with earlier checks.",
