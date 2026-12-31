@@ -2,22 +2,6 @@ import type OpenAI from "openai";
 import { logger } from "opik";
 import { flattenObject, filterNumericValues } from "./utils";
 
-type ModelParameter =
-  | "frequency_penalty"
-  | "logit_bias"
-  | "logprobs"
-  | "max_tokens"
-  | "n"
-  | "presence_penalty"
-  | "seed"
-  | "stop"
-  | "stream"
-  | "temperature"
-  | "top_p"
-  | "user"
-  | "response_format"
-  | "top_logprobs";
-
 type ChatCompletionParameter =
   | "messages"
   | "function_call"
@@ -74,19 +58,24 @@ export const parseInputArgs = (
 const extractModelParameters = (
   args: Record<string, unknown>
 ): Record<string, unknown> => {
-  const parameterNames: readonly ModelParameter[] = [
+  const parameterNames = [
     "frequency_penalty",
     "logit_bias",
     "logprobs",
+    "max_completion_tokens",
     "max_tokens",
     "n",
+    "parallel_tool_calls",
     "presence_penalty",
+    "reasoning_effort",
     "seed",
+    "service_tier",
     "stop",
     "stream",
     "temperature",
     "top_p",
     "user",
+    "verbosity",
     "response_format",
     "top_logprobs",
   ] as const;

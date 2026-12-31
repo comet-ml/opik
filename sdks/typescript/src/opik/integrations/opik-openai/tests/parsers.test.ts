@@ -38,6 +38,26 @@ const collectToolCalls = (
 
 describe("OpenAI Parsers", () => {
   describe("parseInputArgs", () => {
+    describe("chat completion requests", () => {
+      it("should log the token limit, reasoning and tier parameters", () => {
+        const parameters = {
+          max_completion_tokens: 100,
+          reasoning_effort: "low",
+          verbosity: "low",
+          service_tier: "flex",
+          parallel_tool_calls: false,
+        };
+
+        const result = parseInputArgs({
+          model: "gpt-5.5",
+          messages: [{ role: "user", content: "hi" }],
+          ...parameters,
+        });
+
+        expect(result.modelParameters).toEqual(parameters);
+      });
+    });
+
     describe("decisions requests", () => {
       const questions = [
         {
