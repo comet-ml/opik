@@ -2,13 +2,12 @@ import asyncio
 import json
 import os
 
-import mistralai
 import pydantic
 import pytest
 
 import opik
 from opik.config import OPIK_PROJECT_DEFAULT_NAME
-from opik.integrations.mistral import track_mistral
+from opik.integrations.mistral import mistralai_imports, track_mistral
 from opik.types import LLMProvider
 from ... import llm_constants
 from ...testlib import (
@@ -18,6 +17,11 @@ from ...testlib import (
     TraceModel,
     assert_equal,
 )
+
+if mistralai_imports.IS_MISTRALAI_2_OR_LATER:
+    from mistralai.client.errors import SDKError
+else:
+    from mistralai.models import SDKError
 
 pytestmark = pytest.mark.usefixtures("ensure_mistral_configured")
 
@@ -54,7 +58,7 @@ def test_mistral_chat_complete__happyflow(
     fake_backend, project_name, expected_project_name
 ):
     client = track_mistral(
-        mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"]),
+        mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"]),
         project_name=project_name,
     )
 
@@ -100,7 +104,9 @@ def test_mistral_chat_complete__happyflow(
 
 
 def test_mistral_chat_complete_async__happyflow(fake_backend):
-    client = track_mistral(mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"]))
+    client = track_mistral(
+        mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
+    )
 
     async def async_call():
         return await client.chat.complete_async(
@@ -149,7 +155,9 @@ def test_mistral_chat_complete_async__happyflow(fake_backend):
 
 
 def test_mistral_chat_stream__happyflow(fake_backend):
-    client = track_mistral(mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"]))
+    client = track_mistral(
+        mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
+    )
 
     for _ in client.chat.stream(
         model=MODEL_FOR_TESTS, messages=MESSAGES, max_tokens=10
@@ -196,7 +204,9 @@ def test_mistral_chat_stream__happyflow(fake_backend):
 
 
 def test_mistral_chat_stream_async__happyflow(fake_backend):
-    client = track_mistral(mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"]))
+    client = track_mistral(
+        mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
+    )
 
     async def async_call():
         async for _ in await client.chat.stream_async(
@@ -272,14 +282,14 @@ def test_mistral_chat_stream__untracked_stream_fails_after_class_patched__error_
     mid-iteration finished silently instead of raising.
     """
     tracked_client = track_mistral(
-        mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
+        mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
     )
     for _ in tracked_client.chat.stream(
         model=MODEL_FOR_TESTS, messages=MESSAGES, max_tokens=10
     ):
         pass
 
-    untracked_client = mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
+    untracked_client = mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
     untracked_stream = untracked_client.chat.stream(
         model=MODEL_FOR_TESTS, messages=MESSAGES, max_tokens=10
     )
@@ -300,7 +310,7 @@ def test_mistral_chat_stream_async__untracked_stream_fails_after_class_patched__
 ):
     """Async variant of the regression test above."""
     tracked_client = track_mistral(
-        mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
+        mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
     )
 
     async def async_call():
@@ -309,7 +319,9 @@ def test_mistral_chat_stream_async__untracked_stream_fails_after_class_patched__
         ):
             pass
 
-        untracked_client = mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
+        untracked_client = mistralai_imports.Mistral(
+            api_key=os.environ["MISTRAL_API_KEY"]
+        )
         untracked_stream = await untracked_client.chat.stream_async(
             model=MODEL_FOR_TESTS, messages=MESSAGES, max_tokens=10
         )
@@ -337,7 +349,9 @@ def test_mistral_chat_stream__tracked_stream_fails_mid_iteration__error_propagat
 ):
     """The tracked path must keep working: the exception still propagates and
     the span is closed with error_info."""
-    client = track_mistral(mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"]))
+    client = track_mistral(
+        mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
+    )
 
     stream = client.chat.stream(model=MODEL_FOR_TESTS, messages=MESSAGES, max_tokens=10)
     _fail_mid_stream(stream)
@@ -359,7 +373,7 @@ def test_mistral_chat_complete__custom_provider__provider_logged_but_usage_still
     fake_backend,
 ):
     client = track_mistral(
-        mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"]),
+        mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"]),
         provider="my-mistral-host",
     )
 
@@ -406,7 +420,7 @@ def test_mistral_chat_complete__custom_provider__provider_logged_but_usage_still
 
 def test_mistral_provider_enum__accepted__provider_logged(fake_backend):
     client = track_mistral(
-        mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"]),
+        mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"]),
         provider=LLMProvider.MISTRALAI,
     )
 
@@ -421,9 +435,11 @@ def test_mistral_provider_enum__accepted__provider_logged(fake_backend):
 def test_mistral_chat_complete__error_raised__span_and_trace_finished__error_info_logged(
     fake_backend,
 ):
-    client = track_mistral(mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"]))
+    client = track_mistral(
+        mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
+    )
 
-    with pytest.raises(mistralai.models.SDKError):
+    with pytest.raises(SDKError):
         client.chat.complete(model="does-not-exist-xyz", messages=MESSAGES)
 
     opik.flush_tracker()
@@ -514,7 +530,9 @@ def _expected_parse_trace(span_name: str) -> TraceModel:
 
 
 def test_mistral_chat_parse__happyflow__single_span(fake_backend):
-    client = track_mistral(mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"]))
+    client = track_mistral(
+        mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
+    )
 
     response = client.chat.parse(
         model=MODEL_FOR_TESTS,
@@ -536,7 +554,9 @@ def test_mistral_chat_parse__happyflow__single_span(fake_backend):
 
 
 def test_mistral_chat_parse_async__happyflow(fake_backend):
-    client = track_mistral(mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"]))
+    client = track_mistral(
+        mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
+    )
 
     async def async_call():
         return await client.chat.parse_async(
@@ -557,7 +577,9 @@ def test_mistral_chat_parse_async__happyflow(fake_backend):
 
 
 def test_mistral_chat_parse_stream__happyflow(fake_backend):
-    client = track_mistral(mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"]))
+    client = track_mistral(
+        mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
+    )
 
     for _ in client.chat.parse_stream(
         model=MODEL_FOR_TESTS,
@@ -577,7 +599,9 @@ def test_mistral_chat_parse_stream__happyflow(fake_backend):
 
 
 def test_mistral_chat_parse_stream_async__happyflow(fake_backend):
-    client = track_mistral(mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"]))
+    client = track_mistral(
+        mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
+    )
 
     async def async_call():
         async for _ in await client.chat.parse_stream_async(
@@ -603,7 +627,9 @@ def test_mistral_chat_complete__called_in_tracked_function__span_nested_under_tr
     fake_backend,
 ):
     project_name = "mistral-integration-test"
-    client = track_mistral(mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"]))
+    client = track_mistral(
+        mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
+    )
 
     @opik.track(project_name=project_name)
     def f():
@@ -670,7 +696,7 @@ def test_track_mistral__unsupported_old_version__raises(monkeypatch):
     )
 
     with pytest.raises(RuntimeError, match=r"mistralai>=1\.3\.0"):
-        track_mistral(mistralai.Mistral(api_key="dummy-key"))
+        track_mistral(mistralai_imports.Mistral(api_key="dummy-key"))
 
 
 _WEATHER_TOOL = {
@@ -691,7 +717,9 @@ def test_mistral_chat_stream__tool_calls__aggregated_into_span_output(fake_backe
     # Guards against losing streamed tool calls: the chunk aggregator must keep
     # the tool call(s) (with complete function name + arguments) rather than
     # overwriting them per chunk.
-    client = track_mistral(mistralai.Mistral(api_key=os.environ["MISTRAL_API_KEY"]))
+    client = track_mistral(
+        mistralai_imports.Mistral(api_key=os.environ["MISTRAL_API_KEY"])
+    )
 
     for _ in client.chat.stream(
         model=MODEL_FOR_TESTS,

@@ -4,19 +4,42 @@ from typing import Any, Dict, List, Optional
 from unittest import mock
 
 import pytest
-from mistralai.models import (
-    CompletionChunk,
-    CompletionResponseStreamChoice,
-    DeltaMessage,
-)
-from mistralai.models.completionevent import CompletionEvent
 
 from opik.integrations.mistral import (
     chat_completion_chunks_aggregator,
+    mistralai_imports,
     stream_patchers,
 )
 
+if mistralai_imports.IS_MISTRALAI_2_OR_LATER:
+    from mistralai.client.models import (
+        CompletionChunk,
+        CompletionEvent,
+        CompletionResponseStreamChoice,
+        DeltaMessage,
+        ToolCall,
+    )
+else:
+    from mistralai.models import (
+        CompletionChunk,
+        CompletionEvent,
+        CompletionResponseStreamChoice,
+        DeltaMessage,
+        ToolCall,
+    )
+
 CREATED = 1750000000
+# The ``id`` and ``type`` the SDK fills in for a tool call that sends neither.
+# They differ across mistralai releases ("null" and None, "function", or no id).
+UNSENT_ID_AND_TYPE = {
+    key: value
+    for key, value in ToolCall.model_validate(
+        {"index": 0, "function": {"name": "", "arguments": ""}}
+    )
+    .model_dump(mode="json")
+    .items()
+    if key in ("id", "type")
+}
 CHUNK_ID = "stream-1"
 MODEL = "mistral-large-latest"
 
@@ -229,14 +252,12 @@ def test_aggregate__sent_index_and_no_id__continues_the_same_call() -> None:
     assert aggregated is not None
     assert _message(aggregated)["tool_calls"] == [
         {
-            "id": "null",
-            "type": None,
+            **UNSENT_ID_AND_TYPE,
             "index": 0,
             "function": {"name": "get_weather", "arguments": FIRST_ARGS},
         },
         {
-            "id": "null",
-            "type": None,
+            **UNSENT_ID_AND_TYPE,
             "index": 1,
             "function": {"name": "get_time", "arguments": SECOND_ARGS},
         },
@@ -634,9 +655,7 @@ def test_aggregate__text_before_and_after_a_chunk_list__arrival_order_kept():
 
 def test_aggregate__reasoning_model_thinking_chunks__kept_structured():
     # The thinking chunk only exists in newer SDKs; older ones cannot build it.
-    try:
-        from mistralai.models import ThinkChunk  # noqa: F401
-    except ImportError:
+    if not hasattr(mistralai_imports.models, "ThinkChunk"):
         pytest.skip("this mistralai SDK has no thinking chunk")
 
     result = chat_completion_chunks_aggregator.aggregate(

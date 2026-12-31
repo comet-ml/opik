@@ -4,8 +4,7 @@ import httpx
 import pytest
 
 import opik
-from mistralai import Mistral
-from opik.integrations.mistral import track_mistral
+from opik.integrations.mistral import mistralai_imports, track_mistral
 
 MODEL = "magistral-medium-latest"
 ANSWER = "Paris."
@@ -72,7 +71,7 @@ def test_mistral_chat_stream__chunk_list_deltas__span_output_kept_in_order(
 ):
     with httpx.Client(transport=httpx.MockTransport(_handler)) as http_client:
         wrapped_client = track_mistral(
-            Mistral(api_key="fake-api-key", client=http_client)
+            mistralai_imports.Mistral(api_key="fake-api-key", client=http_client)
         )
         events = list(
             wrapped_client.chat.stream(
@@ -94,7 +93,7 @@ async def test_mistral_chat_stream_async__chunk_list_deltas__span_output_kept_in
         transport=httpx.MockTransport(_handler)
     ) as http_client:
         wrapped_client = track_mistral(
-            Mistral(api_key="fake-api-key", async_client=http_client)
+            mistralai_imports.Mistral(api_key="fake-api-key", async_client=http_client)
         )
         stream = await wrapped_client.chat.stream_async(
             model=MODEL, messages=[{"role": "user", "content": "Capital of France?"}]

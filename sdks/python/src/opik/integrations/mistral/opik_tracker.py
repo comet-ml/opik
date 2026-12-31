@@ -1,12 +1,10 @@
 import importlib.metadata
 from typing import Optional, Union
 
-from mistralai import Mistral
-
 import opik.semantic_version as semantic_version
 from opik.types import LLMProvider
 
-from . import chat_completion_chunks_aggregator, mistral_decorator
+from . import chat_completion_chunks_aggregator, mistral_decorator, mistralai_imports
 from ... import analytics
 
 # First mistralai release whose public API this integration targets: the
@@ -27,15 +25,15 @@ def _assert_supported_mistralai_version() -> None:
         raise RuntimeError(
             f"Opik supports mistralai>={MINIMUM_MISTRALAI_VERSION}, but version "
             f"{installed_version} is installed. Please upgrade with "
-            f'`pip install "mistralai>={MINIMUM_MISTRALAI_VERSION},<2"`.'
+            "`pip install --upgrade mistralai`."
         )
 
 
 def track_mistral(
-    mistral_client: Mistral,
+    mistral_client: mistralai_imports.Mistral,
     project_name: Optional[str] = None,
     provider: Optional[Union[str, LLMProvider]] = None,
-) -> Mistral:
+) -> mistralai_imports.Mistral:
     """Adds Opik tracking to a Mistral client.
 
     The client is always patched; however every wrapped call checks
@@ -55,7 +53,8 @@ def track_mistral(
     Can be used within other Opik-tracked functions.
 
     Args:
-        mistral_client: An instance of ``mistralai.Mistral``.
+        mistral_client: An instance of ``mistralai.client.Mistral``
+            (``mistralai.Mistral`` on mistralai 1.x).
         project_name: The name of the project to log data.
         provider: The provider name to record on every LLM span. Defaults to
             "mistral", which Opik recognizes for cost tracking. Accepts any

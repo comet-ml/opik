@@ -23,11 +23,13 @@ This guide explains how to integrate Opik with the Mistral AI Python SDK. By usi
 
 ### Installation
 
-First, ensure you have both `opik` and `mistralai` packages installed. This integration targets the Mistral Python SDK v1 (`from mistralai import Mistral`), version 1.3.0 or newer:
+First, ensure you have both `opik` and `mistralai` packages installed:
 
 ```bash wordWrap
-pip install opik "mistralai>=1.3.0,<2"
+pip install opik mistralai
 ```
+
+The examples below use the import path of `mistralai` 2.0 and later. On `mistralai` 1.x (1.3.0 or newer), import the client with `from mistralai import Mistral` instead.
 
 ### Configuring Opik
 
@@ -52,7 +54,7 @@ In order to log the LLM calls to Opik, you will need to wrap the Mistral client 
 
 ```python wordWrap
 import os
-from mistralai import Mistral
+from mistralai.client import Mistral
 from opik.integrations.mistral import track_mistral
 
 os.environ["OPIK_PROJECT_NAME"] = "mistral-integration-demo"
@@ -80,7 +82,7 @@ If you have multiple steps in your LLM pipeline, you can use the `@track` decora
 
 ```python wordWrap
 import os
-from mistralai import Mistral
+from mistralai.client import Mistral
 from opik import track
 from opik.integrations.mistral import track_mistral
 
