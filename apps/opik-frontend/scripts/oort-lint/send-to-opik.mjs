@@ -15,7 +15,7 @@ const RETRY_DELAY_MS = 5000;
 
 export function settings(env) {
   return {
-    apiKey: env.OPIK_API_KEY || null,
+    apiKey: env.OPIK_API_KEY?.trim() || null,
     workspace: env.OPIK_WORKSPACE || null,
     url: (env.OPIK_URL_OVERRIDE || DEFAULT_URL).replace(/\/+$/, ""),
     projectName: env.OPIK_PROJECT_NAME || DEFAULT_PROJECT,
@@ -189,6 +189,12 @@ export async function main(argv, env) {
       "Oort drift report not sent: OPIK_WORKSPACE is not set, and Opik needs it with an API key.",
     );
     return 0;
+  }
+  // fetch repeats a header it can't send in its error, and CI logs are public.
+  if (!/^[\x21-\x7e]+$/.test(config.apiKey)) {
+    throw new Error(
+      "OPIK_API_KEY has a space, a line break or another character that a key can't have. Set it again.",
+    );
   }
   const report = JSON.parse(readFileSync(file, "utf8"));
   const id = uuidv7();

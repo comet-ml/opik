@@ -242,6 +242,38 @@ describe("main", () => {
     ).rejects.toThrow("failed with 401: bad key");
   });
 
+  it.each(["fake-key\nsecond-line", "fake-key second-word"])(
+    "stops before sending and never shows a broken key (%j)",
+    async (apiKey) => {
+      const fetch = vi.fn();
+      vi.stubGlobal("fetch", fetch);
+
+      const error = await main([file], {
+        OPIK_API_KEY: apiKey,
+        OPIK_WORKSPACE: "ws",
+      }).catch(String);
+
+      expect(error).toContain("Set it again");
+      expect(error).not.toContain("fake-key");
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("ignores spaces and line breaks around the key", async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetch);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await main([file], { OPIK_API_KEY: " key\n", OPIK_WORKSPACE: "ws" });
+
+    expect(fetch).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        headers: expect.objectContaining({ authorization: "key" }),
+      }),
+    );
+  });
+
   it("skips without sending when the key is set but the workspace is not", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
