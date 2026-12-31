@@ -1008,8 +1008,8 @@ class TestLocalChosenButNotRunning:
     question, which is its address."""
 
     @staticmethod
-    def _run(*args, local_is_running=False, answer="y"):
-        """Choose Local, and return the questions, the setup and the events."""
+    def _run(*args, chosen="LOCAL", local_is_running=False, answer="y"):
+        """Choose a deployment, and return the questions, the setup and the events."""
         runner = CliRunner()
         questions = []
 
@@ -1026,7 +1026,7 @@ class TestLocalChosenButNotRunning:
             mock.patch.object(
                 configure_cli,
                 "ask_for_deployment_type",
-                return_value=configure_cli.interactive_helpers.DeploymentType.LOCAL,
+                return_value=configure_cli.interactive_helpers.DeploymentType[chosen],
             ),
             mock.patch.object(
                 configure_cli.opik_rest_helpers,
@@ -1057,13 +1057,14 @@ class TestLocalChosenButNotRunning:
         assert configured["use_local"] is False
         assert configured["url"] == configure_cli.opik_configure.OPIK_BASE_URL_CLOUD
         assert event["deployment"] == "cloud"
-        assert event["switched_to_cloud"] is True
+        assert event["cloud_offer"] == "accepted"
 
     def test_quit_at_the_question__is_reported_as_local(self):
         _, configured, event = self._run(answer=None)
 
         assert configured is None
         assert event["error_type"] == "KeyboardInterrupt"
+        assert event["cloud_offer"] == "offered"
         assert event["deployment"] == "local"
         assert event["stage"] == "credentials"
 
@@ -1072,19 +1073,24 @@ class TestLocalChosenButNotRunning:
 
         assert configured["use_local"] is True
         assert event["deployment"] == "local"
-        assert event["switched_to_cloud"] is False
+        assert event["cloud_offer"] == "declined"
 
     @pytest.mark.parametrize(
-        "args, local_is_running",
-        [((), True), (("-y",), False), (("--use-local",), False)],
+        "args, options",
+        [
+            ((), {"local_is_running": True}),
+            ((), {"chosen": "CLOUD"}),
+            ((), {"chosen": "SELF_HOSTED"}),
+            (("-y",), {}),
+            (("--use-local",), {}),
+        ],
     )
-    def test_local_running_or_no_questions_wanted__cloud_is_not_offered(
-        self, args, local_is_running
-    ):
-        questions, configured, _ = self._run(*args, local_is_running=local_is_running)
+    def test_no_reason_to_offer_cloud__does_not_ask(self, args, options):
+        questions, configured, event = self._run(*args, **options)
 
         assert questions == []
-        assert configured["use_local"] is True
+        assert configured["use_local"] is (options.get("chosen") is None)
+        assert event["cloud_offer"] == "not_offered"
 
 
 class TestWhichClientsAreReported:
