@@ -40,6 +40,173 @@ function isPromise(obj: any): obj is Promise<any> {
   );
 }
 
+// The prototypes every real generator object inherits from. Checking the prototype
+// chain (rather than `Symbol.toStringTag`, which any object can set) means only objects
+// created by `function*` / `async function*` are traced as streams.
+const GeneratorPrototype = Object.getPrototypeOf(
+  Object.getPrototypeOf((function* () {})())
+);
+const AsyncGeneratorPrototype = Object.getPrototypeOf(
+  Object.getPrototypeOf((async function* () {})())
+);
+
+/**
+ * Only real generator objects are traced as streams. Other iterables a tracked function
+ * may return — arrays, Maps, a ReadableStream, an SDK stream object with its own methods
+ * (`tee()`, `controller`, `getReader()`) — are returned unchanged, because wrapping them
+ * would hide those methods from the caller.
+ */
+function hasPrototype(obj: unknown, proto: object): boolean {
+  try {
+    return typeof obj === "object" && obj !== null && Object.prototype.isPrototypeOf.call(proto, obj);
+  } catch {
+    // A Proxy whose getPrototypeOf trap throws is not a generator.
+    return false;
+  }
+}
+
+function isAsyncGenerator(obj: unknown): obj is AsyncGenerator<any> {
+  return hasPrototype(obj, AsyncGeneratorPrototype);
+}
+
+function isGenerator(obj: unknown): obj is Generator<any> {
+  return hasPrototype(obj, GeneratorPrototype);
+}
+
+type StreamHooks = {
+  span: Span;
+  trace?: Trace;
+  enrichSpan?: (result: any) => Record<string, unknown>;
+  runInContext: <R>(fn: () => R) => R;
+};
+
+/**
+ * State shared by the sync and async generator wrappers. Every step of the wrapped
+ * generator (`next`, `return`, `throw`) reports its outcome here, so the span is closed
+ * exactly once: on success when the generator finishes (including an early `return`
+ * after its cleanup has run), or on the first error that escapes it.
+ */
+function makeStreamTracker(hooks: StreamHooks) {
+  const chunks: any[] = [];
+  let settled = false;
+
+  const fail = (error: unknown) => {
+    if (settled) return;
+    settled = true;
+    logError({ span: hooks.span, error, trace: hooks.trace });
+  };
+
+  const succeed = () => {
+    if (settled) return;
+    settled = true;
+    try {
+      logSuccess({
+        span: hooks.span,
+        result: chunks,
+        trace: hooks.trace,
+        enrichSpan: hooks.enrichSpan,
+      });
+    } catch (error) {
+      // The generator itself succeeded, so a tracing failure such as a throwing
+      // `enrichSpan` must not reject the caller's final `next()`/`return()`.
+      // Close the span without the enrichment and log the problem instead.
+      logger.warn(
+        "enrichSpan failed for a tracked generator; the span is logged without it:",
+        error instanceof Error ? error.message : error
+      );
+      try {
+        logSuccess({ span: hooks.span, result: chunks, trace: hooks.trace });
+      } catch (finalizeError) {
+        logger.warn("Failed to finalize the span of a tracked generator:", finalizeError);
+      }
+    }
+  };
+
+  return {
+    record(result: IteratorResult<any>): IteratorResult<any> {
+      if (result.done) {
+        succeed();
+      } else {
+        chunks.push(result.value);
+      }
+      return result;
+    },
+    fail,
+  };
+}
+
+/**
+ * Wraps a generator returned by a tracked function so the span stays open for the whole
+ * stream: yielded values become the output, the span closes when the generator finishes
+ * or the caller stops early, and an error that escapes the generator is recorded and
+ * re-thrown. A generator that catches an error injected with `throw()` and keeps going
+ * is not recorded as failed.
+ *
+ * Each step runs the generator through `runInContext`, so the generator's span stays the
+ * current one while its body runs — including `finally` blocks run by an early `return()`
+ * — and nested tracked calls attach to it as children.
+ */
+function traceAsyncGenerator(
+  source: AsyncGenerator<any>,
+  hooks: StreamHooks
+): AsyncGenerator<any> {
+  const tracker = makeStreamTracker(hooks);
+  const step = async (
+    advance: () => Promise<IteratorResult<any>>
+  ): Promise<IteratorResult<any>> => {
+    let result: IteratorResult<any>;
+    try {
+      result = await hooks.runInContext(advance);
+    } catch (error) {
+      tracker.fail(error);
+      throw error;
+    }
+    return tracker.record(result);
+  };
+
+  // The wrapper is its own iterator, like a real generator, so both `for await` and
+  // direct `gen.next()` / `gen.return()` / `gen.throw()` calls keep working.
+  const wrapped = {
+    next: (...args: [] | [any]) => step(() => source.next(...args)),
+    return: (value?: any) => step(() => source.return(value)),
+    throw: (error?: any) => step(() => source.throw(error)),
+    [Symbol.asyncIterator]() {
+      return wrapped;
+    },
+  };
+  return wrapped as unknown as AsyncGenerator<any>;
+}
+
+/**
+ * Sync-generator counterpart of {@link traceAsyncGenerator}.
+ */
+function traceGenerator(
+  source: Generator<any>,
+  hooks: StreamHooks
+): Generator<any> {
+  const tracker = makeStreamTracker(hooks);
+  const step = (advance: () => IteratorResult<any>): IteratorResult<any> => {
+    let result: IteratorResult<any>;
+    try {
+      result = hooks.runInContext(advance);
+    } catch (error) {
+      tracker.fail(error);
+      throw error;
+    }
+    return tracker.record(result);
+  };
+
+  const wrapped = {
+    next: (...args: [] | [any]) => step(() => source.next(...args)),
+    return: (value?: any) => step(() => source.return(value)),
+    throw: (error?: any) => step(() => source.throw(error)),
+    [Symbol.iterator]() {
+      return wrapped;
+    },
+  };
+  return wrapped as unknown as Generator<any>;
+}
+
 function logSpan({
   name,
   parentSpan,
@@ -288,6 +455,22 @@ function executeTrack<T extends (...args: any[]) => any>(
 
               throw err;
             }
+          ) as ReturnType<T>;
+        }
+
+        // Generators: keep the span open until the caller finishes
+        // consuming them, instead of closing it now with an empty `{}` output.
+        if (isAsyncGenerator(result) || isGenerator(result)) {
+          const hooks: StreamHooks = {
+            span,
+            trace: currentTrace,
+            enrichSpan,
+            runInContext: (fn) => trackStorage.run({ span, trace }, fn),
+          };
+          return (
+            isAsyncGenerator(result)
+              ? traceAsyncGenerator(result, hooks)
+              : traceGenerator(result, hooks)
           ) as ReturnType<T>;
         }
 

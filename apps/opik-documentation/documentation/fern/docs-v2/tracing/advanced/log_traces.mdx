@@ -453,6 +453,12 @@ While decorators are most popular in Python, we also support them in our Typescr
         }
     ```
 
+        `track()` also works with generator functions (`function*` and `async function*`). The span
+        stays open until the caller finishes iterating, the yielded values are logged as the span
+        output, and an error thrown while iterating is recorded on the span and re-thrown. Stopping
+        early with `break` closes the span with the values yielded so far. A generator that is never
+        iterated never closes its span.
+
     </Tab>
     <Tab title="Python" value="python" language="python">
         You can add the `@track` decorator to any function in your application and track not just
