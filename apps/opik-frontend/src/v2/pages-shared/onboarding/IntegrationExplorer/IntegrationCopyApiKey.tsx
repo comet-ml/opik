@@ -1,13 +1,17 @@
 import React, { useState } from "react";
+import { ExternalLink } from "lucide-react";
 import ApiKeyCopyButton from "@/shared/ApiKeyCopyButton/ApiKeyCopyButton";
 import CodeHighlighter from "@/shared/CodeHighlighter/CodeHighlighter";
 import { SUPPORTED_LANGUAGE } from "@/constants/codeLanguage";
+import { Button } from "@/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@/ui/popover";
 import { OpikEvent } from "@/lib/analytics/tracking";
 import { useTrackOnboardingEvent } from "@/v2/pages-shared/onboarding/useOnboardingFlow";
 import { useIntegrationExplorer } from "./IntegrationExplorerContext";
 
 const SETUP_COMMAND = "uvx opik configure";
+const UV_INSTALL_URL =
+  "https://docs.astral.sh/uv/getting-started/installation/";
 
 const IntegrationCopyApiKey: React.FunctionComponent = () => {
   const { source } = useIntegrationExplorer();
@@ -37,6 +41,12 @@ const IntegrationCopyApiKey: React.FunctionComponent = () => {
             })
           }
         />
+        <Button variant="link" size="3xs" className="self-start px-0" asChild>
+          <a href={UV_INSTALL_URL} target="_blank" rel="noopener noreferrer">
+            Install uv
+            <ExternalLink className="ml-1 size-3 shrink-0" />
+          </a>
+        </Button>
         <div className="comet-body-s-accented">
           2. Paste your API key when it asks
         </div>
