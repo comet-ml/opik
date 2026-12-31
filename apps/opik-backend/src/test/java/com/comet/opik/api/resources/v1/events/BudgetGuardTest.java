@@ -8,13 +8,20 @@ import com.comet.opik.domain.evaluation.LlmUsageExtractor;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.google.genai.GoogleGenAiTokenUsage;
+import dev.langchain4j.model.googleai.GoogleAiGeminiTokenUsage;
 import dev.langchain4j.model.openai.OpenAiTokenUsage;
+import dev.langchain4j.model.output.TokenUsage;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import reactor.core.publisher.Mono;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -182,6 +189,44 @@ class BudgetGuardTest {
         guard.track(Mono.just(responseWith(1_000_000, 100_000))).block();
 
         assertThat(guard.spentUsd()).isEqualByComparingTo("2");
+    }
+
+    private static Stream<Arguments> chargesThinkingTokensOnce() {
+        return Stream.of(
+                Arguments.of("gemini", GoogleAiGeminiTokenUsage.builder()
+                        .inputTokenCount(1614).outputTokenCount(13).totalTokenCount(1943).thoughtsTokenCount(316)
+                        .build()),
+                Arguments.of("vertex-ai", GoogleGenAiTokenUsage.builder()
+                        .inputTokenCount(1614).outputTokenCount(13).totalTokenCount(1943).thoughtsTokenCount(316)
+                        .build()),
+                Arguments.of("openai", OpenAiTokenUsage.builder()
+                        .inputTokenCount(1614).outputTokenCount(329).totalTokenCount(1943)
+                        .outputTokensDetails(OpenAiTokenUsage.OutputTokensDetails.builder()
+                                .reasoningTokens(316)
+                                .build())
+                        .build()));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource
+    void chargesThinkingTokensOnce(String provider, TokenUsage tokenUsage) {
+        var modelName = RandomStringUtils.secure().nextAlphanumeric(32);
+        var priceLayers = PriceLayers.of(RandomStringUtils.secure().nextAlphanumeric(10), 1,
+                List.of(CustomModelPrice.builder()
+                        .modelName(modelName)
+                        .provider(provider)
+                        .kind(CustomModelPrice.Kind.FIXED)
+                        .inputPerMillion(new BigDecimal("2.22"))
+                        .outputPerMillion(new BigDecimal("22.2"))
+                        .build()));
+        var guard = BudgetGuard.create(new BigDecimal("0.01"), modelName, factoryFor(modelName, provider),
+                priceLayers);
+        var response = ChatResponse.builder().aiMessage(AiMessage.from("ok")).tokenUsage(tokenUsage).build();
+
+        guard.track(Mono.just(response)).block();
+
+        assertThat(guard.spentUsd()).isEqualByComparingTo("0.01088688");
+        assertThat(guard.shouldWrapUp()).isTrue();
     }
 
     @Test

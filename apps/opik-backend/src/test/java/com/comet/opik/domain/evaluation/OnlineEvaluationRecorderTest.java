@@ -169,6 +169,20 @@ class OnlineEvaluationRecorderTest {
     }
 
     @Test
+    void capturesGeminiThinkingTokensInSpanUsage() {
+        stubSpanWrites();
+        var usage = GoogleAiGeminiTokenUsage.builder()
+                .inputTokenCount(1614).outputTokenCount(13).totalTokenCount(1943).thoughtsTokenCount(316)
+                .build();
+
+        recorder().recordLlmCall(request(), Mono.just(responseWith(usage))).block();
+
+        assertThat(capturedSpan().usage()).isEqualTo(Map.of(
+                "prompt_tokens", 1614, "completion_tokens", 329, "total_tokens", 1943,
+                "completion_tokens_details.reasoning_tokens", 316));
+    }
+
+    @Test
     void omitsCacheKeysWhenProviderReportsNone() {
         stubSpanWrites();
         var usage = AnthropicTokenUsage.builder().inputTokenCount(10).outputTokenCount(5).build();

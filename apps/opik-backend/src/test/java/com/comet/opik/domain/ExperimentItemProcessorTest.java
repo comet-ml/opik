@@ -11,13 +11,19 @@ import com.comet.opik.api.Span;
 import com.comet.opik.api.TemplateStructure;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.events.ExperimentItemToProcess;
+import com.comet.opik.domain.cost.CostService;
+import com.comet.opik.domain.cost.CustomModelPrice;
+import com.comet.opik.domain.cost.PriceLayers;
+import com.comet.opik.domain.cost.PriceLookupCaller;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.template.MustacheParser;
+import com.comet.opik.infrastructure.llm.ChatCompletionUsage;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.IntNode;
 import com.fasterxml.jackson.databind.node.TextNode;
+import dev.langchain4j.model.googleai.GoogleAiGeminiTokenUsage;
 import dev.langchain4j.model.openai.internal.chat.AssistantMessage;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionChoice;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
@@ -37,6 +43,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Mono;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -423,6 +430,55 @@ class ExperimentItemProcessorTest {
                     "original_usage.prompt_tokens_details.cached_tokens", 200,
                     "original_usage.prompt_tokens_details.cache_write_tokens", 50,
                     "original_usage.completion_tokens_details.reasoning_tokens", 40));
+        }
+
+        @Test
+        void processBillsGeminisThinkingTokensAsOutput() {
+            var model = RandomStringUtils.secure().nextAlphanumeric(32);
+            var prompt = buildPrompt("gpt-4", "user", "Hello");
+            var datasetItem = buildDatasetItem(UUID.randomUUID(), Map.of());
+            var response = ChatCompletionResponse.builder()
+                    .choices(List.of(ChatCompletionChoice.builder()
+                            .message(AssistantMessage.builder().content("response").build())
+                            .build()))
+                    .usage(ChatCompletionUsage.of(GoogleAiGeminiTokenUsage.builder()
+                            .inputTokenCount(8)
+                            .outputTokenCount(1)
+                            .thoughtsTokenCount(122)
+                            .totalTokenCount(131)
+                            .build()))
+                    .build();
+            var priceLayers = PriceLayers.of(RandomStringUtils.secure().nextAlphanumeric(10), 1,
+                    List.of(CustomModelPrice.builder()
+                            .modelName(model)
+                            .provider("gemini")
+                            .kind(CustomModelPrice.Kind.FIXED)
+                            .inputPerMillion(new BigDecimal("2.22"))
+                            .outputPerMillion(new BigDecimal("22.2"))
+                            .build()));
+
+            stubCommonMocks();
+            when(chatCompletionService.create(any(ChatCompletionRequest.class), eq(WORKSPACE_ID)))
+                    .thenReturn(response);
+
+            processor.process(buildMessage(prompt, datasetItem, UUID.randomUUID(), UUID.randomUUID(), null,
+                    PROJECT_NAME, WORKSPACE_ID, USER_NAME)).block();
+
+            var captor = ArgumentCaptor.forClass(Span.class);
+            verify(spanService).create(captor.capture());
+            var actualUsage = captor.getValue().usage();
+            var actualCost = CostService.price(model, "gemini", actualUsage, null, priceLayers,
+                    PriceLookupCaller.SPAN).cost();
+
+            assertThat(actualUsage).isEqualTo(Map.of(
+                    "prompt_tokens", 8,
+                    "completion_tokens", 123,
+                    "total_tokens", 131,
+                    "original_usage.prompt_tokens", 8,
+                    "original_usage.completion_tokens", 123,
+                    "original_usage.total_tokens", 131,
+                    "original_usage.completion_tokens_details.reasoning_tokens", 122));
+            assertThat(actualCost).isEqualByComparingTo("0.00274836");
         }
 
         @Test
