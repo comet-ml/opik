@@ -41,7 +41,7 @@ describe("IntegrationCopyApiKey", () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(cleanup);
 
-  it("copies the key, then shows the commands and the key again", () => {
+  it("copies the key, then shows the setup command and the key again", () => {
     renderButton("test-api-key");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
@@ -55,7 +55,7 @@ describe("IntegrationCopyApiKey", () => {
 
     const panel = within(screen.getByRole("dialog"));
     fireEvent.click(panel.getAllByRole("button")[0]);
-    expect(copy).toHaveBeenLastCalledWith("pip install opik\nopik configure");
+    expect(copy).toHaveBeenLastCalledWith("uvx opik configure");
     expect(trackEvent).toHaveBeenLastCalledWith(
       "opik_onboarding_setup_copied",
       expect.objectContaining({ location: "get-started" }),
