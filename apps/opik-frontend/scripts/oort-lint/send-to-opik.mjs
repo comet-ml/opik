@@ -2,6 +2,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { v7 as uuidv7 } from "uuid";
+import { refreshTables } from "./drift-tables.mjs";
 import {
   CHECKS,
   MIN_PLACES_FOR_RATE,
@@ -163,7 +164,7 @@ export async function send(
     }
     const alreadySaved =
       attempt > 1 && request.method === "POST" && response?.status === 409;
-    if (response?.ok || alreadySaved) return;
+    if (response?.ok || alreadySaved) return response;
     if (response && (response.status < 500 || last)) {
       throw new Error(
         `${request.method} ${route} failed with ${response.status}: ${await response.text()}`,
@@ -214,6 +215,18 @@ export async function main(argv, env) {
   console.log(
     `Oort drift report sent to Opik project "${config.projectName}" as trace ${id}.`,
   );
+  // The report is saved by now. Failing here would invite a re-run, and that
+  // would save it twice.
+  try {
+    await refreshTables(report, config.projectName, async (route, request) =>
+      (await send(config, route, request)).json(),
+    );
+    console.log("Updated the tables on the dashboards.");
+  } catch (error) {
+    console.log(
+      `::warning title=Dashboard tables not updated::${error.message}`,
+    );
+  }
   return 0;
 }
 

@@ -25,6 +25,15 @@ const found = (
   ...code,
 });
 
+const dashboard = (id: string, title: string, heading: string) => ({
+  id,
+  config: {
+    sections: [
+      { widgets: [{ title, config: { content: `| ${heading} |\n| --- |` } }] },
+    ],
+  },
+});
+
 const report = buildReport({
   sha: "c44610e38f",
   date: "2026-12-23",
@@ -214,7 +223,9 @@ describe("main", () => {
       string,
       { method: string; body: string; headers: Record<string, string> },
     ][];
-    expect(calls.map(([url, { method }]) => `${method} ${url}`)).toEqual([
+    expect(
+      calls.slice(0, 2).map(([url, { method }]) => `${method} ${url}`),
+    ).toEqual([
       "POST https://opik.test/api/v1/private/traces",
       "PUT https://opik.test/api/v1/private/traces/feedback-scores",
     ]);
@@ -228,6 +239,40 @@ describe("main", () => {
     expect(trace.project_name).toBe("drift");
     expect(scores).toEqual(
       buildScores(report, { id: trace.id, projectName: "drift" }),
+    );
+  });
+
+  it("updates the dashboard tables after the report, and only warns when that fails", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const env = { OPIK_API_KEY: "key", OPIK_WORKSPACE: "ws" };
+    const answer = (url: string) => {
+      if (url.endsWith("/projects/retrieve")) return { id: "p" };
+      if (url.includes("project_id=p")) return { content: dashboards };
+      return {};
+    };
+    let dashboards = [
+      dashboard(
+        "d1",
+        "Where most of them are",
+        "Part of Opik | Places on 1 Dec 2026",
+      ),
+      dashboard("d2", "Folders with the most", "Folder | Places on 1 Dec 2026"),
+    ];
+    const fetch = vi.fn(async (url: string) => Response.json(answer(url)));
+    vi.stubGlobal("fetch", fetch);
+
+    expect(await main([file], env)).toBe(0);
+    expect(
+      fetch.mock.calls.slice(-2).map(([url]) => url.split("/").at(-1)),
+    ).toEqual(["d1", "d2"]);
+    expect(log).toHaveBeenLastCalledWith(
+      "Updated the tables on the dashboards.",
+    );
+
+    dashboards = [];
+    expect(await main([file], env)).toBe(0);
+    expect(log).toHaveBeenLastCalledWith(
+      '::warning title=Dashboard tables not updated::no dashboard has a table called "Where most of them are" or "Folders with the most"',
     );
   });
 
@@ -323,7 +368,9 @@ describe("send", () => {
     const create = { method: "POST", body: "{}" };
 
     answers(503, 409);
-    await expect(send(config, "/r", create, 0)).resolves.toBeUndefined();
+    await expect(send(config, "/r", create, 0)).resolves.toMatchObject({
+      status: 409,
+    });
     answers(409);
     await expect(send(config, "/r", create, 0)).rejects.toThrow("409");
     answers(503, 409);
