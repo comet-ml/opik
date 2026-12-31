@@ -13,6 +13,7 @@ from typing import (
 from typing_extensions import override
 
 import aisuite.framework as aisuite_chat_completion
+import openai
 from openai.types.chat import chat_completion as openai_chat_completion
 import pydantic
 
@@ -20,8 +21,12 @@ import opik.dict_utils as dict_utils
 import opik.llm_usage as llm_usage
 from opik.api_objects import span
 from opik.decorator import arguments_helpers, base_track_decorator
+from opik.integrations import _stream_wrappers as stream_wrappers
+from opik.integrations.openai import stream_patchers as openai_stream_patchers
 from opik.types import LLMProvider
 from opik.integrations import _credential_arguments
+
+from . import chat_completion_chunks_aggregator
 
 LOGGER = logging.getLogger(__name__)
 
@@ -112,6 +117,7 @@ class AISuiteTrackDecorator(base_track_decorator.BaseTrackDecorator):
             (
                 openai_chat_completion.ChatCompletion,  # openai
                 aisuite_chat_completion.ChatCompletionResponse,  # non-openai
+                chat_completion_chunks_aggregator.ChatCompletionChunksAggregated,
             ),
         )
 
@@ -166,6 +172,19 @@ class AISuiteTrackDecorator(base_track_decorator.BaseTrackDecorator):
 
             output = {"choices": choices}
 
+        elif isinstance(
+            output, chat_completion_chunks_aggregator.ChatCompletionChunksAggregated
+        ):
+            if output.usage is not None:
+                usage = llm_usage.try_build_opik_usage_or_log_error(
+                    provider=LLMProvider.OPENAI,
+                    usage=output.usage,
+                    logger=LOGGER,
+                    error_message="Failed to log token usage from aisuite stream",
+                )
+            model = output.model
+            output = {"choices": output.choices}
+
         result = arguments_helpers.EndSpanParameters(
             output=output,
             usage=usage,
@@ -182,4 +201,42 @@ class AISuiteTrackDecorator(base_track_decorator.BaseTrackDecorator):
         capture_output: bool,
         generations_aggregator: Optional[Callable[[List[Any]], str]],
     ) -> Optional[Union[Generator, AsyncGenerator]]:
-        return super()._streams_handler(output, capture_output, generations_aggregator)
+        assert generations_aggregator is not None, (
+            "AISuite decorator will always get aggregator function as input"
+        )
+
+        # aisuite 0.1.x returns openai's Stream: patch it in place to keep its type.
+        if isinstance(output, openai.Stream):
+            span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
+            return openai_stream_patchers.patch_sync_stream(
+                stream=output,
+                span_to_end=span_to_end,
+                trace_to_end=trace_to_end,
+                generations_aggregator=generations_aggregator,
+                finally_callback=self._after_call,
+            )
+
+        # aisuite 0.2.0+ returns a generator; a plain response has no __next__.
+        if hasattr(output, "__anext__"):
+            span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
+            return stream_wrappers.wrap_async_stream(
+                stream=output,
+                span_to_end=span_to_end,
+                trace_to_end=trace_to_end,
+                generations_aggregator=generations_aggregator,
+                finally_callback=self._after_call,
+            )
+
+        if hasattr(output, "__next__"):
+            span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
+            return stream_wrappers.wrap_sync_stream(
+                stream=output,
+                span_to_end=span_to_end,
+                trace_to_end=trace_to_end,
+                generations_aggregator=generations_aggregator,
+                finally_callback=self._after_call,
+            )
+
+        NOT_A_STREAM = None
+
+        return NOT_A_STREAM
