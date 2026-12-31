@@ -167,6 +167,27 @@ def test_normalize_layout__enforces_minimum_dimensions():
     assert normalized[0].h == layout.MIN_WIDGET_HEIGHT
 
 
+def test_normalize_layout__minimum_width_raise_pulls_x_back_inside_grid():
+    # The stored width (1) is below the widget minimum (2), so normalization
+    # widens the item; x must be clamped against the widened width, otherwise
+    # the right edge lands at 7 on a 6-column grid.
+    widgets = [{"id": "w1", "type": WidgetType.PROJECT_METRICS.value}]
+    normalized = layout.normalize_layout([_item("w1", 5, 0, 1, 4)], widgets)
+    assert normalized[0].w == 2
+    assert normalized[0].x == 4
+    assert normalized[0].x + normalized[0].w <= layout.GRID_COLUMNS
+
+
+def test_normalize_layout__zero_width_at_right_edge_stays_inside_grid():
+    normalized = layout.normalize_layout([_item("w1", 6, 0, 0, 3)])
+    assert normalized[0].w == layout.MIN_WIDGET_WIDTH
+    assert normalized[0].x + normalized[0].w <= layout.GRID_COLUMNS
+
+
+def test_get_column_heights__negative_x_does_not_wrap_to_last_column():
+    assert layout.get_column_heights([_item("w1", -1, 0, 2, 3)]) == [3, 0, 0, 0, 0, 0]
+
+
 def test_normalize_layout__applies_widget_specific_constraints():
     widgets = [{"id": "w1", "type": WidgetType.PROJECT_METRICS.value}]
     normalized = layout.normalize_layout([_item("w1", 0, 0, 1, 2)], widgets)
