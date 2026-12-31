@@ -83,8 +83,7 @@ export type EvaluationScoreResult = {
    * `name` equals {@link TASK_ERROR_SCORE_NAME}, a reserved name user-defined
    * metrics should never produce) or when the metric itself failed (then
    * `name` is the metric's name and `reason` holds the error message).
-   * Failed scores are excluded from averages. The ones the engine records for
-   * a thrown task or metric are also not logged on the trace.
+   * Failed scores are excluded from averages and are not logged on the trace.
    */
   scoringFailed?: boolean;
 
