@@ -22,5 +22,18 @@
     "oort/vague-error": "error",
     "oort/light-slate-text": "error",
     "oort/wrong-term": "error"
-  }
+  },
+  "overrides": [
+    {
+      "files": [
+        "src/constants/colorVariants.ts",
+        "src/lib/charts/chartTokens.ts",
+        "src/lib/terminalOutput.ts",
+        "src/shared/EnvironmentLabel/helpers.ts"
+      ],
+      "rules": {
+        "oort/hex-color": "off"
+      }
+    }
+  ]
 }
