@@ -127,7 +127,10 @@ class ExportManifest:
         return row[0] if row else None
 
     def get_project_cutoff(self) -> Optional[str]:
-        # Legacy last_exported_at can come from a limited or filtered export.
+        """Return the ISO 8601 project cutoff or ``None`` if a full scan is needed.
+
+        Legacy ``last_exported_at`` values may come from limited or filtered runs.
+        """
         row = self._conn.execute(
             "SELECT value FROM status WHERE key = 'project_cutoff'"
         ).fetchone()
@@ -150,7 +153,12 @@ class ExportManifest:
             )
 
     def complete(self, export_start_time: str, *, covers_project: bool = False) -> None:
-        """Finish the run, preserving the previous project cutoff on partial exports."""
+        """Record the ISO 8601 ``export_start_time`` as ``last_exported_at``.
+
+        Only ``covers_project=True`` advances the project cutoff to that time.
+        Using the start time keeps traces created during the export in the
+        next incremental scan.
+        """
         self._flush()
         with self._conn:
             self._conn.execute(
