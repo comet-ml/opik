@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  areaName,
   areaOf,
   buildReport,
   lookalikeKind,
   splitKept,
   toMarkdown,
+  toProductSummary,
 } from "./oort-report.mjs";
 
 describe("areaOf", () => {
@@ -219,21 +221,83 @@ describe("buildReport", () => {
   });
 });
 
+const busyReport = () =>
+  buildReport({
+    sha: "c44610e38f0000000000000000000000000000ab",
+    date: "2026-12-23",
+    problems: [
+      ...Array(30).fill(
+        problem("src/v2/pages/SignalsPage/A.tsx", "light-slate-text"),
+      ),
+      ...Array(40).fill(
+        problem("src/v2/pages-shared/traces/C.tsx", "arbitrary-value"),
+      ),
+      ...Array(10).fill(problem("src/shared/E/E.tsx", "hex-color")),
+    ],
+    lineCounts: {
+      "src/v2/pages/SignalsPage/A.tsx": 1000,
+      "src/v2/pages-shared/traces/C.tsx": 8000,
+      "src/shared/E/E.tsx": 1000,
+    },
+  });
+
+describe("areaName", () => {
+  it("uses the name people see in the app, or a readable folder name", () => {
+    expect(areaName("SignalsPage")).toBe("Diagnostics");
+    expect(areaName("TopicsPage")).toBe("Topics");
+    expect(areaName("OnlineEvaluationPage")).toBe("Online evaluation");
+    expect(areaName("pages-shared/annotation-queues")).toBe(
+      "Annotation queues, shared parts",
+    );
+  });
+});
+
+describe("toProductSummary", () => {
+  it("says what the number means and which parts stand out for their size", () => {
+    const summary = toProductSummary(busyReport());
+    expect(summary).toContain(
+      "**80 places in Opik don't follow our design system.** They are not bugs.",
+    );
+    expect(summary).toContain("**That is 8 per 1,000 lines of code.**");
+    expect(summary).toContain("- **30** pale grey texts and icons");
+    expect(summary).toContain(
+      "- **Diagnostics:** 30 places, 3.8 times the average",
+    );
+    expect(summary).not.toContain("Trace lists and details");
+  });
+
+  it("leaves out empty sections", () => {
+    const summary = toProductSummary(sampleReport());
+    expect(summary).not.toContain("What users can notice");
+    expect(summary).not.toContain("the most for their size");
+  });
+
+  it("uses no code names", () => {
+    expect(toProductSummary(busyReport())).not.toMatch(
+      /`|src\/|Page\b|pages-shared|light-slate|arbitrary|sha/,
+    );
+  });
+});
+
 describe("toMarkdown", () => {
-  it("states the total, each check, the top areas and the extras in plain words", () => {
-    const markdown = toMarkdown(sampleReport());
-    expect(markdown).toContain("2026-12-23, commit `c44610e38f`");
+  it("lists each kind, and the parts that are worst for their size first", () => {
+    const markdown = toMarkdown(busyReport());
+    expect(markdown).toContain("Checked on 23 Dec 2026.");
+    expect(markdown).toContain("| Hand-typed colors | 10 |");
     expect(markdown).toContain(
-      "**6 places** in the code don't follow the design system",
+      "| Diagnostics | 30 | 30 | 3.8× |\n| Trace lists and details | 40 | 5 | 0.6× |\n",
     );
-    expect(markdown).toContain("about **3 per 1,000 lines**");
-    expect(markdown).toContain("| Hand-typed colors | 1 |");
-    expect(markdown).toContain("| SignalsPage | 3 | 15 |");
-    expect(markdown).toContain(
-      "3 uses of components on their way out (Loader 2, Sheet 1)",
+    expect(markdown).not.toContain("| E, shared parts |");
+  });
+
+  it("keeps the details for engineers in the last section", () => {
+    const [, engineers] = toMarkdown(sampleReport()).split(
+      "### For the frontend team",
     );
-    expect(markdown).toContain(
-      "Kept on purpose with an `oort-ignore` comment, and not counted above: 1.",
-    );
+    expect(engineers).toContain("Commit `c44610e38f`");
+    expect(engineers).toContain("SignalsPage 3, pages-shared/traces 2");
+    expect(engineers).toContain("Old loaders and panels: Loader 2, Sheet 1.");
+    expect(engineers).toContain("2 badges, tags, chips or pills, and 1 cards");
+    expect(engineers).toContain("comment, not counted above: 1.");
   });
 });

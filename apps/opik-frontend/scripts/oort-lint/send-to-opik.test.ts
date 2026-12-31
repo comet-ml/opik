@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CHECKS } from "./oort-report.mjs";
+import { CHECKS, toProductSummary } from "./oort-report.mjs";
 import {
   buildScores,
   buildTrace,
@@ -24,6 +24,7 @@ const report = {
     "hex-color": 1,
     "arbitrary-value": 3,
   },
+  top_areas_by_rate: [],
   outgoing: { total: 2, by_component: { Loader: 2 } },
   removed: { total: 0, by_component: {} },
   lookalike_files: { total: 5, pill_like: [], wrappers: [] },
@@ -54,7 +55,7 @@ describe("settings", () => {
 });
 
 describe("buildTrace", () => {
-  it("logs the commit as input and the whole report as output", () => {
+  it("shows a readable summary and keeps the whole report as metadata", () => {
     const trace = buildTrace(report, {
       id: "trace-id",
       projectName: "oort-drift",
@@ -63,13 +64,16 @@ describe("buildTrace", () => {
     expect(trace).toMatchObject({
       id: "trace-id",
       project_name: "oort-drift",
-      name: "oort-drift",
+      name: "Design drift check",
       start_time: "2026-12-23T06:00:00.000Z",
       end_time: "2026-12-23T06:00:00.000Z",
-      input: { sha: "c44610e38f", date: "2026-12-23" },
+      input: {
+        question: "How well did Opik follow its design system on 23 Dec 2026?",
+      },
+      output: { answer: toProductSummary(report) },
       tags: ["oort-drift", "oort-lint-v1"],
     });
-    expect(trace.output).toBe(report);
+    expect(trace.metadata).toBe(report);
   });
 });
 
@@ -80,19 +84,15 @@ describe("buildScores", () => {
       projectName: "oort-drift",
     });
     expect(Object.fromEntries(scores.map((s) => [s.name, s.value]))).toEqual({
-      "Total problems": 4,
-      "Per 1000 lines": 4,
+      "Design mismatches": 4,
+      "Mismatch rate": 4,
       "One-off sizes": 3,
       "Low-contrast text": 0,
       "Hand-built controls": 0,
-      "Vague errors": 0,
-      "Old components": 0,
+      "Vague error titles": 0,
+      "Old loaders/panels": 0,
       "Hand-typed colors": 1,
       "Wrong words": 0,
-      "Browser pop-ups": 0,
-      "Removed components": 0,
-      "Possible copies": 5,
-      "Kept on purpose": 1,
     });
     expect(
       scores.every(
@@ -111,7 +111,9 @@ describe("score reasons", () => {
       id: "trace-id",
       projectName: "oort-drift",
     }).map((s) => s.reason);
-    expect(reasons.every((reason) => reason?.endsWith("."))).toBe(true);
+    expect(
+      reasons.every((reason) => reason.endsWith(". Lower is better.")),
+    ).toBe(true);
     expect(new Set(reasons).size).toBe(reasons.length);
   });
 });

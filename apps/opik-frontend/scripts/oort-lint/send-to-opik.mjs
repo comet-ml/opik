@@ -2,7 +2,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { v7 as uuidv7 } from "uuid";
-import { CHECKS } from "./oort-report.mjs";
+import { CHECKS, readableDate, toProductSummary } from "./oort-report.mjs";
 
 const DEFAULT_URL = "https://www.comet.com/opik/api";
 const DEFAULT_PROJECT = "oort-drift";
@@ -21,35 +21,25 @@ export function settings(env) {
 export function scoresOf(report) {
   return [
     {
-      name: "Total problems",
+      name: "Design mismatches",
       value: report.total,
       reason:
-        "All kinds of problems added up. Lower is better. A problem is a place in the code that doesn't follow our design system.",
+        "Places that don't follow our design system. Not bugs. Each one counts as 1, so an unusual width counts as much as text that is hard to read.",
     },
     {
-      name: "Per 1000 lines",
+      name: "Mismatch rate",
       value: report.per_1k_lines,
       reason:
-        "The best number to follow over time. Lower is better. It's the total compared with the size of the code, because Opik keeps growing.",
+        "Design mismatches per 1,000 lines of code. This is the number to follow, because the total also grows when Opik grows.",
     },
-    ...CHECKS.map(({ check, label, means }) => ({
-      name: label,
-      value: report.totals[check],
-      reason: means,
-    })),
-    {
-      name: "Possible copies",
-      value: report.lookalike_files.total,
-      reason:
-        "Files that may copy a shared badge, card or dialog. Some may be fine, so they are not part of the total.",
-    },
-    {
-      name: "Kept on purpose",
-      value: report.kept_on_purpose.total,
-      reason:
-        "Rules broken on purpose, with the reason written down. Not part of the total.",
-    },
-  ];
+    ...CHECKS.filter(({ summaryOnly }) => !summaryOnly).map(
+      ({ check, label, means }) => ({
+        name: label,
+        value: report.totals[check],
+        reason: means,
+      }),
+    ),
+  ].map((score) => ({ ...score, reason: `${score.reason} Lower is better.` }));
 }
 
 export function buildTrace(report, { id, projectName, now }) {
@@ -57,16 +47,16 @@ export function buildTrace(report, { id, projectName, now }) {
   return {
     id,
     project_name: projectName,
-    name: "oort-drift",
+    name: "Design drift check",
     start_time: time,
     end_time: time,
-    input: { sha: report.sha, date: report.date },
-    output: report,
-    metadata: {
-      method: report.method,
-      files_checked: report.files_checked,
-      lines_checked: report.lines_checked,
+    // Opik shows fields with these two names as formatted text. Anything else
+    // shows up as raw data.
+    input: {
+      question: `How well did Opik follow its design system on ${readableDate(report.date)}?`,
     },
+    output: { answer: toProductSummary(report) },
+    metadata: report,
     tags: ["oort-drift", report.method],
   };
 }

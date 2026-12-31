@@ -16,37 +16,42 @@ import {
 // counting changes, or the chart shows a jump that no code change caused.
 export const METHOD = "oort-lint-v1";
 const TOP_AREAS = 15;
+const MIN_PLACES_FOR_RATE = 25;
+const STANDS_OUT = 1.5;
 
 export const CHECKS = [
   {
     check: "arbitrary-value",
     label: "One-off sizes",
     means:
-      "Sizes picked by hand, so screens don't quite match. Example: a box exactly 312 pixels wide.",
+      "Mostly sizes set by hand instead of a standard one. Example: a box exactly 312 pixels wide. One is hard to notice, but many together make screens look uneven.",
   },
   {
     check: "light-slate-text",
     label: "Low-contrast text",
     means:
-      "Grey text that is too light for some people to read. We have a darker grey for this.",
+      "Pale grey text and icons, hard to see in light mode. We have a darker grey for this.",
+    noticed: "pale grey texts and icons that are hard to see in light mode",
   },
   {
     check: "raw-element",
     label: "Hand-built controls",
     means:
-      "Buttons and tables that don't use our shared ones. They can look and work differently, and they miss future design updates.",
+      "Buttons and a few tables that aren't our shared ones. They can look and work differently, and they miss future design updates.",
+    noticed: "buttons and tables that can look or work differently",
   },
   {
     check: "vague-error",
-    label: "Vague errors",
+    label: "Vague error titles",
     means:
-      "Errors that don't say what failed or what to do. Example: 'Something went wrong'.",
+      "Errors with a title that says nothing, mostly 'Error'. The details are usually in the line below, but the title should say what failed.",
+    noticed: "error messages with a title that says nothing",
   },
   {
     check: "outgoing-component",
-    label: "Old components",
+    label: "Old loaders/panels",
     means:
-      "Old loaders, side panels and dialogs we're replacing. New screens should use the new ones.",
+      "Loading spinners and side panels we're replacing. They still work, but new screens should use the new ones.",
   },
   {
     check: "hex-color",
@@ -58,19 +63,44 @@ export const CHECKS = [
     check: "wrong-term",
     label: "Wrong words",
     means:
-      "Labels with an old or wrong name. Example: 'Agent insights' instead of 'Diagnostics'.",
+      "Wording that breaks our rules, like 'NA' for 'N/A'. Also old names, like 'Agent Insights' for 'Diagnostics'.",
   },
   {
     check: "browser-dialog",
     label: "Browser pop-ups",
     means: "Plain browser pop-ups instead of an Opik dialog.",
+    summaryOnly: true,
   },
   {
     check: "removed-component",
     label: "Removed components",
-    means: "Components we stopped using. This should stay at 0.",
+    means: "Parts we stopped using. This should stay at 0.",
+    summaryOnly: true,
   },
 ];
+
+const AREA_NAMES = {
+  AgentRunnerPage: "Agent playground",
+  SignalsPage: "Diagnostics",
+  "pages-shared/llm": "Prompt and model editors",
+  "pages-shared/traces": "Trace lists and details",
+  "plugins/comet": "Cloud-only parts",
+  "shared/filter-chips": "Filters",
+  "v2/layout": "Side menu and page frame",
+};
+
+export function areaName(area) {
+  if (AREA_NAMES[area]) return AREA_NAMES[area];
+  const words = area
+    .split("/")
+    .pop()
+    .replace(/Page$/, "")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replaceAll("-", " ")
+    .toLowerCase();
+  const name = words.charAt(0).toUpperCase() + words.slice(1);
+  return area.includes("shared/") ? `${name}, shared parts` : name;
+}
 
 export function areaOf(file) {
   const parts = file.split("/");
@@ -171,6 +201,10 @@ export function buildReport({
     totals,
     areas_with_hits: ranked.length,
     top_areas: ranked.slice(0, TOP_AREAS),
+    top_areas_by_rate: ranked
+      .filter(({ hits }) => hits >= MIN_PLACES_FOR_RATE)
+      .sort((a, b) => b.per_1k_lines - a.per_1k_lines)
+      .slice(0, 10),
     outgoing: {
       total: outgoing.length,
       by_component: countBy(outgoing, componentOf),
@@ -194,46 +228,103 @@ export function buildReport({
 
 const number = (n) => n.toLocaleString("en-US");
 
+export const readableDate = (date) =>
+  new Date(date).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+const comparedWithAverage = (area, report) =>
+  area.per_1k_lines / report.per_1k_lines;
+
+function overview(report) {
+  const noticed = CHECKS.filter(
+    ({ check, noticed }) => noticed && report.totals[check],
+  ).map(
+    ({ check, noticed }) => `- **${number(report.totals[check])}** ${noticed}`,
+  );
+  return [
+    `**${number(report.total)} places in Opik don't follow our design system.** They are not bugs. Many are small, such as a box with an unusual width.`,
+    "",
+    `**That is ${report.per_1k_lines} per 1,000 lines of code.** This is the number to follow, because the total also grows when Opik grows. Lower is better. There is no target yet.`,
+    ...(noticed.length
+      ? ["", "**What users can notice**", "", ...noticed]
+      : []),
+  ];
+}
+
+export function toProductSummary(report) {
+  const standOut = report.top_areas_by_rate
+    .filter((area) => comparedWithAverage(area, report) >= STANDS_OUT)
+    .slice(0, 3)
+    .map(
+      (area) =>
+        `- **${areaName(area.area)}:** ${number(area.hits)} places, ${comparedWithAverage(area, report).toFixed(1)} times the average`,
+    );
+  return [
+    ...overview(report),
+    ...(standOut.length
+      ? ["", "**Parts of Opik with the most for their size**", "", ...standOut]
+      : []),
+    "",
+    "**Is it getting better?** One check can't tell. Compare the Mismatch rate score with earlier checks.",
+    "",
+    "The Feedback scores tab has every number, with an explanation.",
+  ].join("\n");
+}
+
 export function toMarkdown(report) {
   const rows = CHECKS.map(
     ({ check, label, means }) =>
       `| ${label} | ${number(report.totals[check])} | ${means} |`,
   );
-  const areas = report.top_areas
+  const areas = report.top_areas_by_rate.map(
+    (area) =>
+      `| ${areaName(area.area)} | ${number(area.hits)} | ${area.per_1k_lines} | ${comparedWithAverage(area, report).toFixed(1)}× |`,
+  );
+  const folders = report.top_areas
     .slice(0, 10)
-    .map(
-      ({ area, hits, per_1k_lines }) =>
-        `| ${area} | ${number(hits)} | ${per_1k_lines} |`,
-    );
+    .map(({ area, hits }) => `${area} ${number(hits)}`)
+    .join(", ");
   const outgoing = Object.entries(report.outgoing.by_component)
     .sort((a, b) => b[1] - a[1])
     .map(([name, n]) => `${name} ${n}`)
     .join(", ");
   return [
-    "## Design drift on main",
+    "## Design drift in Opik",
     "",
-    `${report.date}, commit \`${report.sha.slice(0, 10)}\`. Counted with Oort's design checks on the frontend code, leaving out the base components in \`src/ui\`, tests and stories.`,
+    `Checked on ${readableDate(report.date)}.`,
     "",
-    `**${number(report.total)} places** in the code don't follow the design system: about **${report.per_1k_lines} per 1,000 lines** of code.`,
+    ...overview(report),
     "",
-    "| What | Places | What it means |",
+    "### All kinds",
+    "",
+    "| Kind | Places | What it means |",
     "| --- | ---: | --- |",
     ...rows,
     "",
-    "### Where it is",
+    ...(areas.length
+      ? [
+          "### Where it is",
+          "",
+          `Parts of Opik with at least ${MIN_PLACES_FOR_RATE} places, the most for their size first.`,
+          "",
+          "| Part of Opik | Places | Per 1,000 lines | Compared with average |",
+          "| --- | ---: | ---: | ---: |",
+          ...areas,
+          "",
+        ]
+      : []),
+    "### For the frontend team",
     "",
-    "| Area | Places | Per 1,000 lines |",
-    "| --- | ---: | ---: |",
-    ...areas,
-    "",
-    "### Also",
-    "",
-    `- ${report.lookalike_files.pill_like.length} badge, tag, chip or pill components that use no shared one. Oort plans one Tag, one Chip and one Badge.`,
-    `- ${report.lookalike_files.wrappers.length} card, button or dialog components that use no shared one.`,
-    `- ${report.outgoing.total} uses of components on their way out${outgoing ? ` (${outgoing})` : ""}.`,
-    `- Kept on purpose with an \`oort-ignore\` comment, and not counted above: ${report.kept_on_purpose.total}.`,
-    "",
-    "Each check and its fix: `.agents/skills/oort/checks.md`.",
+    `- Commit \`${report.sha.slice(0, 10)}\`. Base components in \`src/ui\`, tests and stories are left out.`,
+    ...(folders ? [`- Folders with the most places: ${folders}.`] : []),
+    ...(outgoing ? [`- Old loaders and panels: ${outgoing}.`] : []),
+    `- Possible copies of shared components, not counted above: ${report.lookalike_files.pill_like.length} badges, tags, chips or pills, and ${report.lookalike_files.wrappers.length} cards, buttons or dialogs.`,
+    `- Kept on purpose with an \`oort-ignore\` comment, not counted above: ${report.kept_on_purpose.total}.`,
+    "- Each check and its fix: `.agents/skills/oort/checks.md`.",
     "",
   ].join("\n");
 }
