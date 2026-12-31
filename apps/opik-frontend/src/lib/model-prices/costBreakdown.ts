@@ -145,6 +145,21 @@ const metadataCostOf = (metadata: unknown): number | undefined => {
   return Number.isFinite(total) ? total : undefined;
 };
 
+const amountOf = (value: unknown) =>
+  typeof value === "number" && value > 0 ? value : 0;
+
+// As the backend's OpenRouterReportedCost: with the customer's own provider key,
+// cost is only OpenRouter's fee and the provider bills the rest.
+const openRouterCostOf = (metadata: unknown): number => {
+  const usage = objectOf(objectOf(metadata)?.usage);
+  const charged = amountOf(usage?.cost);
+  if (usage?.is_byok !== true) return charged;
+  const upstream = amountOf(
+    objectOf(usage.cost_details)?.upstream_inference_cost,
+  );
+  return upstream ? charged + upstream : 0;
+};
+
 export const billedCostOf = (span: CostedSpan) =>
   typeof span.total_estimated_cost === "number" &&
   Number.isFinite(span.total_estimated_cost)
@@ -152,14 +167,17 @@ export const billedCostOf = (span: CostedSpan) =>
     : 0;
 
 // A plain version is also what every span estimated before Opik recorded its prices carries, so only a cost that
-// matches metadata.cost counts as sent by the app.
+// matches the one in the metadata counts as sent by the app.
 export const spanCostOrigin = (span: CostedSpan): CostOrigin => {
   const origin = parseCostVersion(span.total_estimated_cost_version);
   if (origin.kind !== "unrecorded") return origin;
-  const metadataCost = metadataCostOf(span.metadata);
-  return metadataCost !== undefined &&
-    metadataCost > 0 &&
-    costsMatch(metadataCost, billedCostOf(span))
+  const sentCosts = [
+    metadataCostOf(span.metadata) ?? 0,
+    openRouterCostOf(span.metadata),
+  ];
+  return sentCosts.some(
+    (cost) => cost > 0 && costsMatch(cost, billedCostOf(span)),
+  )
     ? { kind: "client" }
     : origin;
 };

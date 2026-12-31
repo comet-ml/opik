@@ -121,7 +121,8 @@ public class SpanDAO {
     /** Each metadata key pricing reads, by the column {@link #SELECT_PRICING_INPUTS_BY_IDS} extracts it into. */
     static final Map<String, String> PRICING_METADATA_COLUMNS = Map.of(
             CostService.METADATA_MODEL_KEY, "metadata_model",
-            CostService.METADATA_COST_KEY, "metadata_cost");
+            CostService.METADATA_COST_KEY, "metadata_cost",
+            CostService.METADATA_USAGE_KEY, "metadata_usage");
 
     private static final String SPAN_SEARCH_CLAUSE = """
             (ilike(id, :search_text)
@@ -2085,6 +2086,7 @@ public class SpanDAO {
                 usage,
                 JSONExtractRaw(metadata, 'model') AS metadata_model,
                 JSONExtractRaw(metadata, 'cost') AS metadata_cost,
+                JSONExtractRaw(metadata, 'usage') AS metadata_usage,
                 total_estimated_cost,
                 total_estimated_cost_version
             FROM spans

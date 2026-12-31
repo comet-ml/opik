@@ -121,6 +121,36 @@ describe("spanCostOrigin", () => {
   });
 });
 
+describe("spanCostOrigin of a cost OpenRouter reported", () => {
+  const originOf = (total_estimated_cost: number, usage: unknown) =>
+    spanCostOrigin(
+      span({
+        total_estimated_cost,
+        total_estimated_cost_version: "1.1",
+        metadata: { usage },
+      }),
+    ).kind;
+
+  it("treats the reported cost as sent by the app", () => {
+    expect(originOf(0.0321, { cost: 0.0321, is_byok: false })).toBe("client");
+    expect(originOf(0.0004, { cost: 0.0321, is_byok: false })).toBe(
+      "unrecorded",
+    );
+  });
+
+  it("adds the provider's bill to OpenRouter's fee on the customer's own key", () => {
+    const usage = {
+      cost: 0.002,
+      is_byok: true,
+      cost_details: { upstream_inference_cost: 0.04 },
+    };
+
+    expect(originOf(0.042, usage)).toBe("client");
+    expect(originOf(0.002, usage)).toBe("unrecorded");
+    expect(originOf(0.002, { cost: 0.002, is_byok: true })).toBe("unrecorded");
+  });
+});
+
 describe("costsMatch", () => {
   it("allows rounding but not a different price", () => {
     expect(costsMatch(0.0000108, 90 * 0.12 * 1e-6)).toBe(true);

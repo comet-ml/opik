@@ -468,6 +468,41 @@ class SpanOrganizationPricesTest {
         assertCost(span.id(), "2.50");
     }
 
+    private Span openRouterSpan(Trace trace, String usageInMetadata) {
+        return span("openai/gpt-4o", "openrouter.ai", ONE_MILLION_IN_100K_OUT).toBuilder()
+                .projectName(trace.projectName())
+                .traceId(trace.id())
+                .parentSpanId(null)
+                .metadata(JsonUtils.getJsonNodeFromString("{\"usage\": %s}".formatted(usageInMetadata)))
+                .build();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            {"cost": 0.0321, "is_byok": false}                                                     | 0.0321
+            {"cost": 2E-8}                                                                         | 0.00000002
+            {"cost": 0.002, "is_byok": true, "cost_details": {"upstream_inference_cost": 0.04}} | 0.042
+            """)
+    void openRouterSpanKeepsTheCostItReportsWhicheverWayItIsStored(String usageInMetadata, String expectedCost) {
+        var trace = createTrace();
+        var created = openRouterSpan(trace, usageInMetadata);
+        var createdInABatch = openRouterSpan(trace, usageInMetadata);
+        var updated = openRouterSpan(trace, "{}");
+        spanResourceClient.createSpan(created, API_KEY, WORKSPACE_NAME);
+        spanResourceClient.batchCreateSpans(List.of(createdInABatch, updated), API_KEY, WORKSPACE_NAME);
+        // 1M*2.5e-6 + 100k*1e-5
+        assertCost(updated.id(), "3.5");
+
+        spanResourceClient.updateSpan(updated.id(), updateOn(trace).usage(ONE_MILLION_EACH)
+                .metadata(created.metadata()).build(), API_KEY, WORKSPACE_NAME);
+        // A batch update reads the stored metadata
+        batchUpdate(Set.of(createdInABatch.id()), updateOn(trace).usage(ONE_MILLION_EACH).build());
+
+        assertCost(created.id(), expectedCost);
+        assertCost(createdInABatch.id(), expectedCost);
+        assertCost(updated.id(), expectedCost);
+    }
+
     @Test
     void spanWithoutAProviderBillsItsCacheAtTheRowsCacheRates() {
         var span = span(cachedModel, null, Map.of("prompt_tokens", 1000, "completion_tokens", 100,
