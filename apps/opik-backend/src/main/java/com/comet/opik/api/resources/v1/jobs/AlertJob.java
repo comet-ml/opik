@@ -78,7 +78,7 @@ public class AlertJob extends Job {
      * 2. Retrieving alert configuration
      * 3. Getting aggregated event IDs
      * 4. Creating and sending consolidated webhook
-     * 5. Deleting the bucket
+     * 5. Removing the processed events; events that arrived since step 3 stay for the next webhook
      *
      * @param bucketKey the bucket key to process
      * @return Mono that completes when the bucket is processed
@@ -94,6 +94,8 @@ public class AlertJob extends Job {
                     log.debug("Parsed bucket key: alertId='{}', eventType='{}'", alertId, eventType);
 
                     return bucketService.getBucketData(bucketKey)
+                            .switchIfEmpty(Mono.defer(() -> bucketService.removeExpiredBucket(bucketKey))
+                                    .then(Mono.empty()))
                             .flatMap(bucketData -> processAlertBucket(
                                     alertId,
                                     bucketData.workspaceId(),
@@ -105,10 +107,11 @@ public class AlertJob extends Job {
                                     // firstSeen is fixed for the bucket's life, so reprocessing keeps the key
                                     "%s:%s:%d".formatted(alertId, eventType.getValue(), bucketData.firstSeen()),
                                     // When the bucket became ready to fire
-                                    Instant.ofEpochMilli(bucketData.firstSeen() + bucketData.windowSize())))
-                            .then(bucketService.deleteBucket(bucketKey));
+                                    Instant.ofEpochMilli(bucketData.firstSeen() + bucketData.windowSize()))
+                                    .then(Mono
+                                            .defer(() -> bucketService.removeProcessedEvents(bucketKey, bucketData))));
                 })
-                .doOnSuccess(__ -> log.info("Successfully processed and deleted bucket: '{}'", bucketKey))
+                .doOnSuccess(__ -> log.info("Successfully processed bucket: '{}'", bucketKey))
                 .doOnError(error -> log.error("Failed to process bucket '{}': {}",
                         bucketKey, error.getMessage(), error));
     }

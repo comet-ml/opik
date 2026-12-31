@@ -10,13 +10,16 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RMapReactive;
+import org.redisson.api.RScript;
 import org.redisson.api.RedissonReactiveClient;
+import org.redisson.client.codec.StringCodec;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -32,15 +35,73 @@ import java.util.UUID;
 @RequiredArgsConstructor(onConstructor_ = @Inject)
 public class AlertBucketService {
 
-    private static final String BUCKET_KEY_PREFIX = "opik:alert_bucket:";
-    private static final String BUCKET_INDEX_KEY = "opik:alert_bucket_index"; // ZSET: score=readyTimestamp, value=bucketKey
-    private static final String EVENT_IDS_KEY = "eventIds";
-    private static final String PAYLOADS_KEY = "payloads";
-    private static final String USER_NAMES_KEY = "userNames";
+    private static final String BUCKET_KEY_PREFIX = "opik:alert_events:";
+    private static final String BUCKET_INDEX_KEY = "opik:alert_events_index"; // ZSET: score=readyTimestamp, value=bucketKey
+    private static final String EVENT_KEY_PREFIX = "event:"; // event:1, event:2, ... = [eventId, payload, userName]
     private static final String FIRST_SEEN_KEY = "firstSeen";
     private static final String WINDOW_SIZE_KEY = "windowSize";
     private static final String WORKSPACE_ID_KEY = "workspaceId";
     private static final String WORKSPACE_NAME_KEY = "workspaceName";
+
+    // Previous format, with each list in one field. Only read, so that a deploy doesn't lose the buckets it finds. The
+    // keys differ, so that instances still on the previous version don't process buckets they can't read.
+    private static final String LEGACY_BUCKET_KEY_PREFIX = "opik:alert_bucket:";
+    private static final String LEGACY_BUCKET_INDEX_KEY = "opik:alert_bucket_index";
+    private static final String LEGACY_EVENT_IDS_KEY = "eventIds";
+    private static final String LEGACY_PAYLOADS_KEY = "payloads";
+    private static final String LEGACY_USER_NAMES_KEY = "userNames";
+
+    /*
+     * In these scripts, field names and values are JSON strings, as the Redis JSON codec stores them. Each script touches
+     * the bucket or the index, not both, because Redis in cluster mode rejects scripts that use keys from different slots.
+     */
+
+    /** Appends an event, and starts the window if it is the first one. Returns when the bucket is ready to process. */
+    private static final String APPEND_EVENT_SCRIPT = """
+            local event = redis.call('HINCRBY', KEYS[1], '"lastEvent"', 1)
+            redis.call('HSET', KEYS[1], '"event:' .. event .. '"', ARGV[1])
+            if redis.call('HEXISTS', KEYS[1], '"firstSeen"') == 0 then
+                redis.call('HSET', KEYS[1], '"firstSeen"', ARGV[2], '"windowSize"', ARGV[3],
+                    '"workspaceId"', ARGV[4], '"workspaceName"', ARGV[5])
+                redis.call('PEXPIRE', KEYS[1], ARGV[6])
+            end
+            return cjson.decode(redis.call('HGET', KEYS[1], '"firstSeen"'))
+                + cjson.decode(redis.call('HGET', KEYS[1], '"windowSize"'))
+            """;
+
+    /**
+     * Removes the events up to number ARGV[2], if the bucket is still the one that was read (same firstSeen). Events
+     * added since then start a new window. Returns when the bucket is ready to process, or 0 if nothing is left.
+     */
+    private static final String REMOVE_EVENTS_SCRIPT = """
+            local firstSeen = redis.call('HGET', KEYS[1], '"firstSeen"')
+            if not firstSeen then
+                return 0
+            end
+            if firstSeen == ARGV[1] then
+                local event = tonumber(ARGV[2])
+                if tonumber(redis.call('HGET', KEYS[1], '"lastEvent"') or 0) <= event then
+                    redis.call('DEL', KEYS[1])
+                    return 0
+                end
+                while redis.call('HDEL', KEYS[1], '"event:' .. event .. '"') == 1 do
+                    event = event - 1
+                end
+                firstSeen = ARGV[3]
+                redis.call('HSET', KEYS[1], '"firstSeen"', firstSeen, '"windowSize"', ARGV[4])
+                redis.call('PEXPIRE', KEYS[1], ARGV[5])
+            end
+            return cjson.decode(firstSeen) + cjson.decode(redis.call('HGET', KEYS[1], '"windowSize"'))
+            """;
+
+    /** Removes bucket ARGV[1] from the index, unless it is ready later than ARGV[2]. */
+    private static final String REMOVE_FROM_INDEX_SCRIPT = """
+            local readyTimestamp = redis.call('ZSCORE', KEYS[1], ARGV[1])
+            if readyTimestamp and tonumber(readyTimestamp) <= tonumber(ARGV[2]) then
+                return redis.call('ZREM', KEYS[1], ARGV[1])
+            end
+            return 0
+            """;
 
     private final @NonNull RedissonReactiveClient redissonClient;
     private final @NonNull WebhookConfig webhookConfig;
@@ -70,79 +131,32 @@ public class AlertBucketService {
             @NonNull String userName) {
 
         String bucketKey = generateBucketKey(alertId, eventType);
-        RMapReactive<String, String> bucket = redissonClient.getMap(bucketKey);
-        long currentWindowSizeMillis = webhookConfig.getDebouncing().getWindowSize().toMilliseconds();
+        var debouncing = webhookConfig.getDebouncing();
 
         log.debug("Adding event '{}' with payload to bucket '{}' for alert '{}' and type '{}'",
                 eventId, bucketKey, alertId, eventType);
 
-        return Mono.zip(
-                bucket.get(EVENT_IDS_KEY).defaultIfEmpty("[]"),
-                bucket.get(PAYLOADS_KEY).defaultIfEmpty("[]"),
-                bucket.get(USER_NAMES_KEY).defaultIfEmpty("[]"))
-                .map(tuple -> {
-                    List<String> eventIds = JsonUtils.readCollectionValue(tuple.getT1(), List.class, String.class);
-                    List<String> payloads = JsonUtils.readCollectionValue(tuple.getT2(), List.class, String.class);
-                    List<String> userNames = JsonUtils.readCollectionValue(tuple.getT3(), List.class, String.class);
-                    return new Object[]{eventIds, payloads, userNames};
-                })
-                .flatMap(sets -> {
-                    @SuppressWarnings("unchecked")
-                    List<String> eventIds = (List<String>) sets[0];
-                    @SuppressWarnings("unchecked")
-                    List<String> payloads = (List<String>) sets[1];
-                    @SuppressWarnings("unchecked")
-                    List<String> userNames = (List<String>) sets[2];
-
-                    eventIds.add(eventId);
-                    payloads.add(payload);
-                    userNames.add(userName);
-
-                    String updatedEventIdsJson = JsonUtils.writeValueAsString(eventIds);
-                    String updatedPayloadsJson = JsonUtils.writeValueAsString(payloads);
-                    String updatedUserNamesJson = JsonUtils.writeValueAsString(userNames);
-
-                    // Store updated event IDs, payloads, and user names
-                    return bucket.put(EVENT_IDS_KEY, updatedEventIdsJson)
-                            .then(bucket.put(PAYLOADS_KEY, updatedPayloadsJson))
-                            .then(bucket.put(USER_NAMES_KEY, updatedUserNamesJson))
-                            .then(bucket.get(FIRST_SEEN_KEY).defaultIfEmpty(""))
-                            .flatMap(firstSeen -> {
-                                if (firstSeen == null || firstSeen.isEmpty()) {
-                                    // First event in bucket - store timestamp, window size, workspace ID, workspace name, and set TTL
-                                    long firstSeenMillis = Instant.now().toEpochMilli();
-                                    String timestamp = String.valueOf(firstSeenMillis);
-                                    String windowSize = String.valueOf(currentWindowSizeMillis);
-
-                                    // Calculate when this bucket will be ready to process
-                                    double readyTimestamp = firstSeenMillis + currentWindowSizeMillis;
-
-                                    log.debug(
-                                            "First event in bucket '{}', storing timestamp: '{}', windowSize: '{}'ms, readyTimestamp: '{}', workspaceId: '{}', and workspaceName: '{}'",
-                                            bucketKey, timestamp, windowSize, readyTimestamp, workspaceId,
-                                            workspaceName);
-
-                                    return bucket.put(FIRST_SEEN_KEY, timestamp)
-                                            .then(bucket.put(WINDOW_SIZE_KEY, windowSize))
-                                            .then(bucket.put(WORKSPACE_ID_KEY, workspaceId))
-                                            .then(bucket.put(WORKSPACE_NAME_KEY, workspaceName))
-                                            .then(bucket.expire(java.time.Duration.ofMillis(
-                                                    webhookConfig.getDebouncing().getBucketTtl().toMilliseconds())))
-                                            .then(addBucketToIndex(bucketKey, readyTimestamp))
-                                            .then();
-                                } else {
-                                    // Subsequent event - keep original timestamp, window size, workspace ID, workspace name, and TTL
-                                    log.debug(
-                                            "Adding to existing bucket '{}', keeping original timestamp, windowSize, and TTL",
-                                            bucketKey);
-                                    return Mono.empty();
-                                }
-                            });
-                })
+        // The script runs atomically, so concurrent events can't overwrite each other
+        return runScript(APPEND_EVENT_SCRIPT, bucketKey,
+                toStoredValue(JsonUtils.writeValueAsString(List.of(eventId, payload, userName))),
+                toStoredValue(Instant.now().toEpochMilli()),
+                toStoredValue(debouncing.getWindowSize().toMilliseconds()),
+                toStoredValue(workspaceId),
+                toStoredValue(workspaceName),
+                debouncing.getBucketTtl().toMilliseconds())
+                .flatMap(readyTimestamp -> addBucketToIndex(bucketKey, readyTimestamp))
                 .doOnSuccess(__ -> log.info("Successfully added event '{}' to bucket '{}'", eventId, bucketKey))
                 .doOnError(error -> log.error("Failed to add event '{}' to bucket '{}': {}",
-                        eventId, bucketKey, error.getMessage(), error))
-                .then();
+                        eventId, bucketKey, error.getMessage(), error));
+    }
+
+    private Mono<Long> runScript(String script, String key, Object... args) {
+        return Mono.defer(() -> redissonClient.getScript(StringCodec.INSTANCE)
+                .eval(RScript.Mode.READ_WRITE, script, RScript.ReturnType.LONG, List.of(key), args));
+    }
+
+    private static String toStoredValue(Object value) {
+        return JsonUtils.writeValueAsString(value.toString());
     }
 
     /**
@@ -158,10 +172,11 @@ public class AlertBucketService {
      * @return Mono that completes when the bucket is added to the index
      */
     private Mono<Void> addBucketToIndex(String bucketKey, double readyTimestamp) {
-        var index = redissonClient.getScoredSortedSet(BUCKET_INDEX_KEY);
+        var index = redissonClient.getScoredSortedSet(indexKey(bucketKey));
         long indexTtlMillis = webhookConfig.getDebouncing().getBucketTtl().toMilliseconds() * 2;
 
-        return index.add(readyTimestamp, bucketKey)
+        // Never moves a bucket to an earlier time: the timestamp is outdated if the bucket started a new window meanwhile
+        return index.addIfGreater(readyTimestamp, bucketKey)
                 .flatMap(added -> {
                     if (added) {
                         log.debug("Added bucket '{}' to index with ready timestamp '{}'", bucketKey, readyTimestamp);
@@ -178,22 +193,23 @@ public class AlertBucketService {
     }
 
     /**
-     * Removes a bucket key from the index.
+     * Removes a bucket key from the index, unless a new window started for it.
      * Also renews the TTL on the index to 2x the bucket TTL duration.
      *
      * @param bucketKey the bucket key to remove
+     * @param cutoffTimestamp entries that are ready later than this are kept
      * @return Mono that completes when the bucket is removed from the index
      */
-    private Mono<Void> removeBucketFromIndex(String bucketKey) {
-        var index = redissonClient.getScoredSortedSet(BUCKET_INDEX_KEY);
+    private Mono<Void> removeBucketFromIndex(String bucketKey, long cutoffTimestamp) {
+        var index = redissonClient.getScoredSortedSet(indexKey(bucketKey));
         long indexTtlMillis = webhookConfig.getDebouncing().getBucketTtl().toMilliseconds() * 2;
 
-        return index.remove(bucketKey)
+        return runScript(REMOVE_FROM_INDEX_SCRIPT, indexKey(bucketKey), toStoredValue(bucketKey), cutoffTimestamp)
                 .flatMap(removed -> {
-                    if (removed) {
+                    if (removed == 1) {
                         log.debug("Removed bucket '{}' from index", bucketKey);
                     } else {
-                        log.debug("Bucket '{}' was not in index or already removed", bucketKey);
+                        log.debug("Bucket '{}' was not in index or has a new window", bucketKey);
                     }
                     // Renew TTL on the index to keep it alive as long as there's activity
                     return index.expire(java.time.Duration.ofMillis(indexTtlMillis));
@@ -226,9 +242,10 @@ public class AlertBucketService {
 
         // Query the sorted set for all buckets with score <= now
         // This is O(log(N) + M) instead of O(N) for scanning all keys
-        return redissonClient.getScoredSortedSet(BUCKET_INDEX_KEY)
-                .valueRange(Double.NEGATIVE_INFINITY, true, nowMillis, true)
-                .flatMapMany(collection -> Flux.fromIterable(collection)
+        return Flux.just(LEGACY_BUCKET_INDEX_KEY, BUCKET_INDEX_KEY)
+                .concatMap(indexKey -> redissonClient.getScoredSortedSet(indexKey)
+                        .valueRange(Double.NEGATIVE_INFINITY, true, nowMillis, true))
+                .concatMap(collection -> Flux.fromIterable(collection)
                         .map(Object::toString))
                 .doOnComplete(() -> log.debug("Finished checking for buckets ready to process"))
                 .doOnError(
@@ -242,42 +259,13 @@ public class AlertBucketService {
      * @return Mono containing BucketData with all bucket information
      */
     public Mono<BucketData> getBucketData(@NonNull String bucketKey) {
-        RMapReactive<String, String> bucket = redissonClient.getMap(bucketKey);
+        RMapReactive<String, Object> bucket = redissonClient.getMap(bucketKey);
 
-        return Mono.zip(
-                bucket.get(EVENT_IDS_KEY).defaultIfEmpty("[]"),
-                bucket.get(PAYLOADS_KEY).defaultIfEmpty("[]"),
-                bucket.get(USER_NAMES_KEY).defaultIfEmpty("[]"),
-                bucket.get(FIRST_SEEN_KEY),
-                bucket.get(WINDOW_SIZE_KEY),
-                bucket.get(WORKSPACE_ID_KEY),
-                bucket.get(WORKSPACE_NAME_KEY))
-                .flatMap(tuple -> Mono.fromCallable(() -> {
-                    String eventIdsJson = tuple.getT1();
-                    String payloadsJson = tuple.getT2();
-                    String userNamesJson = tuple.getT3();
-                    String firstSeenStr = tuple.getT4();
-                    String windowSizeStr = tuple.getT5();
-                    String workspaceId = tuple.getT6();
-                    String workspaceName = tuple.getT7();
-
-                    List<String> eventIds = JsonUtils.readCollectionValue(eventIdsJson, List.class, String.class);
-                    List<String> payloads = JsonUtils.readCollectionValue(payloadsJson, List.class, String.class);
-                    List<String> userNames = JsonUtils.readCollectionValue(userNamesJson, List.class, String.class);
-                    long firstSeen = Long.parseLong(firstSeenStr);
-                    long windowSize = Long.parseLong(windowSizeStr);
-
-                    return BucketData.builder()
-                            .eventIds(new ArrayList<>(eventIds))
-                            .payloads(new ArrayList<>(payloads))
-                            .userNames(new ArrayList<>(userNames))
-                            .firstSeen(firstSeen)
-                            .windowSize(windowSize)
-                            .workspaceId(workspaceId)
-                            .workspaceName(workspaceName)
-                            .build();
-                }))
-                .doOnSuccess(
+        // One command, so that events added meanwhile are either read completely or not at all
+        return bucket.readAllMap()
+                .filter(fields -> fields.containsKey(FIRST_SEEN_KEY))
+                .flatMap(fields -> Mono.fromCallable(() -> toBucketData(fields)))
+                .doOnNext(
                         data -> log.debug(
                                 "Retrieved bucket data for '{}': {} events, {} payloads, {} userNames, firstSeen={}, windowSize={}ms, workspaceId='{}', workspaceName='{}'",
                                 bucketKey, data.eventIds().size(), data.payloads().size(), data.userNames().size(),
@@ -286,44 +274,107 @@ public class AlertBucketService {
                         bucketKey, error.getMessage(), error));
     }
 
+    private static BucketData toBucketData(Map<String, Object> fields) {
+        List<String> eventIds = readLegacyList(fields, LEGACY_EVENT_IDS_KEY);
+        List<String> payloads = readLegacyList(fields, LEGACY_PAYLOADS_KEY);
+        List<String> userNames = readLegacyList(fields, LEGACY_USER_NAMES_KEY);
+
+        List<Long> eventNumbers = fields.keySet().stream()
+                .filter(field -> field.startsWith(EVENT_KEY_PREFIX))
+                .map(field -> Long.valueOf(field.substring(EVENT_KEY_PREFIX.length())))
+                .sorted()
+                .toList();
+        for (Long eventNumber : eventNumbers) {
+            List<String> event = readList((String) fields.get(EVENT_KEY_PREFIX + eventNumber));
+            eventIds.add(event.get(0));
+            payloads.add(event.get(1));
+            userNames.add(event.get(2));
+        }
+
+        return BucketData.builder()
+                .eventIds(eventIds)
+                .payloads(payloads)
+                .userNames(userNames)
+                .lastEvent(eventNumbers.isEmpty() ? 0 : eventNumbers.getLast())
+                .firstSeen(Long.parseLong((String) fields.get(FIRST_SEEN_KEY)))
+                .windowSize(Long.parseLong((String) fields.get(WINDOW_SIZE_KEY)))
+                .workspaceId((String) fields.get(WORKSPACE_ID_KEY))
+                .workspaceName((String) fields.get(WORKSPACE_NAME_KEY))
+                .build();
+    }
+
+    private static List<String> readLegacyList(Map<String, Object> fields, String field) {
+        return new ArrayList<>(readList((String) fields.getOrDefault(field, "[]")));
+    }
+
+    private static List<String> readList(String json) {
+        return JsonUtils.readCollectionValue(json, List.class, String.class);
+    }
+
     /**
-     * Data class to hold complete bucket information.
+     * Data class to hold complete bucket information. {@code lastEvent} is the number of the last event read.
      */
     @Builder
     public record BucketData(@NonNull List<String> eventIds, @NonNull List<String> payloads,
-            @NonNull List<String> userNames, long firstSeen, long windowSize,
+            @NonNull List<String> userNames, long lastEvent, long firstSeen, long windowSize,
             @NonNull String workspaceId, @NonNull String workspaceName) {
     }
 
     /**
-     * Deletes a processed bucket from Redis and removes it from the index.
+     * Removes the processed events from a bucket, and the bucket itself if no other events are left.
+     * Events added after the bucket was read are kept, and start a new window.
      *
-     * @param bucketKey the bucket key to delete
-     * @return Mono that completes when the bucket is deleted and removed from index
+     * @param bucketKey the bucket key to remove the events from
+     * @param processed the bucket data that was processed
+     * @return Mono that completes when the processed events are removed
      */
-    public Mono<Void> deleteBucket(@NonNull String bucketKey) {
-        return redissonClient.getBucket(bucketKey)
-                .delete()
-                .doOnSuccess(deleted -> {
-                    if (deleted) {
-                        log.info("Successfully deleted processed bucket: '{}'", bucketKey);
-                    } else {
-                        log.warn("Bucket '{}' was already deleted or did not exist", bucketKey);
+    public Mono<Void> removeProcessedEvents(@NonNull String bucketKey, @NonNull BucketData processed) {
+        return removeEvents(bucketKey, processed.firstSeen(), processed.lastEvent(),
+                processed.firstSeen() + processed.windowSize());
+    }
+
+    /**
+     * Removes a bucket that expired before it was processed from the index.
+     *
+     * @param bucketKey the bucket key to remove
+     * @return Mono that completes when the bucket is removed from the index
+     */
+    public Mono<Void> removeExpiredBucket(@NonNull String bucketKey) {
+        // No bucket has this firstSeen, so one created in the meantime is left as it is
+        return removeEvents(bucketKey, 0, 0, Instant.now().toEpochMilli());
+    }
+
+    private Mono<Void> removeEvents(String bucketKey, long firstSeen, long lastEvent, long cutoffTimestamp) {
+        var debouncing = webhookConfig.getDebouncing();
+
+        // The index goes last: if a step fails, the bucket is still in the index and the next job run retries it
+        return runScript(REMOVE_EVENTS_SCRIPT, bucketKey,
+                toStoredValue(firstSeen),
+                lastEvent,
+                toStoredValue(Instant.now().toEpochMilli()),
+                toStoredValue(debouncing.getWindowSize().toMilliseconds()),
+                debouncing.getBucketTtl().toMilliseconds())
+                .flatMap(newReadyTimestamp -> {
+                    if (newReadyTimestamp == 0) {
+                        log.info("Bucket '{}' has no events left, removing it from the index", bucketKey);
+                        return removeBucketFromIndex(bucketKey, cutoffTimestamp);
                     }
+                    log.info("Bucket '{}' got new events while it was processed, keeping them", bucketKey);
+                    return addBucketToIndex(bucketKey, newReadyTimestamp);
                 })
-                .doOnError(error -> log.error("Failed to delete bucket '{}': {}",
-                        bucketKey, error.getMessage(), error))
-                .then(removeBucketFromIndex(bucketKey));
+                .doOnError(error -> log.error("Failed to remove processed events from bucket '{}': {}",
+                        bucketKey, error.getMessage(), error));
     }
 
     /**
      * Parses alert ID and event type from a bucket key.
      *
-     * @param bucketKey the bucket key in format "alert_bucket:{alertId}:{eventType}"
+     * @param bucketKey the bucket key in format "opik:alert_events:{alertId}:{eventType}"
      * @return array with [alertId, eventType]
      */
     public String[] parseBucketKey(@NonNull String bucketKey) {
-        String withoutPrefix = bucketKey.substring(BUCKET_KEY_PREFIX.length());
+        String prefix = isLegacy(bucketKey) ? LEGACY_BUCKET_KEY_PREFIX : BUCKET_KEY_PREFIX;
+        String withoutPrefix = bucketKey.substring(prefix.length());
         return withoutPrefix.split(":", 2);
     }
 
@@ -332,9 +383,17 @@ public class AlertBucketService {
      *
      * @param alertId the alert ID
      * @param eventType the event type
-     * @return the bucket key in format "alert_bucket:{alertId}:{eventType}"
+     * @return the bucket key in format "opik:alert_events:{alertId}:{eventType}"
      */
     private String generateBucketKey(@NonNull UUID alertId, @NonNull AlertEventType eventType) {
         return BUCKET_KEY_PREFIX + alertId + ":" + eventType.getValue();
+    }
+
+    private static String indexKey(String bucketKey) {
+        return isLegacy(bucketKey) ? LEGACY_BUCKET_INDEX_KEY : BUCKET_INDEX_KEY;
+    }
+
+    private static boolean isLegacy(String bucketKey) {
+        return bucketKey.startsWith(LEGACY_BUCKET_KEY_PREFIX);
     }
 }

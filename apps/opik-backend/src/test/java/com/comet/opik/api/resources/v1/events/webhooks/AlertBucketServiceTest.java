@@ -2,22 +2,39 @@ package com.comet.opik.api.resources.v1.events.webhooks;
 
 import com.comet.opik.api.AlertEventType;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
+import com.comet.opik.domain.IdGenerator;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.alerts.AlertBucketService;
 import com.comet.opik.infrastructure.WebhookConfig;
+import com.comet.opik.utils.JsonUtils;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.util.Duration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.invocation.InvocationOnMock;
 import org.redisson.Redisson;
+import org.redisson.api.RScoredSortedSetReactive;
+import org.redisson.api.RScriptReactive;
 import org.redisson.api.RedissonReactiveClient;
+import org.redisson.client.codec.StringCodec;
+import org.redisson.codec.JsonJacksonCodec;
 import org.redisson.config.Config;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 
 /**
  * Tests for {@link AlertBucketService} focusing on configuration change handling.
@@ -31,11 +48,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AlertBucketServiceTest {
 
     private static final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
-    private static final String BUCKET_KEY_PREFIX = "opik:alert_bucket:";
+    private static final String BUCKET_KEY_PREFIX = "opik:alert_events:";
+    private static final String INDEX_KEY = "opik:alert_events_index";
     private static final String TEST_WORKSPACE_NAME = "test-workspace-name";
     private static final String TEST_WORKSPACE_NAME_1 = "test-workspace-name-1";
     private static final String TEST_WORKSPACE_NAME_2 = "test-workspace-name-2";
 
+    private final IdGenerator idGenerator = TestIdGeneratorFactory.create();
     private RedissonReactiveClient redissonClient;
     private AlertBucketService alertBucketService;
     private WebhookConfig webhookConfig;
@@ -47,6 +66,7 @@ class AlertBucketServiceTest {
         // Configure Redisson client
         Config config = new Config();
         config.useSingleServer().setAddress(REDIS.getRedisURI());
+        config.setCodec(new JsonJacksonCodec(JsonUtils.getMapper())); // Same as RedisConfig
         redissonClient = Redisson.create(config).reactive();
 
         // Create initial configuration with 1-second window for faster tests
@@ -175,6 +195,173 @@ class AlertBucketServiceTest {
                             .isEqualTo(originalWorkspaceId);
                 })
                 .verifyComplete();
+    }
+
+    @Test
+    @DisplayName("When events are added concurrently, then should keep all of them")
+    void addEventToBucket__whenConcurrentEvents__shouldKeepAllEvents() {
+        // Given
+        var alertId = UUID.randomUUID();
+        var workspaceId = "test-workspace-" + UUID.randomUUID();
+        var eventType = AlertEventType.TRACE_GUARDRAILS_TRIGGERED;
+        var eventIds = IntStream.range(0, 300).mapToObj("event-%d"::formatted).toList();
+
+        // When
+        Flux.fromIterable(eventIds)
+                .flatMap(eventId -> alertBucketService.addEventToBucket(alertId, workspaceId, TEST_WORKSPACE_NAME,
+                        eventType, eventId, "payload-" + eventId, "user-" + eventId), eventIds.size())
+                .blockLast(java.time.Duration.ofSeconds(10));
+
+        // Then
+        var bucketData = alertBucketService.getBucketData(BUCKET_KEY_PREFIX + alertId + ":" + eventType.getValue())
+                .block();
+        assertThat(bucketData.eventIds()).containsExactlyInAnyOrderElementsOf(eventIds);
+        assertThat(bucketData.payloads()).isEqualTo(
+                bucketData.eventIds().stream().map("payload-%s"::formatted).toList());
+        assertThat(bucketData.userNames()).isEqualTo(
+                bucketData.eventIds().stream().map("user-%s"::formatted).toList());
+    }
+
+    @Test
+    @DisplayName("When values need escaping, then should read them back unchanged")
+    void addEventToBucket__whenValuesNeedEscaping__shouldKeepThem() {
+        var alertId = UUID.randomUUID();
+        var bucketKey = BUCKET_KEY_PREFIX + alertId + ":" + AlertEventType.TRACE_ERRORS.getValue();
+        var values = List.of("{\"a\":[\"b\\\\\",\"]\"]}", "line\nbreak\t/\u0001", "", "h\u00e9 \ud83d\ude00 %s %1",
+                "\"]");
+
+        add(alertId, values.getFirst()).block();
+        var readAfterFirst = alertBucketService.getBucketData(bucketKey).block();
+        Flux.fromIterable(values).skip(1).concatMap(value -> add(alertId, value)).blockLast();
+
+        var read = alertBucketService.getBucketData(bucketKey).block();
+        assertThat(read.eventIds()).isEqualTo(values);
+        assertThat(read.payloads()).isEqualTo(values);
+        assertThat(read.userNames()).isEqualTo(values);
+
+        // The same values also survive the removal of the events before them
+        alertBucketService.removeProcessedEvents(bucketKey, readAfterFirst).block();
+
+        var rest = alertBucketService.getBucketData(bucketKey).block();
+        assertThat(rest.eventIds()).isEqualTo(values.subList(1, values.size()));
+        assertThat(rest.payloads()).isEqualTo(values.subList(1, values.size()));
+        assertThat(rest.userNames()).isEqualTo(values.subList(1, values.size()));
+    }
+
+    @Test
+    @DisplayName("When a bucket was written by the previous version, then should still process it")
+    void getBucketsReadyToProcess__whenBucketFromPreviousVersion__shouldReadAndDeleteIt() {
+        var alertId = UUID.randomUUID();
+        var legacyKey = "opik:alert_bucket:" + alertId + ":" + AlertEventType.TRACE_ERRORS.getValue();
+        var legacyIndex = redissonClient.getScoredSortedSet("opik:alert_bucket_index");
+        redissonClient.<String, String>getMap(legacyKey).putAll(Map.of(
+                "eventIds", "[\"event-1\",\"event-2\"]",
+                "payloads", "[\"payload-1\",\"payload-2\"]",
+                "userNames", "[\"user-1\",\"user-2\"]",
+                "firstSeen", "1000",
+                "windowSize", "1000",
+                "workspaceId", "workspace-id",
+                "workspaceName", TEST_WORKSPACE_NAME)).block();
+        legacyIndex.add(2000, legacyKey).block();
+        add(alertId, "new").block();
+
+        assertThat(alertBucketService.getBucketsReadyToProcess().collectList().block()).containsExactly(legacyKey);
+        assertThat(alertBucketService.parseBucketKey(legacyKey))
+                .containsExactly(alertId.toString(), AlertEventType.TRACE_ERRORS.getValue());
+        var bucketData = alertBucketService.getBucketData(legacyKey).block();
+        assertThat(bucketData.eventIds()).containsExactly("event-1", "event-2");
+        assertThat(bucketData.payloads()).containsExactly("payload-1", "payload-2");
+        assertThat(bucketData.userNames()).containsExactly("user-1", "user-2");
+
+        alertBucketService.removeProcessedEvents(legacyKey, bucketData).block();
+
+        assertThat(redissonClient.getMap(legacyKey).isExists().block()).isFalse();
+        assertThat(legacyIndex.size().block()).isZero();
+    }
+
+    @Test
+    @DisplayName("When two jobs processed the same bucket, then the second should not delete newer events")
+    void removeProcessedEvents__whenAlreadyDeleted__shouldKeepNewerEvents() throws InterruptedException {
+        var alertId = UUID.randomUUID();
+        var bucketKey = BUCKET_KEY_PREFIX + alertId + ":" + AlertEventType.TRACE_ERRORS.getValue();
+        add(alertId, "event-1").block();
+        var processed = alertBucketService.getBucketData(bucketKey).block();
+        Thread.sleep(5); // The next bucket needs another firstSeen; real windows are at least 1 second
+
+        alertBucketService.removeProcessedEvents(bucketKey, processed).block();
+        add(alertId, "event-2").block();
+        alertBucketService.removeProcessedEvents(bucketKey, processed).block();
+
+        assertThat(alertBucketService.getBucketData(bucketKey).block().eventIds()).containsExactly("event-2");
+        Thread.sleep(1100);
+        assertThat(alertBucketService.getBucketsReadyToProcess().collectList().block()).containsExactly(bucketKey);
+    }
+
+    @Test
+    @DisplayName("When an event reaches the index after the bucket was processed, then should keep the new window")
+    void addEventToBucket__whenBucketProcessedBeforeIndexUpdate__shouldKeepNewWindow() throws InterruptedException {
+        var alertId = idGenerator.generateId();
+        var bucketKey = BUCKET_KEY_PREFIX + alertId + ":" + AlertEventType.TRACE_ERRORS.getValue();
+        add(alertId, "event-1").block();
+        var processed = alertBucketService.getBucketData(bucketKey).block();
+        Thread.sleep(5); // The new window needs another firstSeen; real windows are at least 1 second
+
+        // event-2 is in the bucket, but the job removes event-1 before event-2 updates the index
+        var index = redissonClient.getScoredSortedSet(INDEX_KEY);
+        var processedFirst = new AtomicBoolean();
+        var slowIndex = mock(RScoredSortedSetReactive.class, invocation -> {
+            var call = Mono.defer(() -> (Mono<?>) invokeOn(index, invocation));
+            return processedFirst.getAndSet(true)
+                    ? call
+                    : alertBucketService.removeProcessedEvents(bucketKey, processed).then(call);
+        });
+        var slowClient = mock(RedissonReactiveClient.class, delegatesTo(redissonClient));
+        doReturn(slowIndex).when(slowClient).getScoredSortedSet(INDEX_KEY);
+        new AlertBucketService(slowClient, webhookConfig)
+                .addEventToBucket(alertId, "workspace-id", TEST_WORKSPACE_NAME, AlertEventType.TRACE_ERRORS,
+                        "event-2", "event-2", "event-2")
+                .block();
+
+        var rest = alertBucketService.getBucketData(bucketKey).block();
+        assertThat(rest.eventIds()).containsExactly("event-2");
+        assertThat(rest.firstSeen()).isGreaterThan(processed.firstSeen());
+        assertThat(index.getScore(bucketKey).block()).isEqualTo((double) rest.firstSeen() + rest.windowSize());
+    }
+
+    @Test
+    @DisplayName("When removing the processed events fails, then should keep the bucket in the index")
+    void removeProcessedEvents__whenRedisFails__shouldKeepBucketInIndex() {
+        var alertId = idGenerator.generateId();
+        var bucketKey = BUCKET_KEY_PREFIX + alertId + ":" + AlertEventType.TRACE_ERRORS.getValue();
+        add(alertId, "event-1").block();
+        var processed = alertBucketService.getBucketData(bucketKey).block();
+        add(alertId, "event-2").block();
+
+        var failure = new IllegalStateException("redis failed");
+        var failingScript = mock(RScriptReactive.class, invocation -> Mono.error(failure));
+        var failingClient = mock(RedissonReactiveClient.class, delegatesTo(redissonClient));
+        doReturn(failingScript).when(failingClient).getScript(StringCodec.INSTANCE);
+        StepVerifier.create(new AlertBucketService(failingClient, webhookConfig)
+                .removeProcessedEvents(bucketKey, processed))
+                .verifyErrorMatches(failure::equals);
+
+        assertThat(redissonClient.getScoredSortedSet(INDEX_KEY).getScore(bucketKey).block())
+                .isEqualTo((double) processed.firstSeen() + processed.windowSize());
+        assertThat(alertBucketService.getBucketData(bucketKey).block().eventIds())
+                .containsExactly("event-1", "event-2");
+    }
+
+    private static Object invokeOn(Object target, InvocationOnMock invocation) {
+        try {
+            return invocation.getMethod().invoke(target, invocation.getArguments());
+        } catch (ReflectiveOperationException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private Mono<Void> add(UUID alertId, String value) {
+        return alertBucketService.addEventToBucket(alertId, "workspace-id", TEST_WORKSPACE_NAME,
+                AlertEventType.TRACE_ERRORS, value, value, value);
     }
 
     @Test
@@ -397,7 +584,7 @@ class AlertBucketServiceTest {
 
     @Test
     @DisplayName("When deleting bucket, should remove from Redis")
-    void deleteBucket__shouldRemoveBucketFromRedis() {
+    void removeProcessedEvents__shouldRemoveBucketFromRedis() {
         // Given
         var alertId = UUID.randomUUID();
         var workspaceId = "test-workspace-" + UUID.randomUUID();
@@ -419,7 +606,8 @@ class AlertBucketServiceTest {
                 .verifyComplete();
 
         // When
-        StepVerifier.create(alertBucketService.deleteBucket(bucketKey))
+        StepVerifier.create(alertBucketService.getBucketData(bucketKey)
+                .flatMap(data -> alertBucketService.removeProcessedEvents(bucketKey, data)))
                 .verifyComplete();
 
         // Then
