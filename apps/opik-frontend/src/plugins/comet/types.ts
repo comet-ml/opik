@@ -40,6 +40,7 @@ export enum ORGANIZATION_ROLE_TYPE {
   opik = "LLM_ONLY",
   viewOnly = "VIEW_ONLY_MEMBER",
   emAndMPMOnly = "EM_AND_MPM_ONLY",
+  auditor = "AUDITOR",
 }
 
 export enum WORKSPACE_ROLE_TYPE {
