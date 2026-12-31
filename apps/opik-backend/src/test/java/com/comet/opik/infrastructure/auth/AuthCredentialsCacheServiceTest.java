@@ -83,6 +83,7 @@ public class AuthCredentialsCacheServiceTest {
         String userName = getRandomId();
         String workspaceId = getRandomId();
         String resolvedWorkspaceName = getRandomId();
+        String apiKeyId = getRandomId();
 
         List<String> requiredPermissions = List.of();
         assertThat(cacheService.resolve(API_KEY, apiKey, workspaceName, requiredPermissions)
@@ -92,7 +93,7 @@ public class AuthCredentialsCacheServiceTest {
         cacheService.cache(API_KEY, apiKey, workspaceName, requiredPermissions,
                 CacheService.AuthCredentials.builder()
                         .userName(userName).workspaceId(workspaceId)
-                        .workspaceName(resolvedWorkspaceName).quotas(quotas).build());
+                        .workspaceName(resolvedWorkspaceName).quotas(quotas).apiKeyId(apiKeyId).build());
 
         Optional<CacheService.AuthCredentials> credentials = cacheService
                 .resolve(API_KEY, apiKey, workspaceName, requiredPermissions);
@@ -102,6 +103,7 @@ public class AuthCredentialsCacheServiceTest {
         assertThat(credentials.get().workspaceId()).isEqualTo(workspaceId);
         assertThat(credentials.get().workspaceName()).isEqualTo(resolvedWorkspaceName);
         assertThat(credentials.get().quotas()).isEqualTo(ListUtils.emptyIfNull(quotas));
+        assertThat(credentials.get().apiKeyId()).isEqualTo(apiKeyId);
     }
 
     Stream<Arguments> testCacheAndRetrieveQuotas() {

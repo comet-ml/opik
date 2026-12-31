@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 public class AuthFilter implements ContainerRequestFilter {
@@ -33,6 +34,7 @@ public class AuthFilter implements ContainerRequestFilter {
     private final AuthService authService;
     private final RequestAuthenticator authenticator;
     private final Provider<RequestContext> requestContext;
+    private final boolean auditsRequests;
 
     @Inject
     public AuthFilter(@NonNull AuthService authService, @NonNull McpOAuthService mcpOAuthService,
@@ -42,6 +44,7 @@ public class AuthFilter implements ContainerRequestFilter {
         this.authenticator = new RequestAuthenticator(authService, mcpOAuthService, cipxTokenValidationService,
                 opikConfig);
         this.requestContext = requestContext;
+        this.auditsRequests = opikConfig.getAuthentication().auditsRequests();
     }
 
     @Override
@@ -59,12 +62,24 @@ public class AuthFilter implements ContainerRequestFilter {
         // workspace_id from auth (see OPIK-6814 / Agent Insights technical design), so they go through the same
         // authentication path as /v1/private/*.
         if (templatePath.map(AuthFilter::requiresAuthentication).orElse(true)) {
+            // Replaced once authentication succeeds; an attempt that throws leaves no identity behind.
+            audit(context, AuthAuditEntry::failed);
             authenticator.authenticate(headers, uriInfo, context.getMethod(), getRequiredPermissions(context));
+            audit(context, () -> AuthAuditEntry.authenticated(requestContext.get()));
         } else if (templatePath.filter(path -> SESSION_PATH_PATTERN.matcher(path).matches()).isPresent()) {
+            audit(context, AuthAuditEntry::failed);
             authService.authenticateSession(sessionToken);
+            audit(context, () -> AuthAuditEntry.unverifiedSession(sessionToken));
         }
 
         requestContext.get().setHeaders(context.getHeaders());
+    }
+
+    /** Builds the entry only when it will be logged. */
+    private void audit(ContainerRequestContext context, Supplier<AuthAuditEntry> entry) {
+        if (auditsRequests) {
+            context.setProperty(AuthAuditEntry.PROPERTY, entry.get());
+        }
     }
 
     private static boolean requiresAuthentication(String templatePath) {

@@ -162,6 +162,7 @@ class RemoteAuthServiceTest {
                 .apiKey(apiKey)
                 .cometCredentials(CometCredentials.apiKey(apiKey))
                 .quotas(authResponse.quotas())
+                .apiKeyId(authResponse.apiKeyId())
                 .build();
         assertThat(requestContext).isEqualTo(expectedRequestContext);
     }
@@ -198,6 +199,7 @@ class RemoteAuthServiceTest {
                 .apiKey(apiKey)
                 .cometCredentials(CometCredentials.apiKey(apiKey))
                 .quotas(authResponse.quotas())
+                .apiKeyId(authResponse.apiKeyId())
                 .build();
         assertThat(requestContext).isEqualTo(expectedRequestContext);
     }
@@ -429,6 +431,7 @@ class RemoteAuthServiceTest {
                 .apiKey(sessionTokenValue)
                 .cometCredentials(CometCredentials.session(sessionTokenValue))
                 .quotas(authResponse.quotas())
+                .apiKeyId(authResponse.apiKeyId())
                 .build();
         assertThat(requestContext).isEqualTo(expectedRequestContext);
     }
@@ -820,6 +823,7 @@ class RemoteAuthServiceTest {
                 .workspaceId(authResponse.workspaceId())
                 .workspaceName(authResponse.workspaceName())
                 .quotas(authResponse.quotas())
+                .apiKeyId(authResponse.apiKeyId())
                 .cometCredentials(CometCredentials.username(token.userName()))
                 .build();
         assertThat(requestContext).isEqualTo(expectedRequestContext);
@@ -910,6 +914,7 @@ class RemoteAuthServiceTest {
                 .apiKey(apiKey)
                 .cometCredentials(CometCredentials.apiKey(apiKey))
                 .quotas(authResponse.quotas())
+                .apiKeyId(authResponse.apiKeyId())
                 .build();
         assertThat(requestContext).isEqualTo(expectedRequestContext);
         assertThat(authRequestCount()).isEqualTo(2);
