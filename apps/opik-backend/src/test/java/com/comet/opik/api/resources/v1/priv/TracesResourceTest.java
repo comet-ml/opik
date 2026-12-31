@@ -454,6 +454,7 @@ class TracesResourceTest {
 
         static Stream<ProtectedEndpoint> protectedEndpoints() {
             return Stream.of(
+                    ProtectedEndpoint.get("/v1/private/traces/" + UUID.randomUUID(), PROJECT_DATA_VIEW),
                     ProtectedEndpoint.post("/v1/private/traces/search", PROJECT_DATA_VIEW),
                     ProtectedEndpoint.post("/v1/private/traces/threads/search", PROJECT_DATA_VIEW),
                     ProtectedEndpoint.post("/v1/private/traces/threads/retrieve", PROJECT_DATA_VIEW));
