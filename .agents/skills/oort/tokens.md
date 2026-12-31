@@ -55,7 +55,7 @@ These rules are not enforced yet. Of the DS 2.0 scales, only the corners are in 
 
 - **Spacing:** use Tailwind's spacing scale (`p-2`, `gap-3`). No arbitrary values.
 - **Sizes:** heights of buttons, inputs and table rows come from the component. Do not override them.
-- **Corners:** use the component's radius. Do not add `rounded-*` to a component. Design is still deciding which DS 2.0 corner goes where, so do not use `rounded-ds-*` yet. Only the new look inside `Button` does, with 2px.
+- **Corners:** use the component's radius. Do not add `rounded-*` to a component. Design is still deciding which DS 2.0 corner goes where, so do not use `rounded-ds-*` yet. Only the new looks in `src/ui/*-new-design.tsx` do. They are off for everyone.
 - **Icons:** `lucide-react`, at the size the component sets. Use the icon existing screens use for the same meaning. DS 2.0 moves icons to Material Symbols later.
 - **Shadows:** only the ones popovers, menus, side panels and dialogs already have. Pages, sections and cards inside cards have no shadow.
 

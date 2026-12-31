@@ -6,8 +6,10 @@ import React, {
   useEffect,
 } from "react";
 import * as Popover from "@radix-ui/react-popover";
+import { useNewDesign } from "@/contexts/new-design";
 import { cn } from "@/lib/utils";
 import { tooltipVariants } from "@/ui/tooltip";
+import { newDesignTooltipVariants } from "@/ui/tooltip-new-design";
 
 const SHOW_DELAY = 500;
 const HIDE_DELAY = 100;
@@ -41,6 +43,7 @@ const DataTableTooltipContext: React.FC<DataTableTooltipContextProps> = ({
   children,
   delayDuration = SHOW_DELAY,
 }) => {
+  const variants = useNewDesign() ? newDesignTooltipVariants : tooltipVariants;
   const [popoverState, setPopoverState] = React.useState<PopoverState>({
     content: null,
     triggerRef: null,
@@ -109,7 +112,7 @@ const DataTableTooltipContext: React.FC<DataTableTooltipContextProps> = ({
         <Popover.Portal>
           <Popover.Content
             className={cn(
-              tooltipVariants({
+              variants({
                 variant: "default",
               }),
             )}

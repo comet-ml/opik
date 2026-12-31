@@ -83,6 +83,7 @@ const CONTRAST_PAIRS: Pair[] = [
     TEXT,
   ),
   ...pairs(["text-on-action"], ACTIONS, TEXT),
+  ...pairs(["text-primary"], ["background-tertiary"], TEXT),
   ...pairs(
     ["background-primary"],
     ["background-inverse", "status-error-text"],
@@ -185,6 +186,7 @@ describe("DS 2.0 colors in main.scss", () => {
 
 const CLASS_TO_VARIABLE = {
   "bg-ds-inverse": "background-inverse",
+  "bg-ds-tertiary": "background-tertiary",
   "bg-ds-status-error-text": "status-error-text",
   "text-ds-on-inverse": "background-primary",
   "bg-ds-primary": "background-primary",

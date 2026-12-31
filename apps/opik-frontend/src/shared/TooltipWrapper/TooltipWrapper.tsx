@@ -8,7 +8,9 @@ import {
   TooltipPortal,
   TooltipTrigger,
 } from "@/ui/tooltip";
+import { HotkeyDisplay } from "@/ui/hotkey-display";
 import { TOOLTIP_DELAY_DURATION } from "@/constants/shared";
+import { useNewDesign } from "@/contexts/new-design";
 
 export type TooltipWrapperProps = {
   content?: string | React.ReactElement | null;
@@ -39,6 +41,7 @@ const TooltipWrapper: React.FunctionComponent<TooltipWrapperProps> = ({
   hoverOnly = false,
   nonInteractive = false,
 }) => {
+  const isNewDesign = useNewDesign();
   const [open, setOpen] = useState(false);
   const timerRef = useRef<number | null>(null);
 
@@ -104,7 +107,11 @@ const TooltipWrapper: React.FunctionComponent<TooltipWrapperProps> = ({
         >
           {content}
 
-          {hotkeys && (
+          {isNewDesign &&
+            hotkeys?.map((hotkey, idx) => (
+              <HotkeyDisplay key={idx} hotkey={hotkey} />
+            ))}
+          {!isNewDesign && hotkeys && (
             <div className="ml-2 flex gap-1">
               {hotkeys.map((hotkey, idx) => (
                 <React.Fragment key={idx}>
@@ -118,7 +125,7 @@ const TooltipWrapper: React.FunctionComponent<TooltipWrapperProps> = ({
               ))}
             </div>
           )}
-          {hotkeys?.length && <TooltipArrow />}
+          {!isNewDesign && hotkeys?.length && <TooltipArrow />}
         </TooltipContent>
       </TooltipPortal>
     </Tooltip>
