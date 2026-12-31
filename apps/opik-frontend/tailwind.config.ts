@@ -162,6 +162,7 @@ module.exports = {
         "template-icon-scratch": "var(--template-icon-scratch)",
       },
       ...DS_COLORS,
+      spacing: { 0.75: "0.1875rem", 1.25: "0.3125rem", 18: "4.5rem" },
       fontSize: DS_FONT_SIZE,
       borderRadius: {
         ...DS_BORDER_RADIUS,

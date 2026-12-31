@@ -4,7 +4,12 @@ import TextareaAutosize, {
 } from "react-textarea-autosize";
 import { cva, type VariantProps } from "class-variance-authority";
 
+import { useNewDesign } from "@/contexts/new-design";
 import { cn } from "@/lib/utils";
+import {
+  newDesignAutoGrowVariants,
+  renameFieldClasses,
+} from "@/ui/field-new-design";
 
 const autoGrowTextareaVariants = cva(
   "flex w-full resize-none overflow-hidden rounded-md bg-background text-sm text-foreground placeholder:text-light-slate focus-visible:outline-none disabled:cursor-not-allowed disabled:bg-muted-disabled disabled:text-muted-gray disabled:placeholder:text-muted-gray",
@@ -38,15 +43,26 @@ export interface AutoGrowTextareaProps
 const AutoGrowTextarea = React.forwardRef<
   HTMLTextAreaElement,
   AutoGrowTextareaProps
->(({ className, variant, dimension, value, onChange, ...props }, ref) => (
-  <TextareaAutosize
-    ref={ref}
-    className={cn(autoGrowTextareaVariants({ variant, dimension, className }))}
-    value={value}
-    onChange={(e) => onChange?.(e.target.value)}
-    {...props}
-  />
-));
+>(({ className, variant, dimension, value, onChange, ...props }, ref) => {
+  const isNew = useNewDesign();
+
+  return (
+    <TextareaAutosize
+      ref={ref}
+      className={cn(
+        isNew
+          ? newDesignAutoGrowVariants({
+              variant,
+              className: renameFieldClasses(className),
+            })
+          : autoGrowTextareaVariants({ variant, dimension, className }),
+      )}
+      value={value}
+      onChange={(e) => onChange?.(e.target.value)}
+      {...props}
+    />
+  );
+});
 AutoGrowTextarea.displayName = "AutoGrowTextarea";
 
 export { AutoGrowTextarea };
