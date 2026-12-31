@@ -176,6 +176,7 @@ def test_setup_sentry_error_tracker__search_limit_warnings__not_reported_and_quo
     logging.getLogger("opik.some_module").warning("real warning")
 
     assert [event["logentry"]["message"] for event in opik_events] == ["real warning"]
+    assert _breadcrumb_messages(opik_events[0]) == []
 
 
 def test_reporting_scope__tag_set_inside__carried_by_reports_from_other_threads(

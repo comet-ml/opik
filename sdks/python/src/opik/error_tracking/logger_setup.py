@@ -33,13 +33,15 @@ def setup_sentry_error_handlers(logger: logging.Logger) -> None:
     """
     # This handler sends log messages as errors to Sentry
     error_handler = _EventHandler(logging.WARNING)
-    # Warnings about normal usage would use up the quota of reported warnings.
-    error_handler.addFilter(
-        lambda record: not getattr(record, "skip_error_tracking", False)
-    )
 
     # This handler track info log message which are sent as breadcrumbs when an error happens
     breadcrumbs_handler = _BreadcrumbHandler(logging.INFO)
+
+    # Warnings about normal usage would use up the quota of reported warnings.
+    for handler in (error_handler, breadcrumbs_handler):
+        handler.addFilter(
+            lambda record: not getattr(record, "skip_error_tracking", False)
+        )
 
     _add_singleton_logging_handler(logger, error_handler)
     _add_singleton_logging_handler(logger, breadcrumbs_handler)
