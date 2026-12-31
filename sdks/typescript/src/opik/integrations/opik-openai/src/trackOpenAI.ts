@@ -32,7 +32,20 @@ export const trackOpenAI = <SDKType extends object>(
       }
 
       if (typeof originalProperty === "function") {
-        return withTracing(originalProperty.bind(wrappedSdk), config);
+        const method = originalProperty.bind(wrappedSdk);
+        // A list returns a page promise, not a stream of model output.
+        if (propKey === "list") {
+          return method;
+        }
+
+        const traced = withTracing(method, config);
+        return (...args: unknown[]) => {
+          // Resource calls can take no arguments or start with an ID.
+          if (args[0] === null || typeof args[0] !== "object") {
+            return method(...args);
+          }
+          return traced(...args);
+        };
       }
 
       const isNestedOpenAIObject =

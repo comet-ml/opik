@@ -398,6 +398,54 @@ const expectOneChildSpan = (
   });
 };
 
+describe("trackOpenAI resource methods", () => {
+  it.each([false, true])(
+    "keeps models.list() awaitable and iterable (options: %s)",
+    async (withOptions) => {
+      const model = { id: "gpt-5.5", object: "model" };
+      const { tracked, parent } = trackedClient(
+        JSON.stringify({ object: "list", data: [model] }),
+        "application/json"
+      );
+
+      const page = withOptions
+        ? tracked.models.list({ timeout: 5_000 })
+        : tracked.models.list();
+
+      expect((await page).data).toEqual([model]);
+      const items = [];
+      for await (const item of page) items.push(item);
+      expect(items).toEqual([model]);
+      expect(parent.span).not.toHaveBeenCalled();
+    }
+  );
+
+  it("forwards conversations.create() without a request body", async () => {
+    const { tracked, parent } = trackedClient(
+      JSON.stringify({ object: "conversation", id: "conv_1" }),
+      "application/json"
+    );
+
+    expect((await tracked.conversations.create()).id).toBe("conv_1");
+    expect(parent.span).not.toHaveBeenCalled();
+  });
+
+  it("keeps withResponse() on a response retrieved by ID", async () => {
+    const { tracked, parent, requestId } = trackedClient(
+      JSON.stringify({ object: "response", id: "resp_1", output: [] }),
+      "application/json"
+    );
+
+    const { data, request_id } = await tracked.responses
+      .retrieve("resp_1")
+      .withResponse();
+
+    expect(data.id).toBe("resp_1");
+    expect(request_id).toBe(requestId);
+    expect(parent.span).not.toHaveBeenCalled();
+  });
+});
+
 describe("trackOpenAI withResponse", () => {
   it("returns the data and the raw response of a completion", async () => {
     const answer = crypto.randomUUID();
