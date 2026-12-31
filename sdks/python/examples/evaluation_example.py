@@ -63,11 +63,12 @@ def llm_task(item: Dict[str, Any]) -> Dict[str, Any]:
 def compute_hallucination_stats(
     test_results: List[test_result.TestResult],
 ) -> List[score_result.ScoreResult]:
-    # Extract scores safely, checking for empty score_results
+    # A failed score has a value of 0.0, so leave it out
     scores = [
-        x.score_results[0].value
-        for x in test_results
-        if x.score_results and len(x.score_results) > 0
+        score.value
+        for result in test_results
+        for score in result.score_results
+        if score.name == "hallucination_metric" and not score.scoring_failed
     ]
 
     # Return empty list if no scores available
@@ -77,7 +78,7 @@ def compute_hallucination_stats(
     return [
         score_result.ScoreResult(
             name="Custom metric",
-            value=max(scores) if len(scores) > 1 else 0.0,
+            value=max(scores),
         )
     ]
 
