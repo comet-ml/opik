@@ -66,16 +66,19 @@ def try_to_get_usage_by_search(
     run_dict: Dict[str, Any], candidate_keys: Optional[Set[str]]
 ) -> Optional[Union[Dict[str, Any], langchain_usage.LangChainUsage]]:
     """
-    Attempts to extract usage data from the given dictionary.
+    Attempts to extract usage data from the outputs of the given run dictionary.
 
     This function updates the provided set of candidate keys with additional
     keys specific to LangChain usage. It then searches for token usage data
-    within the provided dictionary using the updated set of keys. If the usage
+    within the run outputs using the updated set of keys. If the usage
     data conforms to the LangChain usage format, it converts it accordingly.
     Otherwise, it simply returns the found usage dictionary if available.
 
+    The run inputs are not searched: the messages of previous turns carry the usage
+    of their own LLM calls.
+
     Args:
-        run_dict: Dictionary potentially containing usage data.
+        run_dict: Run dictionary with outputs potentially containing usage data.
         candidate_keys: Set of keys to consider when extracting usage
             information. Additional LangChain-specific keys are added to this set
             or will be used if not provided.
@@ -92,7 +95,9 @@ def try_to_get_usage_by_search(
         all_keys_should_match = False
     candidate_keys.update(langchain_usage.LANGCHAIN_USAGE_KEYS)
 
-    usage_dict = find_token_usage_dict(run_dict, candidate_keys, all_keys_should_match)
+    usage_dict = find_token_usage_dict(
+        run_dict.get("outputs") or {}, candidate_keys, all_keys_should_match
+    )
     if usage_dict is None:
         return None
 
