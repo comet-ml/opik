@@ -3,4 +3,5 @@ export enum SUPPORTED_LANGUAGE {
   yaml = "yaml",
   python = "python",
   bash = "bash",
+  typescript = "typescript",
 }

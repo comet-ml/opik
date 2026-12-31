@@ -13,6 +13,7 @@ import {
 import {
   AI_ASSISTED_OPIK_SKILLS_FEATURE_FLAG_KEY,
   DEFAULT_ONBOARDING_FLOW,
+  FIRST_TRACE_FEATURE_FLAG_KEY,
 } from "@/v2/pages-shared/onboarding/useOnboardingFlow";
 import { useActiveWorkspaceName } from "@/store/AppStore";
 import useProjectByName from "@/api/projects/useProjectByName";
@@ -26,6 +27,11 @@ import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
 import { FeatureToggleKeys } from "@/types/feature-toggles";
 import { useIsPhone } from "@/hooks/useIsPhone";
 import MobileOnboarding from "./MobileOnboarding/MobileOnboarding";
+import { Skeleton } from "@/ui/skeleton";
+import FirstTracePage from "./FirstTracePage";
+import useFeatureFlagsReady from "./useFeatureFlagsReady";
+
+const SOURCE = "get-started";
 
 const AgentOnboardingQuickstart: React.FC = () => {
   const workspaceName = useActiveWorkspaceName();
@@ -65,6 +71,36 @@ const AgentOnboardingQuickstart: React.FC = () => {
   }
 
   return <Navigate to="/$workspaceName/home" params={{ workspaceName }} />;
+};
+
+type GetStartedPageProps = {
+  banner?: React.ReactNode;
+  onSkip: () => void;
+};
+
+const IntegrationsPage: React.FC<GetStartedPageProps> = (props) => (
+  <OnboardingIntegrationsPage
+    IntegrationExplorer={IntegrationExplorer}
+    source={SOURCE}
+    {...props}
+  />
+);
+
+// Reads the flag in its own component, so the test counts only the people who
+// see this page: not phones, and not people who are sent home.
+const FirstTraceTest: React.FC<GetStartedPageProps> = (props) => {
+  const variant = useFeatureFlagVariantKey(FIRST_TRACE_FEATURE_FLAG_KEY);
+  const isReady = useFeatureFlagsReady();
+
+  if (variant === undefined && !isReady) {
+    return <Skeleton className="mx-auto mt-10 h-96 w-full max-w-5xl" />;
+  }
+
+  return variant === "test" ? (
+    <FirstTracePage source={SOURCE} {...props} />
+  ) : (
+    <IntegrationsPage {...props} />
+  );
 };
 
 const NewQuickstart: React.FC = () => {
@@ -168,10 +204,10 @@ const NewQuickstart: React.FC = () => {
         />
       );
     }
+    const Page = isPhone ? IntegrationsPage : FirstTraceTest;
+
     return (
-      <OnboardingIntegrationsPage
-        IntegrationExplorer={IntegrationExplorer}
-        source="get-started"
+      <Page
         banner={
           !pollExpired || hasTraces ? (
             <LoggedDataStatus

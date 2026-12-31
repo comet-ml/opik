@@ -9,6 +9,7 @@ import IntegrationCopyApiKey from "./IntegrationCopyApiKey";
 import IntegrationSkip from "./IntegrationSkip";
 import IntegrationTabs from "./IntegrationTabs";
 import IntegrationGrid from "./IntegrationGrid";
+import IntegrationFirstTrace from "./IntegrationFirstTrace";
 
 export type IntegrationExplorerProps = {
   children: React.ReactNode;
@@ -24,6 +25,7 @@ const IntegrationExplorer: React.FunctionComponent<IntegrationExplorerProps> & {
   Skip: typeof IntegrationSkip;
   Tabs: typeof IntegrationTabs;
   Grid: typeof IntegrationGrid;
+  FirstTrace: typeof IntegrationFirstTrace;
 } = ({ children, source }) => {
   return (
     <IntegrationExplorerProvider source={source}>
@@ -40,5 +42,6 @@ IntegrationExplorer.CopyApiKey = IntegrationCopyApiKey;
 IntegrationExplorer.Skip = IntegrationSkip;
 IntegrationExplorer.Tabs = IntegrationTabs;
 IntegrationExplorer.Grid = IntegrationGrid;
+IntegrationExplorer.FirstTrace = IntegrationFirstTrace;
 
 export default IntegrationExplorer;

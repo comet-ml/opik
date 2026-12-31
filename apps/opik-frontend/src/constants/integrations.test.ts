@@ -6,7 +6,11 @@ import smolagentsCode from "@/integrations/integration-scripts/Smolagents.py?raw
 import vercelAICode from "@/integrations/integration-scripts/VercelAI.py?raw";
 import evaluatePromptsCode from "@/v2/pages-shared/onboarding/EvaluationExamples/evaluation-scripts/EvaluatePrompts.py?raw";
 import optimizationDialogCode from "@/v2/pages/OptimizationsPage/AddOptimizationDialog/AddOptimizationDialog.tsx?raw";
-import { INTEGRATIONS } from "./integrations";
+import {
+  getIntegrationsByCategory,
+  INTEGRATIONS,
+  TYPESCRIPT_INTEGRATIONS,
+} from "./integrations";
 import { OPTIMIZATION_DEMO_TEMPLATES } from "./optimizations";
 
 // Checked against OpenAI's deprecations page on 2026-12-28.
@@ -43,6 +47,10 @@ const DISABLED_INTEGRATION_SNIPPETS: [string, string][] = [
   ["vercel-ai", vercelAICode],
 ];
 
+const TYPESCRIPT_SNIPPETS = TYPESCRIPT_INTEGRATIONS.map(
+  ({ id, code }): [string, string] => [id, code],
+);
+
 const OPENAI_MODEL_SNIPPETS: [string, string][] = [
   ...[
     "google-adk",
@@ -70,8 +78,27 @@ const ALL_SNIPPETS: [string, string][] = [
     integrationCode(item.id),
   ]),
   ...DISABLED_INTEGRATION_SNIPPETS,
+  ...TYPESCRIPT_SNIPPETS,
   [ONBOARDING_SNIPPET, evaluatePromptsCode],
 ];
+
+it("lists the TypeScript tools only when asked", () => {
+  const ids = (withTypeScript?: boolean) =>
+    getIntegrationsByCategory("All integrations", withTypeScript).map(
+      ({ id }) => id,
+    );
+
+  expect(ids()).toEqual(INTEGRATIONS.map(({ id }) => id));
+  expect(ids(true).slice(0, 5)).toEqual([
+    "function-decorators",
+    "openai",
+    "anthropic",
+    "typescript-sdk",
+    "vercel-ai-sdk",
+  ]);
+  expect(ids(true)).toHaveLength(ids().length + 2);
+  expect(INTEGRATIONS[0].title).toBe("Function decorators");
+});
 
 describe("published setup snippets", () => {
   it.each(OPENAI_MODEL_SNIPPETS)(

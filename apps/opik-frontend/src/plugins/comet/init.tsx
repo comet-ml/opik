@@ -8,7 +8,7 @@ import { initReo } from "@/plugins/comet/analytics/reo";
 import { initPosthog } from "@/plugins/comet/posthog";
 import { isOnPremise, isProduction, loadScript } from "@/plugins/comet/utils";
 import { initAnalytics } from "./analytics";
-import useAnalyticsStore from "./analytics/analyticsStore";
+import useAnalyticsStore from "@/store/AnalyticsStore";
 
 type EnvironmentVariablesOverwrite = {
   OPIK_SEGMENT_ID?: string;
