@@ -1,6 +1,6 @@
 import logging
 from contextlib import contextmanager
-from typing import Optional, Dict, Any, List, Generator
+from typing import Optional, Dict, Any, List, Generator, TypeVar
 
 from opik.api_objects import span, opik_client
 from opik.types import SpanType
@@ -8,6 +8,21 @@ from opik import context_storage
 from .. import arguments_helpers, base_track_decorator, error_info_collector
 
 LOGGER = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
+
+
+def _span_value_or_argument(span_value: Optional[_T], argument_value: _T) -> _T:
+    """Prefer a value written on the span, including an empty one.
+
+    ``None`` means the field was never set, so the argument passed to
+    ``start_as_current_span`` still applies. An empty dict, list, or string is
+    a real write: ``span_value or argument_value`` would discard it and put the
+    original argument back on the logged span and trace.
+    """
+    if span_value is None:
+        return argument_value
+    return span_value
 
 
 @contextmanager
@@ -75,23 +90,39 @@ def start_as_current_span(
     span_creation_result.span_data.update(metadata=metadata, tags=tags)
 
     end_arguments = arguments_helpers.EndSpanParameters(
-        input=span_creation_result.span_data.input or input,
-        output=span_creation_result.span_data.output or output,
-        tags=span_creation_result.span_data.tags or tags,
-        metadata=span_creation_result.span_data.metadata or metadata,
-        provider=span_creation_result.span_data.provider or provider,
-        model=span_creation_result.span_data.model or model,
+        input=_span_value_or_argument(span_creation_result.span_data.input, input),
+        output=_span_value_or_argument(span_creation_result.span_data.output, output),
+        tags=_span_value_or_argument(span_creation_result.span_data.tags, tags),
+        metadata=_span_value_or_argument(
+            span_creation_result.span_data.metadata, metadata
+        ),
+        provider=_span_value_or_argument(
+            span_creation_result.span_data.provider, provider
+        ),
+        model=_span_value_or_argument(span_creation_result.span_data.model, model),
     )
     try:
         yield span_creation_result.span_data
 
         # update end arguments
-        end_arguments.input = span_creation_result.span_data.input or input
-        end_arguments.output = span_creation_result.span_data.output or output
-        end_arguments.tags = span_creation_result.span_data.tags or tags
-        end_arguments.metadata = span_creation_result.span_data.metadata or metadata
-        end_arguments.provider = span_creation_result.span_data.provider or provider
-        end_arguments.model = span_creation_result.span_data.model or model
+        end_arguments.input = _span_value_or_argument(
+            span_creation_result.span_data.input, input
+        )
+        end_arguments.output = _span_value_or_argument(
+            span_creation_result.span_data.output, output
+        )
+        end_arguments.tags = _span_value_or_argument(
+            span_creation_result.span_data.tags, tags
+        )
+        end_arguments.metadata = _span_value_or_argument(
+            span_creation_result.span_data.metadata, metadata
+        )
+        end_arguments.provider = _span_value_or_argument(
+            span_creation_result.span_data.provider, provider
+        )
+        end_arguments.model = _span_value_or_argument(
+            span_creation_result.span_data.model, model
+        )
         end_arguments.attachments = span_creation_result.span_data.attachments
     except Exception as exception:
         LOGGER.error(
@@ -110,18 +141,32 @@ def start_as_current_span(
 
         # Don't pass attachments to update() since they're already set on span_data
         # and _update_attachments would duplicate them
-        span_creation_result.span_data.init_end_time().update(
-            **end_arguments.to_kwargs(ignore_keys=["attachments"]),
-        )
-        client.__internal_api__span__(**span_creation_result.span_data.as_parameters)
+        span_kwargs = end_arguments.to_kwargs(ignore_keys=["attachments"])
+        # ``{}`` is an explicit clear. ``update`` would turn it into ``None``, and
+        # a missing input is omitted from the write. The start message, sent by
+        # default, already stored the original input, and a later write that
+        # leaves the field out keeps that value. An empty dict is sent and
+        # replaces it.
+        explicit_empty_input = span_kwargs.get("input") == {}
+        if explicit_empty_input:
+            del span_kwargs["input"]
+        span_data = span_creation_result.span_data.init_end_time()
+        span_data.update(**span_kwargs)
+        if explicit_empty_input:
+            span_data.input = {}
+        client.__internal_api__span__(**span_data.as_parameters)
 
         if span_creation_result.trace_data is not None:
-            span_creation_result.trace_data.init_end_time().update(
-                **end_arguments.to_kwargs(ignore_keys=["usage", "model", "provider"]),
+            trace_data = span_creation_result.trace_data.init_end_time()
+            trace_kwargs = end_arguments.to_kwargs(
+                ignore_keys=["usage", "model", "provider"]
             )
-            client.__internal_api__trace__(
-                **span_creation_result.trace_data.as_parameters
-            )
+            if explicit_empty_input:
+                del trace_kwargs["input"]
+            trace_data.update(**trace_kwargs)
+            if explicit_empty_input:
+                trace_data.input = {}
+            client.__internal_api__trace__(**trace_data.as_parameters)
 
         # Clean up span and trace from context. ``_try_acquire_project_name``
         # (called via ``add_start_candidates`` on enter) may have set the
