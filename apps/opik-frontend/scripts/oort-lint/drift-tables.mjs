@@ -2,7 +2,8 @@ import { changesTable } from "./drift-changes.mjs";
 import { CHECKS, number, readableDate } from "./oort-report.mjs";
 
 const TOP_PARTS = 3;
-const FIRST_TABLE = /^\|.*(?:\n\|.*)*/m;
+const TABLES = /^\|.*(?:\n\|.*)*/gm;
+const PAGE_SIZE = 100;
 
 function noticedParts(report) {
   const places = {};
@@ -25,6 +26,9 @@ function table(firstColumn, date, rows) {
   ].join("\n");
 }
 
+const code = (text) =>
+  `\`${text.replace(/[`\r\n]/g, "'").replaceAll("|", "\\|")}\``;
+
 // The job finds a table by its widget's title. Renaming the widget in Opik
 // stops its updates, renaming the dashboard doesn't.
 export function tablesOf(report, before) {
@@ -38,23 +42,30 @@ export function tablesOf(report, before) {
     "Folders with the most": table(
       "Folder",
       report.date,
-      report.top_folders.map(([folder, n]) => [`\`${folder}\``, n]),
+      report.top_folders.map(([folder, n]) => [code(folder), n]),
     ),
   };
 }
+
+const firstWord = (table) => table.match(/\w+/)?.[0];
 
 export function withTables(config, tables) {
   const found = new Set();
   const updateWidget = (widget) => {
     const content = widget.config?.content;
-    if (!Object.hasOwn(tables, widget.title) || !FIRST_TABLE.test(content))
-      return widget;
-    found.add(widget.title);
+    if (!content || !Object.hasOwn(tables, widget.title)) return widget;
+    const table = tables[widget.title];
     return {
       ...widget,
       config: {
         ...widget.config,
-        content: content.replace(FIRST_TABLE, () => tables[widget.title]),
+        // Someone can add a table of their own to the widget. Ours starts with
+        // the same word every time, the dates after it change.
+        content: content.replace(TABLES, (old) => {
+          if (firstWord(old) !== firstWord(table)) return old;
+          found.add(widget.title);
+          return table;
+        }),
       },
     };
   };
@@ -65,15 +76,23 @@ export function withTables(config, tables) {
   return { config: { ...config, sections }, found };
 }
 
+// The API calls a project's own dashboards "insights views".
+async function allDashboards(projectId, call) {
+  const dashboards = [];
+  for (let page = 1; ; page++) {
+    const { content } = await call(
+      `/v1/private/insights-views?project_id=${projectId}&page=${page}&size=${PAGE_SIZE}`,
+      { method: "GET" },
+    );
+    dashboards.push(...content);
+    if (content.length < PAGE_SIZE) return dashboards;
+  }
+}
+
 export async function refreshTables(report, before, projectId, call) {
   const tables = tablesOf(report, before);
   const missing = new Set(Object.keys(tables));
-  // The API calls a project's own dashboards "insights views".
-  const { content: dashboards } = await call(
-    `/v1/private/insights-views?project_id=${projectId}&size=100`,
-    { method: "GET" },
-  );
-  for (const dashboard of dashboards) {
+  for (const dashboard of await allDashboards(projectId, call)) {
     const { config, found } = withTables(dashboard.config, tables);
     if (!found.size) continue;
     await call(`/v1/private/insights-views/${dashboard.id}`, {

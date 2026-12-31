@@ -25,11 +25,11 @@ const found = (
   ...code,
 });
 
-const dashboard = (id: string, title: string) => ({
+const dashboard = (id: string, title: string, heading: string) => ({
   id,
   config: {
     sections: [
-      { widgets: [{ title, config: { content: "| Old |\n| --- |" } }] },
+      { widgets: [{ title, config: { content: `| ${heading} |\n| --- |` } }] },
     ],
   },
 });
@@ -252,9 +252,9 @@ describe("main", () => {
       return {};
     };
     let dashboards = [
-      dashboard("d0", "What changed"),
-      dashboard("d1", "Where most of them are"),
-      dashboard("d2", "Folders with the most"),
+      dashboard("d0", "What changed", "Since 24 Dec 2026"),
+      dashboard("d1", "Where most of them are", "Part of Opik"),
+      dashboard("d2", "Folders with the most", "Folder"),
     ];
     const fetch = vi.fn(async (url: string) => Response.json(answer(url)));
     vi.stubGlobal("fetch", fetch);
