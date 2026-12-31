@@ -17,6 +17,7 @@ dependencies = [
     "gepa>=0.1.0",
     "hf_xet",
     # LiteLLM dependency comments:
+    # Please keep this list in sync with the evaluation extra in sdks/python/setup.py
     # - Exclude 1.81.x: HTTP client closed during concurrent calls
     #   See: https://github.com/BerriAI/litellm/issues/19608
     # - Exclude 1.82.7, 1.82.8: compromised in supply chain attack (TeamPCP)
@@ -27,9 +28,12 @@ dependencies = [
     # - Exclude 1.92.*: core completion() eagerly imports litellm.proxy modules that require
     #   fastapi/orjson (proxy-only extras), so any completion crashes without litellm[proxy].
     #   Reverted in 1.93. See litellm/main.py -> responses.mcp.litellm_proxy_mcp_handler.
-    # - Cap at <1.106: completion() with tools imports litellm.proxy MCP modules that need the
-    #   `mcp` package (a proxy-only extra), so any tool call fails with "No module named 'mcp'".
-    #   Still broken in 1.107.0rc1. Lift once https://github.com/BerriAI/litellm/issues/46045 is fixed.
+    # - Exclude 1.106.*, 1.107.* and 1.108.0-1.108.3: completion() with tools imports litellm.proxy MCP
+    #   modules that need the `mcp` package (a proxy-only extra), so any tool call fails with
+    #   "No module named 'mcp'" (https://github.com/BerriAI/litellm/issues/46045). Fixed in 1.109.0 and
+    #   backported to 1.108.4 (https://github.com/BerriAI/litellm/pull/45961); 1.106.* never got the fix.
+    #   This package depends on `mcp` directly (below), so it is not hit itself; the exclusion is
+    #   kept only so this list stays identical to the SDK's.
     # - Cap Python 3.10 at <1.97: litellm declares requires-python >=3.10 but ships 3.11+
     #   typing, and every recent break has been 3.10-only with a distinct root cause:
     #     1.97.*     Message model unconstructible -- the nested forward reference
@@ -43,7 +47,7 @@ dependencies = [
     #   The cap is the standing guard; 3.11+ deliberately stays uncapped. Lift it once
     #   upstream actually tests 3.10 (or once we drop 3.10 -- see OPIK_7955).
     "litellm>=1.79.2,!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,<1.97; python_version < '3.11'",
-    "litellm>=1.79.2,!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,<1.106; python_version >= '3.11'",
+    "litellm>=1.79.2,!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,!=1.106.*,!=1.107.*,!=1.108.0,!=1.108.1,!=1.108.2,!=1.108.3; python_version >= '3.11'",
     "mcp>=1.9.0",
     # Declared without the `evaluation` extra on purpose: the LiteLLM requirement above already
     # satisfies what this package uses from opik's LiteLLM code paths (opik.evaluation.models.litellm
