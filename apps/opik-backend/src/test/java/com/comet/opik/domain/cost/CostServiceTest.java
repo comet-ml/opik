@@ -1478,11 +1478,19 @@ class CostServiceTest {
     }
 
     private static Stream<Arguments> provideTypeSafeProviderCases() {
-        // typesafe/jev-*: input 4.2e-8, output 0 -> 1000 * 4.2e-8 + 200 * 0 = 0.000042
+        // typesafe/jev-1.13.0: input 4.2e-8, output 0 -> 1000 * 4.2e-8 + 200 * 0 = 0.000042
         return Stream.of(
                 Arguments.of("served version name as logged by the SDK", "jev-1.13.0", "0.000042"),
-                Arguments.of("requested alias", "jev-latest", "0.000042"),
-                Arguments.of("preview alias with provider prefix", "typesafe/jev-preview", "0.000042"));
+                Arguments.of("requested alias", "jev-latest", listedCostOfAThousandInputTokens("typesafe/jev-latest")),
+                Arguments.of("preview alias with provider prefix", "typesafe/jev-preview",
+                        listedCostOfAThousandInputTokens("typesafe/jev-preview")));
+    }
+
+    // An alias moves to a newer version, with that version's price, in any price sync.
+    private static String listedCostOfAThousandInputTokens(String priceFileKey) {
+        return new BigDecimal(ModelPriceTable.readModelCosts().get(priceFileKey).inputCostPerToken())
+                .movePointRight(3)
+                .toPlainString();
     }
 
     /**

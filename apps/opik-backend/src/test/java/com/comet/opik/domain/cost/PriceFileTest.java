@@ -75,9 +75,10 @@ class PriceFileTest {
                     + "tokens, and video and speech models are billed by their own calculators",
             Pattern.compile("search_context_cost_per_query|google_maps_grounding_cost_per_query|input_cost_per_query"
                     + "|input_cost_per_request|code_interpreter_cost_per_session|guardrail_cost_per_unit"
-                    + "|annotation_cost_per_page|ocr_cost_per_page|ocr_cost_per_credit|input_cost_per_text_message"),
-            "per-request, per-message and per-tool prices: spans carry no count of searches, tool sessions, pages, "
-                    + "messages or requests");
+                    + "|annotation_cost_per_page|ocr_(add_on_|query_fields_)?cost_per_page|ocr_cost_per_credit"
+                    + "|input_cost_per_text_message|cost_per_additional_result"),
+            "per-request, per-message and per-tool prices: spans carry no count of searches, search results, tool "
+                    + "sessions, pages, messages or requests");
 
     // Token rates a provider's usage format has no count for, with the reason.
     private static final Map<Format, Map<Pattern, String>> NOT_PRICED_IN_FORMAT = Map.of(
