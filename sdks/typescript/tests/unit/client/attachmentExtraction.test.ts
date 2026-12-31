@@ -194,6 +194,21 @@ describe("extractInlineAttachments", () => {
     );
   });
 
+  it("extracts an image held in an object referenced twice", () => {
+    const part = { type: "image", image: dataUri("image/png", bigPng()) };
+    const span = { input: { messages: [part], lastMessage: part } };
+
+    const { result, attachments } = extractInlineAttachments(span, MIN);
+
+    const input = result.input as {
+      messages: { image: string }[];
+      lastMessage: { image: string };
+    };
+    expect(attachments).toHaveLength(2);
+    expect(input.messages[0].image).toMatch(PLACEHOLDER);
+    expect(input.lastMessage.image).toMatch(PLACEHOLDER);
+  });
+
   it("is fail-safe against circular references (no throw, nothing extracted)", () => {
     const circular: Record<string, unknown> = {};
     circular.self = circular; // a cycle would recurse forever without the guard
