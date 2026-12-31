@@ -11,7 +11,7 @@ const localStorageSetters: Record<string, ReturnType<typeof vi.fn>> = {};
 let mockVariant: string | null = "manual";
 let mockMobileVariant: string | null | undefined = undefined;
 let mockFirstTraceVariant: string | undefined;
-let mockFlagsReady = true;
+let mockFlagsStatus = "ready";
 let mockIsPhone = false;
 let mockHasTraces = false;
 let mockPollExpired = false;
@@ -37,7 +37,9 @@ vi.mock("./FirstTracePage", () => ({
   ),
 }));
 
-vi.mock("./useFeatureFlagsReady", () => ({ default: () => mockFlagsReady }));
+vi.mock("./useFeatureFlagsStatus", () => ({
+  default: () => mockFlagsStatus,
+}));
 
 vi.mock("@/hooks/useIsPhone", () => ({
   useIsPhone: vi.fn(() => ({
@@ -222,6 +224,9 @@ function setAgentOnboardingState(
 describe("NewQuickstart — manual variant", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockFirstTraceVariant = undefined;
+    mockFlagsStatus = "ready";
+    mockIsPhone = false;
     mockNavigate.mockReset();
     for (const key of Object.keys(localStorageStore))
       delete localStorageStore[key];
@@ -259,22 +264,33 @@ describe("NewQuickstart — manual variant", () => {
         .mocked(useFeatureFlagVariantKey)
         .mock.calls.map(([key]) => key);
       expect(flagsRead.includes("onboarding-first-trace")).toBe(!isPhone);
-
-      mockFirstTraceVariant = undefined;
-      mockIsPhone = false;
     },
   );
 
   it("shows neither layout until the first trace flag is known", () => {
-    mockFlagsReady = false;
+    mockFlagsStatus = "waiting";
     const { rerender } = render(<NewQuickstart />);
     const queryPage = () =>
       screen.queryByTestId("onboarding-integrations-page");
     expect(queryPage()).not.toBeInTheDocument();
 
-    mockFlagsReady = true;
+    mockFlagsStatus = "ready";
     rerender(<NewQuickstart />);
     expect(queryPage()).toBeInTheDocument();
+  });
+
+  it("keeps the current page and leaves the test when PostHog was too slow", () => {
+    mockFlagsStatus = "timed-out";
+    const { rerender } = render(<NewQuickstart />);
+    mockFirstTraceVariant = "test";
+    rerender(<NewQuickstart />);
+
+    expect(
+      screen.getByTestId("onboarding-integrations-page"),
+    ).toBeInTheDocument();
+    expect(useFeatureFlagVariantKey).not.toHaveBeenCalledWith(
+      "onboarding-first-trace",
+    );
   });
 
   it("redirects to home when onboarding was already done at mount", () => {

@@ -40,7 +40,9 @@ const IntegrationFirstTrace: React.FC = () => {
               <div className="flex flex-col items-start gap-2.5">
                 <h3 className="comet-body-s-accented">
                   Paste your API key when it asks, then choose the workspace{" "}
-                  <code className="break-all font-code">{workspaceName}</code>
+                  <code className="inline-block font-code [overflow-wrap:anywhere]">
+                    {workspaceName}
+                  </code>
                 </h3>
                 {isLoading && <Skeleton className="h-8 w-32" />}
                 {isError && <ApiKeyLoadError retry={retry} />}

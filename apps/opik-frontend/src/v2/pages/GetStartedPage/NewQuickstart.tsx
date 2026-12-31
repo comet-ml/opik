@@ -29,7 +29,7 @@ import { useIsPhone } from "@/hooks/useIsPhone";
 import MobileOnboarding from "./MobileOnboarding/MobileOnboarding";
 import { Skeleton } from "@/ui/skeleton";
 import FirstTracePage from "./FirstTracePage";
-import useFeatureFlagsReady from "./useFeatureFlagsReady";
+import useFeatureFlagsStatus from "./useFeatureFlagsStatus";
 
 const SOURCE = "get-started";
 
@@ -86,20 +86,27 @@ const IntegrationsPage: React.FC<GetStartedPageProps> = (props) => (
   />
 );
 
-// Reads the flag in its own component, so the test counts only the people who
-// see this page: not phones, and not people who are sent home.
-const FirstTraceTest: React.FC<GetStartedPageProps> = (props) => {
-  const variant = useFeatureFlagVariantKey(FIRST_TRACE_FEATURE_FLAG_KEY);
-  const isReady = useFeatureFlagsReady();
-
-  if (variant === undefined && !isReady) {
-    return <Skeleton className="mx-auto mt-10 h-96 w-full max-w-5xl" />;
-  }
-
-  return variant === "test" ? (
+// Reading the flag counts the person in the test, so only this component does.
+const FirstTraceVariant: React.FC<GetStartedPageProps> = (props) =>
+  useFeatureFlagVariantKey(FIRST_TRACE_FEATURE_FLAG_KEY) === "test" ? (
     <FirstTracePage source={SOURCE} {...props} />
   ) : (
     <IntegrationsPage {...props} />
+  );
+
+// Leaves out phones, people who are sent home, and visits where PostHog was
+// too slow: those keep the current page.
+const FirstTraceTest: React.FC<GetStartedPageProps> = (props) => {
+  const status = useFeatureFlagsStatus();
+
+  if (status === "waiting") {
+    return <Skeleton className="mx-auto mt-10 h-96 w-full max-w-5xl" />;
+  }
+
+  return status === "timed-out" ? (
+    <IntegrationsPage {...props} />
+  ) : (
+    <FirstTraceVariant {...props} />
   );
 };
 

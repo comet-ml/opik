@@ -6,34 +6,35 @@ import useAnalyticsStore from "@/store/AnalyticsStore";
 // PostHog can be slow or blocked, and the page has to open anyway.
 const MAX_WAIT_MS = 1000;
 
-// False while PostHog has not answered yet, so a page that depends on a flag
-// does not draw one layout and then jump to the other.
-const useFeatureFlagsReady = () => {
+// Tells a page that depends on a flag when to draw, so it does not draw one
+// layout and then jump to the other. "timed-out" is final: a later answer must
+// not change a page that is already in use.
+const useFeatureFlagsStatus = (): "waiting" | "ready" | "timed-out" => {
   const posthog = usePostHog();
   const hasApiKeys = useHasApiKeys();
   const isConfigLoaded = useAnalyticsStore((state) => state.isReady);
-  const [isSettled, setIsSettled] = useState(false);
+  const [result, setResult] = useState<"ready" | "timed-out">();
 
   // Comet starts PostHog when its config arrives, and only if the config has a
   // key. Open-source Opik never starts it.
   const isWaiting = posthog.__loaded
     ? !posthog.featureFlags.hasLoadedFlags
     : hasApiKeys && !isConfigLoaded;
-  const isReady = isSettled || !isWaiting;
+  const status = result ?? (isWaiting ? "waiting" : "ready");
 
   useEffect(() => {
-    if (isReady) return;
+    if (status !== "waiting") return;
 
-    const timeout = setTimeout(() => setIsSettled(true), MAX_WAIT_MS);
-    const unsubscribe = posthog.onFeatureFlags(() => setIsSettled(true));
+    const timeout = setTimeout(() => setResult("timed-out"), MAX_WAIT_MS);
+    const unsubscribe = posthog.onFeatureFlags(() => setResult("ready"));
 
     return () => {
       clearTimeout(timeout);
       unsubscribe();
     };
-  }, [isReady, posthog]);
+  }, [status, posthog]);
 
-  return isReady;
+  return status;
 };
 
-export default useFeatureFlagsReady;
+export default useFeatureFlagsStatus;
