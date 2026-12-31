@@ -1,0 +1,81 @@
+## Set Your Own Model Prices in the Cost Center
+
+The [Cost center](/tracing/advanced/cost-center) is now available to every organization on Comet and in every self-hosted Opik. It holds the prices Opik uses to estimate what your LLM calls cost, so your estimates can match the rates you actually pay.
+
+<Frame>
+  <img src="/img/tracing/cost-center/comet-admin-settings.png" alt="The Opik cost center in Comet's organization admin settings, with one custom row above Opik's public prices" />
+</Frame>
+
+- **Where to find it:** on Comet, organization admins open **Admin → Organization → Opik cost center**. In self-hosted Opik, open **Configuration → Cost center**. One price list covers every workspace of the organization.
+- **Your own prices:** enter negotiated or committed-use prices for a model Opik knows, add a model Opik has no price for, or price a model like another one, for example your gateway's name for GPT-4o.
+- **Custom rates:** charge per unit for usage that token prices don't cover, such as web searches, generated images, video seconds or GPU time on your own servers.
+- **Bulk changes:** export the price list as CSV, edit it in a spreadsheet and upload it again with **Batch update**, which shows every change before it saves. The `opik-price` skill lets your coding agent upload a price sheet in any format.
+- **Cost breakdown on spans:** open a span's estimated cost to see each line with its tokens, its rate and its cost, and a link to how costs are computed.
+
+<Frame>
+  <img src="/img/tracing/cost-center/span-cost-breakdown.png" alt="The estimated cost card of a span in the trace view, with input, cache write and output lines and a link to the Cost center" />
+</Frame>
+
+New prices apply to spans logged after you save them. Spans logged before keep their cost, and their cost card shows what they would cost at today's prices.
+
+The SDK integrations now report more of the usage that custom rates can price:
+
+- The OpenAI integrations (`track_openai`, `trackOpenAI` and the OpenAI Agents integration) log the billable web searches of a response as `web_search_requests`.
+- The OpenAI videos integration logs the length of a Sora video as `video_duration_seconds`, so Sora spans get a cost.
+- The Agent Optimizer prices its spans with your organization's model prices.
+
+[Learn more in the Cost center docs](/tracing/advanced/cost-center).
+
+## Preview CSV Attachments as a Table
+
+CSV attachments on traces and spans now open as a table in the attachment viewer, so you can check the file an agent read or wrote without downloading it. Values show exactly as written in the file. Files up to 5 MB open in the viewer. Larger files show a message, and you can still download them.
+
+<Frame>
+  <img src="/img/tracing/csv_attachment_preview.png" alt="A CSV attachment of a span open as a table in the attachment viewer, with one row per deal and columns for region, account, stage and deal size" />
+</Frame>
+
+Log a CSV file with the `text/csv` or `application/csv` content type. See [Log media & attachments](/tracing/advanced/log_multimodal_traces).
+
+## Bug Fixes & Improvements
+
+- **Cost estimates**
+  - `gen_ai.usage.cache_write.input_tokens` on OpenTelemetry spans is priced at the cache write rate.
+  - Playground and experiment spans keep the provider's full usage, and the cost card prices Anthropic cache writes at their own rate.
+  - A model of a custom provider gets a price from its plain name too.
+  - Costs show rounded to the nearest cent, and a strict cost filter such as `> 0.01` stays strict when you save it.
+- **Online evaluation rules** - Filters with **starts with** and **ends with** match traces, spans and threads. They match without regard to letter case, like the Traces table, except on ID fields. See [Online evaluation rules](/production/online-evaluation/rules).
+- **Filters** - Filter values that contain `%` or `+`, such as a date with a `+08:00` offset, match as typed.
+- **Playground** - A request ends with the provider's error when the provider fails at once.
+- **Python SDK**
+  - The evaluation summary that `evaluate` prints shows why an experiment score failed, under the score.
+  - `create_anonymizer`, `RulesAnonymizer` and `RecursiveAnonymizer` take `anonymize_dict_keys=True` to apply the rules to dictionary keys too. Anonymizers also apply to the message and traceback of `error_info`, to embedded attachments, to bulk experiment items, and to strings inside sets, frozensets and namedtuples. See [Anonymizers](/production/pii-redaction/sdk-anonymizers).
+  - LLM judges receive non-ASCII text as readable text, and a resumed evaluation keeps its stored assertion results and checkpoints only the selected dataset items.
+  - `JudgeHumanAgreement` computes ordinal distances for NumPy integer ratings, BLEU keeps its weights for short texts, and dataset values go into a `ChatPrompt` in one pass.
+  - `OpikTracer` traces LangChain retrievers, LangGraph interrupt prompts keep their Unicode, and LangChain Gemini spans count thoughts tokens once.
+  - `track_openai` logs calls made through `with_raw_response`, including streamed chat completions. Bedrock `converse_stream` traces keep their response metadata, and `invoke_model` streams keep the tool calls of OpenAI models.
+  - Streamed LiteLLM completions keep each choice apart, Cohere streams keep their tool calls, and Groq, Together and Cerebras streams read with `next()` end their spans.
+  - OpenAI Agents spans keep their errors, Haystack spans stay apart across concurrent runs, and a generator read to the end keeps the caller's span.
+  - Dataset JSONL imports accept a file that starts with a UTF-8 byte order mark, and a forked child process refreshes its cached prompts.
+  - `opik export` writes text cells that spreadsheets show as text, and refuses an invalid `--filter`. OQL `in` and `not_in` values refuse commas.
+  - `Guardrail.validate` works outside of a trace.
+- **TypeScript SDK**
+  - `trackOpenAI` traces calls made through `withOptions()`, and a parent span you create stays open when an OpenAI or Gemini call fails.
+  - An `OpikCallbackHandler` that sets `projectName` keeps the client's project, and its `tags` option takes a `string[]`.
+  - The TypeScript integrations install next to `opik` 2.x. `opik-vercel` installs with OpenTelemetry 1.x, 2.x and 3.x and with the Next.js setup, and reads the parent of OpenTelemetry v1 spans.
+  - `Contains` and `ExactMatch` compare Unicode text correctly. `GEval` rejects replies outside its scale and keeps perfect logprob scores.
+- **Self-hosting**
+  - Each destination guard takes a list of private CIDR ranges that `strict` mode still accepts, for example `LLM_PROVIDER_DESTINATION_GUARD_ALLOWED_CIDRS` or `WEBHOOK_DESTINATION_GUARD_ALLOWED_CIDRS`. A provider or webhook on your private network can work while the guard stays `strict` for every other address. See [Webhooks and admin port](/self-host/configure/webhooks-and-admin-port).
+  - `TOGGLE_PYTHON_EVALUATOR_USERS` limits Python online evaluation rules to the users it lists. See the [self-host changelog](/self-host/changelog).
+- **Documentation**
+  - A new guide covers the [AISIX AI Gateway](/integrations/aisix) integration.
+  - [Evaluate reliability across trials](/evaluation/evaluate_reliability_across_trials) shows how to check accuracy and coverage next to trial consistency.
+
+## Performance Improvements
+
+- **Optimization runs** - Status updates of an optimization run read only its own row, so they stay fast for runs with many experiments and traces.
+
+---
+
+And much more! 👉 [See full commit log on GitHub](https://github.com/comet-ml/opik/compare/2.5.7...2.5.16)
+
+_Releases_: `2.5.8`, `2.5.9`, `2.5.10`, `2.5.11`, `2.5.12`, `2.5.13`, `2.5.14`, `2.5.15`, `2.5.16`
