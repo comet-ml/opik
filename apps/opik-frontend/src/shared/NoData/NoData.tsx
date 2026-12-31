@@ -11,7 +11,7 @@ type NoDataProps = {
 };
 
 const NoData: React.FunctionComponent<NoDataProps> = ({
-  icon = <Ban className="text-muted-slate" />,
+  icon = <Ban className="mb-2 text-muted-slate" />,
   title,
   message = "No Data",
   className,

@@ -4,6 +4,7 @@ import {
   BarChart as RechartsBarChart,
   CartesianGrid,
   XAxis,
+  XAxisProps,
   YAxis,
 } from "recharts";
 import { ValueType } from "recharts/types/component/DefaultTooltipContent";
@@ -36,7 +37,7 @@ interface BarChartProps {
   data: ChartDataPoint[];
   xAxisKey?: string;
   xTickFormatter?: (value: string) => string;
-  xTickInterval?: number | "preserveStart" | "preserveEnd" | "preserveStartEnd";
+  xTickInterval?: XAxisProps["interval"];
   hideXAxis?: boolean;
   hideYAxis?: boolean;
   customYTickFormatter?: (value: number, maxDecimalLength?: number) => string;

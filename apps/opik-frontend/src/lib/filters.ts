@@ -228,6 +228,17 @@ export const generateAnnotationQueueIdFilter = (annotationQueueId?: string) => {
   ];
 };
 
+export const generateRuleTracesFilter = (ruleId: string): Filter[] => [
+  {
+    id: `rule-traces-${ruleId}`,
+    field: "metadata",
+    key: "rule_id",
+    type: COLUMN_TYPE.string,
+    operator: "=",
+    value: ruleId,
+  },
+];
+
 const processTimeFilter: (filter: Filter) => Filter | Filter[] = (filter) => {
   switch (filter.operator) {
     case "=":

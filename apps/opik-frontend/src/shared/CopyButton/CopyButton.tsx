@@ -30,7 +30,7 @@ type CopyButtonProps = {
   message?: string;
   tooltipText?: string;
   successIconTimeout?: number;
-  variant?: "default" | "outline" | "ghost";
+  variant?: "default" | "outline" | "ghost" | "minimal";
   className?: string;
   id?: string;
   "data-fs-element"?: string;

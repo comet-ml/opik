@@ -1,3 +1,4 @@
+import { ChartBarBig, Hash, LucideIcon, ToggleRight } from "lucide-react";
 import { TRACE_DATA_TYPE } from "@/hooks/useTracesOrSpansList";
 import {
   COLUMN_CUSTOM_ID,
@@ -7,6 +8,7 @@ import {
   ColumnData,
 } from "@/types/shared";
 import {
+  EVAL_TRIGGER_SCOPE,
   EVALUATORS_RULE_SCOPE,
   PythonCodeObject,
   UI_EVALUATORS_RULE_TYPE,
@@ -299,8 +301,23 @@ export const FILTER_COLUMNS_BY_SCOPE: Record<
   [EVALUATORS_RULE_SCOPE.span]: SPAN_FILTER_COLUMNS,
 };
 
+export const SCORE_TYPE: Record<
+  LLM_SCHEMA_TYPE,
+  { label: string; icon: LucideIcon }
+> = {
+  [LLM_SCHEMA_TYPE.INTEGER]: { label: "Integer", icon: Hash },
+  [LLM_SCHEMA_TYPE.DOUBLE]: { label: "Number", icon: ChartBarBig },
+  [LLM_SCHEMA_TYPE.BOOLEAN]: { label: "Boolean", icon: ToggleRight },
+};
+
 export const SCOPE_ENTITY_LABEL: Record<EVALUATORS_RULE_SCOPE, string> = {
   [EVALUATORS_RULE_SCOPE.trace]: "traces",
   [EVALUATORS_RULE_SCOPE.thread]: "threads",
   [EVALUATORS_RULE_SCOPE.span]: "spans",
+};
+
+export const TRIGGER_SCOPE_LABEL: Record<EVAL_TRIGGER_SCOPE, string> = {
+  [EVAL_TRIGGER_SCOPE.production]: "production traces",
+  [EVAL_TRIGGER_SCOPE.experiment]: "experiment traces",
+  [EVAL_TRIGGER_SCOPE.both]: "all traces",
 };

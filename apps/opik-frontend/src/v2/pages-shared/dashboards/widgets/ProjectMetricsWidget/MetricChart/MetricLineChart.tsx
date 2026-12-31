@@ -1,4 +1,5 @@
 import React, { useCallback } from "react";
+import { XAxisProps } from "recharts";
 import { ValueType } from "recharts/types/component/DefaultTooltipContent";
 import dayjs from "dayjs";
 
@@ -27,7 +28,7 @@ interface MetricLineChartProps {
   showLegend?: boolean;
   tooltipPosition?: { x?: number; y?: number };
   targetTickCount?: number;
-  xTickInterval?: number | "preserveStart" | "preserveEnd" | "preserveStartEnd";
+  xTickInterval?: XAxisProps["interval"];
   hideXAxis?: boolean;
   hideYAxis?: boolean;
 }
