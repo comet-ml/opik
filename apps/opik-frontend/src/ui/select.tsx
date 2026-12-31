@@ -2,8 +2,13 @@ import * as React from "react";
 import * as SelectPrimitive from "@radix-ui/react-select";
 import { ChevronDown, ChevronUp } from "lucide-react";
 
+import { useNewDesign } from "@/contexts/new-design";
 import { cn } from "@/lib/utils";
 import { usePortalContainer } from "@/lib/portal-container";
+import {
+  NEW_DESIGN_SELECT_TRIGGER,
+  renameFieldClasses,
+} from "@/ui/field-new-design";
 
 const Select = SelectPrimitive.Root;
 
@@ -14,21 +19,35 @@ const SelectValue = SelectPrimitive.Value;
 const SelectTrigger = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>
->(({ className, children, ...props }, ref) => (
-  <SelectPrimitive.Trigger
-    ref={ref}
-    className={cn(
-      "group flex h-10 w-full gap-2 items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-light-slate focus:outline-none focus:border-primary hover:shadow-sm hover:disabled:shadow-none disabled:cursor-not-allowed disabled:bg-muted-disabled disabled:text-muted-gray disabled:placeholder:text-muted-gray [&>span]:line-clamp-1",
-      className,
-    )}
-    {...props}
-  >
-    {children}
-    <SelectPrimitive.Icon asChild>
-      <ChevronDown className="size-3.5 shrink-0 text-foreground opacity-50 group-disabled:text-muted-gray" />
-    </SelectPrimitive.Icon>
-  </SelectPrimitive.Trigger>
-));
+>(({ className, children, ...props }, ref) => {
+  const isNew = useNewDesign();
+
+  return (
+    <SelectPrimitive.Trigger
+      ref={ref}
+      className={
+        isNew
+          ? cn(NEW_DESIGN_SELECT_TRIGGER, renameFieldClasses(className))
+          : cn(
+              "group flex h-10 w-full gap-2 items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-light-slate focus:outline-none focus:border-primary hover:shadow-sm hover:disabled:shadow-none disabled:cursor-not-allowed disabled:bg-muted-disabled disabled:text-muted-gray disabled:placeholder:text-muted-gray [&>span]:line-clamp-1",
+              className,
+            )
+      }
+      {...props}
+    >
+      {children}
+      <SelectPrimitive.Icon asChild>
+        <ChevronDown
+          className={
+            isNew
+              ? "size-3 shrink-0 text-ds-icon-secondary group-disabled:text-ds-disabled"
+              : "size-3.5 shrink-0 text-foreground opacity-50 group-disabled:text-muted-gray"
+          }
+        />
+      </SelectPrimitive.Icon>
+    </SelectPrimitive.Trigger>
+  );
+});
 SelectTrigger.displayName = SelectPrimitive.Trigger.displayName;
 
 const SelectScrollUpButton = React.forwardRef<
