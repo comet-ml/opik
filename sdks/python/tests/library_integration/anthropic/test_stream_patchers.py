@@ -134,7 +134,15 @@ def restore_stream_patches():
 
     saved_methods = {}
     for cls in classes:
-        for name in ("__iter__", "__aiter__", "__enter__", "__aenter__"):
+        for name in (
+            "__iter__",
+            "__aiter__",
+            "__enter__",
+            "__aenter__",
+            "__next__",
+            "__anext__",
+            "close",
+        ):
             if hasattr(cls, name):
                 saved_methods[(cls, name)] = getattr(cls, name)
 
@@ -160,12 +168,19 @@ def _install(config: WrapperConfig, raising_fn: Callable, callback: mock.Mock):
     )
 
 
-def _make_stream(config: WrapperConfig, tracked: bool, is_async: bool = False):
+def _make_stream(
+    config: WrapperConfig,
+    tracked: bool,
+    is_async: bool = False,
+    callback: mock.Mock | None = None,
+):
     stream = object.__new__(config.stream_cls)
     if tracked:
         stream.opik_tracked_instance = True
         stream.span_to_end = None
         stream.trace_to_end = None
+        if callback is not None:
+            stream.opik_finally_callback = callback
         if config.needs_get_final_message:
             if is_async:
 
@@ -189,7 +204,7 @@ def test_sync_non_tracked_exception_propagates(restore_stream_patches, config):
     """
     callback = mock.Mock()
     _install(config, _raising_iter, callback)
-    stream = _make_stream(config, tracked=False)
+    stream = _make_stream(config, tracked=False, callback=callback)
 
     with pytest.raises(RuntimeError, match="stream-blew-up"):
         for _ in stream:
@@ -207,7 +222,7 @@ def test_sync_tracked_exception_propagates_and_callback_runs(
     """
     callback = mock.Mock()
     _install(config, _raising_iter, callback)
-    stream = _make_stream(config, tracked=True)
+    stream = _make_stream(config, tracked=True, callback=callback)
 
     with pytest.raises(RuntimeError, match="stream-blew-up"):
         for _ in stream:
@@ -227,7 +242,7 @@ async def test_async_non_tracked_exception_propagates(restore_stream_patches, co
     """
     callback = mock.Mock()
     _install(config, _raising_aiter, callback)
-    stream = _make_stream(config, tracked=False, is_async=True)
+    stream = _make_stream(config, tracked=False, is_async=True, callback=callback)
 
     with pytest.raises(RuntimeError, match="stream-blew-up"):
         async for _ in stream:
@@ -246,7 +261,7 @@ async def test_async_tracked_exception_propagates_and_callback_runs(
     """
     callback = mock.Mock()
     _install(config, _raising_aiter, callback)
-    stream = _make_stream(config, tracked=True, is_async=True)
+    stream = _make_stream(config, tracked=True, is_async=True, callback=callback)
 
     with pytest.raises(RuntimeError, match="stream-blew-up"):
         async for _ in stream:
@@ -318,6 +333,76 @@ def _assert_accumulated_message_matches(output):
     assert output.content[1].input == {"city": "Paris"}
 
 
+def _raw_events_with_invalid_tool_json() -> list:
+    """A tool-call stream whose input_json_delta is not valid JSON.
+
+    anthropic's accumulate_event() raises ValueError on this; the OpenAI
+    aggregator swallows the same class of failure and returns None.
+    """
+    message = anthropic.types.Message.construct(
+        id="msg_1",
+        type="message",
+        role="assistant",
+        model="claude-3-5-sonnet-20241022",
+        content=[],
+        stop_reason=None,
+        stop_sequence=None,
+        usage={"input_tokens": 10, "output_tokens": 0},
+    )
+    types = anthropic.types
+
+    return [
+        types.RawMessageStartEvent.construct(type="message_start", message=message),
+        types.RawContentBlockStartEvent.construct(
+            type="content_block_start",
+            index=0,
+            content_block=types.ToolUseBlock.construct(
+                type="tool_use", id="tool_1", name="get_weather", input={}
+            ),
+        ),
+        types.RawContentBlockDeltaEvent.construct(
+            type="content_block_delta",
+            index=0,
+            delta=types.InputJSONDelta.construct(
+                type="input_json_delta", partial_json="{not json"
+            ),
+        ),
+        types.RawContentBlockStopEvent.construct(type="content_block_stop", index=0),
+        types.RawMessageStopEvent.construct(type="message_stop"),
+    ]
+
+
+def test_sync_stream__invalid_tool_json__next_does_not_raise_and_callback_runs(
+    restore_stream_patches,
+):
+    """If aggregation raises after a successful read, next() must not fail and
+    the span-closing callback must still run with output=None.
+    """
+    events = _raw_events_with_invalid_tool_json()
+
+    def _iter_events(self):
+        yield from events
+
+    callback = mock.Mock()
+    config = next(c for c in _sync_wrappers() if c.id == "Stream")
+    _install(config, _iter_events, callback)
+    stream = _make_stream(config, tracked=True, callback=callback)
+
+    collected = []
+    while True:
+        try:
+            collected.append(next(stream))
+        except StopIteration:
+            break
+
+    assert collected == events
+    callback.assert_called_once()
+    _, kwargs = callback.call_args
+    assert kwargs["error_info"] is None
+    assert kwargs["output"] is None
+    assert kwargs["capture_output"] is True
+
+
 def test_sync_stream_accumulates_events_into_the_final_message(
     restore_stream_patches,
 ):
@@ -332,7 +417,7 @@ def test_sync_stream_accumulates_events_into_the_final_message(
     callback = mock.Mock()
     config = next(c for c in _sync_wrappers() if c.id == "Stream")
     _install(config, _iter_events, callback)
-    stream = _make_stream(config, tracked=True)
+    stream = _make_stream(config, tracked=True, callback=callback)
 
     assert list(stream) == events
 
@@ -356,10 +441,72 @@ async def test_async_stream_accumulates_events_into_the_final_message(
     callback = mock.Mock()
     config = next(c for c in _async_wrappers() if c.id == "AsyncStream")
     _install(config, _aiter_events, callback)
-    stream = _make_stream(config, tracked=True, is_async=True)
+    stream = _make_stream(config, tracked=True, is_async=True, callback=callback)
 
     assert [event async for event in stream] == events
 
+    callback.assert_called_once()
+    _, kwargs = callback.call_args
+    assert kwargs["error_info"] is None
+    _assert_accumulated_message_matches(kwargs["output"])
+
+
+def test_sync_stream__loop_mutates_delta_text__output_keeps_original_text(
+    restore_stream_patches,
+):
+    """User code that edits event.delta.text inside a for loop must not change
+    the snapshot recorded on the span: each event is accumulated before yield.
+    """
+    events = _raw_events()
+
+    def _iter_events(self):
+        yield from events
+
+    callback = mock.Mock()
+    config = next(c for c in _sync_wrappers() if c.id == "Stream")
+    _install(config, _iter_events, callback)
+    stream = _make_stream(config, tracked=True, callback=callback)
+
+    mutated = False
+    for event in stream:
+        delta = getattr(event, "delta", None)
+        if getattr(delta, "text", None):
+            event.delta.text = "MUTATED"
+            mutated = True
+
+    assert mutated
+    callback.assert_called_once()
+    _, kwargs = callback.call_args
+    assert kwargs["error_info"] is None
+    _assert_accumulated_message_matches(kwargs["output"])
+
+
+@pytest.mark.asyncio
+async def test_async_stream__loop_mutates_delta_text__output_keeps_original_text(
+    restore_stream_patches,
+):
+    """Async variant: mutating event.delta.text inside `async for` must not
+    change the snapshot recorded on the span.
+    """
+    events = _raw_events()
+
+    async def _aiter_events(self):
+        for event in events:
+            yield event
+
+    callback = mock.Mock()
+    config = next(c for c in _async_wrappers() if c.id == "AsyncStream")
+    _install(config, _aiter_events, callback)
+    stream = _make_stream(config, tracked=True, is_async=True, callback=callback)
+
+    mutated = False
+    async for event in stream:
+        delta = getattr(event, "delta", None)
+        if getattr(delta, "text", None):
+            event.delta.text = "MUTATED"
+            mutated = True
+
+    assert mutated
     callback.assert_called_once()
     _, kwargs = callback.call_args
     assert kwargs["error_info"] is None
