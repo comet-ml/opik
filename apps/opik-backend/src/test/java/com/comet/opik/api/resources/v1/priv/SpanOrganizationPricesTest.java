@@ -504,6 +504,24 @@ class SpanOrganizationPricesTest {
     }
 
     @Test
+    void updateWithAFreeOpenRouterCallClearsTheEstimateStoredBefore() {
+        var trace = createTrace();
+        var updated = openRouterSpan(trace, "{}");
+        var updatedInABatch = openRouterSpan(trace, "{}");
+        spanResourceClient.batchCreateSpans(List.of(updated, updatedInABatch), API_KEY, WORKSPACE_NAME);
+        assertCost(updated.id(), "3.5");
+        assertCost(updatedInABatch.id(), "3.5");
+        var freeCall = updateOn(trace).usage(ONE_MILLION_EACH)
+                .metadata(openRouterSpan(trace, "{\"cost\": 0}").metadata()).build();
+
+        spanResourceClient.updateSpan(updated.id(), freeCall, API_KEY, WORKSPACE_NAME);
+        batchUpdate(Set.of(updatedInABatch.id()), freeCall);
+
+        assertThat(costOf(updated.id())).isNull();
+        assertThat(costOf(updatedInABatch.id())).isNull();
+    }
+
+    @Test
     void spanWithoutAProviderBillsItsCacheAtTheRowsCacheRates() {
         var span = span(cachedModel, null, Map.of("prompt_tokens", 1000, "completion_tokens", 100,
                 "cache_read_input_tokens", 200, "cache_creation_input_tokens", 300));

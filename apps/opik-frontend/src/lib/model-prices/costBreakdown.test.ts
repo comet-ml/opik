@@ -122,9 +122,14 @@ describe("spanCostOrigin", () => {
 });
 
 describe("spanCostOrigin of a cost OpenRouter reported", () => {
-  const originOf = (total_estimated_cost: number, usage: unknown) =>
+  const originOf = (
+    total_estimated_cost: number,
+    usage: unknown,
+    provider = "openrouter",
+  ) =>
     spanCostOrigin(
       span({
+        provider,
         total_estimated_cost,
         total_estimated_cost_version: "1.1",
         metadata: { usage },
@@ -148,6 +153,13 @@ describe("spanCostOrigin of a cost OpenRouter reported", () => {
     expect(originOf(0.042, usage)).toBe("client");
     expect(originOf(0.002, usage)).toBe("unrecorded");
     expect(originOf(0.002, { cost: 0.002, is_byok: true })).toBe("unrecorded");
+  });
+
+  it("reads the usage cost only on OpenRouter, like the backend", () => {
+    const usage = { cost: 0.0321, is_byok: false };
+
+    expect(originOf(0.0321, usage, "openrouter.ai")).toBe("client");
+    expect(originOf(0.0321, usage, "openai")).toBe("unrecorded");
   });
 });
 

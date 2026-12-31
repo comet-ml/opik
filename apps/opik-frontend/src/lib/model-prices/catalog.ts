@@ -21,6 +21,7 @@ import {
   vendorPriceKeyOf,
 } from "./rows";
 import type { BuiltInOf } from "./describe";
+import { OPENROUTER_PROVIDER } from "./spanUsage";
 
 export const CATALOG_TYPES: CatalogType[] = [
   "default",
@@ -130,7 +131,7 @@ const replacesVendorPrice = (gateway: BuiltInPrice, vendor: BuiltInPrice) => {
     (field) => Number(vendor[field]) > 0 && !(Number(gateway[field]) > 0),
   );
   return (
-    gateway.provider !== "openrouter" &&
+    gateway.provider !== OPENROUTER_PROVIDER &&
     textFields.some((field) => Number(gateway[field]) > 0) &&
     !(sameTextRates && lacksARate) &&
     !unitBilledPer(vendor.mode, vendor)

@@ -182,7 +182,7 @@ class CostServicePriceTest {
                 openRouterMetadata("{\"cost\": 0}"), PriceLayers.BUILT_IN_ONLY, PriceLookupCaller.SPAN);
 
         assertThat(priced.cost()).isZero();
-        assertThat(priced.source()).isEqualTo(CostSource.NONE);
+        assertThat(priced.source()).isEqualTo(CostSource.METADATA);
     }
 
     private static Stream<Arguments> metadataWithoutACostOpenRouterReports() {

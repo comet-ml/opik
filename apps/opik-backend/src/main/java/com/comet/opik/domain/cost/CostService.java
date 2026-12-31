@@ -76,7 +76,7 @@ public class CostService {
                 ? OpenRouterReportedCost.of(metadata)
                 : Optional.empty();
         if (reportedCost.isPresent()) {
-            return pricedByMetadata(reportedCost.get());
+            return PricedCost.builder().cost(reportedCost.get()).source(CostSource.METADATA).build();
         }
         BigDecimal metadataCost = getCostFromMetadata(metadata);
         // A price that only the full name has just fills an empty cost, so the cost the client sent in the metadata stays.
@@ -84,13 +84,9 @@ public class CostService {
         if (estimate.cost().compareTo(BigDecimal.ZERO) > 0 && !metadataCostStays) {
             return PricedCost.builder().cost(estimate.cost()).source(CostSource.BUILT_IN).build();
         }
-        return pricedByMetadata(metadataCost);
-    }
-
-    private static PricedCost pricedByMetadata(BigDecimal cost) {
         return PricedCost.builder()
-                .cost(cost)
-                .source(cost.signum() == 0 ? CostSource.NONE : CostSource.METADATA)
+                .cost(metadataCost)
+                .source(metadataCost.signum() == 0 ? CostSource.NONE : CostSource.METADATA)
                 .build();
     }
 

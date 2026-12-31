@@ -8,7 +8,13 @@ import type {
 import { catalogTypeLabel, findBuiltIn } from "./catalog";
 import { isFreeCache } from "./rows";
 import type { CostLineName, UsageHint } from "./spanUsage";
-import { COST_LINE_NAMES, numbersOf, readSpanUsage } from "./spanUsage";
+import {
+  COST_LINE_NAMES,
+  numbersOf,
+  OPENROUTER_PROVIDER,
+  readSpanUsage,
+  resolveUsageProvider,
+} from "./spanUsage";
 
 export const COST_LINE_LABELS: Record<CostLineName, string> = {
   input: "Input",
@@ -150,8 +156,10 @@ const amountOf = (value: unknown) =>
 
 // As the backend's OpenRouterReportedCost: with the customer's own provider key,
 // cost is only OpenRouter's fee and the provider bills the rest.
-const openRouterCostOf = (metadata: unknown): number => {
-  const usage = objectOf(objectOf(metadata)?.usage);
+const openRouterCostOf = (span: CostedSpan): number => {
+  const provider = resolveUsageProvider(span.provider, spanModelOf(span));
+  if (provider !== OPENROUTER_PROVIDER) return 0;
+  const usage = objectOf(objectOf(span.metadata)?.usage);
   const charged = amountOf(usage?.cost);
   if (usage?.is_byok !== true) return charged;
   const upstream = amountOf(
@@ -173,7 +181,7 @@ export const spanCostOrigin = (span: CostedSpan): CostOrigin => {
   if (origin.kind !== "unrecorded") return origin;
   const sentCosts = [
     metadataCostOf(span.metadata) ?? 0,
-    openRouterCostOf(span.metadata),
+    openRouterCostOf(span),
   ];
   return sentCosts.some(
     (cost) => cost > 0 && costsMatch(cost, billedCostOf(span)),

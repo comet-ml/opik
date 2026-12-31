@@ -3100,9 +3100,10 @@ public class SpanDAO {
         return new SpanCost(priced.cost(), CostVersion.of(priced, pricer.layers(), span.usage()));
     }
 
-    // An update recomputes the cost only for a span whose cost the client never set, and only when the new cost is
-    // positive or the organization's rows set it, so a missing price never wipes a cost already stored. When the
-    // organization's prices failed to load, a span with usage still gets the 1.1;fb mark, so it can be found later.
+    // An update recomputes the cost only for a span whose cost the client never set, and writes a cost of 0 only when
+    // the organization's rows or OpenRouter say the call is free, so a missing price never wipes a cost already stored.
+    // When the organization's prices failed to load, a span with usage still gets the 1.1;fb mark, so it can be found
+    // later.
     static Optional<SpanCost> costToWrite(SpanUpdate spanUpdate, boolean manualCostExists, PriceLayers priceLayers) {
         return costToWrite(spanUpdate, manualCostExists, CostService.batchPricer(priceLayers, PriceLookupCaller.SPAN));
     }
@@ -3118,7 +3119,7 @@ public class SpanDAO {
         var priced = pricer.price(modelToPrice(spanUpdate.model(), spanUpdate.metadata()), spanUpdate.provider(),
                 spanUpdate.usage(), spanUpdate.metadata());
         var version = CostVersion.of(priced, pricer.layers(), spanUpdate.usage());
-        if (priced.cost().signum() > 0 || priced.source() == CostSource.ORGANIZATION) {
+        if (priced.cost().signum() >= 0 && priced.source() != CostSource.NONE) {
             return Optional.of(new SpanCost(priced.cost(), version));
         }
         if (CostVersion.isLoadFailed(version)) {

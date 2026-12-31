@@ -140,8 +140,10 @@ const toLiteLlmName = (name: string) => {
   return LITELLM_NAME_BY_ALIAS[normalized] ?? normalized;
 };
 
-// The backend checks an API host against its whole price table. Only the providers with a usage format of their
-// own change how usage reads, so only those are worth recognizing in a host here.
+export const OPENROUTER_PROVIDER = "openrouter";
+
+// The backend checks an API host against its whole price table. Here only two kinds of provider matter: those with a
+// usage format of their own, and OpenRouter, which reports the cost of a call in its usage.
 const providerOfHost = (name: string): string | undefined => {
   if (!name.includes(".")) return undefined;
   const labels = name.replace(/:\d+$/, "").replace(/\.$/, "").split(".");
@@ -152,7 +154,10 @@ const providerOfHost = (name: string): string | undefined => {
         ? labels[1]
         : undefined;
   const provider = vendor ? toLiteLlmName(vendor) : undefined;
-  return provider && FORMAT_BY_PROVIDER[provider] ? provider : undefined;
+  return provider &&
+    (FORMAT_BY_PROVIDER[provider] || provider === OPENROUTER_PROVIDER)
+    ? provider
+    : undefined;
 };
 
 export const resolveUsageProvider = (
