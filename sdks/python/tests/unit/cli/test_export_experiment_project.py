@@ -1,16 +1,16 @@
 import json
-from types import SimpleNamespace
+import types
 from unittest import mock
 
+import click.testing
 import pytest
-from click.testing import CliRunner
 
 from opik import exceptions
 from opik.api_objects import opik_client
 from opik.api_objects.experiment import experiment_item
 from opik.cli.exports import all as all_module
 from opik.cli.exports import experiment as experiment_module
-from opik.cli.main import cli
+from opik.cli import main
 
 
 @pytest.mark.parametrize("project", ["A", "B"])
@@ -25,7 +25,9 @@ def test_experiment_export__selected_project__exports_child_spans(
     experiment.id = "experiment-id"
     experiment.name = "NAME"
     experiment.dataset_name = None
-    experiment.get_experiment_data.return_value = SimpleNamespace(prompt_versions=[])
+    experiment.get_experiment_data.return_value = types.SimpleNamespace(
+        prompt_versions=[]
+    )
     experiment.get_items.return_value = [
         experiment_item.ExperimentItemContent(
             id="item-id",
@@ -76,8 +78,8 @@ def test_experiment_export__selected_project__exports_child_spans(
         args = ["all", "--include", "experiments"]
     else:
         args = ["experiment", "NAME" if mode == "name" else experiment.id]
-    result = CliRunner().invoke(
-        cli, ["export", "default", project, *args, "--path", str(tmp_path)]
+    result = click.testing.CliRunner().invoke(
+        main.cli, ["export", "default", project, *args, "--path", str(tmp_path)]
     )
     assert result.exit_code == 0, (result.output, result.exception)
     data = json.loads((tmp_path / "trace_trace-id.json").read_text())
