@@ -28,12 +28,13 @@ next run. Those traces will be re-downloaded (safe -- the file just gets overwri
 ``__del__`` provides a best-effort flush on normal process exit.
 """
 
+import contextlib
 import json
 import logging
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional, Set
+from typing import Iterator, List, Optional, Set
 
 LOGGER = logging.getLogger(__name__)
 
@@ -82,6 +83,9 @@ class ExportManifest:
         self.project_dir.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(
             str(self.manifest_file),
+            # Autocommit mode — transactions are managed explicitly via
+            # _transaction() (BEGIN / COMMIT / ROLLBACK) because `with conn:`
+            # does not emit BEGIN when isolation_level is None.
             isolation_level=None,
             check_same_thread=False,
         )
@@ -134,7 +138,7 @@ class ExportManifest:
     def start(self, format: str) -> None:
         """Mark the export as in-progress (idempotent on resume)."""
         self._flush()
-        with self._conn:
+        with self._transaction():
             self._conn.execute(
                 "INSERT OR IGNORE INTO status(key, value) VALUES ('started_at', ?)",
                 (datetime.now(timezone.utc).isoformat(),),
@@ -157,7 +161,7 @@ class ExportManifest:
         window.
         """
         self._flush()
-        with self._conn:
+        with self._transaction():
             self._conn.execute(
                 "INSERT OR REPLACE INTO status(key, value) VALUES ('status', 'completed')",
             )
@@ -172,10 +176,10 @@ class ExportManifest:
 
     def reset(self) -> None:
         """Discard all tracked state (used by ``--force``)."""
-        self._pending_downloaded.clear()
-        with self._conn:
+        with self._transaction():
             self._conn.execute("DELETE FROM status")
             self._conn.execute("DELETE FROM downloaded_traces")
+        self._pending_downloaded.clear()
 
     # ------------------------------------------------------------------
     # Trace tracking
@@ -219,7 +223,7 @@ class ExportManifest:
         Used by experiment exports so that a completed-manifest re-run can
         return the known trace IDs without calling ``experiment.get_items()``.
         """
-        with self._conn:
+        with self._transaction():
             self._conn.execute(
                 "INSERT OR REPLACE INTO status(key, value) VALUES ('all_trace_ids', ?)",
                 (json.dumps(trace_ids),),
@@ -266,14 +270,29 @@ class ExportManifest:
         if self._pending_count >= self._batch_size:
             self._flush()
 
+    @contextlib.contextmanager
+    def _transaction(self) -> Iterator[None]:
+        """Run a block inside an explicit SQLite transaction."""
+        self._conn.execute("BEGIN")
+        try:
+            yield
+            self._conn.execute("COMMIT")
+        except BaseException:
+            try:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                LOGGER.debug("Failed to roll back manifest transaction", exc_info=True)
+            raise
+
     def _flush(self) -> None:
         """Commit all buffered writes in a single atomic transaction."""
         if self._pending_count == 0:
             return
         now = datetime.now(timezone.utc).isoformat()
-        with self._conn:
+        with self._transaction():
             self._conn.executemany(
                 "INSERT OR IGNORE INTO downloaded_traces(trace_id, downloaded_at) VALUES (?, ?)",
                 [(tid, now) for tid in self._pending_downloaded],
             )
-            self._pending_downloaded.clear()
+        self._pending_downloaded.clear()

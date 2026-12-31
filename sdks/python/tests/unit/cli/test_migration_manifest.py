@@ -356,3 +356,217 @@ class TestResumeScenario:
         assert m2.completed_count() == 0
         assert not m2.is_file_completed(trace_file)
         assert m2.status == "not_started"
+
+
+class TestTransactionAtomicity:
+    """Verify multi-statement and batched manifest writes run in explicit transactions."""
+
+    def _make_file(self, base: Path, relative: str) -> Path:
+        p = base / relative
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.touch()
+        return p
+
+    def test_flush__mid_batch_error__rolls_back_all_tables_and_keeps_pending_buffers(
+        self, tmp_base: Path
+    ) -> None:
+        manifest = MigrationManifest(tmp_base, batch_size=100)
+        try:
+            f_ok = self._make_file(tmp_base, "projects/p1/trace_ok.json")
+            f_err = self._make_file(tmp_base, "projects/p1/trace_err.json")
+            manifest.mark_file_completed(f_ok)
+            manifest.mark_file_failed(f_err, "boom")
+            manifest.add_trace_mapping("src-1", "dst-1")
+
+            manifest._conn.execute(
+                """
+                CREATE TEMP TRIGGER fail_trace_map
+                BEFORE INSERT ON trace_id_map
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated trace_id_map failure');
+                END;
+                """
+            )
+
+            with pytest.raises(sqlite3.IntegrityError, match="simulated trace_id_map"):
+                manifest.save()
+
+            assert (
+                manifest._conn.execute(
+                    "SELECT COUNT(*) FROM completed_files"
+                ).fetchone()[0]
+                == 0
+            )
+            assert (
+                manifest._conn.execute("SELECT COUNT(*) FROM failed_files").fetchone()[
+                    0
+                ]
+                == 0
+            )
+            assert manifest._pending_completed == {manifest.relative_path(f_ok)}
+            assert manifest._pending_failed == {manifest.relative_path(f_err): "boom"}
+            assert manifest._pending_trace_map == {"src-1": "dst-1"}
+
+            # Once the error condition clears, retrying save commits everything cleanly.
+            manifest._conn.execute("DROP TRIGGER fail_trace_map")
+            manifest.save()
+            assert manifest.completed_count() == 1
+            assert manifest.failed_count() == 1
+            assert manifest.get_trace_id_map() == {"src-1": "dst-1"}
+        finally:
+            manifest.close()
+
+    def test_flush__multiple_buffered_writes__executes_in_single_transaction(
+        self, tmp_base: Path
+    ) -> None:
+        manifest = MigrationManifest(tmp_base, batch_size=100)
+        try:
+            for i in range(5):
+                f = self._make_file(tmp_base, f"projects/p1/trace_{i}.json")
+                manifest.mark_file_completed(f)
+                manifest.add_trace_mapping(f"src-{i}", f"dst-{i}")
+
+            traced_sql: list[str] = []
+            manifest._conn.set_trace_callback(traced_sql.append)
+            try:
+                manifest.save()
+            finally:
+                manifest._conn.set_trace_callback(None)
+
+            normalized = [stmt.strip().upper() for stmt in traced_sql]
+            assert normalized.count("BEGIN") == 1
+            assert normalized.count("COMMIT") == 1
+            assert manifest.completed_count() == 5
+            assert len(manifest.get_trace_id_map()) == 5
+        finally:
+            manifest.close()
+
+    def test_reset__mid_reset_error__rolls_back_status_and_keeps_pending_buffers(
+        self, tmp_base: Path
+    ) -> None:
+        manifest = MigrationManifest(tmp_base, batch_size=100)
+        try:
+            manifest.start()
+            f_persisted = self._make_file(tmp_base, "projects/p1/trace_1.json")
+            manifest.mark_file_completed(f_persisted)
+            manifest.complete()
+
+            f_buffered = self._make_file(tmp_base, "projects/p1/trace_2.json")
+            manifest.mark_file_completed(f_buffered)
+
+            manifest._conn.execute(
+                """
+                CREATE TEMP TRIGGER fail_reset_completed
+                BEFORE DELETE ON completed_files
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated reset failure');
+                END;
+                """
+            )
+
+            with pytest.raises(sqlite3.IntegrityError, match="simulated reset failure"):
+                manifest.reset()
+
+            assert manifest.status == "completed"
+            assert (
+                manifest._conn.execute(
+                    "SELECT COUNT(*) FROM completed_files"
+                ).fetchone()[0]
+                == 1
+            )
+            assert manifest._pending_completed == {manifest.relative_path(f_buffered)}
+        finally:
+            manifest.close()
+
+    def test_complete__mid_write_error__rolls_back_status_update(
+        self, tmp_base: Path
+    ) -> None:
+        manifest = MigrationManifest(tmp_base, batch_size=100)
+        try:
+            manifest.start()
+            manifest._conn.execute(
+                """
+                CREATE TEMP TRIGGER fail_completed_at
+                BEFORE INSERT ON status
+                WHEN NEW.key = 'completed_at'
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated complete failure');
+                END;
+                """
+            )
+
+            with pytest.raises(
+                sqlite3.IntegrityError, match="simulated complete failure"
+            ):
+                manifest.complete()
+
+            assert manifest.status == "in_progress"
+        finally:
+            manifest.close()
+
+    def test_start__mid_write_error__rolls_back_started_at(
+        self, tmp_base: Path
+    ) -> None:
+        manifest = MigrationManifest(tmp_base, batch_size=100)
+        try:
+            manifest._conn.execute(
+                """
+                CREATE TEMP TRIGGER fail_start_status
+                BEFORE INSERT ON status
+                WHEN NEW.key = 'status'
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated start failure');
+                END;
+                """
+            )
+
+            with pytest.raises(sqlite3.IntegrityError, match="simulated start failure"):
+                manifest.start()
+
+            assert manifest.status == "not_started"
+            assert (
+                manifest._conn.execute(
+                    "SELECT COUNT(*) FROM status WHERE key = 'started_at'"
+                ).fetchone()[0]
+                == 0
+            )
+        finally:
+            manifest.close()
+
+    def test_flush__sqlite_auto_rollback__preserves_error_and_connection(
+        self, tmp_base: Path
+    ) -> None:
+        manifest = MigrationManifest(tmp_base, batch_size=100)
+        try:
+            f_ok = self._make_file(tmp_base, "projects/p1/trace_ok.json")
+            manifest.mark_file_completed(f_ok)
+            manifest.add_trace_mapping("src-1", "dst-1")
+
+            manifest._conn.execute(
+                """
+                CREATE TEMP TRIGGER fail_with_rollback
+                BEFORE INSERT ON trace_id_map
+                BEGIN
+                    SELECT RAISE(ROLLBACK, 'simulated auto-rollback failure');
+                END;
+                """
+            )
+
+            with pytest.raises(
+                sqlite3.IntegrityError, match="simulated auto-rollback failure"
+            ):
+                manifest.save()
+
+            assert not manifest._conn.in_transaction
+            assert (
+                manifest._conn.execute(
+                    "SELECT COUNT(*) FROM completed_files"
+                ).fetchone()[0]
+                == 0
+            )
+            manifest._conn.execute("DROP TRIGGER fail_with_rollback")
+            manifest.save()
+            assert manifest.completed_count() == 1
+            assert manifest.get_trace_id_map() == {"src-1": "dst-1"}
+        finally:
+            manifest.close()
