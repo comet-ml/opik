@@ -195,10 +195,25 @@ class OpikCallback(dspy_callback.BaseCallback):
             exception=exception,
             outputs=outputs,
         )
-        self._end_trace(call_id=call_id)
+        self._end_trace(
+            call_id=call_id,
+            exception=exception,
+            outputs=outputs,
+        )
 
-    def _end_trace(self, call_id: str) -> None:
+    def _end_trace(
+        self,
+        call_id: str,
+        outputs: Optional[Any],
+        exception: Optional[Exception] = None,
+    ) -> None:
         if trace_data := self._map_call_id_to_trace_data.pop(call_id, None):
+            if exception:
+                error_info = error_info_collector.collect(exception)
+                trace_data.update(error_info=error_info)
+
+            trace_data.update(output={"output": outputs})
+
             if tracing_runtime_config.is_tracing_active():
                 trace_data.init_end_time()
                 self._opik_client.__internal_api__trace__(**trace_data.as_parameters)
