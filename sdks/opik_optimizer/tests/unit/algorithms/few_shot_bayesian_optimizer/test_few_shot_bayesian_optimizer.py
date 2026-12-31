@@ -14,6 +14,7 @@ from opik_optimizer import (
 )
 from opik_optimizer.api_objects import types as api_types
 from opik_optimizer.agents.optimizable_agent import OptimizableAgent
+from opik_optimizer.core import evaluation as task_evaluator
 from opik_optimizer.utils.multimodal import preserve_multimodal_message_structure
 from tests.unit.test_helpers import (
     make_mock_dataset,
@@ -399,12 +400,101 @@ class TestFewShotBayesianOptimizerOptimizePrompt:
         task = optimizer._build_task_from_messages(
             agent=agent,
             prompts=prompts,
-            few_shot_examples="Q: a\nA: b",
+            demo_examples=[{"id": "1", "question": "a", "answer": "b"}],
+            few_shot_prompt_template="Q: {question}\nA: {answer}",
             allow_tool_use=False,
         )
 
         task({"question": "Q1"})
         assert agent.last_allow_tool_use is False
+
+    @pytest.mark.parametrize(
+        "scored_id,expected_answers",
+        [("1", ["A2"]), ("2", ["A1"]), ("not-an-example", ["A1", "A2"])],
+    )
+    def test_custom_task_leaves_scored_item_out_of_examples(
+        self, scored_id: str, expected_answers: list[str]
+    ) -> None:
+        optimizer = FewShotBayesianOptimizer(model="gpt-4o-mini", verbose=0, seed=42)
+        agent = MagicMock(spec=OptimizableAgent)
+        placeholder = optimizer.get_prompt("example_placeholder")
+        task = optimizer._build_task_from_messages(
+            agent=agent,
+            prompts={"main": ChatPrompt(system=placeholder, user="{question}")},
+            demo_examples=[
+                {"id": "1", "question": "Q1", "answer": "A1"},
+                {"id": "2", "question": "Q2", "answer": "A2"},
+            ],
+            few_shot_prompt_template="{answer}",
+        )
+
+        task({"id": scored_id, "question": "Q"})
+
+        prompt = agent.invoke_agent.call_args.kwargs["prompts"]["main"]
+        assert prompt.get_messages()[0]["content"].split() == expected_answers
+
+    def test_agent_that_copies_answers_does_not_beat_baseline(
+        self, mock_optimization_context, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Examples and scored items share a dataset when there is no validation set."""
+        mock_optimization_context()
+        items = [
+            {"id": str(index), "question": f"Q{index}?", "answer": f"A{index}"}
+            for index in range(5)
+        ]
+
+        class CopyingAgent(OptimizableAgent):
+            def __init__(self) -> None:
+                self.project_name = "test"
+
+            def invoke_agent(
+                self,
+                prompts: dict[str, ChatPrompt],
+                dataset_item: dict[str, Any],
+                allow_tool_use: bool = False,
+                seed: int | None = None,
+            ) -> str:
+                system = prompts["chat-prompt"].get_messages()[0]["content"]
+                is_example = f"{dataset_item['question']} " in system
+                return dataset_item["answer"] if is_example else "unknown"
+
+        def exact_match(dataset_item: dict[str, Any], llm_output: str) -> float:
+            return float(llm_output == dataset_item["answer"])
+
+        def evaluate(dataset, evaluated_task, metric, **kwargs) -> float:
+            scores = [
+                metric(item, evaluated_task(item)["llm_output"])
+                for item in dataset.get_items()
+            ]
+            return sum(scores) / len(scores)
+
+        optimizer = FewShotBayesianOptimizer(
+            model="gpt-4o-mini", verbose=0, seed=42, min_examples=2, max_examples=3
+        )
+        placeholder = optimizer.get_prompt("example_placeholder")
+        monkeypatch.setattr(task_evaluator, "evaluate", evaluate)
+        monkeypatch.setattr(
+            optimizer,
+            "_create_few_shot_prompt_template",
+            lambda prompts, **kwargs: (
+                {
+                    name: ChatPrompt(system=placeholder, user="{question}")
+                    for name in prompts
+                },
+                "{question} {answer}",
+            ),
+        )
+
+        result = optimizer.optimize_prompt(
+            prompt=ChatPrompt(name="chat-prompt", system="Test", user="{question}"),
+            dataset=make_mock_dataset(items),
+            metric=exact_match,
+            agent=CopyingAgent(),
+            max_trials=3,
+        )
+
+        assert result.initial_score == 0.0
+        assert result.score == 0.0
 
     def test_invalid_prompt_raises_error(
         self,

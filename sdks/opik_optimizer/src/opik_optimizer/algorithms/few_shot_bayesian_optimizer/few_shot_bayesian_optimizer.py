@@ -629,12 +629,10 @@ class FewShotBayesianOptimizer(base_optimizer.BaseOptimizer):
             # Process few shot examples
             demo_examples = [dataset_items[idx] for idx in example_indices]
 
-            # Build few-shot examples string and processed examples for reporting
-            few_shot_examples, processed_demo_examples = (
-                self._build_few_shot_examples_string(
-                    demo_examples=demo_examples,
-                    few_shot_prompt_template=few_shot_prompt_template,
-                )
+            # Build processed examples for reporting
+            _, processed_demo_examples = self._build_few_shot_examples_string(
+                demo_examples=demo_examples,
+                few_shot_prompt_template=few_shot_prompt_template,
             )
 
             # Use the helper to build prompts with examples
@@ -652,7 +650,8 @@ class FewShotBayesianOptimizer(base_optimizer.BaseOptimizer):
             llm_task = self._build_task_from_messages(
                 agent=agent,
                 prompts=prompts,
-                few_shot_examples=few_shot_examples,
+                demo_examples=demo_examples,
+                few_shot_prompt_template=few_shot_prompt_template,
                 allow_tool_use=context.allow_tool_use,
                 allowed_roles=(
                     context.extra_params.get("optimizable_roles")
@@ -884,7 +883,8 @@ class FewShotBayesianOptimizer(base_optimizer.BaseOptimizer):
         self,
         agent: OptimizableAgent,
         prompts: dict[str, chat_prompt.ChatPrompt],
-        few_shot_examples: str,
+        demo_examples: list[dict[str, Any]],
+        few_shot_prompt_template: str,
         allow_tool_use: bool | None = None,
         allowed_roles: set[str] | None = None,
     ) -> Callable[[dict[str, Any]], dict[str, Any]]:
@@ -900,6 +900,17 @@ class FewShotBayesianOptimizer(base_optimizer.BaseOptimizer):
             Returns:
                 Dictionary containing the LLM's response
             """
+            # Without a validation dataset, the examples and the scored items come
+            # from the same dataset, so an item must not see its own answer.
+            other_examples = [
+                example
+                for example in demo_examples
+                if "id" not in dataset_item or example.get("id") != dataset_item["id"]
+            ]
+            few_shot_examples, _ = self._build_few_shot_examples_string(
+                demo_examples=other_examples,
+                few_shot_prompt_template=few_shot_prompt_template,
+            )
             prompts_with_examples = self._reconstruct_prompts_with_examples(
                 prompts_with_placeholder=prompts,
                 few_shot_examples=few_shot_examples,
