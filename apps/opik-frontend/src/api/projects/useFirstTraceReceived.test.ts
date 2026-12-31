@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook, act } from "@testing-library/react";
+import { renderHook } from "@testing-library/react";
 import useFirstTraceReceived from "./useFirstTraceReceived";
 
 vi.mock("@/api/api", () => ({
@@ -32,7 +32,8 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
 });
 
 const POLL_INTERVAL_MS = 5000;
-const MAX_POLL_DURATION_MS = 5 * 60 * 1000;
+const FAST_POLL_DURATION_MS = 5 * 60 * 1000;
+const SLOW_POLL_INTERVAL_MS = 30_000;
 
 const makeProject = (overrides: Record<string, unknown> = {}) => ({
   id: "proj-1",
@@ -168,60 +169,22 @@ describe("useFirstTraceReceived", () => {
       expect(result).toBe(false);
     });
 
-    it("sets pollExpired and returns false once MAX_POLL_DURATION_MS is exceeded", async () => {
-      mockQueryData = makeResponse([]);
-      const emptyData = mockQueryData;
-
-      // First call sets pollStartRef.current = 0; second call exceeds the limit.
-      const nowSpy = vi
-        .spyOn(Date, "now")
-        .mockReturnValueOnce(0)
-        .mockReturnValue(MAX_POLL_DURATION_MS + 1);
-
-      const { result } = renderHook(() =>
-        useFirstTraceReceived({ workspaceName: "ws", poll: true }),
-      );
-
-      capturedRefetchInterval!({ state: { data: emptyData } });
-
-      await act(async () => {
-        capturedRefetchInterval!({ state: { data: emptyData } });
-      });
-
-      expect(result.current.pollExpired).toBe(true);
-      nowSpy.mockRestore();
-    });
-
-    it("does not set pollExpired when elapsed time is exactly at the limit", () => {
-      mockQueryData = makeResponse([]);
-      const emptyData = mockQueryData;
-
-      const nowSpy = vi
-        .spyOn(Date, "now")
-        .mockReturnValueOnce(0)
-        .mockReturnValue(MAX_POLL_DURATION_MS);
-
+    it.each([
+      [FAST_POLL_DURATION_MS, POLL_INTERVAL_MS],
+      [FAST_POLL_DURATION_MS + 1, SLOW_POLL_INTERVAL_MS],
+      [60 * 60 * 1000, SLOW_POLL_INTERVAL_MS],
+    ])("keeps polling after %i ms, every %i ms", (elapsed, interval) => {
+      const query = { state: { data: makeResponse([]) } };
+      const nowSpy = vi.spyOn(Date, "now").mockReturnValue(0);
       renderHook(() =>
         useFirstTraceReceived({ workspaceName: "ws", poll: true }),
       );
+      capturedRefetchInterval!(query);
 
-      capturedRefetchInterval!({ state: { data: emptyData } });
-      const result = capturedRefetchInterval!({ state: { data: emptyData } });
+      nowSpy.mockReturnValue(elapsed);
 
-      expect(result).toBe(POLL_INTERVAL_MS);
+      expect(capturedRefetchInterval!(query)).toBe(interval);
       nowSpy.mockRestore();
-    });
-  });
-
-  describe("pollExpired initial state", () => {
-    it("starts as false", () => {
-      mockQueryData = makeResponse([]);
-
-      const { result } = renderHook(() =>
-        useFirstTraceReceived({ workspaceName: "ws" }),
-      );
-
-      expect(result.current.pollExpired).toBe(false);
     });
   });
 });

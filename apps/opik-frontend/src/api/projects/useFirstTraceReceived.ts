@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { QueryFunctionContext, useQuery } from "@tanstack/react-query";
 import api, { PROJECTS_KEY, PROJECTS_REST_ENDPOINT } from "@/api/api";
 import { Project } from "@/types/projects";
@@ -16,7 +16,8 @@ type ProjectsResponse = {
 };
 
 const POLL_INTERVAL_MS = 5000;
-const MAX_POLL_DURATION_MS = 5 * 60 * 1000;
+const FAST_POLL_DURATION_MS = 5 * 60 * 1000;
+const SLOW_POLL_INTERVAL_MS = 30_000;
 
 const getProjects = async (
   { signal }: QueryFunctionContext,
@@ -46,11 +47,9 @@ export default function useFirstTraceReceived({
   enabled = true,
 }: UseFirstTraceReceivedParams) {
   const pollStartRef = useRef<number | null>(null);
-  const [pollExpired, setPollExpired] = useState(false);
 
   useEffect(() => {
     if (poll) {
-      setPollExpired(false);
       pollStartRef.current = null;
     }
   }, [poll]);
@@ -68,11 +67,9 @@ export default function useFirstTraceReceived({
           if (pollStartRef.current === null) {
             pollStartRef.current = Date.now();
           }
-          if (Date.now() - pollStartRef.current > MAX_POLL_DURATION_MS) {
-            setPollExpired(true);
-            return false;
-          }
-          return POLL_INTERVAL_MS;
+          return Date.now() - pollStartRef.current > FAST_POLL_DURATION_MS
+            ? SLOW_POLL_INTERVAL_MS
+            : POLL_INTERVAL_MS;
         }
       : undefined,
   });
@@ -81,6 +78,5 @@ export default function useFirstTraceReceived({
   return {
     hasTraces: !!firstTracedProject,
     firstTraceProjectId: firstTracedProject?.id ?? null,
-    pollExpired,
   };
 }

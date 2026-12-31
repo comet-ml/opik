@@ -14,7 +14,6 @@ let mockFirstTraceVariant: string | undefined;
 let mockFlagsStatus = "ready";
 let mockIsPhone = false;
 let mockHasTraces = false;
-let mockPollExpired = false;
 let mockFirstTraceProjectId: string | null = null;
 let mockProjectData: { id?: string } | undefined = undefined;
 let mockProjectIsPending = false;
@@ -91,7 +90,6 @@ vi.mock("@/api/projects/useFirstTraceReceived", () => ({
   default: vi.fn(() => ({
     hasTraces: mockHasTraces,
     firstTraceProjectId: mockFirstTraceProjectId,
-    pollExpired: mockPollExpired,
   })),
 }));
 
@@ -236,7 +234,6 @@ describe("NewQuickstart — manual variant", () => {
     mockMobileVariant = undefined;
     mockIsPhone = false;
     mockHasTraces = false;
-    mockPollExpired = false;
     mockFirstTraceProjectId = null;
     mockDemoDataEnabled = true;
   });
@@ -348,7 +345,6 @@ describe("NewQuickstart — manual variant", () => {
   describe("banner logic", () => {
     it("shows waiting banner when polling is active and no traces received", () => {
       mockHasTraces = false;
-      mockPollExpired = false;
       setManualDone(false);
       render(<NewQuickstart />);
 
@@ -359,30 +355,6 @@ describe("NewQuickstart — manual variant", () => {
     it("shows logged banner when traces have been received", () => {
       mockHasTraces = true;
       mockFirstTraceProjectId = "proj-123";
-      mockPollExpired = false;
-      setManualDone(false);
-      render(<NewQuickstart />);
-
-      const status = screen.getByTestId("logged-data-status");
-      expect(status).toHaveAttribute("data-status", "logged");
-    });
-
-    it("hides banner when poll expired and no traces were received", () => {
-      mockHasTraces = false;
-      mockPollExpired = true;
-      setManualDone(false);
-      render(<NewQuickstart />);
-
-      expect(
-        screen.queryByTestId("logged-data-status"),
-      ).not.toBeInTheDocument();
-      expect(screen.queryByTestId("banner")).not.toBeInTheDocument();
-    });
-
-    it("still shows logged banner when poll expired but traces exist", () => {
-      mockHasTraces = true;
-      mockPollExpired = true;
-      mockFirstTraceProjectId = "proj-456";
       setManualDone(false);
       render(<NewQuickstart />);
 
@@ -482,7 +454,6 @@ describe("NewQuickstart — guided mobile onboarding A/B test (OPIK-7476)", () =
     mockVariant = "manual";
     mockIsPhone = true;
     mockHasTraces = false;
-    mockPollExpired = false;
     mockFirstTraceProjectId = null;
     mockDemoDataEnabled = true;
     setManualDone(false);

@@ -9,6 +9,7 @@ import pytest
 import sentry_sdk
 
 from opik import error_tracking, exceptions
+from opik.api_objects import search_helpers
 from opik.cli.local_runner import _run
 from opik.error_tracking import before_send, sentry_scope
 from opik.error_tracking.error_filtering import filter_chain_builder
@@ -163,6 +164,19 @@ def test_setup_sentry_error_tracker__no_host_client__opik_error_reported_without
         assert "vars" not in frame
         assert "context_line" not in frame
     assert not event.get("server_name")
+
+
+def test_setup_sentry_error_tracker__search_limit_warnings__not_reported_and_quota_kept(
+    opik_events,
+):
+    error_tracking.setup_sentry_error_tracker()
+
+    for _ in range(filter_chain_builder.DEFAULT_WARNING_QUOTA + 1):
+        search_helpers.warn_if_limit_reached(["row"], max_results=1)
+    logging.getLogger("opik.some_module").warning("real warning")
+
+    assert [event["logentry"]["message"] for event in opik_events] == ["real warning"]
+    assert _breadcrumb_messages(opik_events[0]) == []
 
 
 def test_reporting_scope__tag_set_inside__carried_by_reports_from_other_threads(

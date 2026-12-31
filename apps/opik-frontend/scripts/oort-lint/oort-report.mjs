@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   FRONTEND_DIR,
+  GIT_ENV,
   duplicateSeverity,
   inScope,
   isIgnored,
@@ -12,9 +13,9 @@ import {
   lintFiles,
 } from "./oort-lint.mjs";
 
-// Opik charts each method as its own series: bump this whenever a rule or the
-// counting changes, or the chart shows a jump that no code change caused.
-export const METHOD = "oort-lint-v1";
+// Numbers from two methods can't be compared: bump this whenever a rule or the
+// counting changes. The charts don't tell methods apart, so they show a jump.
+export const METHOD = "oort-lint-v2";
 const TOP_AREAS = 15;
 export const MIN_PLACES_FOR_RATE = 25;
 const STANDS_OUT = 1.5;
@@ -430,6 +431,7 @@ export function toMarkdown(report) {
 function git(args) {
   const result = spawnSync("git", args, {
     cwd: FRONTEND_DIR,
+    env: GIT_ENV,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
   });

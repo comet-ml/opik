@@ -52,6 +52,13 @@ const GIT_OUTPUT = [
   "diff.renames=true",
   "diff.interHunkContext=0",
 ].flatMap((setting) => ["-c", setting]);
+// "git commit" sets these for the repo root. Git runs in a subfolder here, so it
+// would take that folder for the root and list every tracked file as new.
+export const GIT_ENV = {
+  ...process.env,
+  GIT_DIR: undefined,
+  GIT_WORK_TREE: undefined,
+};
 
 const USAGE = `Usage: npm run lint:oort -- [--base <ref>] [--all-lines] [--json] [paths...]
 
@@ -248,7 +255,7 @@ function run(command, args, options = {}) {
 }
 
 function git(args) {
-  const result = run("git", [...GIT_OUTPUT, ...args]);
+  const result = run("git", [...GIT_OUTPUT, ...args], { env: GIT_ENV });
   return result.status === 0 ? result.stdout.trim() : null;
 }
 

@@ -70,6 +70,22 @@ describe("oort lint rules", () => {
     ]);
   });
 
+  it("lets the listed files keep their colors, and only their colors", () => {
+    const { overrides } = JSON.parse(
+      readFileSync(path.join(FRONTEND_DIR, ".oxlintrc.oort.json"), "utf8"),
+    ) as { overrides: { files: string[]; rules: Record<string, string> }[] };
+
+    expect(overrides.map(({ rules }) => rules)).toEqual([
+      { "oort/hex-color": "off" },
+    ]);
+    for (const file of overrides[0].files) {
+      expect(readFileSync(path.join(FRONTEND_DIR, file), "utf8")).toMatch(
+        /"#[\da-f]{3,8}"/i,
+      );
+      expect(lint(file).filter((e) => e.endsWith("hex-color"))).toEqual([]);
+    }
+  });
+
   it("stays quiet on comments, types, comparisons, keys, placeholders and token values", () => {
     expect(lint(path.join(FIXTURES, "good.tsx"))).toEqual([]);
   });

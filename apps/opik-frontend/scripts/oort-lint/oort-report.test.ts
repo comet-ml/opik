@@ -156,7 +156,7 @@ function sampleReport() {
 describe("buildReport", () => {
   it("counts every design check, including the ones with no hits", () => {
     const report = sampleReport();
-    expect(report.method).toBe("oort-lint-v1");
+    expect(report.method).toBe("oort-lint-v2");
     expect(report.totals).toEqual({
       "arbitrary-value": 2,
       "light-slate-text": 0,

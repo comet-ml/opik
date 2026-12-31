@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
@@ -329,22 +330,19 @@ type Problem = {
   severity: string;
 };
 
+const COMMITTER = [
+  "user.name=t",
+  "user.email=t@t",
+  "commit.gpgsign=false",
+].flatMap((setting) => ["-c", setting]);
+
 const createRepo = () => {
   const repo = mkdtempSync(path.join(os.tmpdir(), "oort-lint-"));
   const git = (...args: string[]) =>
-    execFileSync(
-      "git",
-      [
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "-c",
-        "commit.gpgsign=false",
-        ...args,
-      ],
-      { cwd: repo, encoding: "utf8" },
-    ).trim();
+    execFileSync("git", [...COMMITTER, ...args], {
+      cwd: repo,
+      encoding: "utf8",
+    }).trim();
   const write = (file: string, text: string) => {
     const full = path.join(repo, file);
     mkdirSync(path.dirname(full), { recursive: true });
@@ -374,15 +372,14 @@ const createRepo = () => {
         },
       },
     );
+  const parse = (json: string) =>
+    (JSON.parse(json) as Problem[]).map(
+      (p) =>
+        `${p.file.replace("apps/opik-frontend/", "")}:${p.line} ${p.check}${p.severity === "warning" ? " (warning)" : ""}`,
+    );
   const problems = (args: string[], cwd = repo) => {
     const result = run([...args, "--json"], {}, cwd);
-    return {
-      status: result.status,
-      found: (JSON.parse(result.stdout) as Problem[]).map(
-        (p) =>
-          `${p.file.replace("apps/opik-frontend/", "")}:${p.line} ${p.check}${p.severity === "warning" ? " (warning)" : ""}`,
-      ),
-    };
+    return { status: result.status, found: parse(result.stdout) };
   };
 
   const frontend = path.join(repo, "apps/opik-frontend");
@@ -407,6 +404,7 @@ const createRepo = () => {
     write,
     commit,
     run,
+    parse,
     problems,
     cleanup: () => rmSync(repo, { recursive: true, force: true }),
   };
@@ -717,6 +715,87 @@ describe("a developer's own git settings", () => {
 
     expect(status).toBe(2);
     expect(stderr).toContain("Cannot match a path");
+  });
+});
+
+describe("a git commit that runs the checks as a hook", () => {
+  const FILE = "apps/opik-frontend/src/pages/Old.tsx";
+  const OLD = 'export const old = "text-light-slate";\n';
+  let r: ReturnType<typeof createRepo>;
+  let folders: Record<string, string>;
+
+  beforeAll(() => {
+    r = createRepo();
+    r.write(FILE, OLD);
+    r.commit("base");
+    const worktree = `${r.repo}-worktree`;
+    r.git("worktree", "add", "-q", worktree);
+    symlinkSync(
+      realpathSync(path.join(FRONTEND_DIR, "node_modules")),
+      path.join(worktree, "apps/opik-frontend/node_modules"),
+    );
+    const hook = ".git/hooks/pre-commit";
+    r.write(
+      hook,
+      "#!/bin/sh\nexec node apps/opik-frontend/scripts/oort-lint/oort-lint.mjs --base HEAD --json\n",
+    );
+    chmodSync(path.join(r.repo, hook), 0o755);
+    folders = { "a normal checkout": r.repo, "a worktree": worktree };
+  });
+
+  afterAll(() => {
+    rmSync(folders["a worktree"], { recursive: true, force: true });
+    r.cleanup();
+  });
+
+  const commitWith = (
+    folder: string,
+    added: string,
+    options: string[] = [],
+    args: string[] = [],
+  ) => {
+    const cwd = folders[folder];
+    writeFileSync(path.join(cwd, FILE), OLD + added);
+    execFileSync("git", ["add", FILE], { cwd });
+    const { status, stderr: hookOutput } = spawnSync(
+      "git",
+      [
+        ...COMMITTER,
+        "-c",
+        `core.hooksPath=${path.join(r.repo, ".git/hooks")}`,
+        ...options,
+        "commit",
+        "-q",
+        "-m",
+        "change",
+        ...args,
+      ],
+      { cwd, encoding: "utf8" },
+    );
+    return { status, found: r.parse(hookOutput) };
+  };
+
+  describe.each(["a normal checkout", "a worktree"])("in %s", (folder) => {
+    it.each([
+      ["git commit", [], []],
+      ["git commit -a", [], ["-a"]],
+      ["git commit <path>", [], [FILE]],
+      ["git --work-tree=. commit", ["--work-tree=."], []],
+    ])("%s reports only the added line", (_, options, args) => {
+      const added = 'export const color = "#123456";\n';
+
+      expect(commitWith(folder, added, options, args)).toEqual({
+        status: 1,
+        found: ["src/pages/Old.tsx:2 hex-color"],
+      });
+    });
+
+    it("passes when only the old lines have problems", () => {
+      expect(commitWith(folder, "export const fine = 1;\n")).toEqual({
+        status: 0,
+        found: [],
+      });
+    });
   });
 });
 
