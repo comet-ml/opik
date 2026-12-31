@@ -305,6 +305,7 @@ describe("styleProblems", () => {
       "  @apply p-[3px];",
       "  // #123456 in a comment",
       "  @apply placeholder:text-light-slate;",
+      "  @apply bg-[#89deff];",
       "}",
     ].join("\n");
 
@@ -312,7 +313,12 @@ describe("styleProblems", () => {
       styleProblems("src/x.scss", text).map(
         (p: { line: number; check: string }) => `${p.line} ${p.check}`,
       ),
-    ).toEqual(["5 hex-color", "6 arbitrary-value", "8 light-slate-text"]);
+    ).toEqual([
+      "5 hex-color",
+      "6 arbitrary-value",
+      "8 light-slate-text",
+      "9 hex-color",
+    ]);
   });
 });
 

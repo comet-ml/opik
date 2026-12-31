@@ -8,6 +8,7 @@ import { toast } from "@/ui/use-toast";
 const chartColor = "#5155F5"; // expect: hex-color
 const classes = "bg-[#89DEFF] text-light-slate"; // expect: hex-color, light-slate-text
 const sizes = "w-[220px] min-h-[38px] rounded-[6px]"; // expect: arbitrary-value, arbitrary-value, arbitrary-value
+const notAColor = "bg-[#12345]"; // expect: arbitrary-value
 const multiline = `flex
   text-light-slate`; // expect: light-slate-text
 const style = { color: "#fff", background: "#00000080" }; // expect: hex-color, hex-color
