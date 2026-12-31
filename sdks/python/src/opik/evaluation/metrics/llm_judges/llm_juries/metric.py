@@ -93,6 +93,7 @@ class LLMJuriesJudge(BaseMetric, arguments_validator.ScoreArgumentsValidator):
                         score_function=judge.score,
                         kwargs=kwargs,
                         score_name=judge.name,
+                        args=args,
                     )
                 )
                 raw_result = judge.score(

@@ -51,7 +51,10 @@ def raise_if_score_arguments_are_missing(
 
 
 def select_score_arguments(
-    score_function: Callable, kwargs: Dict[str, Any], score_name: str
+    score_function: Callable,
+    kwargs: Dict[str, Any],
+    score_name: str,
+    args: Tuple[Any, ...] = (),
 ) -> Tuple[List[Any], Dict[str, Any]]:
     """Split the scoring inputs into what the score signature can accept.
 
@@ -65,6 +68,9 @@ def select_score_arguments(
     - A positional-only parameter cannot be passed by keyword at all, so such a
       metric could never be scored. Those are returned separately, in signature
       order, to be passed positionally.
+
+    ``args`` are values that the caller passes by position ahead of the returned
+    ones, so the parameters they fill are not looked up in ``kwargs``.
 
     Missing arguments are still reported: ``validate_score_arguments`` runs
     before this and only checks the parameters the metric declares, so filtering
@@ -84,7 +90,7 @@ def select_score_arguments(
         name
         for name, parameter in parameters.items()
         if parameter.kind == inspect.Parameter.POSITIONAL_ONLY
-    ]
+    ][len(args) :]
     positional_arguments: List[Any] = []
     unbindable_names: List[str] = []
     for index, name in enumerate(positional_only_names):
@@ -113,7 +119,7 @@ def select_score_arguments(
         if parameter is None:
             if accepts_any_keyword:
                 keyword_arguments[name] = value
-        elif parameter.kind != inspect.Parameter.POSITIONAL_ONLY:
+        elif name not in positional_only_names:
             keyword_arguments[name] = value
 
     return positional_arguments, keyword_arguments
