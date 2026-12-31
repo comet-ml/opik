@@ -1,0 +1,156 @@
+---
+description: Learn how to integrate SpicyAPI with Opik using the OpenAI SDK wrapper to trace and evaluate LLM calls across chat models from multiple labs.
+headline: SpicyAPI
+og:description: Learn how to integrate SpicyAPI with Opik using the OpenAI SDK wrapper to log and evaluate LLM calls across multiple model families.
+og:site_name: Opik Documentation
+og:title: Integrate SpicyAPI with Opik for LLM Observability
+title: Observability for SpicyAPI with Opik
+---
+
+[SpicyAPI](https://spicyapi.ai/) is a pay-as-you-go developer API gateway that exposes chat models from Anthropic, OpenAI, Google, DeepSeek, xAI, Alibaba (Qwen), Z.ai (GLM), and MiniMax through a single OpenAI-compatible API key and base URL.
+
+## Gateway Overview
+
+SpicyAPI provides a unified OpenAI-compatible endpoint for multi-model applications:
+
+- **Single endpoint**: Access chat models across multiple labs through `https://api.spicyapi.ai/v1` using the standard OpenAI SDK.
+- **Drop-in migration**: Point existing OpenAI SDK clients to `https://api.spicyapi.ai/v1` with your `SPICY_API_KEY` and `<vendor>/<model>/chat` model IDs.
+- **Upfront USD billing and key controls**: Pay per token in USD with per-key daily, monthly, or lifetime spend caps and model allowlists.
+
+For the current list of model IDs, see the [SpicyAPI model catalog](https://spicyapi.ai/models) or query `GET https://api.spicyapi.ai/v1/models`.
+
+## Account Setup
+
+[Comet](https://www.comet.com/site?from=llm&utm_source=opik&utm_medium=colab&utm_content=spicyapi&utm_campaign=opik) provides a hosted version of the Opik platform. [Simply create an account](https://www.comet.com/signup?from=llm&utm_source=opik&utm_medium=colab&utm_content=spicyapi&utm_campaign=opik) and grab your API key.
+
+> You can also run the Opik platform locally, see the [installation guide](https://www.comet.com/docs/opik/self-host/overview/?from=llm&utm_source=opik&utm_medium=colab&utm_content=spicyapi&utm_campaign=opik) for more information.
+
+## Getting Started
+
+### Installation
+
+First, install both the `opik` and `openai` Python packages:
+
+```bash wordWrap
+pip install opik openai
+```
+
+### Configuring Opik
+
+Configure the Opik Python SDK for your deployment type. See the [Python SDK Configuration guide](/tracing/advanced/sdk_configuration) for detailed instructions on:
+
+- **CLI configuration**: `opik configure`
+- **Code configuration**: `opik.configure()`
+- **Self-hosted vs Cloud vs Enterprise** setup
+- **Configuration files** and environment variables
+
+### Configuring SpicyAPI
+
+Create an API key (`sk-spicy-...`) in the [SpicyAPI console](https://spicyapi.ai/console/keys) (see the [OpenAI migration guide](https://docs.spicyapi.ai/docs/migrate-from-openai)).
+
+Set your API key as an environment variable:
+
+```bash wordWrap
+export SPICY_API_KEY="sk-spicy-your-key-here"
+```
+
+Or set it programmatically:
+
+```python wordWrap
+import os
+import getpass
+
+if "SPICY_API_KEY" not in os.environ:
+    os.environ["SPICY_API_KEY"] = getpass.getpass("Enter your SpicyAPI key: ")
+```
+
+## Logging LLM Calls
+
+Because SpicyAPI implements the OpenAI Chat Completions API, you can wrap an `OpenAI` client with the [Opik OpenAI SDK wrapper](/integrations/openai) to automatically log prompts, responses, latency, and token usage to Opik.
+
+### Simple LLM Call
+
+```python wordWrap
+import os
+from opik.integrations.openai import track_openai
+from openai import OpenAI
+
+# Create an OpenAI client pointed at SpicyAPI's base URL
+client = OpenAI(
+    api_key=os.environ["SPICY_API_KEY"],
+    base_url="https://api.spicyapi.ai/v1",
+)
+
+# Wrap the client with Opik tracking
+client = track_openai(client, project_name="spicyapi-integration-demo")
+
+# Make a chat completion request
+response = client.chat.completions.create(
+    model="deepseek/v4.1-flash/chat",
+    messages=[
+        {"role": "system", "content": "You are a concise technical assistant."},
+        {"role": "user", "content": "Explain what prompt caching does in one sentence."},
+    ],
+)
+
+print(response.choices[0].message.content)
+```
+
+## Advanced Usage
+
+### Using with the `@track` decorator
+
+If your workflow calls multiple models through SpicyAPI, use the `@track` decorator to group nested generations under a single trace:
+
+```python wordWrap
+import os
+from opik import track
+from opik.integrations.openai import track_openai
+from openai import OpenAI
+
+client = OpenAI(
+    api_key=os.environ["SPICY_API_KEY"],
+    base_url="https://api.spicyapi.ai/v1",
+)
+client = track_openai(client)
+
+
+@track
+def draft_answer(prompt: str):
+    response = client.chat.completions.create(
+        model="deepseek/v4.1-flash/chat",
+        messages=[
+            {"role": "system", "content": "You are a concise technical assistant."},
+            {"role": "user", "content": prompt},
+        ],
+    )
+    return response.choices[0].message.content
+
+
+@track
+def refine_answer(draft: str):
+    response = client.chat.completions.create(
+        model="anthropic/claude-sonnet-5.5/chat",
+        messages=[
+            {"role": "system", "content": "Tighten the explanation to one crisp sentence."},
+            {"role": "user", "content": f"Refine this: {draft}"},
+        ],
+    )
+    return response.choices[0].message.content
+
+
+@track(project_name="spicyapi-integration-demo")
+def draft_and_refine(prompt: str):
+    draft = draft_answer(prompt)
+    return refine_answer(draft)
+
+
+result = draft_and_refine("Explain how an OpenAI-compatible API gateway works.")
+print(result)
+```
+
+The Opik trace captures both calls as nested LLM spans under `draft_and_refine`, including token counts and latency per model.
+
+## Further Improvements
+
+If you have suggestions for improving the SpicyAPI integration guide, please open an issue on [GitHub](https://github.com/comet-ml/opik/issues).
