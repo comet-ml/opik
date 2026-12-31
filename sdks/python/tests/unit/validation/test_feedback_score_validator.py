@@ -116,3 +116,22 @@ def test_feedback_score_validator(feedback_score_dict, is_valid):
     tested = feedback_score.FeedbackScoreValidator(feedback_score_dict)
 
     assert tested.validate().ok() is is_valid, f"Failed with {feedback_score_dict}"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(float("nan"), id="nan"),
+        pytest.param(float("inf"), id="inf"),
+        pytest.param(float("-inf"), id="minus-inf"),
+        pytest.param("nan", id="str-nan"),
+        pytest.param("inf", id="str-inf"),
+    ],
+)
+def test_feedback_score_validator__non_finite_value__validation_fails(value):
+    tested = feedback_score.FeedbackScoreValidator(
+        {"id": "some-id", "name": "toxicity", "value": value}
+    )
+
+    assert tested.validate().failed()
+    assert "finite number" in tested.failure_reason_message()

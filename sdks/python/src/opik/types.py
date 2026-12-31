@@ -2,7 +2,7 @@ import enum
 import sys
 from typing import Literal, Optional
 
-from pydantic import StrictStr
+from pydantic import FiniteFloat, StrictStr
 from typing_extensions import TypedDict
 
 if sys.version_info < (3, 11):
@@ -105,8 +105,8 @@ class BatchFeedbackScoreDict(TypedDict):
     name: Required[str]
     """The name of the feedback metric or criterion."""
 
-    value: Required[float]
-    """The numerical value of the feedback score."""
+    value: Required[FiniteFloat]
+    """The numerical value of the feedback score. NaN and infinity are rejected."""
 
     project_name: NotRequired[Optional[StrictStr]]
     """
