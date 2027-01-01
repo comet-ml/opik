@@ -3,8 +3,8 @@ import contextvars
 from typing import Iterator
 
 import tenacity
-import httpx
 
+from opik import httpx_client
 from opik.rate_limit import rate_limit
 from opik.rest_api.core import api_error as rest_api_error
 
@@ -29,16 +29,9 @@ def rate_limits_handled_by_caller() -> Iterator[None]:
 
 
 def _allowed_to_retry(exception: Exception) -> bool:
-    if isinstance(
-        exception,
-        (
-            # A retry can resend a request that the server already processed. The SDK
-            # sets the trace and span ids, so the server keeps one copy of them.
-            httpx.RemoteProtocolError,  # handle retries for expired connections
-            httpx.NetworkError,  # refused, reset or broken connections
-            httpx.TimeoutException,
-        ),
-    ):
+    # A retry can resend a request that the server already processed. The SDK
+    # sets the trace and span ids, so the server keeps one copy of them.
+    if isinstance(exception, httpx_client.RETRYABLE_CONNECTION_ERRORS):
         return True
 
     if isinstance(exception, rest_api_error.ApiError):

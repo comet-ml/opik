@@ -3,7 +3,7 @@ import functools
 import httpx
 import tenacity
 
-from opik import hooks
+from opik import hooks, httpx_client
 
 KEEPALIVE_EXPIRY_SECONDS = 10
 CONNECT_TIMEOUT_SECONDS = 20
@@ -12,11 +12,6 @@ WRITE_TIMEOUT_SECONDS = 100
 POOL_TIMEOUT_SECONDS = 20
 
 RETRYABLE_STATUS_CODES = frozenset({500, 502, 503, 504})
-RETRYABLE_CONNECTION_ERRORS = (
-    httpx.RemoteProtocolError,  # handle retries for expired connections
-    httpx.NetworkError,  # refused, reset or broken connections
-    httpx.TimeoutException,
-)
 
 
 @functools.lru_cache
@@ -52,7 +47,7 @@ def get() -> httpx.Client:
 
 
 def _allowed_to_retry(exception: Exception) -> bool:
-    if isinstance(exception, RETRYABLE_CONNECTION_ERRORS):
+    if isinstance(exception, httpx_client.RETRYABLE_CONNECTION_ERRORS):
         return True
 
     if isinstance(exception, httpx.HTTPStatusError):

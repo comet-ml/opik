@@ -26,6 +26,12 @@ READ_TIMEOUT_SECONDS = 100
 WRITE_TIMEOUT_SECONDS = 100
 POOL_TIMEOUT_SECONDS = 20
 
+RETRYABLE_CONNECTION_ERRORS = (
+    httpx.RemoteProtocolError,  # handle retries for expired connections
+    httpx.NetworkError,  # refused, reset or broken connections
+    httpx.TimeoutException,
+)
+
 # zlib's own default. Python's gzip.compress defaults to 9 instead, which costs several
 # times the CPU for well under 1% fewer bytes on Opik payloads.
 DEFAULT_COMPRESSION_LEVEL = 6

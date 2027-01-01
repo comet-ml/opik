@@ -433,6 +433,7 @@ class TestMessageSentFailed:
             httpx.ConnectError("connection refused"),
             httpx.ReadTimeout("read timed out"),
             httpx.ReadError("connection reset"),
+            httpx.WriteError("broken pipe"),
             httpx.RemoteProtocolError("server disconnected"),
         ],
     )
@@ -443,7 +444,7 @@ class TestMessageSentFailed:
         mock_rest_client: mock.MagicMock,
         connection_error: Exception,
     ):
-        """httpx.TimeoutException should trigger message_sent_failed."""
+        """A connection error or timeout should trigger message_sent_failed."""
         mock_rest_client.traces.create_trace.side_effect = connection_error
 
         msg = _create_trace_message(message_id=8)
@@ -699,6 +700,7 @@ class TestAttachmentUploadCallbacks:
         [
             httpx.ConnectError("connection refused"),
             httpx.ReadError("connection reset"),
+            httpx.WriteError("broken pipe"),
             httpx.RemoteProtocolError("server disconnected"),
         ],
     )

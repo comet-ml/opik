@@ -5,7 +5,7 @@ from typing import Any, Callable, Dict, List, Optional, Type
 import pydantic
 import tenacity
 
-from opik import dict_utils, exceptions, logging_messages, s3_httpx_client
+from opik import dict_utils, exceptions, httpx_client, logging_messages
 from opik.file_upload import base_upload_manager, types as upload_types
 from opik.file_upload.s3_multipart_upload import s3_upload_error
 from opik.rate_limit import rate_limit
@@ -277,7 +277,7 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
                 data_loss.FailureReason.SERIALIZATION,
                 detail=str(validation_error),
             )
-        except s3_httpx_client.RETRYABLE_CONNECTION_ERRORS as ex:
+        except httpx_client.RETRYABLE_CONNECTION_ERRORS as ex:
             should_unregister_message = False
             LOGGER.warning(
                 "Failed to process message: '%s' due to connection error. Will be retried later when connection is restored.",
@@ -583,7 +583,7 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
         self, message_id: int
     ) -> upload_types.OnUploadFailureCallback:
         def _callback(error: Exception) -> None:
-            if isinstance(error, s3_httpx_client.RETRYABLE_CONNECTION_ERRORS) or (
+            if isinstance(error, httpx_client.RETRYABLE_CONNECTION_ERRORS) or (
                 isinstance(error, s3_upload_error.S3UploadError)
                 and error.connection_error
             ):

@@ -5,7 +5,7 @@ from typing import List, Optional, IO
 
 import httpx
 
-from opik import s3_httpx_client
+from opik import httpx_client, s3_httpx_client
 from . import file_parts_strategy, s3_upload_error
 from .. import file_upload_monitor
 
@@ -47,7 +47,7 @@ class S3FileDataUploader:
         except Exception as e:
             connection_error = isinstance(
                 e,
-                s3_httpx_client.RETRYABLE_CONNECTION_ERRORS,
+                httpx_client.RETRYABLE_CONNECTION_ERRORS,
             )
             raise s3_upload_error.S3UploadFileError(
                 file=self._file_parts.file,
