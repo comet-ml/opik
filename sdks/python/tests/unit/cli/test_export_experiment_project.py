@@ -83,9 +83,6 @@ def test_experiment_export__selected_project__exports_child_spans(
     )
     assert result.exit_code == 0, (result.output, result.exception)
     data = json.loads((tmp_path / "trace_trace-id.json").read_text())
-    print(
-        f"mode={mode} project={project} outgoing={calls[0]['project_name']} span_ids={[span['id'] for span in data['spans']]}"
-    )
     assert data["project_name"] == project
     assert calls[0]["project_name"] == project
     assert calls[0]["max_results"] == 1000
