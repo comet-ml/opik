@@ -3,6 +3,8 @@ package com.comet.opik.api.resources.v1.priv;
 import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.DatasetItem;
 import com.comet.opik.api.DatasetItemBatch;
+import com.comet.opik.api.DatasetItemChanges;
+import com.comet.opik.api.DatasetItemEdit;
 import com.comet.opik.api.DatasetItemSource;
 import com.comet.opik.api.DatasetType;
 import com.comet.opik.api.ErrorInfo;
@@ -169,9 +171,7 @@ class ExperimentsResourceExecuteTest {
                 .build(), workspace.apiKey(), workspace.name());
         var experimentId = response.experiments().getFirst().experimentId();
 
-        var experiment = await().atMost(Duration.ofSeconds(60))
-                .until(() -> experimentResourceClient.getExperiment(experimentId, workspace.apiKey(),
-                        workspace.name()), found -> found.status() != null && found.status().isTerminal());
+        var experiment = awaitFinished(experimentId, workspace);
         assertThat(experiment.status()).isEqualTo(ExperimentStatus.COMPLETED);
         var items = experimentResourceClient.getExperimentItems(experiment.name(), workspace.apiKey(),
                 workspace.name());
@@ -185,6 +185,48 @@ class ExperimentsResourceExecuteTest {
                 .build());
         assertThat(wireMock.server().findAll(postRequestedFor(urlPathEqualTo(upstreamPath + "/chat/completions"))))
                 .isEmpty();
+    }
+
+    @Test
+    void executeOnAnOlderDatasetVersionSendsAndRecordsTheItemDataOfThatVersion() {
+        var workspace = newWorkspace();
+        var upstreamPath = stubUpstream();
+        createProviderApiKey(workspace, customProviderApiKey(upstreamPath));
+        var originalQuestion = RandomStringUtils.secure().nextAlphanumeric(32);
+        var dataset = createDatasetWithOneItem(workspace, originalQuestion);
+        var originalVersion = datasetResourceClient.listVersions(dataset.id(), workspace.apiKey(), workspace.name())
+                .content().getFirst();
+        var originalItem = datasetResourceClient.getDatasetItems(dataset.id(), 1, 10, originalVersion.versionHash(),
+                workspace.apiKey(), workspace.name()).content().getFirst();
+        datasetResourceClient.applyDatasetItemChanges(dataset.id(), DatasetItemChanges.builder()
+                .baseVersion(originalVersion.id())
+                .editedItems(List.of(DatasetItemEdit.builder()
+                        .id(originalItem.id())
+                        .data(Map.of("question",
+                                TextNode.valueOf(RandomStringUtils.secure().nextAlphanumeric(32))))
+                        .build()))
+                .build(), false, workspace.apiKey(), workspace.name());
+
+        var response = experimentResourceClient.execute(ExperimentExecutionRequest.builder()
+                .datasetName(dataset.name())
+                .datasetId(dataset.id())
+                .datasetVersionId(originalVersion.id())
+                .versionHash(originalVersion.versionHash())
+                .prompts(List.of(promptVariant(CUSTOM_MODEL)))
+                .build(), workspace.apiKey(), workspace.name());
+
+        var expectedMessages = JsonUtils.valueToTree(
+                List.of(Map.of("role", "user", "content", originalQuestion)));
+        assertThat(awaitUpstreamRequestBodies(upstreamPath))
+                .extracting(body -> body.path("messages"))
+                .containsExactly(expectedMessages);
+        var experiment = awaitFinished(response.experiments().getFirst().experimentId(), workspace);
+        assertThat(experiment.datasetVersionId()).isEqualTo(originalVersion.id());
+        var items = experimentResourceClient.getExperimentItems(experiment.name(), workspace.apiKey(),
+                workspace.name());
+        assertThat(items).hasSize(1);
+        var trace = traceResourceClient.getById(items.getFirst().traceId(), workspace.name(), workspace.apiKey());
+        assertThat(trace.input().path("messages")).isEqualTo(expectedMessages);
     }
 
     @Test
@@ -398,6 +440,12 @@ class ExperimentsResourceExecuteTest {
                 .build(), workspace.apiKey(), workspace.name());
 
         assertThat(response.totalItems()).isEqualTo(1);
+    }
+
+    private Experiment awaitFinished(UUID experimentId, Workspace workspace) {
+        return await().atMost(Duration.ofSeconds(60))
+                .until(() -> experimentResourceClient.getExperiment(experimentId, workspace.apiKey(),
+                        workspace.name()), found -> found.status() != null && found.status().isTerminal());
     }
 
     private List<JsonNode> awaitUpstreamRequestBodies(String upstreamPath) {

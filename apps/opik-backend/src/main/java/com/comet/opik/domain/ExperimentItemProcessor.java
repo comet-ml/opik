@@ -38,7 +38,7 @@ public class ExperimentItemProcessor {
     }
 
     public Mono<Void> process(@NonNull ExperimentItemToProcess message) {
-        return datasetItemService.get(message.datasetItemId())
+        return datasetItemService.get(message.datasetItemId(), message.datasetVersionId())
                 .flatMap(datasetItem -> {
                     var prompt = message.prompt();
                     var templateContext = messageRenderer.buildTemplateContext(datasetItem);

@@ -107,8 +107,7 @@ public class ExperimentExecutionService {
                             fetchRunSourceReactive(request.datasetId(), request.versionHash()),
                             resolveDataset(request.datasetId())))
                     .flatMap(tuple -> {
-                        ExecutionPolicy datasetExecutionPolicy = tuple.getT1().executionPolicy();
-                        String versionHash = tuple.getT1().versionHash();
+                        var runSource = tuple.getT1();
                         var dataset = tuple.getT2();
                         boolean testSuite = dataset.type() == DatasetType.TEST_SUITE;
                         String datasetName = dataset.name();
@@ -127,10 +126,11 @@ public class ExperimentExecutionService {
 
                                     UUID batchId = idGenerator.generateId();
 
-                                    return streamDatasetItems(request, datasetName, filters, versionHash)
+                                    return streamDatasetItems(request, datasetName, filters,
+                                            runSource.versionHash())
                                             .flatMapIterable(item -> buildMessages(
-                                                    item, request, versionHash, experimentIds,
-                                                    datasetExecutionPolicy, projectName, workspaceId,
+                                                    item, request, runSource, experimentIds,
+                                                    projectName, workspaceId,
                                                     workspaceName, userName, batchId,
                                                     opikPromptsByVariant, testSuite))
                                             // One past the cap is already too many
@@ -380,7 +380,7 @@ public class ExperimentExecutionService {
      * which lets the two disagree, and lets the items change between pages. A dataset with no version
      * at all is answered with neither, and streams live as before.
      */
-    private record RunSource(ExecutionPolicy executionPolicy, String versionHash) {
+    private record RunSource(ExecutionPolicy executionPolicy, UUID versionId, String versionHash) {
     }
 
     private Mono<RunSource> fetchRunSourceReactive(UUID datasetId, String versionHash) {
@@ -401,12 +401,13 @@ public class ExperimentExecutionService {
         if (versionHash != null) {
             var versionId = datasetVersionService.resolveVersionId(workspaceId, datasetId, versionHash);
             var version = datasetVersionService.getVersionById(workspaceId, datasetId, versionId);
-            return new RunSource(version.executionPolicy(), versionHash);
+            return new RunSource(version.executionPolicy(), versionId, versionHash);
         }
         return datasetVersionService.getLatestVersion(datasetId, workspaceId)
-                .map(version -> new RunSource(version.executionPolicy(),
-                        featureFlags.isDatasetVersioningEnabled() ? version.versionHash() : null))
-                .orElseGet(() -> new RunSource(null, null));
+                .map(version -> featureFlags.isDatasetVersioningEnabled()
+                        ? new RunSource(version.executionPolicy(), version.id(), version.versionHash())
+                        : new RunSource(version.executionPolicy(), null, null))
+                .orElseGet(() -> new RunSource(null, null, null));
     }
 
     /**
@@ -646,9 +647,8 @@ public class ExperimentExecutionService {
     private List<ExperimentItemToProcess> buildMessages(
             DatasetItem item,
             ExperimentExecutionRequest request,
-            String versionHash,
+            RunSource runSource,
             List<UUID> experimentIds,
-            ExecutionPolicy datasetExecutionPolicy,
             String projectName,
             String workspaceId,
             String workspaceName,
@@ -657,7 +657,7 @@ public class ExperimentExecutionService {
             List<List<OpikPromptEntry>> opikPromptsByVariant,
             boolean testSuite) {
 
-        int runsPerItem = getEffectiveRunsPerItem(item.executionPolicy(), datasetExecutionPolicy);
+        int runsPerItem = getEffectiveRunsPerItem(item.executionPolicy(), runSource.executionPolicy());
         var messages = new ArrayList<ExperimentItemToProcess>();
 
         for (int run = 0; run < runsPerItem; run++) {
@@ -672,7 +672,8 @@ public class ExperimentExecutionService {
                         .datasetItemId(item.id())
                         .experimentId(experimentId)
                         .datasetId(request.datasetId())
-                        .versionHash(versionHash)
+                        .datasetVersionId(runSource.versionId())
+                        .versionHash(runSource.versionHash())
                         .projectName(projectName)
                         .workspaceId(workspaceId)
                         .workspaceName(workspaceName)
