@@ -5,6 +5,7 @@ import typing
 from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.request_options import RequestOptions
 from ..types.project_topics import ProjectTopics
+from ..types.trace_summaries import TraceSummaries
 from .raw_client import AsyncRawTopicsClient, RawTopicsClient
 
 
@@ -185,6 +186,37 @@ class TopicsClient:
         client.topics.get_project_topics(project_id='project_id', )
         """
         _response = self._raw_client.get_project_topics(project_id=project_id, request_options=request_options)
+        return _response.data
+
+    def get_trace_summaries(
+        self, *, project_id: str, trace_ids: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> TraceSummaries:
+        """
+        The stored one-sentence summaries of a project's traces, the texts their topics were chosen by. A trace without one is left out: not summarized yet, deleted, or of another project. Empty when the workspace is not opted in to topics
+
+        Parameters
+        ----------
+        project_id : str
+
+        trace_ids : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        TraceSummaries
+            The traces' summaries
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.topics.get_trace_summaries(project_id='project_id', trace_ids='trace_ids', )
+        """
+        _response = self._raw_client.get_trace_summaries(
+            project_id=project_id, trace_ids=trace_ids, request_options=request_options
+        )
         return _response.data
 
 
@@ -382,4 +414,38 @@ class AsyncTopicsClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.get_project_topics(project_id=project_id, request_options=request_options)
+        return _response.data
+
+    async def get_trace_summaries(
+        self, *, project_id: str, trace_ids: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> TraceSummaries:
+        """
+        The stored one-sentence summaries of a project's traces, the texts their topics were chosen by. A trace without one is left out: not summarized yet, deleted, or of another project. Empty when the workspace is not opted in to topics
+
+        Parameters
+        ----------
+        project_id : str
+
+        trace_ids : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        TraceSummaries
+            The traces' summaries
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.topics.get_trace_summaries(project_id='project_id', trace_ids='trace_ids', )
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.get_trace_summaries(
+            project_id=project_id, trace_ids=trace_ids, request_options=request_options
+        )
         return _response.data

@@ -21,17 +21,17 @@ class CustomModelPriceCatalog(UniversalBaseModel):
 
     fields: typing.Optional[typing.List[CustomModelPriceField]] = pydantic.Field(default=None)
     """
-    The organization's priced fields, as the list returns them; absent when custom rates are off
+    The organization's priced fields, as the list returns them; absent when the workspace has no organization
     """
 
     built_in_fields: typing.Optional[typing.List[CustomModelPriceField]] = pydantic.Field(default=None)
     """
-    Fields every organization can rate without defining them; absent when custom rates are off
+    Fields every organization can rate without defining them; absent when the workspace has no organization
     """
 
     custom_rates_enabled: typing.Optional[bool] = pydantic.Field(default=None)
     """
-    Whether this organization can define fields and set custom rates
+    Deprecated: always true, custom rates are always on
     """
 
     if IS_PYDANTIC_V2:

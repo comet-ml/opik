@@ -7,8 +7,8 @@ import type * as serializers from "../index.js";
 export const EvaluationStarterBuildFlow: core.serialization.Schema<
     serializers.EvaluationStarterBuildFlow.Raw,
     OpikApi.EvaluationStarterBuildFlow
-> = core.serialization.enum_(["code", "starter", "goal"]);
+> = core.serialization.enum_(["code", "traces", "starter", "goal"]);
 
 export declare namespace EvaluationStarterBuildFlow {
-    export type Raw = "code" | "starter" | "goal";
+    export type Raw = "code" | "traces" | "starter" | "goal";
 }

@@ -2,4 +2,4 @@
 
 import typing
 
-EvaluationStarterBuildFlow = typing.Union[typing.Literal["code", "starter", "goal"], typing.Any]
+EvaluationStarterBuildFlow = typing.Union[typing.Literal["code", "traces", "starter", "goal"], typing.Any]

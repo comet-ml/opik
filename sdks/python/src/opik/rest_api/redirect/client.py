@@ -40,6 +40,7 @@ class RedirectClient:
         path : str
 
         workspace_name : typing.Optional[str]
+            Ignored: the workspace is the one that owns the id
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -80,6 +81,7 @@ class RedirectClient:
         path : str
 
         workspace_name : typing.Optional[str]
+            Ignored: the workspace is the one that owns the id
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -124,6 +126,7 @@ class RedirectClient:
         path : str
 
         workspace_name : typing.Optional[str]
+            Ignored: the workspace is the one that owns the id
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -165,6 +168,7 @@ class RedirectClient:
         path : str
 
         workspace_name : typing.Optional[str]
+            Ignored: the workspace is the one that owns the id
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -218,6 +222,7 @@ class AsyncRedirectClient:
         path : str
 
         workspace_name : typing.Optional[str]
+            Ignored: the workspace is the one that owns the id
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -261,6 +266,7 @@ class AsyncRedirectClient:
         path : str
 
         workspace_name : typing.Optional[str]
+            Ignored: the workspace is the one that owns the id
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -308,6 +314,7 @@ class AsyncRedirectClient:
         path : str
 
         workspace_name : typing.Optional[str]
+            Ignored: the workspace is the one that owns the id
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -352,6 +359,7 @@ class AsyncRedirectClient:
         path : str
 
         workspace_name : typing.Optional[str]
+            Ignored: the workspace is the one that owns the id
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.

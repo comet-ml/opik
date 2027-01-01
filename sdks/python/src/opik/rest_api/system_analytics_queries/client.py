@@ -26,6 +26,38 @@ class SystemAnalyticsQueriesClient:
         """
         return self._raw_client
 
+    def execute_cost_intelligence_analytics_query(
+        self, project_id: str, *, query: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> AnalyticsQueryResponse:
+        """
+        Runs read-only SQL over the Cost Intelligence tables, bounded to the caller's workspace and the requested project. Returns 501 when skill reviews are off and 403 outside a Cost Intelligence workspace.
+
+        Parameters
+        ----------
+        project_id : str
+
+        query : str
+            Read-only ClickHouse SQL. Must return exactly one column named `result` produced via toJSONString(...)
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AnalyticsQueryResponse
+            Query results
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.system_analytics_queries.execute_cost_intelligence_analytics_query(project_id='projectId', query='query', )
+        """
+        _response = self._raw_client.execute_cost_intelligence_analytics_query(
+            project_id, query=query, request_options=request_options
+        )
+        return _response.data
+
     def execute_analytics_query(
         self, project_id: str, *, query: str, request_options: typing.Optional[RequestOptions] = None
     ) -> AnalyticsQueryResponse:
@@ -108,6 +140,41 @@ class AsyncSystemAnalyticsQueriesClient:
         AsyncRawSystemAnalyticsQueriesClient
         """
         return self._raw_client
+
+    async def execute_cost_intelligence_analytics_query(
+        self, project_id: str, *, query: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> AnalyticsQueryResponse:
+        """
+        Runs read-only SQL over the Cost Intelligence tables, bounded to the caller's workspace and the requested project. Returns 501 when skill reviews are off and 403 outside a Cost Intelligence workspace.
+
+        Parameters
+        ----------
+        project_id : str
+
+        query : str
+            Read-only ClickHouse SQL. Must return exactly one column named `result` produced via toJSONString(...)
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AnalyticsQueryResponse
+            Query results
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.system_analytics_queries.execute_cost_intelligence_analytics_query(project_id='projectId', query='query', )
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.execute_cost_intelligence_analytics_query(
+            project_id, query=query, request_options=request_options
+        )
+        return _response.data
 
     async def execute_analytics_query(
         self, project_id: str, *, query: str, request_options: typing.Optional[RequestOptions] = None

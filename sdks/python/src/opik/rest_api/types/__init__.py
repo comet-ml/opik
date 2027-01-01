@@ -47,6 +47,7 @@ from .alert_trigger_write import AlertTriggerWrite
 from .alert_trigger_write_event_type import AlertTriggerWriteEventType
 from .alert_write import AlertWrite
 from .alert_write_alert_type import AlertWriteAlertType
+from .analytics_query_request import AnalyticsQueryRequest
 from .analytics_query_response import AnalyticsQueryResponse
 from .annotation_queue import AnnotationQueue
 from .annotation_queue_annotator_view import AnnotationQueueAnnotatorView
@@ -227,6 +228,8 @@ from .bridge_command_item_type import BridgeCommandItemType
 from .bridge_command_status import BridgeCommandStatus
 from .bridge_command_submit_response import BridgeCommandSubmitResponse
 from .bridge_command_type import BridgeCommandType
+from .candidate import Candidate
+from .candidate_signal import CandidateSignal
 from .categorical_feedback_definition import CategoricalFeedbackDefinition
 from .categorical_feedback_definition_create import CategoricalFeedbackDefinitionCreate
 from .categorical_feedback_definition_public import CategoricalFeedbackDefinitionPublic
@@ -372,6 +375,9 @@ from .evaluation_starter_build_status import EvaluationStarterBuildStatus
 from .evaluation_starter_case import EvaluationStarterCase
 from .evaluation_starter_check import EvaluationStarterCheck
 from .evaluation_starter_check_kind import EvaluationStarterCheckKind
+from .evaluation_starter_guide import EvaluationStarterGuide
+from .evaluation_starter_guide_id import EvaluationStarterGuideId
+from .evaluation_starter_guide_type import EvaluationStarterGuideType
 from .evaluation_starter_offer import EvaluationStarterOffer
 from .evaluation_starter_offer_state import EvaluationStarterOfferState
 from .evaluation_starter_option import EvaluationStarterOption
@@ -784,6 +790,8 @@ from .trace_public import TracePublic
 from .trace_public_source import TracePublicSource
 from .trace_public_visibility_mode import TracePublicVisibilityMode
 from .trace_source import TraceSource
+from .trace_summaries import TraceSummaries
+from .trace_summary import TraceSummary
 from .trace_thread import TraceThread
 from .trace_thread_filter import TraceThreadFilter
 from .trace_thread_filter_operator import TraceThreadFilterOperator
@@ -906,6 +914,7 @@ __all__ = [
     "AlertTriggerWriteEventType",
     "AlertWrite",
     "AlertWriteAlertType",
+    "AnalyticsQueryRequest",
     "AnalyticsQueryResponse",
     "AnnotationQueue",
     "AnnotationQueueAnnotatorView",
@@ -1048,6 +1057,8 @@ __all__ = [
     "BridgeCommandStatus",
     "BridgeCommandSubmitResponse",
     "BridgeCommandType",
+    "Candidate",
+    "CandidateSignal",
     "CategoricalFeedbackDefinition",
     "CategoricalFeedbackDefinitionCreate",
     "CategoricalFeedbackDefinitionPublic",
@@ -1193,6 +1204,9 @@ __all__ = [
     "EvaluationStarterCase",
     "EvaluationStarterCheck",
     "EvaluationStarterCheckKind",
+    "EvaluationStarterGuide",
+    "EvaluationStarterGuideId",
+    "EvaluationStarterGuideType",
     "EvaluationStarterOffer",
     "EvaluationStarterOfferState",
     "EvaluationStarterOption",
@@ -1596,6 +1610,8 @@ __all__ = [
     "TracePublicSource",
     "TracePublicVisibilityMode",
     "TraceSource",
+    "TraceSummaries",
+    "TraceSummary",
     "TraceThread",
     "TraceThreadFilter",
     "TraceThreadFilterOperator",
