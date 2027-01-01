@@ -121,6 +121,7 @@ describe("VercelAIChatModel", () => {
         { maxTokens: 100, maxOutputTokens: 200 },
         200,
       ],
+      ["a maxTokens of 0 is not dropped", { maxTokens: 0 }, 0],
     ])("generateString: %s", async (_name, options, expected) => {
       const model = new VercelAIChatModel("gpt-4o" as SupportedModelId);
       await model.generateString("Test prompt", undefined, options);
