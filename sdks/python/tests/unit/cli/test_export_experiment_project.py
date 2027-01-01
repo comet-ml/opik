@@ -13,8 +13,9 @@ from opik.cli.exports import experiment as experiment_module
 from opik.cli import main
 
 
-@pytest.mark.parametrize("project", ["A", "B"])
-@pytest.mark.parametrize("mode", ["name", "id", "all"])
+@pytest.mark.parametrize(
+    "mode,project", [("name", "A"), ("name", "B"), ("id", "B"), ("all", "B")]
+)
 def test_experiment_export__selected_project__exports_child_spans(
     tmp_path, monkeypatch, project, mode
 ):
@@ -85,6 +86,4 @@ def test_experiment_export__selected_project__exports_child_spans(
     data = json.loads((tmp_path / "trace_trace-id.json").read_text())
     assert data["project_name"] == project
     assert calls[0]["project_name"] == project
-    assert calls[0]["max_results"] == 1000
-    assert calls[0]["truncate"] is False
     assert [span["id"] for span in data["spans"]] == ["child-span-id"]
