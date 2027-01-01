@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { VercelAIChatModel } from "@/evaluation/models/VercelAIChatModel";
 import type { SupportedModelId } from "@/evaluation/models/providerDetection";
-import type { LanguageModel } from "ai";
+import { generateText, type LanguageModel } from "ai";
 
 // Mock the AI SDK
 vi.mock("ai", () => ({
@@ -106,6 +106,57 @@ describe("VercelAIChatModel", () => {
         { maxTokens: 50 }
       );
       expect(response).toBeDefined();
+    });
+  });
+
+  describe("maxTokens", () => {
+    // The AI SDK only reads maxOutputTokens and silently ignores maxTokens.
+    const sentParams = () => vi.mocked(generateText).mock.calls[0][0];
+
+    it.each([
+      ["maxTokens is renamed", { maxTokens: 100 }, 100],
+      ["maxOutputTokens is kept", { maxOutputTokens: 200 }, 200],
+      [
+        "maxOutputTokens wins over maxTokens",
+        { maxTokens: 100, maxOutputTokens: 200 },
+        200,
+      ],
+      ["a maxTokens of 0 is not dropped", { maxTokens: 0 }, 0],
+    ])("generateString: %s", async (_name, options, expected) => {
+      const model = new VercelAIChatModel("gpt-4o" as SupportedModelId);
+      await model.generateString("Test prompt", undefined, options);
+
+      expect(sentParams()).toHaveProperty("maxOutputTokens", expected);
+      expect(sentParams()).not.toHaveProperty("maxTokens");
+    });
+
+    it("generateString with a schema: maxTokens is renamed", async () => {
+      const { z } = await import("zod");
+      const model = new VercelAIChatModel("gpt-4o" as SupportedModelId);
+      await model.generateString("Test prompt", z.object({}), {
+        maxTokens: 100,
+      });
+
+      expect(sentParams()).toHaveProperty("maxOutputTokens", 100);
+      expect(sentParams()).not.toHaveProperty("maxTokens");
+    });
+
+    it("generateProviderResponse: maxTokens is renamed", async () => {
+      const model = new VercelAIChatModel("gpt-4o" as SupportedModelId);
+      await model.generateProviderResponse(
+        [{ role: "user", content: "Hello!" }],
+        { maxTokens: 50 }
+      );
+
+      expect(sentParams()).toHaveProperty("maxOutputTokens", 50);
+      expect(sentParams()).not.toHaveProperty("maxTokens");
+    });
+
+    it("sends no limit when none is set", async () => {
+      const model = new VercelAIChatModel("gpt-4o" as SupportedModelId);
+      await model.generateString("Test prompt", undefined, { temperature: 0 });
+
+      expect(sentParams()).not.toHaveProperty("maxOutputTokens");
     });
   });
 });
