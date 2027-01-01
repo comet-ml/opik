@@ -11,6 +11,7 @@
 export interface OptimizationsRedirectRequest {
     datasetId: string;
     optimizationId: string;
+    /** Ignored: the workspace is the one that owns the id */
     workspaceName?: string;
     path: string;
 }

@@ -2,10 +2,9 @@
 
 import type * as core from "../../core/index.js";
 import * as errors from "../../errors/index.js";
-import type * as OpikApi from "../index.js";
 
 export class BadGatewayError extends errors.OpikApiError {
-    constructor(body: OpikApi.OllamaConnectionTestResponse, rawResponse?: core.RawResponse) {
+    constructor(body?: unknown, rawResponse?: core.RawResponse) {
         super({
             message: "BadGatewayError",
             statusCode: 502,

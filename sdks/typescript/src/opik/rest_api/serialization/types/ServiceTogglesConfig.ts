@@ -20,9 +20,6 @@ export const ServiceTogglesConfig: core.serialization.ObjectSchema<
     welcomeWizardEnabled: core.serialization.boolean(),
     exportEnabled: core.serialization.boolean(),
     costIntelligenceEnabled: core.serialization.boolean(),
-    modelPricesEnabled: core.serialization.boolean(),
-    customRatesEnabled: core.serialization.boolean(),
-    customRatesOrganizations: core.serialization.string().optional(),
     datasetVersioningEnabled: core.serialization.boolean(),
     datasetExportEnabled: core.serialization.boolean(),
     demoDataEnabled: core.serialization.boolean(),
@@ -37,6 +34,7 @@ export const ServiceTogglesConfig: core.serialization.ObjectSchema<
     ollieEnabled: core.serialization.boolean(),
     agentInsightsEnabled: core.serialization.boolean(),
     agentInsightsGuidanceEnabled: core.serialization.boolean(),
+    skillReviewsEnabled: core.serialization.boolean(),
     evaluationStartersEnabled: core.serialization.boolean(),
     opikConnectEnabled: core.serialization.boolean(),
     projectHomepageEnabled: core.serialization.boolean(),
@@ -46,6 +44,7 @@ export const ServiceTogglesConfig: core.serialization.ObjectSchema<
     defaultPageSize: core.serialization.number().optional(),
     customChartsEnabledForWorkspace: core.serialization.boolean().optional(),
     topicsEnabled: core.serialization.boolean().optional(),
+    judgeAlignmentEnabled: core.serialization.boolean().optional(),
 });
 
 export declare namespace ServiceTogglesConfig {
@@ -62,9 +61,6 @@ export declare namespace ServiceTogglesConfig {
         welcomeWizardEnabled: boolean;
         exportEnabled: boolean;
         costIntelligenceEnabled: boolean;
-        modelPricesEnabled: boolean;
-        customRatesEnabled: boolean;
-        customRatesOrganizations?: string | null;
         datasetVersioningEnabled: boolean;
         datasetExportEnabled: boolean;
         demoDataEnabled: boolean;
@@ -79,6 +75,7 @@ export declare namespace ServiceTogglesConfig {
         ollieEnabled: boolean;
         agentInsightsEnabled: boolean;
         agentInsightsGuidanceEnabled: boolean;
+        skillReviewsEnabled: boolean;
         evaluationStartersEnabled: boolean;
         opikConnectEnabled: boolean;
         projectHomepageEnabled: boolean;
@@ -88,5 +85,6 @@ export declare namespace ServiceTogglesConfig {
         defaultPageSize?: number | null;
         customChartsEnabledForWorkspace?: boolean | null;
         topicsEnabled?: boolean | null;
+        judgeAlignmentEnabled?: boolean | null;
     }
 }

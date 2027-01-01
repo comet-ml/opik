@@ -21,9 +21,9 @@ export interface EvaluationStarterProposal {
     /** Name of the dataset or test suite to create */
     name: string;
     description?: string;
-    /** How the cases were made. May be left out: it is 'code' without a build, and the build's own with one */
+    /** How the cases were made. May be left out: with a build it is the build's own; without one it is 'traces' when the cases name traces and 'code' otherwise */
     flow?: OpikApi.EvaluationStarterProposalFlow;
-    /** The build whose proposal this is. Required unless flow is code */
+    /** The build whose proposal this is. Required for flows starter and goal, and only for them */
     buildId?: string;
     starterId: OpikApi.EvaluationStarterProposalStarterId;
     /** The client that ran the flow, e.g. claude_code */

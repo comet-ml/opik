@@ -32,6 +32,7 @@ export class RedirectClient {
      * @param {RedirectClient.RequestOptions} requestOptions - Request-specific configuration.
      *
      * @throws {@link OpikApi.BadRequestError}
+     * @throws {@link OpikApi.ForbiddenError}
      * @throws {@link OpikApi.NotFoundError}
      *
      * @example
@@ -89,6 +90,8 @@ export class RedirectClient {
             switch (_response.error.statusCode) {
                 case 400:
                     throw new OpikApi.BadRequestError(_response.error.body, _response.rawResponse);
+                case 403:
+                    throw new OpikApi.ForbiddenError(_response.error.body, _response.rawResponse);
                 case 404:
                     throw new OpikApi.NotFoundError(_response.error.body, _response.rawResponse);
                 default:
@@ -110,6 +113,7 @@ export class RedirectClient {
      * @param {RedirectClient.RequestOptions} requestOptions - Request-specific configuration.
      *
      * @throws {@link OpikApi.BadRequestError}
+     * @throws {@link OpikApi.ForbiddenError}
      * @throws {@link OpikApi.NotFoundError}
      *
      * @example
@@ -169,6 +173,8 @@ export class RedirectClient {
             switch (_response.error.statusCode) {
                 case 400:
                     throw new OpikApi.BadRequestError(_response.error.body, _response.rawResponse);
+                case 403:
+                    throw new OpikApi.ForbiddenError(_response.error.body, _response.rawResponse);
                 case 404:
                     throw new OpikApi.NotFoundError(_response.error.body, _response.rawResponse);
                 default:
@@ -195,6 +201,7 @@ export class RedirectClient {
      * @param {RedirectClient.RequestOptions} requestOptions - Request-specific configuration.
      *
      * @throws {@link OpikApi.BadRequestError}
+     * @throws {@link OpikApi.ForbiddenError}
      * @throws {@link OpikApi.NotFoundError}
      *
      * @example
@@ -254,6 +261,8 @@ export class RedirectClient {
             switch (_response.error.statusCode) {
                 case 400:
                     throw new OpikApi.BadRequestError(_response.error.body, _response.rawResponse);
+                case 403:
+                    throw new OpikApi.ForbiddenError(_response.error.body, _response.rawResponse);
                 case 404:
                     throw new OpikApi.NotFoundError(_response.error.body, _response.rawResponse);
                 default:
@@ -280,6 +289,7 @@ export class RedirectClient {
      * @param {RedirectClient.RequestOptions} requestOptions - Request-specific configuration.
      *
      * @throws {@link OpikApi.BadRequestError}
+     * @throws {@link OpikApi.ForbiddenError}
      * @throws {@link OpikApi.NotFoundError}
      *
      * @example
@@ -337,6 +347,8 @@ export class RedirectClient {
             switch (_response.error.statusCode) {
                 case 400:
                     throw new OpikApi.BadRequestError(_response.error.body, _response.rawResponse);
+                case 403:
+                    throw new OpikApi.ForbiddenError(_response.error.body, _response.rawResponse);
                 case 404:
                     throw new OpikApi.NotFoundError(_response.error.body, _response.rawResponse);
                 default:

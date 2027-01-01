@@ -3,9 +3,8 @@
 import typing
 
 from ..core.api_error import ApiError
-from ..types.ollama_connection_test_response import OllamaConnectionTestResponse
 
 
 class BadGatewayError(ApiError):
-    def __init__(self, body: OllamaConnectionTestResponse, headers: typing.Optional[typing.Dict[str, str]] = None):
+    def __init__(self, body: typing.Optional[typing.Any], headers: typing.Optional[typing.Dict[str, str]] = None):
         super().__init__(status_code=502, headers=headers, body=body)

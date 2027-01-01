@@ -2,6 +2,4 @@
 
 import typing
 
-EvaluationStarterOfferState = typing.Union[
-    typing.Literal["few_traces", "starters", "unavailable", "dismissed"], typing.Any
-]
+EvaluationStarterOfferState = typing.Union[typing.Literal["few_traces", "starters", "dismissed"], typing.Any]

@@ -189,16 +189,7 @@ export class OllamaClient {
                 case 422:
                     throw new OpikApi.UnprocessableEntityError(_response.error.body, _response.rawResponse);
                 case 502:
-                    throw new OpikApi.BadGatewayError(
-                        serializers.OllamaConnectionTestResponse.parseOrThrow(_response.error.body, {
-                            unrecognizedObjectKeys: "passthrough",
-                            allowUnrecognizedUnionMembers: true,
-                            allowUnrecognizedEnumValues: true,
-                            skipValidation: true,
-                            breadcrumbsPrefix: ["response"],
-                        }),
-                        _response.rawResponse,
-                    );
+                    throw new OpikApi.BadGatewayError(_response.error.body, _response.rawResponse);
                 case 503:
                     throw new OpikApi.ServiceUnavailableError(_response.error.body, _response.rawResponse);
                 default:

@@ -27,10 +27,121 @@ export class SystemAnalyticsQueriesClient {
     }
 
     /**
+     * Runs read-only SQL over the Cost Intelligence tables, bounded to the caller's workspace and the requested project. Returns 501 when skill reviews are off and 403 outside a Cost Intelligence workspace.
+     *
+     * @param {string} projectId
+     * @param {OpikApi.ExecuteCostIntelligenceAnalyticsQueryRequest} request
+     * @param {SystemAnalyticsQueriesClient.RequestOptions} requestOptions - Request-specific configuration.
+     *
+     * @throws {@link OpikApi.BadRequestError}
+     * @throws {@link OpikApi.ForbiddenError}
+     * @throws {@link OpikApi.UnprocessableEntityError}
+     * @throws {@link OpikApi.TooManyRequestsError}
+     * @throws {@link OpikApi.NotImplementedError}
+     * @throws {@link OpikApi.ServiceUnavailableError}
+     *
+     * @example
+     *     await client.systemAnalyticsQueries.executeCostIntelligenceAnalyticsQuery("projectId", {
+     *         body: {
+     *             query: "query"
+     *         }
+     *     })
+     */
+    public executeCostIntelligenceAnalyticsQuery(
+        projectId: string,
+        request: OpikApi.ExecuteCostIntelligenceAnalyticsQueryRequest,
+        requestOptions?: SystemAnalyticsQueriesClient.RequestOptions,
+    ): core.HttpResponsePromise<OpikApi.AnalyticsQueryResponse> {
+        return core.HttpResponsePromise.fromPromise(
+            this.__executeCostIntelligenceAnalyticsQuery(projectId, request, requestOptions),
+        );
+    }
+
+    private async __executeCostIntelligenceAnalyticsQuery(
+        projectId: string,
+        request: OpikApi.ExecuteCostIntelligenceAnalyticsQueryRequest,
+        requestOptions?: SystemAnalyticsQueriesClient.RequestOptions,
+    ): Promise<core.WithRawResponse<OpikApi.AnalyticsQueryResponse>> {
+        const { body: _body } = request;
+        const _headers: core.Fetcher.Args["headers"] = mergeHeaders(
+            this._options?.headers,
+            mergeOnlyDefinedHeaders({
+                "Comet-Workspace": requestOptions?.workspaceName ?? this._options?.workspaceName,
+            }),
+            requestOptions?.headers,
+        );
+        const _response = await core.fetcher({
+            url: core.url.join(
+                (await core.Supplier.get(this._options.baseUrl)) ??
+                    (await core.Supplier.get(this._options.environment)) ??
+                    environments.OpikApiEnvironment.Default,
+                `v1/internal/analytics-queries/cost-intelligence/projects/${core.url.encodePathParam(projectId)}`,
+            ),
+            method: "POST",
+            headers: _headers,
+            contentType: "application/json",
+            queryParameters: requestOptions?.queryParams,
+            requestType: "json",
+            body: serializers.AnalyticsQueryRequest.jsonOrThrow(_body, {
+                unrecognizedObjectKeys: "strip",
+                omitUndefined: true,
+            }),
+            timeoutMs: (requestOptions?.timeoutInSeconds ?? this._options?.timeoutInSeconds ?? 60) * 1000,
+            maxRetries: requestOptions?.maxRetries ?? this._options?.maxRetries,
+            withCredentials: true,
+            abortSignal: requestOptions?.abortSignal,
+            fetchFn: this._options?.fetch,
+            logging: this._options.logging,
+        });
+        if (_response.ok) {
+            return {
+                data: serializers.AnalyticsQueryResponse.parseOrThrow(_response.body, {
+                    unrecognizedObjectKeys: "passthrough",
+                    allowUnrecognizedUnionMembers: true,
+                    allowUnrecognizedEnumValues: true,
+                    skipValidation: true,
+                    breadcrumbsPrefix: ["response"],
+                }),
+                rawResponse: _response.rawResponse,
+            };
+        }
+
+        if (_response.error.reason === "status-code") {
+            switch (_response.error.statusCode) {
+                case 400:
+                    throw new OpikApi.BadRequestError(_response.error.body, _response.rawResponse);
+                case 403:
+                    throw new OpikApi.ForbiddenError(_response.error.body, _response.rawResponse);
+                case 422:
+                    throw new OpikApi.UnprocessableEntityError(_response.error.body, _response.rawResponse);
+                case 429:
+                    throw new OpikApi.TooManyRequestsError(_response.error.body, _response.rawResponse);
+                case 501:
+                    throw new OpikApi.NotImplementedError(_response.error.body, _response.rawResponse);
+                case 503:
+                    throw new OpikApi.ServiceUnavailableError(_response.error.body, _response.rawResponse);
+                default:
+                    throw new errors.OpikApiError({
+                        statusCode: _response.error.statusCode,
+                        body: _response.error.body,
+                        rawResponse: _response.rawResponse,
+                    });
+            }
+        }
+
+        return handleNonStatusCodeError(
+            _response.error,
+            _response.rawResponse,
+            "POST",
+            "/v1/internal/analytics-queries/cost-intelligence/projects/{projectId}",
+        );
+    }
+
+    /**
      * Runs Ollie-generated read-only SQL bounded to the caller's workspace and the requested project. Returns 501 when the Agent Insights toggle is off.
      *
      * @param {string} projectId
-     * @param {OpikApi.AnalyticsQueryRequest} request
+     * @param {OpikApi.ExecuteAnalyticsQueryRequest} request
      * @param {SystemAnalyticsQueriesClient.RequestOptions} requestOptions - Request-specific configuration.
      *
      * @throws {@link OpikApi.BadRequestError}
@@ -39,12 +150,14 @@ export class SystemAnalyticsQueriesClient {
      *
      * @example
      *     await client.systemAnalyticsQueries.executeAnalyticsQuery("projectId", {
-     *         query: "query"
+     *         body: {
+     *             query: "query"
+     *         }
      *     })
      */
     public executeAnalyticsQuery(
         projectId: string,
-        request: OpikApi.AnalyticsQueryRequest,
+        request: OpikApi.ExecuteAnalyticsQueryRequest,
         requestOptions?: SystemAnalyticsQueriesClient.RequestOptions,
     ): core.HttpResponsePromise<OpikApi.AnalyticsQueryResponse> {
         return core.HttpResponsePromise.fromPromise(this.__executeAnalyticsQuery(projectId, request, requestOptions));
@@ -52,9 +165,10 @@ export class SystemAnalyticsQueriesClient {
 
     private async __executeAnalyticsQuery(
         projectId: string,
-        request: OpikApi.AnalyticsQueryRequest,
+        request: OpikApi.ExecuteAnalyticsQueryRequest,
         requestOptions?: SystemAnalyticsQueriesClient.RequestOptions,
     ): Promise<core.WithRawResponse<OpikApi.AnalyticsQueryResponse>> {
+        const { body: _body } = request;
         const _headers: core.Fetcher.Args["headers"] = mergeHeaders(
             this._options?.headers,
             mergeOnlyDefinedHeaders({
@@ -74,7 +188,7 @@ export class SystemAnalyticsQueriesClient {
             contentType: "application/json",
             queryParameters: requestOptions?.queryParams,
             requestType: "json",
-            body: serializers.AnalyticsQueryRequest.jsonOrThrow(request, {
+            body: serializers.AnalyticsQueryRequest.jsonOrThrow(_body, {
                 unrecognizedObjectKeys: "strip",
                 omitUndefined: true,
             }),

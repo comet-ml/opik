@@ -9,6 +9,7 @@
  */
 export interface ProjectsRedirectRequest {
     traceId: string;
+    /** Ignored: the workspace is the one that owns the id */
     workspaceName?: string;
     path: string;
 }
