@@ -121,7 +121,9 @@ class SearchFilesHandler(BaseHandler):
         current_file = ""
         expect_file_name = True
 
-        for raw_line in result.stdout.splitlines():
+        # Split on "\n" only: splitlines() also breaks on form feeds and other
+        # separators that can appear inside a line of file content.
+        for raw_line in result.stdout.split("\n"):
             # Read the heading first: a file can be named "--".
             if expect_file_name and raw_line != "":
                 current_file = raw_line

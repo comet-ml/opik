@@ -188,6 +188,22 @@ class TestSearchFiles:
         assert result["matches"][0]["context_after"] == ["b", "", "d"]
         assert result["matches"][1]["context_before"] == ["f", "g", "h"]
 
+    def test_search_files__form_feed_line__next_match_keeps_its_file(
+        self, tmp_path: Path
+    ) -> None:
+        _git_init(tmp_path)
+        (tmp_path / "page.txt").write_text("TODO first\n\x0c\nTODO second\n")
+        _git_add_commit(tmp_path)
+        handler = self._handler(tmp_path)
+
+        result = handler.execute({"pattern": "TODO"}, timeout=_TEST_TIMEOUT)
+
+        assert [(m["file"], m["line"]) for m in result["matches"]] == [
+            ("page.txt", 1),
+            ("page.txt", 3),
+        ]
+        assert result["matches"][0]["context_after"] == ["\x0c"]
+
     @patch("subprocess.run")
     def test_search_files__uses_untracked_flag(
         self, mock_run: MagicMock, tmp_path: Path
