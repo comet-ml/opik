@@ -55,7 +55,7 @@ jobs:
           python-version: ${{matrix.python_version}}
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Install opik
         run: uv pip install --system .
@@ -71,7 +71,7 @@ jobs:
           uv pip install --system -r library_integration/langchain/legacy_requirements.txt
 
       - name: Configure AWS credentials for Bedrock
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
         with:
           role-to-assume: ${{ vars.BEDROCK_TESTS_ROLE_ARN }}
           aws-region: us-east-1
