@@ -14,7 +14,7 @@ Covers the changes introduced to handle server-side 429 throttling:
     - middle page failure → subsequent pages still exported
 
   export_traces (span-fetch failures)
-    - bulk span fetch raises repeatedly → traces exported with empty spans, had_errors=True
+    - bulk span fetch raises repeatedly → affected traces withheld, had_errors=True
 
   export_traces (inter-page delay)
     - time.sleep NOT called between successful full pages (inter-page sleep removed)
@@ -345,11 +345,10 @@ class TestExportTracesPageFetchFailures:
 
 
 class TestExportTracesSpanFetchFailures:
-    def test_export_traces__bulk_span_fetch_fails__traces_exported_with_empty_spans(
+    def test_export_traces__bulk_span_fetch_fails__traces_not_exported(
         self,
     ):
-        """When the bulk span page fetch keeps failing, traces are still written
-        (with empty span lists) and had_errors is set to True."""
+        """A failed span scan leaves traces eligible for retry."""
         from opik.cli.exports.project import export_traces
 
         t1 = _make_mock_trace("t1")
@@ -375,7 +374,7 @@ class TestExportTracesSpanFetchFailures:
                         )
 
         assert had_errors is True
-        assert exported == 2  # both trace files written, just without spans
+        assert exported == 0
         assert skipped == 0
 
 
@@ -537,7 +536,7 @@ class TestExportTracesChunking:
         """A transient span-scan failure is confined to the chunk that hit it.
 
         With per-chunk scanning there is no shared span cache to poison: the
-        failed chunk is exported with partial spans and had_errors is set, while
+        failed chunk is withheld and had_errors is set, while
         later chunks scan independently and export normally.  The failure is
         injected at the public REST boundary (``spans.get_spans_by_project``),
         per the SDK testing guidelines, not at a private transport helper.
@@ -549,16 +548,18 @@ class TestExportTracesChunking:
         page2 = _make_full_page(2, offset=2)
         page3 = _make_full_page(2, offset=4)
         mock_client = MagicMock()
-        expected_ids = [f"bulk-{i}" for i in range(6)]
+        expected_ids = [f"bulk-{i}" for i in range(2, 6)]
 
         with tempfile.TemporaryDirectory() as tmp:
             project_dir = Path(tmp)
 
+            calls = 0
+
             def get_spans_side_effect(*args, **kwargs):
-                # Fail every span page while the first chunk is being scanned
-                # (nothing flushed yet); once earlier chunks have written their
-                # files, succeed — proving the error didn't leak across chunks.
-                if not any(project_dir.glob("trace_*.json")):
+                nonlocal calls
+                calls += 1
+                # Five failed pages, each with eight attempts, in the first chunk.
+                if calls <= 40:
                     raise ApiError(status_code=503)
                 return _make_page([])
 
@@ -586,9 +587,8 @@ class TestExportTracesChunking:
                         page_size=2,
                     )
 
-            # The failed chunk still wrote its traces (with partial spans) and the
-            # failure is flagged; later chunks were unaffected, so all 6 landed.
-            assert (exported, skipped) == (6, 0)
+            # The failed chunk is withheld; later chunks are unaffected.
+            assert (exported, skipped) == (4, 0)
             assert had_errors is True
             written_ids = sorted(
                 p.name[len("trace_") : -len(".json")]
