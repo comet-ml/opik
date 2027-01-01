@@ -18,6 +18,7 @@ public record ExperimentItemToProcess(
         @NonNull UUID datasetItemId,
         @NonNull UUID experimentId,
         @NonNull UUID datasetId,
+        @Nullable UUID datasetVersionId,
         String versionHash,
         @NonNull String projectName,
         @NonNull String workspaceId,

@@ -162,13 +162,15 @@ class ExperimentItemProcessorTest {
             String workspaceId,
             String userName,
             List<OpikPromptEntry> opikPrompts) {
-        when(datasetItemService.get(datasetItem.id())).thenReturn(Mono.just(datasetItem));
+        var datasetVersionId = UUID.randomUUID();
+        when(datasetItemService.get(datasetItem.id(), datasetVersionId)).thenReturn(Mono.just(datasetItem));
         return ExperimentItemToProcess.builder()
                 .batchId(UUID.randomUUID())
                 .prompt(prompt)
                 .datasetItemId(datasetItem.id())
                 .experimentId(experimentId)
                 .datasetId(datasetId)
+                .datasetVersionId(datasetVersionId)
                 .versionHash(versionHash)
                 .projectName(projectName)
                 .workspaceId(workspaceId)

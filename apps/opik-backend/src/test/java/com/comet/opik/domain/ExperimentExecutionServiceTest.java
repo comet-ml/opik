@@ -1549,9 +1549,11 @@ class ExperimentExecutionServiceTest {
         @SuppressWarnings("unchecked")
         void createAndExecutePutsTheResolvedVersionOnEveryMessage() {
             var datasetId = UUID.randomUUID();
+            var versionId = UUID.randomUUID();
             stubDatasetItems(List.of(buildDatasetItem(UUID.randomUUID(), null)));
             when(datasetVersionService.getLatestVersion(datasetId, WORKSPACE_ID))
                     .thenReturn(Optional.of(DatasetVersion.builder()
+                            .id(versionId)
                             .versionHash("the-latest-hash")
                             .executionPolicy(new ExecutionPolicy(1, 1))
                             .build()));
@@ -1569,7 +1571,10 @@ class ExperimentExecutionServiceTest {
             verify(itemPublisher).publish(any(UUID.class), captor.capture(), any());
             assertThat((List<ExperimentItemToProcess>) captor.getValue())
                     .isNotEmpty()
-                    .allSatisfy(message -> assertThat(message.versionHash()).isEqualTo("the-latest-hash"));
+                    .allSatisfy(message -> {
+                        assertThat(message.datasetVersionId()).isEqualTo(versionId);
+                        assertThat(message.versionHash()).isEqualTo("the-latest-hash");
+                    });
         }
 
         // The policy was read from the latest version while the items streamed from whatever the
