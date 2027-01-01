@@ -2,6 +2,17 @@
 
 from __future__ import annotations
 
+import re
+
+# A period ends a sentence only when whitespace or the end of the text follows it,
+# so "2.5" and "example.com" stay whole.
+_SENTENCE_END = re.compile(r"\.(?=\s|$)")
+
+
+def split_sentences(text: str) -> list[str]:
+    """Split text at sentence-ending periods, dropping the periods and blank parts."""
+    return [part.strip() for part in _SENTENCE_END.split(text) if part.strip()]
+
 
 def normalize_llm_text(text: str) -> str:
     """Normalize LLM responses for parsing and fingerprinting."""

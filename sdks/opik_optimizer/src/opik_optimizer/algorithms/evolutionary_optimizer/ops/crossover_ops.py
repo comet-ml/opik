@@ -18,6 +18,7 @@ from ....api_objects.types import (
     rebuild_content_with_new_text,
 )
 from ....utils.prompt_library import PromptLibrary
+from ....utils.text import split_sentences
 from . import tool_ops
 
 
@@ -39,8 +40,8 @@ class RandomLike(Protocol):
 def _deap_crossover_chunking_strategy(
     messages_1_str: str, messages_2_str: str, rng: RandomLike
 ) -> tuple[str, str]:
-    chunks1 = [chunk.strip() for chunk in messages_1_str.split(".") if chunk.strip()]
-    chunks2 = [chunk.strip() for chunk in messages_2_str.split(".") if chunk.strip()]
+    chunks1 = split_sentences(messages_1_str)
+    chunks2 = split_sentences(messages_2_str)
 
     if len(chunks1) >= 2 and len(chunks2) >= 2:
         min_num_chunks = min(len(chunks1), len(chunks2))
