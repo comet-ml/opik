@@ -65,9 +65,7 @@ def test_cli_export__failed_span_page__resume_fetches_missing_span(tmp_path):
     ):
         first = click.testing.CliRunner().invoke(main.cli, args)
         first_state = _state(directory)
-        first_spans = (
-            json.loads(trace_file.read_text())["spans"] if trace_file.exists() else None
-        )
+        first_file_exists = trace_file.exists()
         calls_after_failure = span_api.call_count
         span_api.side_effect = None
         span_api.return_value = _page([span])
@@ -79,7 +77,7 @@ def test_cli_export__failed_span_page__resume_fetches_missing_span(tmp_path):
     assert "completed with errors" in first.output
     assert "No traces found in the project" not in first.output
     assert calls_after_failure == 40
-    assert first_spans is None
+    assert not first_file_exists
     assert first_state == (set(), "in_progress")
     assert second.exit_code == 0, second.output
     assert "Successfully exported" in second.output
