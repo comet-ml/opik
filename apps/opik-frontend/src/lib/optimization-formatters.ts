@@ -4,14 +4,18 @@ export const formatAsPercentage = (value: number): string => {
 };
 
 export const formatAsDuration = (seconds: number): string => {
-  if (seconds < 1) {
-    return `${Math.round(seconds * 1000)}ms`;
+  // Round before picking the unit, so 119.7 shows as "2m" and not "1m 60s"
+  const milliseconds = Math.round(seconds * 1000);
+  if (milliseconds < 1000) {
+    return `${milliseconds}ms`;
   }
-  if (seconds < 60) {
-    return `${Number(seconds.toFixed(1))}s`;
+  const roundedSeconds = Number(seconds.toFixed(1));
+  if (roundedSeconds < 60) {
+    return `${roundedSeconds}s`;
   }
-  const minutes = Math.floor(seconds / 60);
-  const remainingSeconds = Math.round(seconds % 60);
+  const totalSeconds = Math.round(seconds);
+  const minutes = Math.floor(totalSeconds / 60);
+  const remainingSeconds = totalSeconds % 60;
   return remainingSeconds > 0
     ? `${minutes}m ${remainingSeconds}s`
     : `${minutes}m`;
