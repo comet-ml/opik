@@ -4,7 +4,10 @@ ones. It returns the unparsed HTTP response instead of the parsed message or the
 """
 
 import inspect
+import json
 from typing import Any, Coroutine
+
+import anthropic
 
 # The request header that anthropic uses to mark the response mode
 _RAW_RESPONSE_HEADER = "X-Stainless-Raw-Response"
@@ -43,15 +46,33 @@ def try_parse(output: Any) -> Any:
         return output
 
 
-def parse_or_get_text(output: Any) -> Any:
+def parse_for_logging(output: Any) -> Any:
     """
-    Like `parse()`, but returns the body as text when a raw response can't be parsed,
-    which is also what anthropic's `parse()` returns for a body that isn't JSON.
+    Like `parse()`, but when a raw response can't be parsed, returns what can still be
+    logged: the message without the requested format, or else the body as text.
     """
     try:
         return parse(output)
     except Exception:
-        return output.http_response.text
+        return _get_message_or_text(output.http_response.text)
+
+
+def _get_message_or_text(body: str) -> Any:
+    """
+    `parse()` also raises for a complete message whose text doesn't match the requested
+    format. That call succeeded and used tokens, so its message is built from the body.
+    """
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return body
+
+    if not isinstance(payload, dict) or payload.get("type") != "message":
+        return body
+
+    # Only the beta API has `with_raw_response.parse()`, which takes the format. Old
+    # anthropic versions have neither, so this type must not be imported at the top.
+    return anthropic.types.beta.BetaMessage.model_construct(**payload)
 
 
 def _is_raw_response(output: Any) -> bool:

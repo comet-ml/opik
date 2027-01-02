@@ -65,6 +65,12 @@ STREAM_EVENTS = [
 STREAM_EVENT_TYPES = [event["type"] for event in STREAM_EVENTS]
 
 
+class Fact(pydantic.BaseModel):
+    """An output format that the text of `MESSAGE_PAYLOAD` doesn't match."""
+
+    year: int
+
+
 class _Body(httpx.SyncByteStream, httpx.AsyncByteStream):
     """A body that is read from the connection, unlike one passed as bytes."""
 
@@ -125,20 +131,13 @@ def _messages_resource(client, is_beta):
     return client.beta.messages if is_beta else client.messages
 
 
-def _assert_message_logged(fake_backend, is_beta):
+def _assert_call_logged(fake_backend, name, input, output, metadata, usage):
     opik.flush_tracker()
 
-    name = "anthropic_beta_messages_create" if is_beta else "anthropic_messages_create"
-    output = {
-        "content": [ANY_DICT.containing({"type": "text", "text": "Some response"})]
-    }
-    metadata = ANY_DICT.containing(
-        {"created_from": "anthropic", "model": MODEL, "id": "msg_1"}
-    )
     EXPECTED_TRACE_TREE = TraceModel(
         id=ANY_BUT_NONE,
         name=name,
-        input={"messages": MESSAGES},
+        input=input,
         output=output,
         tags=["anthropic"],
         metadata=metadata,
@@ -151,19 +150,11 @@ def _assert_message_logged(fake_backend, is_beta):
                 id=ANY_BUT_NONE,
                 type="llm",
                 name=name,
-                input={"messages": MESSAGES},
+                input=input,
                 output=output,
                 tags=["anthropic"],
                 metadata=metadata,
-                usage=ANY_DICT.containing(
-                    {
-                        "prompt_tokens": 5,
-                        "completion_tokens": 2,
-                        "total_tokens": 7,
-                        "original_usage.input_tokens": 5,
-                        "original_usage.output_tokens": 2,
-                    }
-                ),
+                usage=usage,
                 start_time=ANY_BUT_NONE,
                 end_time=ANY_BUT_NONE,
                 project_name=config.OPIK_PROJECT_DEFAULT_NAME,
@@ -180,6 +171,50 @@ def _assert_message_logged(fake_backend, is_beta):
     assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
 
 
+def _assert_message_logged(fake_backend, name, input):
+    _assert_call_logged(
+        fake_backend,
+        name=name,
+        input=input,
+        output={
+            "content": [ANY_DICT.containing({"type": "text", "text": "Some response"})]
+        },
+        metadata=ANY_DICT.containing(
+            {"created_from": "anthropic", "model": MODEL, "id": "msg_1"}
+        ),
+        usage=ANY_DICT.containing(
+            {
+                "prompt_tokens": 5,
+                "completion_tokens": 2,
+                "total_tokens": 7,
+                "original_usage.input_tokens": 5,
+                "original_usage.output_tokens": 2,
+            }
+        ),
+    )
+
+
+def _assert_created_message_logged(fake_backend, is_beta):
+    _assert_message_logged(
+        fake_backend,
+        name="anthropic_beta_messages_create"
+        if is_beta
+        else "anthropic_messages_create",
+        input={"messages": MESSAGES},
+    )
+
+
+def _assert_malformed_body_logged(fake_backend):
+    _assert_call_logged(
+        fake_backend,
+        name="anthropic_messages_create",
+        input={"messages": MESSAGES},
+        output={"error": MALFORMED_BODY},
+        metadata=ANY_DICT.containing({"created_from": "anthropic", "model": MODEL}),
+        usage=None,
+    )
+
+
 @pytest.mark.parametrize("is_beta", [False, True])
 def test_anthropic_messages_create__called_via_with_raw_response__message_content_and_usage_logged(
     fake_backend, anthropic_client, is_beta
@@ -191,7 +226,7 @@ def test_anthropic_messages_create__called_via_with_raw_response__message_conten
     assert raw_response.headers["content-type"] == "application/json"
     assert raw_response.parse().content[0].text == "Some response"
 
-    _assert_message_logged(fake_backend, is_beta)
+    _assert_created_message_logged(fake_backend, is_beta)
 
 
 @pytest.mark.asyncio
@@ -206,7 +241,7 @@ async def test_async_anthropic_messages_create__called_via_with_raw_response__me
     assert raw_response.headers["content-type"] == "application/json"
     assert (await raw_response.parse()).content[0].text == "Some response"
 
-    _assert_message_logged(fake_backend, is_beta)
+    _assert_created_message_logged(fake_backend, is_beta)
 
 
 @pytest.mark.parametrize("is_beta", [False, True])
@@ -223,7 +258,7 @@ def test_anthropic_messages_create__streamed_via_with_raw_response__message_cont
     with raw_response.parse() as stream:
         assert [event.type for event in stream] == STREAM_EVENT_TYPES
 
-    _assert_message_logged(fake_backend, is_beta)
+    _assert_created_message_logged(fake_backend, is_beta)
 
 
 @pytest.mark.asyncio
@@ -239,15 +274,12 @@ async def test_async_anthropic_messages_create__streamed_via_with_raw_response__
     async with await raw_response.parse() as stream:
         assert [event.type async for event in stream] == STREAM_EVENT_TYPES
 
-    _assert_message_logged(fake_backend, is_beta)
+    _assert_created_message_logged(fake_backend, is_beta)
 
 
-def test_anthropic_beta_messages_parse__raw_response_does_not_match_output_format__only_callers_parse_raises(
+def test_anthropic_beta_messages_parse__raw_response_does_not_match_output_format__message_logged_and_only_callers_parse_raises(
     fake_backend, anthropic_client
 ):
-    class Fact(pydantic.BaseModel):
-        year: int
-
     wrapped_client = track_anthropic(anthropic_client)
 
     raw_response = wrapped_client.beta.messages.with_raw_response.parse(
@@ -257,19 +289,35 @@ def test_anthropic_beta_messages_parse__raw_response_does_not_match_output_forma
     with pytest.raises(pydantic.ValidationError):
         raw_response.parse()
 
+    _assert_message_logged(
+        fake_backend,
+        name="anthropic_beta_messages_parse",
+        input={"messages": MESSAGES, "output_format": ANY_BUT_NONE},
+    )
 
-def _assert_malformed_body_logged(fake_backend, caplog):
-    opik.flush_tracker()
 
-    assert len(fake_backend.trace_trees) == 1
-    span = fake_backend.trace_trees[0].spans[0]
-    assert span.end_time is not None
-    assert span.output == {"error": MALFORMED_BODY}
-    assert [record for record in caplog.records if record.levelname == "ERROR"] == []
+@pytest.mark.asyncio
+async def test_async_anthropic_beta_messages_parse__raw_response_does_not_match_output_format__message_logged_and_only_callers_parse_raises(
+    fake_backend, async_anthropic_client
+):
+    wrapped_client = track_anthropic(async_anthropic_client)
+
+    raw_response = await wrapped_client.beta.messages.with_raw_response.parse(
+        **REQUEST, output_format=Fact
+    )
+
+    with pytest.raises(pydantic.ValidationError):
+        await raw_response.parse()
+
+    _assert_message_logged(
+        fake_backend,
+        name="anthropic_beta_messages_parse",
+        input={"messages": MESSAGES, "output_format": ANY_BUT_NONE},
+    )
 
 
 def test_anthropic_messages_create__raw_response_body_is_malformed__body_logged_and_caller_gets_error_from_parse(
-    fake_backend, caplog
+    fake_backend,
 ):
     client = anthropic.Anthropic(
         api_key="fake-api-key",
@@ -285,12 +333,12 @@ def test_anthropic_messages_create__raw_response_body_is_malformed__body_logged_
     with pytest.raises(json.JSONDecodeError):
         raw_response.parse()
 
-    _assert_malformed_body_logged(fake_backend, caplog)
+    _assert_malformed_body_logged(fake_backend)
 
 
 @pytest.mark.asyncio
 async def test_async_anthropic_messages_create__raw_response_body_is_malformed__body_logged_and_caller_gets_error_from_parse(
-    fake_backend, caplog
+    fake_backend,
 ):
     client = anthropic.AsyncAnthropic(
         api_key="fake-api-key",
@@ -306,7 +354,7 @@ async def test_async_anthropic_messages_create__raw_response_body_is_malformed__
     with pytest.raises(json.JSONDecodeError):
         await raw_response.parse()
 
-    _assert_malformed_body_logged(fake_backend, caplog)
+    _assert_malformed_body_logged(fake_backend)
 
 
 @pytest.mark.parametrize("stream", [False, True])
