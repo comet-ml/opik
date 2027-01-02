@@ -21,6 +21,7 @@ from .. import helpers
 from opik_optimizer.utils.display import display_error, display_success
 from ....utils.prompt_roles import apply_role_constraints, count_disallowed_role_updates
 from ....utils.prompt_library import PromptLibrary
+from ....utils.text import split_sentences
 from . import tool_ops
 from ..types import MutationResponse
 
@@ -269,7 +270,7 @@ def _structural_mutation(
         role = message["role"]
         text = extract_text_from_content(original_content)
 
-        sentences = [s.strip() for s in text.split(".") if s.strip()]
+        sentences = split_sentences(text)
         if len(sentences) <= 1:
             mutated_content = _word_level_mutation(
                 msg_content=original_content,

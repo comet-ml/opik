@@ -2,6 +2,21 @@
 
 from __future__ import annotations
 
+import re
+
+# Periods end a sentence only when whitespace or the end of the text follows them,
+# so "2.5" and "example.com" stay whole. So do these abbreviations, unless they end
+# the text. "etc." is left out because it often ends a sentence.
+_NOT_ABBREVIATION = (
+    r"(?<!\b[Ee]\.g)(?<!\b[Ii]\.e)(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bDr)(?<!\bvs)"
+)
+_SENTENCE_END = re.compile(rf"(?<!\.)\.+(?=\s*$)|(?<!\.){_NOT_ABBREVIATION}\.+(?=\s)")
+
+
+def split_sentences(text: str) -> list[str]:
+    """Split text at sentence-ending periods, dropping the periods and blank parts."""
+    return [part.strip() for part in _SENTENCE_END.split(text) if part.strip()]
+
 
 def normalize_llm_text(text: str) -> str:
     """Normalize LLM responses for parsing and fingerprinting."""
