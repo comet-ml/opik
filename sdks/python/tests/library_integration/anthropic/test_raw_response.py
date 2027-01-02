@@ -6,7 +6,7 @@ import pydantic
 import pytest
 
 import opik
-from opik.config import OPIK_PROJECT_DEFAULT_NAME
+from opik import config
 from opik.integrations.anthropic import track_anthropic
 
 from ...testlib import (
@@ -145,7 +145,7 @@ def _assert_message_logged(fake_backend, is_beta):
         start_time=ANY_BUT_NONE,
         end_time=ANY_BUT_NONE,
         last_updated_at=ANY_BUT_NONE,
-        project_name=OPIK_PROJECT_DEFAULT_NAME,
+        project_name=config.OPIK_PROJECT_DEFAULT_NAME,
         spans=[
             SpanModel(
                 id=ANY_BUT_NONE,
@@ -166,7 +166,7 @@ def _assert_message_logged(fake_backend, is_beta):
                 ),
                 start_time=ANY_BUT_NONE,
                 end_time=ANY_BUT_NONE,
-                project_name=OPIK_PROJECT_DEFAULT_NAME,
+                project_name=config.OPIK_PROJECT_DEFAULT_NAME,
                 spans=[],
                 model=MODEL,
                 provider="anthropic",

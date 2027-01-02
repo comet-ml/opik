@@ -6,8 +6,8 @@ ones. It returns the unparsed HTTP response instead of the parsed message or the
 import inspect
 from typing import Any, Coroutine
 
-from anthropic import _constants
-
+# The request header that anthropic uses to mark the response mode
+_RAW_RESPONSE_HEADER = "X-Stainless-Raw-Response"
 # anthropic < 1.0 marks the requests of `messages.with_raw_response` with "true"
 _RAW_RESPONSE_HEADER_VALUES = ("raw", "true")
 
@@ -64,7 +64,7 @@ def _is_raw_response(output: Any) -> bool:
     if http_response is None:
         return False
 
-    header = http_response.request.headers.get(_constants.RAW_RESPONSE_HEADER)
+    header = http_response.request.headers.get(_RAW_RESPONSE_HEADER)
     return header in _RAW_RESPONSE_HEADER_VALUES
 
 
