@@ -2,6 +2,7 @@ from . import trace_data
 from .. import span
 from ... import id_helpers
 from typing import List, Tuple
+import copy
 import logging
 
 LOGGER = logging.getLogger(__name__)
@@ -18,6 +19,7 @@ def prepare_traces_and_spans_for_copy(
         id = id_helpers.generate_id(trace_.start_time)
         trace_id_mapping[trace_.id] = id
 
+        trace_ = copy.copy(trace_)
         trace_.id = id
         trace_.project_name = destination_project_name
         traces_copy.append(trace_)
@@ -37,16 +39,16 @@ def prepare_traces_and_spans_for_copy(
             )
             continue
 
+        span_ = copy.copy(span_)
         span_.project_name = destination_project_name
         span_.trace_id = trace_id_mapping[span_.trace_id]
         if span_.parent_span_id:
             if span_.parent_span_id not in span_id_mapping:
                 LOGGER.debug(
-                    "While copying a span to a new project, found orphan span with parent span id that will not be copied with id: %s and parent_span id: %s",
+                    "While copying a span to a new project, found a span whose parent is missing, copying it as a top-level span, id: %s and parent_span id: %s",
                     span_.id,
                     span_.parent_span_id,
                 )
-                continue
             span_.parent_span_id = span_id_mapping.get(span_.parent_span_id)
 
         span_.id = span_id_mapping[span_.id]

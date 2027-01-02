@@ -31,4 +31,7 @@ def span_public_to_span_data(
         model=span_public_.model,
         provider=span_public_.provider,
         error_info=span_public_.error_info,
+        total_cost=span_public_.total_estimated_cost,
+        source=span_public_.source or "sdk",
+        environment=span_public_.environment,
     )

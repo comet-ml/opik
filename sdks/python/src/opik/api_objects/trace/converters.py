@@ -26,4 +26,7 @@ def trace_public_to_trace_data(
         feedback_scores=feedback_scores_dict,
         created_by=trace_public.created_by,
         error_info=trace_public.error_info,
+        thread_id=trace_public.thread_id,
+        source=trace_public.source or "sdk",
+        environment=trace_public.environment,
     )

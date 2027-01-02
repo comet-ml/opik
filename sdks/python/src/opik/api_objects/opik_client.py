@@ -483,7 +483,8 @@ class Opik:
 
         Note: This method is not optimized for large projects, if you run into any issues please raise
         an issue on GitHub. In addition, be aware that deleting traces that are linked to experiments
-        will lead to inconsistencies in the UI.
+        will lead to inconsistencies in the UI. Comments, manually added attachments, guardrail and assertion
+        results, annotation queue entries, thread scores, `ttft` and payloads above `max_payload_size_mb` are lost.
 
         Args:
             project_name: The name of the project to copy traces from.
@@ -492,6 +493,10 @@ class Opik:
 
         Returns:
             None
+
+        Raises:
+            OpikException: If some data was not delivered, so nothing was deleted. Some copies may already exist.
+            ValueError: If delete_original_project is True and a trace or span can't be read. Nothing is copied.
         """
         analytics.track_event("client", "copy_traces")
 
@@ -500,8 +505,34 @@ class Opik:
                 "In order to use this method, you must enable batching using opik.Opik(batching=True)."
             )
 
-        traces_public = self.search_traces(project_name=project_name)
-        spans_public = self.search_spans(project_name=project_name)
+        if delete_original_project:
+            marker = self._flush_reporter.marker()
+            # Data still queued for the source project must be read too, or it is deleted uncopied.
+            if not self._flush_and_confirm_delivery(marker):
+                raise exceptions.OpikException(
+                    "Some data logged earlier was not delivered. Nothing was copied or deleted."
+                )
+            failed_uploads = self.__internal_api__failed_uploads__(timeout=None)
+
+        # A record that can't be read is not copied, so it must not be deleted either.
+        traces_public = search_helpers.search_traces_with_filters(
+            rest_client=self._rest_client,
+            project_name=project_name,
+            max_results=None,
+            truncate=False,
+            max_batch_size=constants.COPY_TRACES_SEARCH_PAGE_SIZE,
+            strict=delete_original_project,
+        )
+        spans_public = search_helpers.search_spans_with_filters(
+            rest_client=self._rest_client,
+            trace_id=None,
+            project_name=project_name,
+            filters=None,
+            max_results=None,
+            truncate=False,
+            max_batch_size=constants.COPY_TRACES_SEARCH_PAGE_SIZE,
+            strict=delete_original_project,
+        )
 
         trace_data = [
             trace_module.trace_public_to_trace_data(
@@ -529,12 +560,33 @@ class Opik:
             self.__internal_api__span__(**span_data_.as_parameters)
 
         if delete_original_project:
+            if (
+                not self._flush_and_confirm_delivery(marker)
+                or self.__internal_api__failed_uploads__(timeout=None) > failed_uploads
+            ):
+                raise exceptions.OpikException(
+                    f"Some copies were not delivered to the project '{destination_project_name}', "
+                    f"so the original traces were not deleted from the project '{project_name}'."
+                )
+
             trace_ids = [trace_.id for trace_ in trace_data]
             for batch in sequence_splitter.split_into_batches(
                 trace_ids,
                 max_length=constants.DELETE_TRACE_BATCH_SIZE,
             ):
-                self._rest_client.traces.delete_traces(ids=batch)
+                # Without the project, a trace with the same id in another project is deleted too.
+                self._rest_client.traces.delete_traces(
+                    ids=batch, project_id=traces_public[0].project_id
+                )
+
+    def _flush_and_confirm_delivery(self, marker: data_loss.DropMarker) -> bool:
+        """Unlike `flush`, also reports messages dropped since the marker or waiting for a replay."""
+        self._last_flush_result = self._flush_reporter.build_result(
+            marker, flushed=self._streamer.flush(self._flush_timeout)
+        )
+        database = self._resources.replay_manager.database_manager
+        # The count is -1 when it is unknown.
+        return self._last_flush_result.success and database.failed_messages_count() == 0
 
     def span(
         self,

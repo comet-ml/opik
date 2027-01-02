@@ -17,10 +17,11 @@ def search_spans_with_filters(
     trace_id: Optional[str],
     project_name: str,
     filters: Optional[OptionalFilterParsedItemList],
-    max_results: int,
+    max_results: Optional[int],
     truncate: bool,
     exclude: Optional[List[str]] = None,
     max_batch_size: int = rest_stream_parser.MAX_ENDPOINT_BATCH_SIZE,
+    strict: bool = False,
 ) -> List[span_public.SpanPublic]:
     def fetch_page(
         current_batch_size: int, last_retrieved_id: Optional[str]
@@ -48,6 +49,7 @@ def search_spans_with_filters(
         max_results=max_results,
         parsed_item_class=span_public.SpanPublic,
         max_endpoint_batch_size=max_batch_size,
+        strict=strict,
     )
 
     return spans
@@ -62,6 +64,7 @@ def search_traces_with_filters(
     truncate: bool = True,
     exclude: Optional[List[str]] = None,
     max_batch_size: int = rest_stream_parser.MAX_ENDPOINT_BATCH_SIZE,
+    strict: bool = False,
 ) -> List[trace_public.TracePublic]:
     def fetch_page(
         current_batch_size: int, last_retrieved_id: Optional[str]
@@ -86,6 +89,7 @@ def search_traces_with_filters(
         max_results=max_results,
         parsed_item_class=trace_public.TracePublic,
         max_endpoint_batch_size=max_batch_size,
+        strict=strict,
     )
     return traces
 
