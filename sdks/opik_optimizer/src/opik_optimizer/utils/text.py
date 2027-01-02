@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import re
 
-# A period ends a sentence only when whitespace or the end of the text follows it,
-# so "2.5" and "example.com" stay whole.
-_SENTENCE_END = re.compile(r"\.(?=\s|$)")
+# Periods end a sentence only when whitespace or the end of the text follows them,
+# so "2.5" and "example.com" stay whole. So do these abbreviations, unless they end
+# the text. "etc." is left out because it often ends a sentence.
+_NOT_ABBREVIATION = (
+    r"(?<!\b[Ee]\.g)(?<!\b[Ii]\.e)(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bDr)(?<!\bvs)"
+)
+_SENTENCE_END = re.compile(rf"(?<!\.)\.+(?=\s*$)|(?<!\.){_NOT_ABBREVIATION}\.+(?=\s)")
 
 
 def split_sentences(text: str) -> list[str]:
