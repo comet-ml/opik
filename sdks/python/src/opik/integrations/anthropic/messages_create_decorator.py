@@ -12,7 +12,7 @@ from opik.api_objects import span
 from opik.decorator import arguments_helpers, base_track_decorator
 from opik.integrations import _credential_arguments
 
-from . import stream_patchers
+from . import raw_response, stream_patchers
 
 LOGGER = logging.getLogger(__name__)
 
@@ -71,6 +71,8 @@ class AnthropicMessagesCreateDecorator(base_track_decorator.BaseTrackDecorator):
         capture_output: bool,
         current_span_data: span.SpanData,
     ) -> arguments_helpers.EndSpanParameters:
+        output = raw_response.parse_for_logging(output)
+
         if isinstance(output, str):
             output = {"error": output}
             result = arguments_helpers.EndSpanParameters(output=output)
@@ -135,23 +137,29 @@ class AnthropicMessagesCreateDecorator(base_track_decorator.BaseTrackDecorator):
                 finally_callback=self._after_call,
             )
 
-        if isinstance(output, anthropic.Stream):
-            span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
-            return stream_patchers.patch_sync_stream(
-                output,
-                span_to_end=span_to_end,
-                trace_to_end=trace_to_end,
-                finally_callback=self._after_call,
-            )
+        # The stream is patched in place, so returning `output` gives the caller the
+        # patched stream, or the raw response that holds it.
+        stream = raw_response.try_parse(output)
 
-        if isinstance(output, anthropic.AsyncStream):
+        if isinstance(stream, anthropic.Stream):
             span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
-            return stream_patchers.patch_async_stream(
-                output,
+            stream_patchers.patch_sync_stream(
+                stream,
                 span_to_end=span_to_end,
                 trace_to_end=trace_to_end,
                 finally_callback=self._after_call,
             )
+            return output
+
+        if isinstance(stream, anthropic.AsyncStream):
+            span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
+            stream_patchers.patch_async_stream(
+                stream,
+                span_to_end=span_to_end,
+                trace_to_end=trace_to_end,
+                finally_callback=self._after_call,
+            )
+            return output
 
         try:
             from anthropic.lib.streaming._beta_messages import (
