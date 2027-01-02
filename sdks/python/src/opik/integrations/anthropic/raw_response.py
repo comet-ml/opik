@@ -43,6 +43,17 @@ def try_parse(output: Any) -> Any:
         return output
 
 
+def parse_or_get_text(output: Any) -> Any:
+    """
+    Like `parse()`, but returns the body as text when a raw response can't be parsed,
+    which is also what anthropic's `parse()` returns for a body that isn't JSON.
+    """
+    try:
+        return parse(output)
+    except Exception:
+        return output.http_response.text
+
+
 def _is_raw_response(output: Any) -> bool:
     """
     `with_streaming_response` returns the same class, but leaves reading the body to

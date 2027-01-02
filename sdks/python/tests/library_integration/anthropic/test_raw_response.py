@@ -32,6 +32,8 @@ MESSAGE_PAYLOAD = {
     "usage": {"input_tokens": 5, "output_tokens": 2},
 }
 
+MALFORMED_BODY = '{"id": "msg_1", "content": ['
+
 STREAM_EVENTS = [
     {
         "type": "message_start",
@@ -92,6 +94,14 @@ def _respond(request: httpx.Request) -> httpx.Response:
         200,
         headers={"content-type": "application/json"},
         stream=_Body([json.dumps(MESSAGE_PAYLOAD).encode()]),
+    )
+
+
+def _respond_with_malformed_body(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(
+        200,
+        headers={"content-type": "application/json"},
+        stream=_Body([MALFORMED_BODY.encode()]),
     )
 
 
@@ -246,6 +256,57 @@ def test_anthropic_beta_messages_parse__raw_response_does_not_match_output_forma
 
     with pytest.raises(pydantic.ValidationError):
         raw_response.parse()
+
+
+def _assert_malformed_body_logged(fake_backend, caplog):
+    opik.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    span = fake_backend.trace_trees[0].spans[0]
+    assert span.end_time is not None
+    assert span.output == {"error": MALFORMED_BODY}
+    assert [record for record in caplog.records if record.levelname == "ERROR"] == []
+
+
+def test_anthropic_messages_create__raw_response_body_is_malformed__body_logged_and_caller_gets_error_from_parse(
+    fake_backend, caplog
+):
+    client = anthropic.Anthropic(
+        api_key="fake-api-key",
+        http_client=httpx.Client(
+            transport=httpx.MockTransport(_respond_with_malformed_body)
+        ),
+    )
+    wrapped_client = track_anthropic(client)
+
+    raw_response = wrapped_client.messages.with_raw_response.create(**REQUEST)
+
+    assert raw_response.http_response.text == MALFORMED_BODY
+    with pytest.raises(json.JSONDecodeError):
+        raw_response.parse()
+
+    _assert_malformed_body_logged(fake_backend, caplog)
+
+
+@pytest.mark.asyncio
+async def test_async_anthropic_messages_create__raw_response_body_is_malformed__body_logged_and_caller_gets_error_from_parse(
+    fake_backend, caplog
+):
+    client = anthropic.AsyncAnthropic(
+        api_key="fake-api-key",
+        http_client=httpx.AsyncClient(
+            transport=httpx.MockTransport(_respond_with_malformed_body)
+        ),
+    )
+    wrapped_client = track_anthropic(client)
+
+    raw_response = await wrapped_client.messages.with_raw_response.create(**REQUEST)
+
+    assert raw_response.http_response.text == MALFORMED_BODY
+    with pytest.raises(json.JSONDecodeError):
+        await raw_response.parse()
+
+    _assert_malformed_body_logged(fake_backend, caplog)
 
 
 @pytest.mark.parametrize("stream", [False, True])

@@ -71,7 +71,7 @@ class AnthropicMessagesCreateDecorator(base_track_decorator.BaseTrackDecorator):
         capture_output: bool,
         current_span_data: span.SpanData,
     ) -> arguments_helpers.EndSpanParameters:
-        output = raw_response.parse(output)
+        output = raw_response.parse_or_get_text(output)
 
         if isinstance(output, str):
             output = {"error": output}
